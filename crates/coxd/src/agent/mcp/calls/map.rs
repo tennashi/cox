@@ -689,7 +689,7 @@ fn indexes(told: &Told) -> String {
         };
         let _ = write!(text, "\n{line}");
     }
-    if told.state != State::Ready {
+    if !told.whole {
         text.push_str("\nThe drift is told once all the code is indexed.");
     }
     text
@@ -1085,7 +1085,7 @@ fn states_told(map: &Generated, told: &Told) -> String {
          a function that changes it. A writer the vocabulary's `states` does not list is \
          drift.",
     );
-    if told.state != State::Ready {
+    if !told.whole {
         text.push_str(" Not all the code is indexed yet, so writers may be missing.");
     }
     for state in &map.states {
@@ -1355,14 +1355,14 @@ fn unread(which: &str, file: &str, declared: bool, problems: &[String]) -> Strin
 }
 
 /// What Cox left out of a map it drew all the same, as the agent is told
-/// it: what `.cox/` says of an entity `.ael/` has none of, or says twice.
+/// it: what `.cox/` says of an entity `.ael/` has none of, or says twice,
+/// and the types of its code, when they could not be put on it.
 fn unused(problems: &[String]) -> String {
     if problems.is_empty() {
         return String::new();
     }
     let mut text = format!(
-        "\nWhat Cox left out of the map, of what the repository says for it beside `.ael/`, \
-         {}: fix each where it is said, and show the map again.",
+        "\nWhat Cox left out of the map, {}: fix each where it is said, and show the map again.",
         problems.len()
     );
     for problem in problems.iter().take(DRIFT_TOLD) {
@@ -1389,7 +1389,7 @@ fn drift(map: &Generated, told: &Told, file: &str, shown: &BTreeSet<&str>) -> St
         map.drift.iter().partition(|drift| drift.agreed.is_some());
     open.sort_by_key(|drift| !drift.nodes.iter().any(|node| shown.contains(node.as_str())));
     if open.is_empty() && agreed.is_empty() {
-        return if told.state != State::Ready {
+        return if !told.whole {
             String::new()
         } else if file.ends_with(crate::ael::AEL) {
             format!("\n`ael check` found nothing wrong with the specification, {file}.")

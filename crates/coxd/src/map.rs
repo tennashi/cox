@@ -9,6 +9,11 @@
 //! in the working tree, saved or not committed yet, so that the map
 //! follows it as it is written.
 //!
+//! The map an AEL repository declares (see [`Declared`]) has no
+//! vocabulary: it is told as its `.ael/` says, at once, and coxd indexes
+//! the repository's code the same way, for the types of the code its
+//! components own, which are on the map once the index is made.
+//!
 //! An index is made once a page asks for a map whose code has no index
 //! yet, as when the repository's head moved to a commit not indexed yet,
 //! and once only, however often the page asks meanwhile; the map is drawn
@@ -211,9 +216,14 @@ pub struct Told {
     /// The map's name, unless the project has no map of the name asked,
     /// or none at all.
     pub name: Option<String>,
-    /// Its vocabulary's file.
+    /// Its vocabulary's file, or the `.ael/` that declares it.
     pub file: Option<PathBuf>,
     pub state: State,
+    /// Whether the map's drift, and who writes each of its states, are
+    /// all there: of a vocabulary's map, once it is drawn from the
+    /// indexes of all the code checked out; of a declared map, whose
+    /// `.ael/` says both, whatever its indexes.
+    pub whole: bool,
     /// Why there is no map: each problem of its vocabulary, with where it
     /// is, or that the project has no map of the name asked.
     pub problems: Vec<String>,
@@ -221,8 +231,9 @@ pub struct Told {
     pub indexes: Vec<Indexed>,
     /// The map, from its vocabulary and the indexes there are, with no
     /// drift unless every language's code is in it; none when the
-    /// vocabulary does not read. Its JSON goes last, after its tag (see
-    /// [`Told::json`]).
+    /// vocabulary does not read. A declared map is what its `.ael/`
+    /// says, its drift too, with the types the indexes there are have.
+    /// Its JSON goes last, after its tag (see [`Told::json`]).
     #[serde(skip)]
     pub map: Option<Arc<Generated>>,
     /// The map's tag, which is another's for another map: a page that
@@ -342,8 +353,14 @@ struct Inner {
     drawn: Mutex<Vec<(Drawing, Drawn)>>,
 }
 
-/// A map as drawn, and its tag.
-type Drawn = (Arc<Generated>, String);
+/// A map as drawn.
+#[derive(Clone, Debug)]
+struct Drawn {
+    map: Arc<Generated>,
+    tag: String,
+    /// Why a declared map has no types, when it could be given none.
+    problem: Option<String>,
+}
 
 /// The tag of `map`: the start of the sum of all of its JSON, its types'
 /// details too, so that a page that has it is told when any of it
@@ -357,20 +374,84 @@ fn tag_of(map: &Generated) -> String {
     sum[..16].to_owned()
 }
 
-/// What a map is drawn from: its vocabulary's text, and the folder the
-/// files it claims are from (see [`Named::files_from`]); the indexes
+/// What a map is drawn from: what it is of, and the folder the files
+/// its boxes own are from (see [`Named::files_from`]); and the indexes
 /// kept, each with the folder its paths are from, from the project's, as
-/// `directories/cox/`, or empty; the code of each repository, with the
-/// same folder, whose files a claim may be of though no index reads
-/// them; and whether some code is not in the indexes, which leaves out
-/// the drift.
+/// `directories/cox/`, or empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Drawing {
-    vocabulary: String,
+    of: Of,
     files_from: String,
     indexes: Vec<(String, Key)>,
-    codes: Vec<(String, Code)>,
-    partly: bool,
+}
+
+/// What a map is of, beside the indexes: what a drawing is kept by.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Of {
+    /// A vocabulary, by its text: with the code of each repository, and
+    /// the folder its paths are from, whose files a claim may be of
+    /// though no index reads them; and whether some code is not in the
+    /// indexes, which leaves out the drift.
+    Vocabulary {
+        text: String,
+        codes: Vec<(String, Code)>,
+        partly: bool,
+    },
+    /// What an AEL repository declares, by the sum of the map its
+    /// `.ael/` tells and of its files (see [`declared_sum`]).
+    Declared { sum: String },
+}
+
+/// What a map is generated from, beside the indexes.
+#[derive(Clone, Copy)]
+enum Source<'s> {
+    /// A vocabulary, with its text, and what [`Of::Vocabulary`] keeps.
+    Vocabulary {
+        text: &'s str,
+        vocabulary: &'s Vocabulary,
+        codes: &'s [(String, Code)],
+        partly: bool,
+    },
+    /// The map an AEL repository's `.ael/` tells, and the repository's
+    /// files, each by its path from its folder.
+    Declared {
+        map: &'s Generated,
+        files: &'s [String],
+    },
+}
+
+impl Source<'_> {
+    /// What a map generated from it is kept by.
+    fn of(self) -> Of {
+        match self {
+            Self::Vocabulary {
+                text,
+                codes,
+                partly,
+                ..
+            } => Of::Vocabulary {
+                text: text.to_owned(),
+                codes: codes.to_vec(),
+                partly,
+            },
+            Self::Declared { map, files } => Of::Declared {
+                sum: declared_sum(map, files),
+            },
+        }
+    }
+}
+
+/// The sum of `map`, the map an AEL repository's `.ael/` tells, of who
+/// owns each file, and of `files`, the repository's: what the types put
+/// on the map are of, beside the indexes.
+fn declared_sum(map: &Generated, files: &[String]) -> String {
+    let mut sum = Sha256::new();
+    // Writing into a sum does not fail, and none of these has a key that
+    // is no string.
+    let _ = serde_json::to_writer(&mut sum, map);
+    let _ = serde_json::to_writer(&mut sum, &map.files);
+    let _ = serde_json::to_writer(&mut sum, files);
+    format!("{:x}", sum.finalize())
 }
 
 impl Maps {
@@ -446,6 +527,7 @@ impl Maps {
             name: named.as_ref().map(|named| named.name.clone()),
             file: named.as_ref().map(|named| root.join(&named.file)),
             state: State::None,
+            whole: false,
             problems: Vec::new(),
             indexes: Vec::new(),
             map: None,
@@ -460,7 +542,7 @@ impl Maps {
             return told;
         };
         if let Some(declared) = declared.iter().find(|declared| declared.named == named) {
-            return told_declared(told, declared);
+            return self.told_declared(told, declared, again);
         }
         let read = std::fs::read_to_string(root.join(&named.file))
             .map_err(|error| vec![format!("{}: {error}", named.file)])
@@ -483,42 +565,86 @@ impl Maps {
             codes.extend(code);
         }
         let vocabulary_sum = writers::sum(&text);
-        let drawing = Drawing {
-            vocabulary: text,
-            files_from: named.files_from,
-            indexes,
-            codes,
+        let source = Source::Vocabulary {
+            text: &text,
+            vocabulary: &vocabulary,
+            codes: &codes,
             partly: told.indexes.iter().any(|indexed| indexed.drawn.is_none()),
         };
-        let ((map, tag), lost) = self.draw(drawing, &vocabulary);
-        for indexed in &mut told.indexes {
-            let of = |key: &Key| {
-                indexed.drawn.as_ref() == Some(&key.commit)
-                    && indexed.indexer.as_ref() == Some(&key.indexer)
-            };
-            if lost.iter().any(of) {
-                indexed.drawn = None;
-                indexed.note = None;
-                indexed.state = IndexState::Failed {
-                    reason: "its index went as it was read: it is made again as the map is \
-                             asked for next"
-                        .to_owned(),
-                };
-            }
-        }
+        let (drawn, lost) = self.draw(source, named.files_from, indexes);
+        told.lost(&lost);
         told.state = State::of(&told.indexes);
+        told.whole = told.state == State::Ready;
         let checkouts = repositories.iter().map(|(_, folder)| folder.as_path());
-        told.changed = changed(&map, &changed_files(root, checkouts));
-        told.map = Some(map);
-        told.tag = Some(tag);
+        told.changed = changed(&drawn.map, &changed_files(root, checkouts));
+        told.map = Some(drawn.map);
+        told.tag = Some(drawn.tag);
         writers::keep(&self.0.writers, &told, &vocabulary_sum);
         told
     }
 
-    /// The map `drawing` says, of `vocabulary`: as it was drawn last, if
-    /// it was drawn of the same; and what the indexes that could not be
-    /// read, as one taken away meanwhile, are kept by.
-    fn draw(&self, drawing: Drawing, vocabulary: &Vocabulary) -> (Drawn, Vec<Key>) {
+    /// `told` with the map `declared` is, of what its `.ael/` says now,
+    /// with the types of the code its components own, of the indexes
+    /// there are of the repository's code: starting to make each that is
+    /// not made yet, and again one that failed, when `again`. A
+    /// repository none of whose components owns a file has no index
+    /// made.
+    fn told_declared(&self, mut told: Told, declared: &Declared, again: bool) -> Told {
+        let read = crate::ael::read(&declared.within);
+        let bundle = match &read.bundle {
+            Ok(bundle) => bundle,
+            Err(problems) => {
+                told.state = State::Invalid;
+                told.problems.clone_from(problems);
+                return told;
+            }
+        };
+        let files = crate::ael::map::files_of(&declared.within);
+        let map = crate::ael::map::generated(bundle, &files, &declared.named.files_from);
+        told.problems.clone_from(&bundle.problems);
+        let mut indexes = Vec::new();
+        if !map.files.is_empty() {
+            let root = told.root.clone();
+            self.index_all(
+                &root,
+                &declared.within,
+                again,
+                &mut told.indexes,
+                &mut indexes,
+            );
+        }
+        let source = Source::Declared {
+            map: &map,
+            files: &files,
+        };
+        let (drawn, lost) = self.draw(source, declared.named.files_from.clone(), indexes);
+        told.lost(&lost);
+        told.state = State::of(&told.indexes);
+        told.whole = true;
+        told.problems.extend(drawn.problem);
+        let changed_files = changed_files(&told.root, [declared.within.as_path()]);
+        told.changed = changed(&drawn.map, &changed_files);
+        told.map = Some(drawn.map);
+        told.tag = Some(drawn.tag);
+        told
+    }
+
+    /// The map generated from `source` and `indexes`, those kept, each
+    /// with the folder its paths are from, the files its boxes own from
+    /// the folder `files_from`: as it was drawn last, if it was drawn of
+    /// the same; and what the indexes that could not be read, as one
+    /// taken away meanwhile, are kept by.
+    fn draw(
+        &self,
+        source: Source<'_>,
+        files_from: String,
+        indexes: Vec<(String, Key)>,
+    ) -> (Drawn, Vec<Key>) {
+        let drawing = Drawing {
+            of: source.of(),
+            files_from,
+            indexes,
+        };
         if let Some(drawn) = self.drawn_as(&drawing) {
             return (drawn, Vec::new());
         }
@@ -534,35 +660,63 @@ impl Maps {
                 document
             }));
         }
-        let mut tracked = Vec::new();
-        for (prefix, code) in &drawing.codes {
-            match code.files() {
-                Ok(files) => tracked.extend(files.iter().map(|file| format!("{prefix}{file}"))),
-                Err(error) => {
-                    tracing::warn!("the files of {} are not listed: {error}", code.commit);
+        let index = Index { documents };
+        let (map, problem) = match source {
+            Source::Vocabulary {
+                vocabulary,
+                codes,
+                partly,
+                ..
+            } => {
+                let mut tracked = Vec::new();
+                for (prefix, code) in codes {
+                    match code.files() {
+                        Ok(files) => {
+                            tracked.extend(files.iter().map(|file| format!("{prefix}{file}")));
+                        }
+                        Err(error) => {
+                            tracing::warn!("the files of {} are not listed: {error}", code.commit);
+                        }
+                    }
+                }
+                // The text of each file is in its index.
+                let mut map = cox_editor::map::generate::generate(
+                    &index,
+                    vocabulary,
+                    &drawing.files_from,
+                    &tracked,
+                    &BTreeMap::new(),
+                );
+                if partly || !lost.is_empty() {
+                    // Drift against code that is not in the map is no drift.
+                    map.drift.clear();
+                }
+                (map, None)
+            }
+            Source::Declared { map, files } => {
+                match crate::ael::types::typed(map, files, &drawing.files_from, &index) {
+                    Ok(typed) => (typed, None),
+                    Err(why) => {
+                        let why = format!(
+                            "the map has no types, as what `.ael/` tells reads as no \
+                             vocabulary: {why}"
+                        );
+                        (map.clone(), Some(why))
+                    }
                 }
             }
-        }
-        // The text of each file is in its index.
-        let mut map = cox_editor::map::generate::generate(
-            &Index { documents },
-            vocabulary,
-            &drawing.files_from,
-            &tracked,
-            &BTreeMap::new(),
-        );
-        if drawing.partly || !lost.is_empty() {
-            // Drift against code that is not in the map is no drift.
-            map.drift.clear();
-        }
-        let tag = tag_of(&map);
-        let map = (Arc::new(map), tag);
+        };
+        let drawn = Drawn {
+            tag: tag_of(&map),
+            map: Arc::new(map),
+            problem,
+        };
         if lost.is_empty() {
-            let mut drawn = self.0.drawn.lock().unwrap_or_else(PoisonError::into_inner);
-            drawn.insert(0, (drawing, map.clone()));
-            drawn.truncate(DRAWN);
+            let mut kept = self.0.drawn.lock().unwrap_or_else(PoisonError::into_inner);
+            kept.insert(0, (drawing, drawn.clone()));
+            kept.truncate(DRAWN);
         }
-        (map, lost)
+        (drawn, lost)
     }
 
     /// The map drawn last of `drawing`, if it is kept.
@@ -908,7 +1062,9 @@ pub fn list(folder: &Path) -> Vec<Named> {
 }
 
 /// A map an AEL repository declares (see [`crate::ael`]): it is drawn of
-/// what its `.ael/` says, with no vocabulary and no index of the code.
+/// what its `.ael/` says, with no vocabulary, and has the types of the
+/// code its components own from the indexes of the repository's code
+/// (see [`crate::ael::types`]).
 pub(crate) struct Declared {
     /// Its file is the repository's `.ael/`.
     pub named: Named,
@@ -944,28 +1100,6 @@ pub(crate) fn declared(folder: &Path) -> Vec<Declared> {
         })
     });
     declared.collect()
-}
-
-/// `told` with the map `declared` is, of what its `.ael/` says now.
-fn told_declared(mut told: Told, declared: &Declared) -> Told {
-    let read = crate::ael::read(&declared.within);
-    match &read.bundle {
-        Err(problems) => {
-            told.state = State::Invalid;
-            told.problems.clone_from(problems);
-        }
-        Ok(bundle) => {
-            let files = crate::ael::map::files_of(&declared.within);
-            let map = crate::ael::map::generated(bundle, &files, &declared.named.files_from);
-            told.state = State::Ready;
-            told.problems.clone_from(&bundle.problems);
-            let changed_files = changed_files(&told.root, [declared.within.as_path()]);
-            told.changed = changed(&map, &changed_files);
-            told.tag = Some(tag_of(&map));
-            told.map = Some(Arc::new(map));
-        }
-    }
-    told
 }
 
 /// The folder whose maps are those of `folder`, and the directory of the
@@ -1109,6 +1243,26 @@ impl State {
 }
 
 impl Told {
+    /// Tells of each index the map was to be drawn from that is among
+    /// `lost`, those that could not be read, that it failed.
+    fn lost(&mut self, lost: &[Key]) {
+        for indexed in &mut self.indexes {
+            let of = |key: &Key| {
+                indexed.drawn.as_ref() == Some(&key.commit)
+                    && indexed.indexer.as_ref() == Some(&key.indexer)
+            };
+            if lost.iter().any(of) {
+                indexed.drawn = None;
+                indexed.note = None;
+                indexed.state = IndexState::Failed {
+                    reason: "its index went as it was read: it is made again as the map is \
+                             asked for next"
+                        .to_owned(),
+                };
+            }
+        }
+    }
+
     /// The `part` of it a page asks for, as JSON: nothing, as `{}`, for
     /// one that asked only for the map to be drawn; how the map stands,
     /// then the map's tag, as `"tag"`, and its outline, as `"map"`,

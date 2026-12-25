@@ -28,6 +28,9 @@ cox-mac.workspace = true
 # Which files changed, of those a trigger's `changed` names: see
 # `src/trigger.rs`.
 globset = "0.4.20"
+# What the module of an AEL repository leaves out of its code: see
+# `src/ael/read.rs`.
+toml = { version = "1.1.8", default-features = false, features = ["std", "serde", "parse"] }
 # The files a contract watches, but for what Git ignores: see
 # `src/contract/fresh.rs`. The version cox-editor has.
 ignore = "0.4.33"

@@ -1,0 +1,569 @@
+//! The types of the shop's map, from an index built here as an indexer
+//! would write it, of files whose text the tests give.
+
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use cox_editor::map::generated::{DriftKind, Generated, NodeKind};
+use cox_editor::scip::{Document, Index, Occurrence, SymbolInformation, kind, role};
+use prost::Message as _;
+use serde_json::Value;
+
+use super::super::tests::{Shop, bundle, program};
+use super::{claims, typed};
+use crate::map::indexers::{Indexer, Program};
+use crate::map::{IndexState, Maps, Part, State, Told};
+use crate::testing::{run_git, waits};
+
+/// A file of the shop, and what an index says of it.
+struct File {
+    path: &'static str,
+    text: &'static str,
+    occurrences: Vec<Occurrence>,
+    symbols: Vec<SymbolInformation>,
+}
+
+impl File {
+    fn new(path: &'static str, text: &'static str) -> Self {
+        Self {
+            path,
+            text,
+            occurrences: Vec::new(),
+            symbols: Vec::new(),
+        }
+    }
+
+    /// The range of `name` on `line`.
+    fn range(&self, line: usize, name: &str) -> Vec<i32> {
+        let start = self.text.lines().nth(line).and_then(|text| text.find(name));
+        let start = start.unwrap_or_else(|| panic!("no `{name}` on line {line} of {}", self.path));
+        let at = |n: usize| i32::try_from(n).unwrap();
+        vec![at(line), at(start), at(start + name.len())]
+    }
+
+    /// Defines `symbol`, a `kind`, named `name` on `line`, its definition
+    /// spanning the lines `spans`.
+    fn define(&mut self, symbol: &str, kind: i32, line: usize, name: &str, spans: (usize, usize)) {
+        let at = |n: usize| i32::try_from(n).unwrap();
+        self.occurrences.push(Occurrence {
+            range: self.range(line, name),
+            symbol: rust(symbol),
+            symbol_roles: role::DEFINITION,
+            enclosing_range: vec![at(spans.0), 0, at(spans.1), 1],
+            ..Occurrence::default()
+        });
+        self.symbols.push(SymbolInformation {
+            symbol: rust(symbol),
+            kind,
+            documentation: vec![format!("The {name}. More of it.")],
+            ..SymbolInformation::default()
+        });
+    }
+
+    fn refer(&mut self, symbol: &str, line: usize, name: &str) {
+        self.occurrences.push(Occurrence {
+            range: self.range(line, name),
+            symbol: rust(symbol),
+            ..Occurrence::default()
+        });
+    }
+}
+
+/// A symbol of the Rust package `shop`, as rust-analyzer writes it.
+fn rust(path: &str) -> String {
+    format!("rust-analyzer cargo shop 0.1.0 {path}")
+}
+
+/// The files of the shop the index is of, each by its path from the
+/// repository's folder: the orders' cart and its items, the core's own
+/// entry, which holds a cart, and the printer's driver.
+const FILES: [(&str, &str); 3] = [
+    (
+        "apps/core/src/orders/cart.rs",
+        "/// Holds the items.\n\
+         pub struct Cart {\n    \
+             items: Vec<Item>,\n\
+         }\n\
+         pub struct Item {\n    \
+             name: String,\n\
+         }\n\
+         impl Cart {\n    \
+             pub fn add(&mut self, item: Item) {\n        \
+                 item.rename();\n        \
+                 self.items.push(item);\n    \
+             }\n\
+         }\n\
+         impl Item {\n    \
+             pub fn rename(&mut self) {}\n\
+         }\n",
+    ),
+    (
+        "apps/core/src/entry.rs",
+        "pub struct Entry {\n    cart: Cart,\n}\n",
+    ),
+    ("apps/printer/src/driver.rs", "pub struct Driver {}\n"),
+];
+
+/// The index an indexer would write of [`FILES`], with their text.
+fn index() -> Index {
+    let [cart, entry, driver] = FILES.map(|(path, text)| File::new(path, text));
+    let (mut cart, mut entry, mut driver) = (cart, entry, driver);
+    cart.define("orders/cart/Cart#", kind::STRUCT, 1, "Cart", (0, 3));
+    cart.define("orders/cart/Cart#items.", kind::FIELD, 2, "items", (2, 2));
+    cart.refer("orders/cart/Item#", 2, "Item");
+    cart.define("orders/cart/Item#", kind::STRUCT, 4, "Item", (4, 6));
+    cart.define("orders/cart/Item#name.", kind::FIELD, 5, "name", (5, 5));
+    cart.define(
+        "orders/cart/impl#[Cart]add().",
+        kind::METHOD,
+        8,
+        "add",
+        (8, 11),
+    );
+    cart.refer("orders/cart/Item#", 8, "Item");
+    cart.refer("orders/cart/impl#[Item]rename().", 9, "rename");
+    cart.refer("orders/cart/Cart#items.", 10, "items");
+    cart.define(
+        "orders/cart/impl#[Item]rename().",
+        kind::METHOD,
+        14,
+        "rename",
+        (14, 14),
+    );
+    entry.define("entry/Entry#", kind::STRUCT, 0, "Entry", (0, 2));
+    entry.define("entry/Entry#cart.", kind::FIELD, 1, "cart", (1, 1));
+    entry.refer("orders/cart/Cart#", 1, "Cart");
+    driver.define("driver/Driver#", kind::STRUCT, 0, "Driver", (0, 0));
+    let documents = [cart, entry, driver].into_iter().map(|file| Document {
+        relative_path: file.path.to_owned(),
+        occurrences: file.occurrences,
+        symbols: file.symbols,
+        text: file.text.to_owned(),
+        position_encoding: 1,
+        ..Document::default()
+    });
+    Index {
+        documents: documents.collect(),
+    }
+}
+
+/// The shop's map, of [`FILES`] and a file no component owns, with the
+/// types of `index`.
+fn shop(index: &Index) -> Generated {
+    let mut files: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
+    files.push("README.md".to_owned());
+    let map = super::super::map::generated(&bundle(), &files, "");
+    typed(&map, &files, "", index).unwrap()
+}
+
+#[test]
+fn a_folder_is_one_claim_when_all_its_files_have_one_owner() {
+    let claimed = |files: &[(&'static str, Option<&'static str>)]| {
+        let mut claimed = BTreeMap::new();
+        claims(files, 0, &mut claimed);
+        claimed
+    };
+    let (core, orders) = (Some("core"), Some("orders"));
+    // The files in the order of their paths, as they are claimed.
+    let all = claimed(&[
+        ("README.md", None),
+        ("apps/core/src/entry.ts", core),
+        ("apps/core/src/orders/deep/a.ts", orders),
+        ("apps/core/src/orders/rules.ts", orders),
+        ("apps/core/src/util/a.ts", core),
+        ("apps/core/src/util/b.ts", core),
+        ("apps/printer/notes.txt", None),
+        ("apps/printer/src/driver.ts", Some("printer")),
+        ("apps/printer/src/gen/x.ts", None),
+    ]);
+    assert_eq!(
+        all,
+        BTreeMap::from([
+            ("core", vec!["apps/core/src/entry.ts", "apps/core/src/util"]),
+            ("orders", vec!["apps/core/src/orders"]),
+            ("printer", vec!["apps/printer/src/driver.ts"]),
+        ])
+    );
+    // One owner of every file claims each folder at the top, not all of
+    // it as one claim, which would name nothing.
+    let whole = claimed(&[("a/x", core), ("b", core)]);
+    assert_eq!(whole, BTreeMap::from([("core", vec!["a", "b"])]));
+    // A folder and a file whose name starts as the folder's are apart.
+    let near = claimed(&[("a.x", None), ("a/x", core), ("a0", orders)]);
+    assert_eq!(
+        near,
+        BTreeMap::from([("core", vec!["a"]), ("orders", vec!["a0"])])
+    );
+    assert!(claimed(&[("a/x", None)]).is_empty());
+}
+
+#[test]
+fn a_box_that_owns_code_opens_on_the_types_of_its_code() {
+    let map = shop(&index());
+    let types: Vec<(&str, &str)> = (map.types.values())
+        .map(|ty| (ty.id.as_str(), ty.owner.as_str()))
+        .collect();
+    assert_eq!(
+        types,
+        [
+            ("shop/driver/Driver", "printer_driver"),
+            ("shop/entry/Entry", "core:own"),
+            ("shop/orders/cart/Cart", "orders"),
+            ("shop/orders/cart/Item", "orders"),
+        ]
+    );
+    for (id, _) in &types {
+        assert_eq!(map.nodes[*id].kind, NodeKind::Type);
+    }
+    // The orders, in the core's level, open on their types, with a line
+    // where a field of one names the other.
+    let orders = &map.levels["orders"];
+    assert!(orders.size.is_some() && orders.area.is_none());
+    assert_eq!(
+        orders.parts.keys().collect::<Vec<_>>(),
+        ["shop/orders/cart/Cart", "shop/orders/cart/Item"]
+    );
+    let line = |level: &str, from: &str, to: &str| {
+        let lines = &map.levels[level].lines;
+        lines.iter().any(|line| line.from == from && line.to == to)
+    };
+    assert!(line(
+        "orders",
+        "shop/orders/cart/Cart",
+        "shop/orders/cart/Item"
+    ));
+    // What the core owns itself opens in the box of its own code, whose
+    // type's field names a type of the orders beside it.
+    assert!(map.levels["core"].parts.contains_key("core:own"));
+    let own = &map.levels["core:own"];
+    assert_eq!(own.parts.keys().collect::<Vec<_>>(), ["shop/entry/Entry"]);
+    assert!(line("core:own", "shop/entry/Entry", "orders"));
+    // A line of the level above that goes on to no type stays, to the
+    // edge of the box opened.
+    assert!(line("orders", "handy", "orders"));
+    assert!(map.levels.contains_key("printer_driver"));
+}
+
+#[test]
+fn code_the_module_leaves_out_has_no_types_on_the_map() {
+    let files: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
+    let mut bundle = bundle();
+    bundle.ignore = vec!["apps/core/src/orders/**".to_owned()];
+    let told = super::super::map::generated(&bundle, &files, "");
+    assert_eq!(told.files.get("apps/core/src/orders/cart.rs"), None);
+    let map = typed(&told, &files, "", &index()).unwrap();
+    let types: Vec<&str> = map.types.values().map(|ty| ty.id.as_str()).collect();
+    assert_eq!(types, ["shop/driver/Driver", "shop/entry/Entry"]);
+    assert!(!map.levels.contains_key("orders"));
+}
+
+#[test]
+fn the_map_stays_as_the_ael_folder_tells_it_but_for_the_types() {
+    let files: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
+    let told = super::super::map::generated(&bundle(), &files, "");
+    let map = shop(&index());
+    assert_eq!(map.top, told.top);
+    assert_eq!(map.files, told.files);
+    assert_eq!(map.states, told.states);
+    for (id, level) in &told.levels {
+        assert_eq!(&map.levels[id], level, "{id}");
+    }
+    for (id, node) in &told.nodes {
+        assert_eq!(&map.nodes[id], node, "{id}");
+    }
+    // The drift is what `ael check` found, and nothing of the code's.
+    assert_ne!(map.drift, []);
+    assert_eq!(map.drift, told.drift);
+    assert!(map.drift.iter().all(|drift| drift.kind == DriftKind::Spec));
+    assert!(map.edges.is_empty() && map.slices.is_empty());
+    // A system and a person around the shop, and a component that owns
+    // no code the index has, open on nothing.
+    for leaf in ["handy", "staff", "printers", "slips"] {
+        assert!(!map.levels.contains_key(leaf), "{leaf}");
+    }
+}
+
+#[test]
+fn a_map_with_no_index_of_its_code_has_no_types() {
+    let files: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
+    let told = super::super::map::generated(&bundle(), &files, "");
+    let none = Index {
+        documents: Vec::new(),
+    };
+    assert_eq!(typed(&told, &files, "", &none).unwrap(), told);
+    // One whose boxes own no file is not read as a vocabulary at all.
+    let bare = super::super::map::generated(&bundle(), &[], "");
+    assert_eq!(typed(&bare, &[], "", &index()).unwrap(), bare);
+}
+
+#[test]
+fn a_map_that_reads_as_no_vocabulary_says_why() {
+    let files: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
+    let mut told = super::super::map::generated(&bundle(), &files, "");
+    told.top.right.push("nobody".to_owned());
+    let why = typed(&told, &files, "", &index()).unwrap_err();
+    assert_eq!(why, "top: no node `nobody`");
+}
+
+/// The shop with [`FILES`] committed, as a crate of Rust, and maps whose
+/// indexer writes [`index`] of it, once it is let.
+struct Indexed {
+    shop: Shop,
+    maps: Maps,
+    /// While this file is there, the indexer waits.
+    gate: PathBuf,
+    /// While this file is there, the indexer fails.
+    fail: PathBuf,
+}
+
+impl Indexed {
+    fn new() -> Self {
+        let shop = Shop::new();
+        shop.write("Cargo.toml", "[package]\nname = \"shop\"\n");
+        for (file, text) in FILES {
+            shop.write(file, text);
+        }
+        run_git(&shop.repository(), &["add", "-A"]).unwrap();
+        run_git(&shop.repository(), &["commit", "-qm", "the code"]).unwrap();
+        let kept = shop.root().join("kept");
+        std::fs::create_dir_all(kept.join("scratch")).unwrap();
+        let (gate, fail) = (kept.join("gate"), kept.join("fail"));
+        std::fs::write(kept.join("index.scip"), index().encode_to_vec()).unwrap();
+        let script = format!(
+            "#!/bin/sh\n\
+             if [ \"$1\" = --version ]; then echo 'fake 1.0'; exit 0; fi\n\
+             while [ -f '{gate}' ]; do sleep 0.02; done\n\
+             if [ -f '{fail}' ]; then echo 'the shop is closed' >&2; exit 3; fi\n\
+             cp '{index}' \"$1\"\n",
+            gate = gate.display(),
+            fail = fail.display(),
+            index = kept.join("index.scip").display(),
+        );
+        program(&kept.join("fake-indexer"), &script);
+        let maps = Self::maps_with(&shop, kept.join("fake-indexer").display().to_string());
+        Self {
+            shop,
+            maps,
+            gate,
+            fail,
+        }
+    }
+
+    /// Maps of `shop` whose indexer of Rust is the program at `path`.
+    fn maps_with(shop: &Shop, path: String) -> Maps {
+        let kept = shop.root().join("kept");
+        let indexer = Indexer {
+            name: "fake".to_owned(),
+            language: "Rust".to_owned(),
+            markers: vec!["Cargo.toml".to_owned()],
+            unless: Vec::new(),
+            members: None,
+            program: Program::Path(path),
+            args: vec!["{out}".to_owned()],
+            config: None,
+            needs: Vec::new(),
+            borrows: None,
+        };
+        Maps::new(
+            kept.join("cache"),
+            kept.join("writers"),
+            Some(kept.join("scratch")),
+            vec![indexer],
+        )
+    }
+
+    /// The shop's map, as it is told now.
+    fn told(&self) -> Told {
+        self.maps.told(self.shop.root(), Some("shop/ael"), false)
+    }
+
+    /// The shop's map, as soon as no index of it is being made.
+    fn settled(&self) -> Told {
+        let mut told = None;
+        waits::until("the index is made", || {
+            let now = self.told();
+            let settled = now.state != State::Indexing;
+            told = Some(now);
+            settled
+        });
+        told.unwrap()
+    }
+}
+
+/// What the C4 map of the shop has whatever its index: its levels, the
+/// box of the core's own code, and what `ael check` found, which no
+/// index is waited for to tell.
+fn assert_told_as_the_ael_folder_tells(told: &Told) {
+    assert!(told.whole);
+    let map = told.map.as_ref().unwrap();
+    assert_eq!(map.top.center, "shop");
+    let parts: Vec<&String> = map.levels["core"].parts.keys().collect();
+    assert_eq!(parts, ["core:own", "orders", "slips"]);
+    assert!(map.levels["shop"].parts.contains_key("printer_driver"));
+    assert_ne!(map.drift, []);
+    assert!(map.drift.iter().all(|drift| drift.kind == DriftKind::Spec));
+    assert_eq!(told.problems, [] as [&str; 0]);
+}
+
+#[test]
+fn the_types_of_an_ael_repository_fill_in_once_its_code_is_indexed() {
+    let indexed = Indexed::new();
+    std::fs::write(&indexed.gate, "").unwrap();
+    let before = indexed.told();
+    assert_eq!(before.state, State::Indexing);
+    assert_eq!(before.indexes.len(), 1);
+    assert_eq!(before.indexes[0].directory, "directories/shop");
+    assert_eq!(before.indexes[0].language.as_deref(), Some("Rust"));
+    assert!(matches!(
+        before.indexes[0].state,
+        IndexState::Indexing { .. }
+    ));
+    assert_eq!(before.indexes[0].drawn, None);
+    assert_told_as_the_ael_folder_tells(&before);
+    assert!(before.map.as_ref().unwrap().types.is_empty());
+
+    std::fs::remove_file(&indexed.gate).unwrap();
+    let told = indexed.settled();
+    assert_eq!(told.state, State::Ready);
+    assert_eq!(told.indexes[0].state, IndexState::Ready);
+    assert_eq!(told.indexes[0].drawn, told.indexes[0].commit);
+    assert_told_as_the_ael_folder_tells(&told);
+    assert_ne!(told.tag, before.tag);
+    let (map, c4) = (told.map.as_ref().unwrap(), before.map.as_ref().unwrap());
+    // The drift is as before: the code adds none to what the check found.
+    assert_eq!(map.drift, c4.drift);
+    for (id, level) in &c4.levels {
+        assert_eq!(&map.levels[id], level, "{id}");
+    }
+    let cart = &map.types["shop/orders/cart/Cart"];
+    assert_eq!(cart.owner, "orders");
+    assert_eq!(cart.file, "directories/shop/apps/core/src/orders/cart.rs");
+    assert_eq!(map.types["shop/entry/Entry"].owner, "core:own");
+    let lines = &map.levels["orders"].lines;
+    let between = |line: &&cox_editor::map::generated::Line| {
+        line.from == "shop/orders/cart/Cart" && line.to == "shop/orders/cart/Item"
+    };
+    assert!(lines.iter().any(|line| between(&line)), "{lines:?}");
+
+    // A page is told the heads of the types with the map, and the detail
+    // of one as it asks.
+    let outline: Value = serde_json::from_str(&told.json(&Part::default())).unwrap();
+    assert_eq!(outline["state"], "ready");
+    assert_eq!(outline["whole"], true);
+    let head = &outline["map"]["types"]["shop/orders/cart/Cart"];
+    assert_eq!(head["box"], "orders");
+    assert_eq!(head["line"], 2);
+    assert!(head.get("fields").is_none());
+    assert_eq!(
+        outline["map"]["nodes"]["shop/orders/cart/Cart"]["kind"],
+        "type"
+    );
+    assert!(outline["map"]["levels"]["core:own"]["size"].is_array());
+    let part = Part::Type("shop/orders/cart/Cart".to_owned());
+    let detail: Value = serde_json::from_str(&told.json(&part)).unwrap();
+    assert_eq!(detail["tag"].as_str(), told.tag.as_deref());
+    assert_eq!(detail["type"]["fields"][0]["name"], "items");
+    assert_eq!(
+        detail["type"]["fields"][0]["to"][0],
+        "shop/orders/cart/Item"
+    );
+    let add = &detail["type"]["functions"][0];
+    assert_eq!(add["name"], "add");
+    let calls: Vec<(&str, &str)> = (add["calls"].as_array().unwrap().iter())
+        .map(|call| {
+            (
+                call["kind"].as_str().unwrap(),
+                call["name"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        calls,
+        [("function", "Item::rename"), ("field", "Cart.items")]
+    );
+    // Who names it is told too: the entry's field, in the box of the
+    // core's own code.
+    let named = &detail["type"]["uses"][0];
+    assert_eq!(named["in"], "Entry.cart");
+    assert_eq!(named["node"], "core:own");
+
+    // Asked again, the map is the one drawn, not drawn again.
+    let again = indexed.told();
+    assert!(Arc::ptr_eq(again.map.as_ref().unwrap(), map));
+    assert_eq!(again.tag, told.tag);
+}
+
+#[test]
+fn what_changed_in_a_file_falls_on_its_types_and_on_the_boxes_around_them() {
+    let indexed = Indexed::new();
+    indexed.settled();
+    indexed.shop.write(FILES[0].0, "pub struct Cart {}\n");
+    let changed = indexed.settled().changed;
+    let on: Vec<&str> = changed.keys().map(String::as_str).collect();
+    assert_eq!(
+        on,
+        [
+            "core",
+            "orders",
+            "shop",
+            "shop/orders/cart/Cart",
+            "shop/orders/cart/Item"
+        ]
+    );
+    assert_eq!(changed["shop/orders/cart/Cart"].files, 1);
+    // What the core owns itself falls on the box of its own code, and on
+    // the core around it.
+    indexed.shop.write(FILES[1].0, "pub struct Entry {}\n");
+    let changed = indexed.settled().changed;
+    assert_eq!(changed["shop/entry/Entry"].files, 1);
+    assert_eq!(changed["core:own"].files, 1);
+    assert_eq!(changed["core"].files, 2);
+    assert_eq!(changed["shop"].files, 2);
+}
+
+#[test]
+fn a_map_whose_index_is_not_made_is_told_as_the_ael_folder_tells_it() {
+    // The indexer fails.
+    let indexed = Indexed::new();
+    std::fs::write(&indexed.fail, "").unwrap();
+    let told = indexed.settled();
+    assert_eq!(told.state, State::Incomplete);
+    let IndexState::Failed { reason } = &told.indexes[0].state else {
+        panic!("{:?}", told.indexes);
+    };
+    assert!(reason.contains("the shop is closed"), "{reason}");
+    assert_told_as_the_ael_folder_tells(&told);
+    assert!(told.map.as_ref().unwrap().types.is_empty());
+
+    // The indexer is not there.
+    let missing = Indexed::maps_with(&indexed.shop, "/no/such/indexer".to_owned());
+    let told = missing.told(indexed.shop.root(), Some("shop/ael"), false);
+    assert_eq!(told.state, State::Incomplete);
+    assert!(
+        matches!(told.indexes[0].state, IndexState::Missing { .. }),
+        "{:?}",
+        told.indexes
+    );
+    assert_told_as_the_ael_folder_tells(&told);
+
+    // Once it is made, the types are there.
+    std::fs::remove_file(&indexed.fail).unwrap();
+    let again = indexed
+        .maps
+        .told(indexed.shop.root(), Some("shop/ael"), true);
+    assert_eq!(again.state, State::Indexing);
+    assert_eq!(indexed.settled().map.unwrap().types.len(), 4);
+}
+
+#[test]
+fn a_repository_whose_components_own_no_file_has_no_index_made() {
+    let indexed = Indexed::new();
+    for file in ["apps", "Cargo.toml"] {
+        run_git(&indexed.shop.repository(), &["rm", "-rq", file]).unwrap();
+    }
+    let told = indexed.told();
+    assert_eq!(told.state, State::Ready);
+    assert_eq!(told.indexes, []);
+    assert!(told.map.unwrap().levels.contains_key("core"));
+}

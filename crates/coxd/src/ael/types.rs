@@ -1,0 +1,144 @@
+//! The types of an AEL map: what the indexes of the repository's code
+//! say below the boxes that own code, put on the map `.ael/` tells (see
+//! [`super::map`]) as they are on a map of a vocabulary.
+//!
+//! The map and the files its boxes own are written as a vocabulary (see
+//! [`Vocabulary`]), whose every line is a person's, and the map is
+//! generated of it and the indexes (see [`cox_editor::map::generate`]).
+//! Of what is generated, the types are kept, and the level each box that
+//! owns code opens on: the rest of the map stays as `.ael/` tells it,
+//! its drift too.
+
+use std::collections::BTreeMap;
+
+use cox_editor::map::generated::{Generated, Line, NodeKind};
+use cox_editor::map::vocabulary::Vocabulary;
+use cox_editor::scip::Index;
+use serde_json::{Value, json};
+
+/// `map`, the map of an AEL repository, with the types `index` has of
+/// the code its boxes own: `files` are the repository's, each by its path
+/// from its folder, and `files_from` is that folder from the project's,
+/// with a `/` after it, or empty, as the paths of `index` start.
+///
+/// # Errors
+///
+/// When the map does not read as a vocabulary: why.
+pub(crate) fn typed(
+    map: &Generated,
+    files: &[String],
+    files_from: &str,
+    index: &Index,
+) -> Result<Generated, String> {
+    let box_of = |file: &str| {
+        let id = map.files.get(&format!("{files_from}{file}"))?;
+        let part = map.nodes.get(id)?.kind == NodeKind::Part;
+        part.then_some(id.as_str())
+    };
+    let mut listed: Vec<(&str, Option<&str>)> = (files.iter())
+        .map(|file| (file.as_str(), box_of(file)))
+        .collect();
+    listed.sort_unstable();
+    listed.dedup();
+    let mut claimed = BTreeMap::new();
+    claims(&listed, 0, &mut claimed);
+    if claimed.is_empty() {
+        return Ok(map.clone());
+    }
+    let vocabulary = Vocabulary::parse(&vocabulary(map, &claimed).to_string())
+        .map_err(|error| error.problems.join("; "))?;
+    let mut generated =
+        cox_editor::map::generate::generate(index, &vocabulary, files_from, &[], &BTreeMap::new());
+    let mut typed = map.clone();
+    for (owner, level) in generated.levels {
+        if level.size.is_some() && !map.levels.contains_key(&owner) {
+            typed.levels.insert(owner, level);
+        }
+    }
+    for (id, ty) in generated.types {
+        let opens = typed.levels.get(&ty.owner);
+        if opens.is_none_or(|level| level.size.is_none()) {
+            continue;
+        }
+        if let Some(node) = generated.nodes.remove(&id) {
+            typed.nodes.insert(id.clone(), node);
+            typed.types.insert(id, ty);
+        }
+    }
+    Ok(typed)
+}
+
+/// What each owner claims of `files`, into `claimed`: `files` are in the
+/// order of their paths, each with who owns it, if any does, and all in
+/// one folder, whose path, with its `/`, is their first `under` bytes.
+///
+/// A folder all of whose files have one owner is one claim; of another,
+/// the folders and the files in it are claimed each on their own. So no
+/// claim is of a file another owns, or that none does, and there are few
+/// of them: the map looks through them all for each symbol of the code.
+pub(super) fn claims<'f>(
+    files: &[(&'f str, Option<&'f str>)],
+    under: usize,
+    claimed: &mut BTreeMap<&'f str, Vec<&'f str>>,
+) {
+    let name = |file: &'f str| {
+        let rest = &file[under..];
+        rest.find('/')
+            .map_or((rest, false), |end| (&rest[..end], true))
+    };
+    for inside in files.chunk_by(|(one, _), (other, _)| name(one) == name(other)) {
+        let (first, owner) = inside[0];
+        let (name, folder) = name(first);
+        let claim = &first[..under + name.len()];
+        match owner.filter(|_| inside.iter().all(|(_, other)| *other == owner)) {
+            Some(owner) => claimed.entry(owner).or_default().push(claim),
+            None if folder => claims(inside, claim.len() + 1, claimed),
+            None => {}
+        }
+    }
+}
+
+/// `map` as a vocabulary, in JSON: its nodes, each with the files it
+/// owns, of `claimed`, its top and its levels, every line a person's, so
+/// that none is made of the code between two boxes.
+fn vocabulary(map: &Generated, claimed: &BTreeMap<&str, Vec<&str>>) -> Value {
+    let nodes = map.nodes.iter().map(|(id, node)| {
+        let name = match node.name.trim() {
+            "" => id,
+            _ => &node.name,
+        };
+        let kind = match node.kind {
+            NodeKind::Part => "part",
+            _ => "outside",
+        };
+        let files = claimed.get(id.as_str()).map_or(&[][..], Vec::as_slice);
+        let node = json!({ "name": name, "kind": kind, "lines": "hand", "files": files });
+        (id.clone(), node)
+    });
+    let lines = |lines: &[Line]| -> Vec<Value> {
+        let line = |line: &Line| json!({ "from": line.from, "to": line.to, "both": line.both, "effect": line.effect });
+        lines.iter().map(line).collect()
+    };
+    let levels = map.levels.iter().filter_map(|(id, level)| {
+        let level = json!({
+            "box": level.area?,
+            "outer": level.outer,
+            "parts": level.parts,
+            "lines": lines(&level.lines),
+        });
+        Some((id.clone(), level))
+    });
+    json!({
+        "nodes": nodes.collect::<serde_json::Map<String, Value>>(),
+        "top": {
+            "center": map.top.center,
+            "left": map.top.left,
+            "right": map.top.right,
+            "lines": lines(&map.top.lines),
+        },
+        "levels": levels.collect::<serde_json::Map<String, Value>>(),
+    })
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

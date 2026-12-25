@@ -19,9 +19,14 @@ use crate::testing::{TempDir, run_git};
 const INSPECTED: &str = include_str!("testdata/inspect.json");
 const CHECKED: &str = include_str!("testdata/check.json");
 const COLLECTED: &str = include_str!("testdata/collected.json");
+const MODULE: &str = include_str!("testdata/shop/.ael/kcl.mod");
 
-fn bundle() -> Bundle {
-    Bundle::of(INSPECTED, CHECKED, Some(COLLECTED)).unwrap()
+/// The shop as its repository reads: what the programs answered of it,
+/// and what its module leaves out.
+pub(super) fn bundle() -> Bundle {
+    let mut bundle = Bundle::of(INSPECTED, CHECKED, Some(COLLECTED)).unwrap();
+    bundle.ignore = read::ignored(MODULE);
+    bundle
 }
 
 /// The bundle of the shop with what it collects changed by `change`.
@@ -29,6 +34,19 @@ fn bundle_with(change: impl FnOnce(&mut Value)) -> Bundle {
     let mut collected: Value = serde_json::from_str(COLLECTED).unwrap();
     change(&mut collected["cox_bundle"]);
     Bundle::of(INSPECTED, CHECKED, Some(&collected.to_string())).unwrap()
+}
+
+/// What `ael inspect` answered of the shop, with each of its components
+/// changed by `change`, which is given its id and what is said of it.
+fn inspected_with(change: impl Fn(&str, &mut Value)) -> String {
+    let mut inspected: Value = serde_json::from_str(INSPECTED).unwrap();
+    for found in inspected["matches"].as_array_mut().unwrap() {
+        let key = found["entity"]["key"].clone();
+        if key["kind"] == "component" {
+            change(key["id"].as_str().unwrap(), found);
+        }
+    }
+    inspected.to_string()
 }
 
 fn written(bundle: &Bundle) -> Written {
@@ -54,7 +72,7 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
-fn program(file: &Path, script: &str) {
+pub(super) fn program(file: &Path, script: &str) {
     crate::testing::program(file);
     std::fs::write(file, script).unwrap();
 }
@@ -87,13 +105,13 @@ esac
 
 /// A project with the shop as its repository `shop`, and programs that
 /// answer as `ael` and `kcl` did of it, writing each run in a log.
-struct Shop {
+pub(super) struct Shop {
     folder: TempDir,
     tools: Tools,
 }
 
 impl Shop {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let folder = TempDir::new();
         let shop = Self {
             tools: Tools {
@@ -148,11 +166,11 @@ impl Shop {
         shop
     }
 
-    fn root(&self) -> &Path {
+    pub(super) fn root(&self) -> &Path {
         self.folder.path()
     }
 
-    fn repository(&self) -> PathBuf {
+    pub(super) fn repository(&self) -> PathBuf {
         self.root().join("directories/shop")
     }
 
@@ -161,7 +179,7 @@ impl Shop {
         std::fs::write(self.root().join("bin").join(file), text).unwrap();
     }
 
-    fn write(&self, file: &str, text: &str) {
+    pub(super) fn write(&self, file: &str, text: &str) {
         let file = self.repository().join(file);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, text).unwrap();
@@ -173,7 +191,7 @@ impl Shop {
         log.lines().map(str::to_owned).collect()
     }
 
-    fn maps(&self) -> crate::map::Maps {
+    pub(super) fn maps(&self) -> crate::map::Maps {
         let kept = self.root().join("kept");
         crate::map::Maps::new(kept.join("cache"), kept.join("writers"), None, Vec::new())
     }
@@ -491,15 +509,159 @@ fn a_file_is_of_the_component_whose_glob_says_the_most_of_its_path() {
         owner("directories/shop/apps/core/src/slips/queue.ts"),
         Some("slips")
     );
+    // The core has components inside it: what it owns itself is of the
+    // box of its own code.
     assert_eq!(
         owner("directories/shop/apps/core/src/entry.ts"),
-        Some("core")
+        Some("core:own")
     );
     assert_eq!(
         owner("directories/shop/apps/printer/src/driver.ts"),
         Some("printer_driver")
     );
     assert_eq!(owner("directories/shop/specs/quint/order/verify.qnt"), None);
+}
+
+#[test]
+fn a_file_the_module_leaves_out_is_of_no_component() {
+    let files = [
+        "apps/core/src/orders/rules.ts",
+        "apps/core/src/orders/generated/api.ts",
+        "apps/core/src/orders/generated/deep/model.ts",
+        "apps/core/src/slips/queue.gen.ts",
+        "apps/core/src/slips/deep/queue.gen.ts",
+    ];
+    let files: Vec<String> = files.iter().map(|file| (*file).to_owned()).collect();
+    let owned = |ignore: &[&str]| {
+        let mut bundle = bundle();
+        bundle.ignore = ignore.iter().map(|glob| (*glob).to_owned()).collect();
+        let map = super::map::generated(&bundle, &files, "directories/shop/");
+        let from = "directories/shop/apps/core/src/";
+        let owned = map.files.keys().map(|file| file[from.len()..].to_owned());
+        owned.collect::<Vec<String>>()
+    };
+    assert_eq!(owned(&[]).len(), 5);
+    // A `**` takes every folder below, and a `*` stays in one, as in
+    // `owns`. A glob that does not read leaves nothing out.
+    assert_eq!(
+        owned(&[
+            "apps/core/src/orders/generated/**",
+            "apps/core/src/slips/*.gen.ts",
+            "apps/core/src/slips/[",
+        ]),
+        ["orders/rules.ts", "slips/deep/queue.gen.ts"]
+    );
+}
+
+#[test]
+fn the_module_says_what_is_left_out_or_nothing_is() {
+    assert_eq!(read::ignored(MODULE), ["specs/**"]);
+    let none: [&str; 0] = [];
+    for module in [
+        "",
+        "[package]\nname = \"shop\"\n",
+        "[ael]\npacks = [\"security\"]\n",
+        "[ael]\nignore = \"specs/**\"\n",
+        "[ael]\nignore = [\"specs/**\", 1]\n",
+        "[ael\nignore = [\"specs/**\"]\n",
+    ] {
+        assert_eq!(read::ignored(module), none, "{module}");
+    }
+}
+
+#[test]
+fn the_box_of_own_code_says_the_first_glob_that_holds_a_file_and_how_many_more_do() {
+    let owns = |globs: Value| {
+        let inspected = inspected_with(|id, found| {
+            if id == "core" {
+                found["impl_binding"] = json!({ "owns": globs });
+            }
+        });
+        Bundle::of(&inspected, CHECKED, Some(COLLECTED)).unwrap()
+    };
+    let files = [
+        "apps/core/package.json",
+        "apps/core/src/entry.ts",
+        "apps/core/src/orders/rules.ts",
+        "packages/wire/index.ts",
+    ];
+    let files: Vec<String> = files.iter().map(|file| (*file).to_owned()).collect();
+    let own = |bundle: &Bundle| {
+        let map = super::map::generated(bundle, &files, "directories/shop/");
+        map.nodes["core:own"].clone()
+    };
+    let said = |bundle: &Bundle| own(bundle).code;
+    // The rules are the orders', and nothing is in `packages/queue`.
+    let many = owns(json!([
+        "packages/queue/**",
+        "apps/core/src/**",
+        "apps/core/*.json",
+        "packages/wire/**",
+    ]));
+    assert_eq!(said(&many).as_deref(), Some("apps/core/src and 2 more"));
+    // Those it holds files by are told where it is chosen or pointed at.
+    assert_eq!(
+        own(&many).owns,
+        ["apps/core/src", "apps/core/*.json", "packages/wire"]
+    );
+    let two = owns(json!(["apps/core/docs/**", "apps/core/src/*.ts"]));
+    assert_eq!(said(&two).as_deref(), Some("apps/core/src/*.ts"));
+    assert_eq!(said(&bundle()).as_deref(), Some("apps/core/src"));
+}
+
+#[test]
+fn a_component_that_owns_code_and_opens_on_no_types_has_a_box_of_its_own_code() {
+    let files = [
+        "apps/core/src/orders/rules.ts",
+        "apps/core/src/entry.ts",
+        "apps/printer/src/driver.ts",
+    ];
+    let files: Vec<String> = files.iter().map(|file| (*file).to_owned()).collect();
+    let map = super::map::generated(&bundle(), &files, "");
+    // The core opens on its components, so the box is one of them.
+    let own = &map.nodes["core:own"];
+    assert_eq!(own.name, "Store core's own code");
+    assert_eq!(own.kind, NodeKind::Part);
+    assert_eq!(own.code.as_deref(), Some("apps/core/src"));
+    assert_eq!(own.place, map.nodes["core"].place);
+    let parts: Vec<&String> = map.levels["core"].parts.keys().collect();
+    assert_eq!(parts, ["core:own", "orders", "slips"]);
+    // A component in a level with none inside it opens on its own types.
+    let boxes: Vec<&String> = (map.nodes.keys())
+        .filter(|id| id.ends_with(":own"))
+        .collect();
+    assert_eq!(boxes, ["core:own"]);
+    assert_eq!(map.levels.keys().collect::<Vec<_>>(), ["core", "shop"]);
+    // With no file of its own, the core has no such box.
+    let map = super::map::generated(&bundle(), &files[..1], "");
+    assert!(!map.nodes.contains_key("core:own"));
+
+    // One in no level has a level of that box alone; a system around the
+    // project owns none of its code, whatever it says.
+    let inspected = inspected_with(|id, found| match id {
+        "printer_driver" => {
+            found["entity"]["body"]["Component"]
+                .as_object_mut()
+                .unwrap()
+                .remove("parent");
+        }
+        "printers" => found["impl_binding"] = json!({ "owns": ["apps/core/src/entry.ts"] }),
+        _ => {}
+    });
+    let bundle = Bundle::of(&inspected, CHECKED, Some(COLLECTED)).unwrap();
+    let map = super::map::generated(&bundle, &files, "");
+    assert_eq!(
+        map.files["apps/printer/src/driver.ts"],
+        "printer_driver:own"
+    );
+    let level = &map.levels["printer_driver"];
+    assert_eq!(
+        level.parts.keys().collect::<Vec<_>>(),
+        ["printer_driver:own"]
+    );
+    assert_eq!(map.files["apps/core/src/entry.ts"], "printers");
+    assert!(!map.nodes.contains_key("printers:own"));
+    assert!(!map.levels.contains_key("printers"));
 }
 
 #[test]
@@ -897,7 +1059,7 @@ fn a_program_that_answers_nothing_is_the_reason_nothing_is_read() {
 }
 
 #[test]
-fn the_map_of_an_ael_repository_is_told_beside_the_projects_own_with_no_index() {
+fn the_map_of_an_ael_repository_is_told_beside_the_projects_own_before_any_index() {
     let shop = Shop::new();
     std::fs::create_dir_all(shop.root().join("maps")).unwrap();
     let own = r#"{ "nodes": { "app": { "name": "App" } }, "top": { "center": "app" } }"#;
@@ -912,9 +1074,14 @@ fn the_map_of_an_ael_repository_is_told_beside_the_projects_own_with_no_index() 
     );
     let maps = shop.maps();
     let told = maps.told(shop.root(), Some("shop/ael"), false);
-    assert_eq!(told.state, crate::map::State::Ready);
+    // These maps know no indexer for the shop's code, which they say:
+    // the map is told as `.ael/` tells it all the same.
+    assert_eq!(told.state, crate::map::State::Incomplete);
     assert_eq!(told.problems, [] as [&str; 0]);
-    assert_eq!(told.indexes.len(), 0);
+    assert_eq!(told.indexes.len(), 1);
+    assert_eq!(told.indexes[0].directory, "directories/shop");
+    let unknown = crate::map::IndexState::Unknown { known: Vec::new() };
+    assert_eq!(told.indexes[0].state, unknown);
     assert_eq!(told.file, Some(shop.root().join("directories/shop/.ael")));
     let map = told.map.as_ref().unwrap();
     assert_eq!(map.top.center, "shop");
@@ -934,7 +1101,7 @@ fn the_map_of_an_ael_repository_is_told_beside_the_projects_own_with_no_index() 
     // A chat that works in the repository names its map without it.
     let near = maps.told(&shop.repository(), Some("ael"), false);
     assert_eq!(near.file, Some(shop.repository().join(".ael")));
-    assert_eq!(near.state, crate::map::State::Ready);
+    assert_eq!(near.map.as_ref().unwrap().top.center, "shop");
 }
 
 #[test]
@@ -1077,7 +1244,7 @@ fn a_chat_in_a_worktree_is_told_what_its_worktree_says() {
         .collect();
     assert_eq!(names, ["shop/ael"]);
     let told = shop.maps().told(&worktree, Some("ael"), false);
-    assert_eq!(told.state, crate::map::State::Ready);
+    assert_eq!(told.map.as_ref().unwrap().top.center, "shop");
     assert_eq!(told.file, Some(worktree.join(".ael")));
     let project = crate::named::Project::of(&worktree);
     assert_eq!(crate::contract::names(&project), ["shop/order"]);
@@ -1213,7 +1380,7 @@ fn a_repository_that_inserts_nothing_is_read_without_kcl() {
     assert_eq!(read.bundle.as_ref().unwrap().components.len(), 8);
     assert_eq!(shop.runs().len(), 2);
     let told = shop.maps().told(shop.root(), Some("shop/ael"), false);
-    assert_eq!(told.state, crate::map::State::Ready);
+    assert_eq!(told.map.as_ref().unwrap().top.center, "shop");
     assert_eq!(
         crate::contract::names(&crate::named::Project::of(shop.root())),
         [] as [&str; 0]
