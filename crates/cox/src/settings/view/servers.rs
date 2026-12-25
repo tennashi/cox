@@ -1,88 +1,72 @@
 //! The language servers on the settings screen: Cox's, then those the
-//! human names in their own `servers.json`, where Cox keeps what lasts, a
-//! row each, with the languages it knows, its command on one line, as a
-//! shell takes it (see [`coxd::agents::line`]), and where its program is
-//! (see [`Found`]).
+//! human names in their own `servers.json`, where Cox keeps what lasts,
+//! as a list and the detail of the one chosen there (see
+//! [`registry`](super::registry)).
 //!
-//! Enter, or the keyboard leaving the row, keeps a command changed: one of
-//! Cox's then runs it in place of what Cox downloads, until "Cox's" takes
-//! the human's back. × turns one of Cox's off, which "Turn on" undoes, or
-//! takes one of the human's out of the file. "Add server" adds one of their
-//! own, by its name, its languages and its command. A project's own
-//! `servers.json` goes over all of these, for its code alone.
+//! Whether Cox starts a server is its switch, which the file keeps,
+//! leaving what else it says of the server (see [`Listing::turn_off`]).
+//! `BINARY` lists the programs of the server on this machine and the one
+//! Cox gets (see [`crate::stage::servers::binary`]), and a click on one
+//! has it run from then on (see [`coxd::binaries::choose`]).
+//!
+//! `Override` holds the command the human writes for a server, on one
+//! line, as a shell takes it (see [`coxd::agents::line`]), which Enter
+//! keeps, as the keyboard leaving it does: one of Cox's then runs it in
+//! place of what Cox gets, until the command is emptied. "Remove" takes
+//! one of the human's out of the file, and `Custom…` adds one, by its
+//! name, its languages and its command. A project's own `servers.json`
+//! goes over all of these, for its code alone.
 //!
 //! The file stays what Cox goes by: what the section keeps it writes to it
 //! at once, leaving what else it gives of each server, as its settings,
 //! and it reads it again as it changes (see [`ServersSection::reread`]).
 
 use cox_editor::lsp::{Server, Servers};
-use gpui::{App, Context, Entity, Focusable, Subscription, Window, div, prelude::*, px, rgb};
+use gpui::{
+    AnyElement, App, Context, Entity, Focusable, Subscription, Window, div, prelude::*, px,
+};
 
+use super::form;
+use super::registry::{self, Item, Registered, Registry, Selection, Switch};
 use super::words::{Part, Words};
-use crate::stage::servers::Found;
+use crate::stage::servers;
 use crate::stage::servers::listing::{self, Listing, Named};
-use crate::ui::button::{INPUT_HEIGHT, Kind, button};
-use crate::ui::icons::{Icon, icon};
+use crate::ui::button::Kind;
 use crate::ui::input::{Blurred, LineInput, Submitted};
-use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
 use coxd::agents::line;
-use coxd::theme::{ASKING, BORDER, DIM, FAILED, FAINT, FOREGROUND, HOVER, LINK};
+use coxd::binaries::{self, Binary, Choice};
+use coxd::theme::FAILED;
 
-/// The language servers Cox knows, as rows to change.
+/// The language servers Cox knows, as a list and the detail of one.
 pub struct ServersSection {
-    rows: Vec<Row>,
+    registry: Registry,
+    servers: Vec<Shown>,
     /// Why the human's `servers.json` cannot be read, when it cannot.
     unreadable: Option<String>,
-    /// What tells the next row from the others.
-    next_key: u64,
+    /// Why what the human last switched or chose is not kept.
+    failed: Option<String>,
+    /// The command under `Override` of the server shown.
+    command: Entity<LineInput>,
+    /// What it holds when nothing in it waits to be kept.
+    saved: String,
+    /// The name, the languages and the command of `Custom`.
+    custom: [Entity<LineInput>; 3],
+    /// Why what `Override`, or `Custom`, holds is not kept.
+    told: Option<String>,
     words: Words,
+    _subscriptions: [Subscription; 5],
 }
 
-/// A server as the section shows it, or one the human adds, not kept yet.
-struct Row {
-    key: u64,
-    /// Its name, once it is kept; `None` for one being added.
-    name: Option<String>,
-    /// The inputs of the name and the languages of one being added.
-    adding: Option<(Entity<LineInput>, Entity<LineInput>)>,
-    /// The languages it knows.
-    languages: Vec<String>,
-    command: Entity<LineInput>,
-    /// Its command, as kept, as the input shows it.
-    saved: String,
+/// A server as the files have it.
+struct Shown {
+    /// As it runs, or would were it on.
+    server: Server,
     /// Whether it is one of Cox's.
     of_cox: bool,
-    /// What the human's file says of it.
-    named: Named,
-    /// Where its program is, unless it is off.
-    found: Option<Found>,
-    /// What the line under the row says of what the human did, and in
-    /// which color.
-    told: Option<(String, u32)>,
-    _subscriptions: Vec<Subscription>,
-}
-
-impl Row {
-    /// Its command, as the input holds it.
-    fn text(&self, cx: &App) -> String {
-        self.command.read(cx).text().trim().to_owned()
-    }
-
-    /// Whether the inputs hold what is not kept.
-    fn changed(&self, cx: &App) -> bool {
-        self.name.is_none() || self.text(cx) != self.saved
-    }
-}
-
-/// A server as the files have it, for a row.
-struct Shown {
-    name: String,
-    languages: Vec<String>,
-    command: Vec<String>,
-    of_cox: bool,
-    named: Named,
-    found: Option<Found>,
+    off: bool,
+    /// The command the human's file gives it, if it gives one.
+    command: Option<Vec<String>>,
 }
 
 /// The servers to show, as Cox's and the human's `servers.json` have them,
@@ -91,31 +75,23 @@ fn shown(listing: &Listing) -> Vec<Shown> {
     let user = listing::file().ok();
     let (servers, _) = Servers::of_files(user.as_deref());
     let built_in = Servers::built_in();
-    let of = |name: &str, servers: &Servers| -> Option<Server> {
-        servers
-            .all()
-            .iter()
-            .find(|server| server.name == name)
-            .cloned()
-    };
+    let of_cox = |name: &str| built_in.all().iter().any(|server| server.name == name);
     let cox = built_in.all().iter().map(|server| server.name.clone());
-    let own = listing
-        .names()
-        .into_iter()
-        .filter(|name| of(name, &built_in).is_none());
+    let own = listing.names().into_iter().filter(|name| !of_cox(name));
     cox.chain(own)
         .filter_map(|name| {
-            let named = listing.named(&name);
-            let of_cox = of(&name, &built_in).is_some();
-            let server = of(&name, &servers).or_else(|| of(&name, &built_in))?;
-            let found = (named != Named::Off).then(|| Found::of(&server));
+            let on = servers.all().iter().map(|server| (server, false));
+            let off = servers.off().iter().map(|server| (server, true));
+            let (server, off) = on.chain(off).find(|(server, _)| server.name == name)?;
+            let command = match listing.named(&name) {
+                Named::Given(command) => command,
+                Named::No | Named::Off => None,
+            };
             Some(Shown {
-                name,
-                languages: server.languages,
-                command: server.command,
-                of_cox,
-                named,
-                found,
+                server: server.clone(),
+                of_cox: of_cox(&name),
+                off,
+                command,
             })
         })
         .collect()
@@ -125,20 +101,52 @@ impl ServersSection {
     /// The section, with the servers as the files have them now, writing
     /// what it says in `words`.
     pub fn new(words: Words, cx: &mut Context<Self>) -> Self {
-        let mut section = Self {
-            rows: Vec::new(),
-            unreadable: None,
-            next_key: 0,
-            words,
+        let input = |placeholder: &str, cx: &mut Context<Self>| {
+            let placeholder = placeholder.to_owned();
+            cx.new(|cx| {
+                let mut input = LineInput::new(cx);
+                input.set_placeholder(&placeholder, cx);
+                input
+            })
         };
-        section.reread(cx);
+        let command = input("program arguments…", cx);
+        let custom = [
+            input("my-server", cx),
+            input("ruby", cx),
+            input("solargraph stdio", cx),
+        ];
+        let kept = cx.subscribe(&command, |section, _, Submitted, cx| section.save(cx));
+        let left = cx.subscribe(&command, |section, _, Blurred, cx| section.keep_typed(cx));
+        let [name, languages, program] = custom
+            .each_ref()
+            .map(|input| cx.subscribe(input, |section, _, Submitted, cx| section.add(cx)));
+        let mut section = Self {
+            registry: Registry::new("servers", "Server", cx),
+            servers: Vec::new(),
+            unreadable: None,
+            failed: None,
+            command,
+            saved: String::new(),
+            custom,
+            told: None,
+            words,
+            _subscriptions: [kept, left, name, languages, program],
+        };
+        section.read(cx);
+        section.look_at(true, cx);
         section
     }
 
     /// Reads the human's `servers.json` again, as it changed, showing each
-    /// server as it has it now; a row whose command is changed and not
-    /// kept keeps what it holds, and a row being added stays.
+    /// server as it has it now, and looks for their programs again; a
+    /// command changed and not kept stays as the human left it.
     pub fn reread(&mut self, cx: &mut Context<Self>) {
+        self.read(cx);
+        self.look_at(false, cx);
+    }
+
+    /// Shows each server as the files have it now.
+    fn read(&mut self, cx: &mut Context<Self>) {
         let listing = match Listing::read() {
             Ok(listing) => {
                 self.unreadable = None;
@@ -149,478 +157,369 @@ impl ServersSection {
                 Listing::default()
             }
         };
-        let mut rows = Vec::new();
-        for shown in shown(&listing) {
-            let command = line::joined(&shown.command);
-            let at = self
-                .rows
-                .iter()
-                .position(|row| row.name.as_deref() == Some(&shown.name));
-            let mut row = match at {
-                Some(at) => self.rows.remove(at),
-                None => self.row(Some(shown.name.clone()), &command, cx),
-            };
-            if !row.changed(cx) {
-                row.command
-                    .update(cx, |input, cx| input.set_text(&command, cx));
-            }
-            row.saved = command;
-            row.languages = shown.languages;
-            row.of_cox = shown.of_cox;
-            row.named = shown.named;
-            row.found = shown.found;
-            rows.push(row);
+        self.servers = shown(&listing);
+        if !self.changed(cx) {
+            self.fill(cx);
         }
-        rows.extend(self.rows.drain(..).filter(|row| row.name.is_none()));
-        self.rows = rows;
         cx.notify();
     }
 
-    /// Keeps each row whose inputs hold what is not kept, as when the
-    /// screen closes.
-    pub fn save_all(&mut self, cx: &mut Context<Self>) {
-        let changed: Vec<u64> = self
-            .rows
-            .iter()
-            .filter(|row| row.name.is_some() && row.changed(cx))
-            .map(|row| row.key)
+    /// Looks for the programs of every server, off the window's thread,
+    /// asking each its version when `versions` says to, and shows what it
+    /// finds.
+    fn look_at(&mut self, versions: bool, cx: &mut Context<Self>) {
+        let all: Vec<Server> = (self.servers.iter())
+            .map(|shown| shown.server.clone())
             .collect();
-        for key in changed {
-            self.save(key, cx);
+        registry::off_window(
+            move || {
+                let binaries: Vec<(String, Binary)> = all
+                    .iter()
+                    .map(|server| (server.name.clone(), servers::binary(server)))
+                    .collect();
+                if versions {
+                    registry::versioned(binaries)
+                } else {
+                    binaries.into_iter().collect()
+                }
+            },
+            |section: &mut Self, binaries, cx| {
+                section.registry.take(binaries);
+                cx.notify();
+            },
+            cx,
+        );
+    }
+
+    /// Keeps what the inputs hold that is not kept, as when the screen
+    /// closes.
+    pub fn save_all(&mut self, cx: &mut Context<Self>) {
+        self.keep_typed(cx);
+        if self.custom_texts(cx).iter().all(|text| !text.is_empty()) {
+            self.add(cx);
         }
     }
 
-    /// A row of the server named `name`, running `command`, as one line,
-    /// or, with no name, one for the human to add.
-    fn row(&mut self, name: Option<String>, command: &str, cx: &mut Context<Self>) -> Row {
-        let key = self.next_key;
-        self.next_key += 1;
-        let line_input = |text: &str, placeholder: &str, cx: &mut Context<Self>| {
-            let (text, placeholder) = (text.to_owned(), placeholder.to_owned());
-            cx.new(|cx| {
-                let mut input = LineInput::new(cx);
-                input.set_text(&text, cx);
-                input.set_placeholder(&placeholder, cx);
-                input
+    /// The servers as the list shows them.
+    fn items(&self) -> Vec<Item> {
+        self.servers
+            .iter()
+            .map(|shown| Item {
+                key: shown.server.name.clone(),
+                name: shown.server.name.clone(),
+                sub: shown.server.languages.join(", "),
+                tags: Vec::new(),
+                switch: if shown.off { Switch::Off } else { Switch::On },
             })
-        };
-        let command_input = line_input(command, "program arguments…", cx);
-        let adding = name
-            .is_none()
-            .then(|| (line_input("", "Name", cx), line_input("", "Languages", cx)));
-        let mut inputs = vec![command_input.clone()];
-        if let Some((name, languages)) = &adding {
-            inputs.extend([name.clone(), languages.clone()]);
-        }
-        let mut subscriptions = Vec::new();
-        for input in &inputs {
-            subscriptions.push(cx.subscribe(input, move |section, _, Submitted, cx| {
-                section.save(key, cx);
-            }));
-            subscriptions.push(cx.subscribe(input, move |section, _, Blurred, cx| {
-                section.keep_typed(key, cx);
-            }));
-        }
-        Row {
-            key,
-            name,
-            adding,
-            languages: Vec::new(),
-            command: command_input,
-            saved: command.to_owned(),
-            of_cox: false,
-            named: Named::No,
-            found: None,
-            told: None,
-            _subscriptions: subscriptions,
-        }
+            .collect()
     }
 
-    fn at(&mut self, key: u64) -> Option<&mut Row> {
-        self.rows.iter_mut().find(|row| row.key == key)
+    /// The server the detail shows, unless it shows `Custom`.
+    fn shown(&self) -> Option<&Shown> {
+        let items = self.items();
+        let key = &self.registry.selected(&items)?.key;
+        self.servers.iter().find(|shown| shown.server.name == *key)
     }
 
-    /// Says `told` under the row of `key`, in `color`.
-    fn tell(&mut self, key: u64, told: impl Into<String>, color: u32, cx: &mut Context<Self>) {
-        if let Some(row) = self.at(key) {
-            row.told = Some((told.into(), color));
-        }
+    /// The command under `Override`, as the input holds it.
+    fn text(&self, cx: &App) -> String {
+        self.command.read(cx).text().trim().to_owned()
+    }
+
+    /// The name, the languages and the command of `Custom`, as the inputs
+    /// hold them.
+    fn custom_texts(&self, cx: &App) -> [String; 3] {
+        self.custom
+            .each_ref()
+            .map(|input| input.read(cx).text().trim().to_owned())
+    }
+
+    /// Whether the input under `Override` holds what is not kept.
+    fn changed(&self, cx: &App) -> bool {
+        self.text(cx) != self.saved
+    }
+
+    /// Shows under `Override` the command the human's file gives the
+    /// server shown, and, while it gives none, faintly the one Cox runs.
+    fn fill(&mut self, cx: &mut Context<Self>) {
+        let shown = self.shown();
+        let kept = shown
+            .and_then(|shown| shown.command.as_deref())
+            .map_or_default(line::joined);
+        let runs = shown.map_or_default(|shown| line::joined(&shown.server.command));
+        self.command.update(cx, |input, cx| {
+            input.set_text(&kept, cx);
+            input.set_placeholder(&runs, cx);
+        });
+        self.saved = kept;
+    }
+
+    /// Says `told` under `Override`, as why what it holds is not kept.
+    fn tell(&mut self, told: impl Into<String>, cx: &mut Context<Self>) {
+        self.told = Some(told.into());
         cx.notify();
     }
 
-    /// Keeps the row of `key` when it holds what is not kept, and all it
-    /// needs, as when the keyboard leaves it: a row being added, half
-    /// written, waits for the rest.
-    fn keep_typed(&mut self, key: u64, cx: &mut Context<Self>) {
-        let Some(row) = self.rows.iter().find(|row| row.key == key) else {
-            return;
-        };
-        let whole = row.adding.as_ref().is_none_or(|(name, languages)| {
-            !name.read(cx).text().trim().is_empty() && !languages.read(cx).text().trim().is_empty()
-        });
-        if row.changed(cx) && whole && !row.text(cx).is_empty() {
-            self.save(key, cx);
+    /// Keeps the command under `Override` when it is not kept, as when
+    /// the keyboard leaves it.
+    fn keep_typed(&mut self, cx: &mut Context<Self>) {
+        if self.changed(cx) {
+            self.save(cx);
         }
     }
 
     /// Changes the human's `servers.json` as `change` does, then shows the
-    /// servers as it has them, the row of `key` saying nothing more.
-    fn change(&mut self, key: u64, change: impl FnOnce(&mut Listing), cx: &mut Context<Self>) {
+    /// servers as it has them, and whether it did, saying why when it did
+    /// not.
+    fn change(&mut self, change: impl FnOnce(&mut Listing), cx: &mut Context<Self>) -> bool {
         let kept = Listing::read().and_then(|mut listing| {
             change(&mut listing);
             listing.keep()
         });
         if let Err(error) = kept {
-            return self.tell(key, format!("{error:#}"), FAILED, cx);
+            self.tell(format!("{error:#}"), cx);
+            return false;
         }
+        self.told = None;
+        // What the input holds is what was kept, or is to be shown anew.
+        self.saved = self.text(cx);
         self.reread(cx);
-        if let Some(row) = self.at(key) {
-            row.told = None;
-        }
-        cx.notify();
+        true
     }
 
-    /// Keeps the row of `key` in the human's `servers.json`, as its inputs
-    /// say.
-    fn save(&mut self, key: u64, cx: &mut Context<Self>) {
-        let Some(row) = self.rows.iter().find(|row| row.key == key) else {
+    /// Keeps the command under `Override` for the server shown in the
+    /// human's `servers.json`; emptied, one of Cox's runs as Cox has it
+    /// again.
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let Some(shown) = self.shown() else {
             return;
         };
-        let command = match line::split(&row.text(cx)) {
-            Ok(command) if !command.is_empty() => command,
-            Ok(_) => return self.tell(key, "Give the program the server runs.", FAILED, cx),
-            Err(why) => return self.tell(key, why, FAILED, cx),
+        let (name, off) = (shown.server.name.clone(), shown.off);
+        let command = match line::split(&self.text(cx)) {
+            Ok(command) => command,
+            Err(why) => return self.tell(why, cx),
         };
-        let Some((name, languages)) = row.adding.as_ref() else {
-            let name = row.name.clone().unwrap_or_default();
-            return self.change(key, |listing| listing.set(&name, &command, None), cx);
-        };
-        let name = name.read(cx).text().trim().to_owned();
-        let languages: Vec<String> = languages
-            .read(cx)
-            .text()
-            .split([',', ' '])
-            .filter(|language| !language.is_empty())
-            .map(str::to_owned)
-            .collect();
-        if name.is_empty() {
-            return self.tell(key, "Name the server.", FAILED, cx);
-        }
-        if languages.is_empty() {
-            return self.tell(key, "Give the languages it knows.", FAILED, cx);
-        }
-        if self
-            .rows
-            .iter()
-            .any(|row| row.name.as_deref() == Some(&name))
-        {
-            return self.tell(
-                key,
-                format!("A server is named {name} already."),
-                FAILED,
+        if !command.is_empty() {
+            self.change(
+                |listing| {
+                    listing.set(&name, &command, None);
+                    // Its command is kept for when it is turned on.
+                    if off {
+                        listing.turn_off(&name);
+                    }
+                },
                 cx,
             );
+        } else if !shown.of_cox {
+            self.tell("Give the program the server runs.", cx);
+        } else if shown.command.is_some() {
+            self.change(|listing| listing.unset_command(&name), cx);
         }
-        // The row is the server's from now on.
-        if let Some(row) = self.at(key) {
-            row.name = Some(name.clone());
-            row.adding = None;
-        }
-        self.change(
-            key,
-            |listing| listing.set(&name, &command, Some(&languages)),
-            cx,
-        );
     }
 
-    /// Turns the server of the row of `key` off, if it is Cox's, or takes
-    /// it out of the human's `servers.json`, if it is theirs; a row being
-    /// added goes.
-    fn remove(&mut self, key: u64, cx: &mut Context<Self>) {
-        let Some(at) = self.rows.iter().position(|row| row.key == key) else {
+    /// Takes the server shown, one of the human's, out of their
+    /// `servers.json`.
+    fn remove(&mut self, cx: &mut Context<Self>) {
+        let Some(name) = self.shown().map(|shown| shown.server.name.clone()) else {
             return;
         };
-        let row = &self.rows[at];
-        let Some(name) = row.name.clone() else {
-            self.rows.remove(at);
-            return cx.notify();
-        };
-        if row.of_cox {
-            self.change(key, |listing| listing.turn_off(&name), cx);
-        } else {
-            self.change(key, |listing| listing.forget(&name), cx);
-        }
-    }
-
-    /// Turns the server of the row of `key`, one of Cox's, on again.
-    fn turn_on(&mut self, key: u64, cx: &mut Context<Self>) {
-        let Some(name) = self.at(key).and_then(|row| row.name.clone()) else {
-            return;
-        };
-        self.change(key, |listing| listing.forget(&name), cx);
-    }
-
-    /// Has the server of the row of `key`, one of Cox's, run as Cox runs
-    /// it again, in place of the human's command.
-    fn as_coxs(&mut self, key: u64, cx: &mut Context<Self>) {
-        let Some(name) = self.at(key).and_then(|row| row.name.clone()) else {
-            return;
-        };
-        // The input takes Cox's command as the file is read again.
-        if let Some(row) = self.at(key) {
-            row.saved = String::new();
-            row.command.update(cx, |input, cx| input.set_text("", cx));
-        }
-        self.change(key, |listing| listing.unset_command(&name), cx);
-    }
-
-    /// Adds an empty row for one of the human's, with the keyboard in it.
-    fn add(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let row = self.row(None, "", cx);
-        if let Some((name, _)) = &row.adding {
-            window.focus(&name.focus_handle(cx));
-        }
-        self.rows.push(row);
-        cx.notify();
+        self.command.update(cx, |input, cx| input.set_text("", cx));
+        self.change(|listing| listing.forget(&name), cx);
     }
 
     /// What the section shows, a line each, for `cox --inspect state`.
     #[must_use]
     pub fn described(&self, cx: &App) -> Vec<String> {
-        let mut lines: Vec<String> = self
-            .rows
-            .iter()
-            .map(|row| {
-                let name = row.name.clone().unwrap_or_else(|| "(new)".to_owned());
-                let mut line = format!(
-                    "Server {name} ({}): {}; {}",
-                    row.languages.join(", "),
-                    row.text(cx),
-                    said(row).0
-                );
-                if row.changed(cx) {
-                    line.push_str(" (not kept)");
-                }
-                if let Some((told, _)) = row.told.as_ref().filter(|(told, _)| !told.is_empty()) {
-                    line.push_str(" — ");
-                    line.push_str(told);
-                }
-                line
-            })
-            .collect();
+        let mut lines = self.registry.described(&self.items(), cx);
+        if self.shown().is_some() {
+            let mut line = format!("Server override: {:?}", self.text(cx));
+            if self.changed(cx) {
+                line.push_str(" (not kept)");
+            }
+            lines.push(line);
+        }
+        if let Some(told) = &self.told {
+            lines.push(format!("Server told: {told}"));
+        }
         if let Some(why) = &self.unreadable {
             lines.push(format!("servers.json cannot be read: {why}"));
+        }
+        if let Some(why) = &self.failed {
+            lines.push(format!("Servers: {why}"));
         }
         lines
     }
 
-    fn render_row(row: &Row, words: &mut Part, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let key = row.key;
-        let changed = row.changed(cx);
-        let off = row.named == Named::Off;
-        let who = render_who(row);
-        let small = |id: &'static str, label: &'static str, hint: &'static str| {
-            button((id, key), label, Kind::Plain)
-                .h(px(INPUT_HEIGHT))
-                .tooltip(tip(hint))
-        };
-        let side = if off {
-            Some(
-                small(
-                    "server-on",
-                    "Turn on",
-                    "Start it again for the code it knows",
-                )
-                .on_hint_click(cx.listener(move |section, _, _, cx| section.turn_on(key, cx)))
-                .into_any_element(),
+    /// The list of the servers, for the middle of the screen.
+    pub fn list(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        self.registry.list(&self.items(), window, cx)
+    }
+
+    /// What `Override` holds of `shown`, the server shown, while it is
+    /// unfolded.
+    fn render_override(
+        &self,
+        shown: &Shown,
+        words: &mut Part,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let focused = self.command.focus_handle(cx).is_focused(window);
+        let command =
+            form::framed(&self.command, focused).debug_selector(|| "server-command".to_owned());
+        let managed = shown
+            .command
+            .is_none()
+            .then(|| self.registry.managed(&shown.server.name, cx))
+            .flatten();
+        let remove = (!shown.of_cox).then(|| {
+            form::under(
+                registry::small("server-remove".into(), "Remove", Kind::Quiet)
+                    .on_hint_click(cx.listener(|section, _, _, cx| section.remove(cx))),
             )
-        } else if row.of_cox && matches!(row.named, Named::Given(Some(_))) {
-            Some(
-                small(
-                    "server-coxs",
-                    "Cox's",
-                    "Run it as Cox does, in place of your command",
-                )
-                .on_hint_click(cx.listener(move |section, _, _, cx| section.as_coxs(key, cx)))
-                .into_any_element(),
-            )
-        } else {
-            None
-        };
-        let remove = (!off).then(|| {
-            div()
-                .id(("server-remove", key))
-                .debug_selector(move || format!("server-remove-{key}"))
-                .flex_shrink_0()
-                .size(px(32.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(10.))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(HOVER)))
-                .child(icon(Icon::Close, 13., FAINT))
-                .tooltip(tip(if row.of_cox {
-                    "Turn it off"
-                } else {
-                    "Take it out of servers.json"
-                }))
-                .on_hint_click(cx.listener(move |section, _, _, cx| section.remove(key, cx)))
+            .flex()
         });
-        let (found, color) = said(row);
-        let told = row
+        let told = self
             .told
             .as_ref()
-            .filter(|(told, _)| !told.is_empty())
-            .map(|(told, color)| words.note(told, *color).pl(px(158.)));
-        div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .child(
-                div()
-                    .flex()
-                    .items_start()
-                    .gap_2()
-                    .child(who)
-                    .when(!off, |line| {
-                        line.child(framed(&row.command, changed).flex_1().min_w_0())
-                    })
-                    .when(off, |line| line.child(div().flex_1()))
-                    .children(side)
-                    .children(remove),
-            )
-            .child(words.note(&found, color).pl(px(158.)))
+            .map(|told| form::under(words.note(told, FAILED)));
+        form::rows()
+            .child(form::row("Command", command))
+            .children(managed)
+            .children(remove)
             .children(told)
     }
 }
 
-/// `input` in its frame, marked when it holds what is not kept.
-fn framed(input: &Entity<LineInput>, changed: bool) -> gpui::Div {
-    div()
-        .min_h(px(INPUT_HEIGHT))
-        .px_2()
-        .py(px(4.))
-        .flex()
-        .items_center()
-        .border_1()
-        .border_color(rgb(if changed { LINK } else { BORDER }))
-        .rounded(px(10.))
-        .text_size(px(13.))
-        .text_color(rgb(FOREGROUND))
-        .child(input.clone())
-}
-
-/// The name of the server of `row` and the languages it knows, or the
-/// inputs of them for one being added.
-fn render_who(row: &Row) -> gpui::Div {
-    let column = div().w(px(150.)).flex_shrink_0().flex().flex_col();
-    match &row.adding {
-        Some((name, languages)) => column
-            .gap_1()
-            .child(framed(name, true))
-            .child(framed(languages, true)),
-        None => column
-            .pt(px(6.))
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .text_color(rgb(if row.named == Named::Off {
-                        FAINT
-                    } else {
-                        FOREGROUND
-                    }))
-                    .child(row.name.clone().unwrap_or_default()),
-            )
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(rgb(FAINT))
-                    .truncate()
-                    .child(row.languages.join(", ")),
-            ),
+impl Registered for ServersSection {
+    fn registry(&mut self) -> &mut Registry {
+        &mut self.registry
     }
-}
 
-/// What the line under `row` says of where its program is, and in which
-/// color.
-fn said(row: &Row) -> (String, u32) {
-    let yours = row.of_cox && matches!(row.named, Named::Given(Some(_)));
-    let found = match &row.found {
-        _ if row.name.is_none() => {
-            return (
-                "Its name, the languages it knows, as LSP names them, and its command.".to_owned(),
-                FAINT,
-            );
+    fn show(&mut self, selection: Selection, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_typed(cx);
+        if selection == Selection::Custom {
+            window.focus(&self.custom[0].focus_handle(cx));
         }
-        None => {
-            return (
-                "Off: Cox starts no server of its own for its languages.".to_owned(),
-                FAINT,
-            );
+        self.registry.select(selection);
+        self.told = None;
+        self.fill(cx);
+        cx.notify();
+    }
+
+    fn switch(&mut self, key: &str, on: bool, cx: &mut Context<Self>) {
+        self.keep_typed(cx);
+        self.change(
+            |listing| {
+                if on {
+                    listing.turn_on(key);
+                } else {
+                    listing.turn_off(key);
+                }
+            },
+            cx,
+        );
+    }
+
+    fn choose(&mut self, key: &str, choice: Choice, cx: &mut Context<Self>) {
+        let chosen = binaries::choose(binaries::Kind::Server, key, Some(&choice));
+        self.failed = chosen.err().map(|error| {
+            tracing::error!("the program that runs the server {key} is not kept: {error:#}");
+            format!("Cox cannot keep it: {error:#}")
+        });
+        self.look_at(false, cx);
+        cx.notify();
+    }
+
+    fn look(&mut self, cx: &mut Context<Self>) {
+        self.look_at(true, cx);
+    }
+
+    fn install(&mut self, key: &str, cx: &mut Context<Self>) {
+        let server = self.servers.iter().find(|shown| shown.server.name == key);
+        let Some(server) = server.map(|shown| shown.server.clone()) else {
+            return;
+        };
+        self.registry
+            .install(key, move |_| servers::install(&server), cx);
+    }
+
+    fn add(&mut self, cx: &mut Context<Self>) {
+        let [name, languages, command] = self.custom_texts(cx);
+        let command = match line::split(&command) {
+            Ok(command) if !command.is_empty() => command,
+            Ok(_) => return self.tell("Give the program the server runs.", cx),
+            Err(why) => return self.tell(why, cx),
+        };
+        let languages: Vec<String> = languages
+            .split([',', ' '])
+            .filter(|language| !language.is_empty())
+            .map(str::to_owned)
+            .collect();
+        if name.is_empty() {
+            return self.tell("Name the server.", cx);
         }
-        Some(Found::Downloaded(version)) => (format!("Downloaded, version {version}."), DIM),
-        Some(Found::ToDownload(version)) => (
-            format!("Cox downloads version {version} the first time a code tab needs it."),
-            DIM,
-        ),
-        Some(Found::At(path)) => (format!("Runs {}.", path.display()), DIM),
-        Some(Found::Missing(program)) => (
-            format!("{program} is not on PATH: install it, or give a command that runs it."),
-            ASKING,
-        ),
-    };
-    if yours {
-        (
-            format!("Your command, in place of Cox's. {}", found.0),
-            found.1,
-        )
-    } else {
-        found
+        if languages.is_empty() {
+            return self.tell("Give the languages it knows.", cx);
+        }
+        if self.servers.iter().any(|shown| shown.server.name == name) {
+            return self.tell(format!("A server is named {name} already."), cx);
+        }
+        self.keep_typed(cx);
+        self.registry.select(Selection::Item(name.clone()));
+        self.command.update(cx, |input, cx| input.set_text("", cx));
+        if self.change(|listing| listing.set(&name, &command, Some(&languages)), cx) {
+            for input in &self.custom {
+                input.update(cx, |input, cx| input.set_text("", cx));
+            }
+        } else {
+            self.registry.select(Selection::Custom);
+        }
     }
 }
 
 impl Render for ServersSection {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut words = self.words.part();
-        // The words are numbered as they are written, so the line over
-        // the rows goes first.
+        // The words are numbered as they are written, so the lines over
+        // the detail go first.
         let unreadable = self.unreadable.as_ref().map(|why| {
             words.note(
                 &format!("servers.json cannot be read, so it is left as it is: {why}"),
                 FAILED,
             )
         });
-        let rows: Vec<_> = self
-            .rows
-            .iter()
-            .map(|row| Self::render_row(row, &mut words, cx))
-            .collect();
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
+        let failed = self.failed.as_ref().map(|why| words.note(why, FAILED));
+        let items = self.items();
+        let detail = div().flex().flex_col().gap(px(22.));
+        let detail =
+            if let (Some(item), Some(shown)) = (self.registry.selected(&items), self.shown()) {
+                let head = Registry::head(item, &mut words);
+                let settings = self.registry.settings(item, &mut words, None, cx);
+                let programs = self.registry.programs(&item.key, &mut words, cx);
+                let set = shown.command.is_some();
+                let fold = self.registry.fold(set, cx);
+                let over = self
+                    .registry
+                    .overriding()
+                    .then(|| self.render_override(shown, &mut words, window, cx));
+                detail
+                    .child(head)
+                    .child(settings)
+                    .child(programs)
+                    .child(registry::section().child(fold).children(over))
+            } else {
+                let fields = [
+                    ("Name", "servers-custom-name", &self.custom[0]),
+                    ("Languages", "servers-custom-languages", &self.custom[1]),
+                    ("Command", "servers-custom-command", &self.custom[2]),
+                ];
+                let told = self.told.as_deref();
+                detail.child(self.registry.custom(&fields, told, &mut words, window, cx))
+            };
+        form::rows()
             .children(unreadable)
-            .child(div().mt_1().flex().flex_col().gap_3().children(rows))
-            .when(self.unreadable.is_none(), |section| {
-                section.child(
-                    div().mt_1().flex().items_center().gap_3().child(
-                        button(
-                            "add-server",
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(icon(Icon::Plus, 14., DIM))
-                                .child("Add server"),
-                            Kind::Plain,
-                        )
-                        .h(px(INPUT_HEIGHT))
-                        .on_hint_click(
-                            cx.listener(|section, _, window, cx| section.add(window, cx)),
-                        ),
-                    ),
-                )
-            })
+            .children(failed)
+            .child(detail)
     }
 }

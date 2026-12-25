@@ -656,17 +656,17 @@ fn the_settings_name_the_agent_the_chats_of_subagents_talk_to(cx: &mut TestAppCo
         })
     };
     assert!(
-        described(cx).contains("subagents talk to: The agent of the chat that runs them"),
+        described(cx).contains("Subagents: Same as chat"),
         "{}",
         described(cx)
     );
 
-    // The list opens on a click, and a choice of it is kept at once.
-    click(cx, "subagents-agent");
-    click(cx, "subagents-agent-touch");
+    // The agent shown is pinned on a click, which is kept at once.
+    click(cx, "agents-item-touch");
+    click(cx, "agent-pin");
     assert_eq!(coxd::settings::subagent_agent().as_deref(), Some("touch"));
     assert!(
-        described(cx).contains("subagents talk to: \"touch\""),
+        described(cx).contains("Subagents: pinned to \"touch\""),
         "{}",
         described(cx)
     );
@@ -675,14 +675,13 @@ fn the_settings_name_the_agent_the_chats_of_subagents_talk_to(cx: &mut TestAppCo
     coxd::settings::keep("subagent_agent", Some("Gone".into())).unwrap();
     settings.update(cx, cox::settings::view::SettingsView::reread);
     assert!(
-        described(cx).contains("subagents talk to: \"Gone\" (not known)"),
+        described(cx).contains("Subagents: pinned to \"Gone\" (not known)"),
         "{}",
         described(cx)
     );
 
-    // The first of the list names none again.
-    click(cx, "subagents-agent");
-    click(cx, "subagents-agent-openers");
+    // It is unpinned from beside what says so.
+    click(cx, "agent-unpin");
     assert_eq!(coxd::settings::subagent_agent(), None);
     assert_eq!(coxd::settings::kept("subagent_agent"), None);
 }

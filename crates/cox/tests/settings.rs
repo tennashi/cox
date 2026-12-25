@@ -1,7 +1,10 @@
 //! A human finding their way on the settings screen: the list down its
 //! left shows a pane at a time, and what the General pane sets of Cox
 //! itself is kept in `settings.json`, read back as the screen opens
-//! again, and taken out of the file as it is emptied.
+//! again, and taken out of the file as it is emptied. The agents and the
+//! language servers are each a list beside it and the detail of the one
+//! chosen there: whether Cox uses it, and which of its programs on this
+//! machine runs it.
 
 #[expect(dead_code, reason = "these tests use only part of the fake agent")]
 mod fake_agent;
@@ -10,8 +13,14 @@ mod fake_daemon;
 use coxd::testing::scratch;
 use coxd::testing::waits;
 
+use std::ffi::OsString;
+use std::path::Path;
+
 use cox::settings::view::SettingsView;
+use cox::settings::window::AppAgents;
 use cox::workspace::Workspace;
+use coxd::agents::{Agents as Choices, Known, Program};
+use coxd::paths::shortened;
 use fake_daemon::{FakeStages, Fakes, Kept, settled};
 use gpui::{
     Entity, Modifiers, ScrollDelta, ScrollWheelEvent, TestAppContext, TouchPhase,
@@ -125,14 +134,14 @@ fn each_item_of_the_list_shows_its_pane_and_hides_the_others(cx: &mut TestAppCon
     // control only it has.
     let panes = [
         ("settings-nav-general", "General", "home-input"),
-        ("settings-nav-agents", "Agents", "add-agent"),
+        ("settings-nav-agents", "Agents", "agents-filter"),
         ("settings-nav-mcp", "MCP servers", "add-mcp-server"),
         (
             "settings-nav-translation",
             "Translation",
             "translation-language",
         ),
-        ("settings-nav-servers", "Language servers", "add-server"),
+        ("settings-nav-servers", "Language servers", "servers-filter"),
         ("settings-nav-keys", "Keys & search", "vim-switch"),
         ("settings-nav-phone", "Phone", "phone-switch"),
     ];
@@ -291,4 +300,570 @@ fn the_general_pane_keeps_where_the_telemetry_goes_and_what_is_under_advanced(
     assert_eq!(kept(), json!({"telemetry": {"logs": false}}));
     let said = described(cx, &settings);
     assert!(said.contains(&"OTLP off".to_owned()), "{said:?}");
+}
+
+/// Writes a program at `file` that says `says`, making the folders it is
+/// in.
+fn program(file: &Path, says: &str) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, format!("#!/bin/sh\necho '{says}'\n")).unwrap();
+    std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// The agents `listed`, an `agents.json`, lists, with `settings` as what
+/// `settings.json` holds, their programs looked for on `path`, a `PATH`.
+fn agents_of(settings: &Value, listed: &str, path: OsString) -> Choices {
+    let data = scratch::data();
+    std::fs::write(data.join("settings.json"), settings.to_string()).unwrap();
+    std::fs::write(data.join("agents.json"), listed).unwrap();
+    Choices::read(Vec::new(), coxd::settings::agent().as_deref()).on_path(path)
+}
+
+/// Parrot and Echo, two agents of the human's, a new chat talking to
+/// Parrot.
+fn parrot_and_echo() -> (Value, Choices) {
+    let settings = json!({"agent": "Parrot"});
+    let listed = r#"[{"name": "Parrot", "command": ["parrot", "--acp"]},
+        {"name": "Echo", "command": ["echo", "--acp"]}]"#;
+    let agents = agents_of(&settings, listed, OsString::new());
+    (settings, agents)
+}
+
+/// Opens the window like [`open_window`], with `agents` as those the
+/// chats choose from and the settings screen lists.
+fn open_window_with<'a>(
+    cx: &'a mut TestAppContext,
+    settings: &Value,
+    agents: &Choices,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    std::fs::write(scratch::data().join("settings.json"), settings.to_string()).unwrap();
+    let fakes = Fakes {
+        choices: agents.clone(),
+        ..Fakes::default()
+    };
+    let home = scratch::folder("settings-agents-home");
+    let (workspace, cx) =
+        fake_daemon::open_window(cx, home, Kept::Memory, fakes, FakeStages::default());
+    cx.update(|_, cx| cx.set_global(AppAgents(agents.clone())));
+    settled(cx, &workspace);
+    (workspace, cx)
+}
+
+/// What the Agents pane says of itself.
+fn agents_said(cx: &mut VisualTestContext, settings: &Entity<SettingsView>) -> Vec<String> {
+    settings.read_with(cx, |settings, cx| settings.agents().read(cx).described(cx))
+}
+
+/// The line of `said` that starts with `start`.
+fn line<'a>(said: &'a [String], start: &str) -> &'a str {
+    said.iter()
+        .find(|line| line.starts_with(start))
+        .unwrap_or_else(|| panic!("a line starts with {start:?}: {said:#?}"))
+}
+
+/// What `agents.json` holds.
+fn agents_kept() -> Value {
+    let bytes = std::fs::read(scratch::data().join("agents.json")).unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+#[gpui::test]
+fn the_agents_pane_lists_every_program_of_an_agent_and_runs_the_one_chosen(
+    cx: &mut TestAppContext,
+) {
+    let bin = scratch::made("settings-agent-bin");
+    let [first, second, third] = ["first", "second", "third"].map(|at| bin.join(at).join("tool"));
+    program(&first, "tool 1.0.0 (abc)");
+    program(&second, "tool 2.0.0");
+    let folders = [&first, &second, &third].map(|file| file.parent().unwrap());
+    let path = std::env::join_paths(folders).unwrap();
+    let listed = r#"[{"name": "Tool", "command": ["tool", "--acp"]}]"#;
+    let agents = agents_of(&json!({}), listed, path);
+    let (workspace, cx) = open_window_with(cx, &json!({}), &agents);
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-agents");
+
+    let [at_first, at_second, at_third] = [&first, &second, &third].map(|file| shortened(file));
+    let said = agents_said(cx, &settings);
+    assert_eq!(
+        line(&said, "Agent \"Tool\""),
+        format!("Agent \"Tool\" ENABLED: PATH, runs {at_first}")
+    );
+    assert_eq!(line(&said, "Agent shown"), "Agent shown: \"Tool\", 2 found");
+    let ends = |said: &[String], at: usize, end: String| {
+        let candidate = line(said, &format!("Agent candidate {at}:")).to_owned();
+        assert!(candidate.ends_with(&end), "{candidate} ends with {end}");
+    };
+    ends(&said, 0, format!(" 1.0.0 {at_first} (in use)"));
+    ends(&said, 1, format!(" 2.0.0 {at_second}"));
+
+    // A click on the second has it run from then on.
+    click(cx, &workspace, "agents-candidate-1");
+    let said = agents_said(cx, &settings);
+    ends(&said, 0, format!(" 1.0.0 {at_first}"));
+    ends(&said, 1, format!(" 2.0.0 {at_second} (in use)"));
+    assert_eq!(
+        kept(),
+        json!({"binaries": {"agents": {"Tool": second.to_str().unwrap()}}})
+    );
+    let runs = |agents: &Choices| agents.of(Some("Tool")).command;
+    assert_eq!(runs(&agents), [second.to_str().unwrap(), "--acp"]);
+
+    // One installed since is found as the human asks.
+    program(&third, "tool 3.0.0");
+    click(cx, &workspace, "agents-rescan");
+    let said = agents_said(cx, &settings);
+    assert_eq!(
+        line(&said, "Agent shown"),
+        "Agent shown: \"Tool\", 3 found · just now"
+    );
+    ends(&said, 1, format!(" 2.0.0 {at_second} (in use)"));
+    ends(&said, 2, format!(" 3.0.0 {at_third}"));
+
+    // The one chosen is taken away: the first runs again, as with none
+    // chosen.
+    std::fs::remove_file(&second).unwrap();
+    click(cx, &workspace, "agents-rescan");
+    let said = agents_said(cx, &settings);
+    assert_eq!(
+        line(&said, "Agent shown"),
+        "Agent shown: \"Tool\", 2 found · just now"
+    );
+    ends(&said, 0, format!(" 1.0.0 {at_first} (in use)"));
+    ends(&said, 1, format!(" 3.0.0 {at_third}"));
+    assert_eq!(runs(&agents), ["tool", "--acp"]);
+}
+
+#[gpui::test]
+fn an_agent_turned_off_is_offered_to_no_chat_until_it_is_turned_on(cx: &mut TestAppContext) {
+    let (kept_first, agents) = parrot_and_echo();
+    let (workspace, cx) = open_window_with(cx, &kept_first, &agents);
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-agents");
+    let offered = |agents: &Choices| -> Vec<String> {
+        let offered = agents.offered_to("Parrot");
+        offered.into_iter().map(|known| known.id).collect()
+    };
+    let said = agents_said(cx, &settings);
+    assert!(line(&said, "Agent \"Echo\"").starts_with("Agent \"Echo\" ENABLED"));
+    assert_eq!(offered(&agents), ["Parrot", "Echo"]);
+
+    click(cx, &workspace, "agents-switch-Echo");
+    let said = agents_said(cx, &settings);
+    assert!(line(&said, "Agent \"Echo\"").starts_with("Agent \"Echo\" AVAILABLE"));
+    assert_eq!(kept()["agents_off"], json!(["Echo"]));
+    assert_eq!(offered(&agents), ["Parrot"]);
+
+    // The switch of the detail turns it on again.
+    click(cx, &workspace, "agents-item-Echo");
+    click(cx, &workspace, "agents-enabled-Echo");
+    let said = agents_said(cx, &settings);
+    assert!(line(&said, "Agent \"Echo\"").starts_with("Agent \"Echo\" ENABLED"));
+    assert_eq!(kept(), kept_first);
+    assert_eq!(offered(&agents), ["Parrot", "Echo"]);
+}
+
+#[gpui::test]
+fn the_agent_set_as_the_default_is_turned_on_and_stays_on(cx: &mut TestAppContext) {
+    let (kept_first, agents) = parrot_and_echo();
+    let (workspace, cx) = open_window_with(cx, &kept_first, &agents);
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-agents");
+    let said = agents_said(cx, &settings);
+    assert!(line(&said, "Agent \"Parrot\"").contains("[default] (held on)"));
+    assert!(!line(&said, "Agent \"Echo\"").contains("default"));
+
+    click(cx, &workspace, "agents-switch-Echo");
+    click(cx, &workspace, "agents-item-Echo");
+    click(cx, &workspace, "agent-default");
+    let said = agents_said(cx, &settings);
+    assert!(
+        line(&said, "Agent \"Echo\"").starts_with("Agent \"Echo\" ENABLED"),
+        "{said:#?}"
+    );
+    assert!(line(&said, "Agent \"Echo\"").contains("[default] (held on)"));
+    assert!(!line(&said, "Agent \"Parrot\"").contains("default"));
+    assert_eq!(kept(), json!({"agent": "Echo"}));
+    assert_eq!(agents.of(None).id, "Echo");
+
+    // The agent a new chat talks to cannot be turned off, in the list or
+    // in the detail.
+    click(cx, &workspace, "agents-switch-Echo");
+    click(cx, &workspace, "agents-enabled-Echo");
+    assert_eq!(kept(), json!({"agent": "Echo"}));
+    let said = agents_said(cx, &settings);
+    assert!(line(&said, "Agent \"Echo\"").starts_with("Agent \"Echo\" ENABLED"));
+}
+
+#[gpui::test]
+fn an_agent_pinned_for_the_subagents_is_turned_on_and_unpinned_by_a_second_click(
+    cx: &mut TestAppContext,
+) {
+    let (kept_first, agents) = parrot_and_echo();
+    let (workspace, cx) = open_window_with(cx, &kept_first, &agents);
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-agents");
+    let said = agents_said(cx, &settings);
+    assert!(
+        said.contains(&"Subagents: Same as chat".to_owned()),
+        "{said:#?}"
+    );
+
+    click(cx, &workspace, "agents-switch-Echo");
+    click(cx, &workspace, "agents-item-Echo");
+    click(cx, &workspace, "agent-pin");
+    assert_eq!(coxd::settings::subagent_agent().as_deref(), Some("Echo"));
+    assert_eq!(kept(), json!({"agent": "Parrot", "subagent_agent": "Echo"}));
+    let said = agents_said(cx, &settings);
+    assert!(
+        line(&said, "Agent \"Echo\"").starts_with("Agent \"Echo\" ENABLED"),
+        "{said:#?}"
+    );
+    assert!(line(&said, "Agent \"Echo\"").contains("[subagents]"));
+    assert!(said.contains(&"Subagents: pinned to \"Echo\"".to_owned()));
+
+    click(cx, &workspace, "agent-pin");
+    assert_eq!(coxd::settings::subagent_agent(), None);
+    assert_eq!(kept(), kept_first);
+    let said = agents_said(cx, &settings);
+    assert!(!line(&said, "Agent \"Echo\"").contains("subagents"));
+    assert!(
+        said.contains(&"Subagents: Same as chat".to_owned()),
+        "{said:#?}"
+    );
+}
+
+#[gpui::test]
+fn the_agents_pane_filters_its_list_and_adds_changes_and_removes_an_agent_of_the_humans(
+    cx: &mut TestAppContext,
+) {
+    let (kept_first, agents) = parrot_and_echo();
+    let (workspace, cx) = open_window_with(cx, &kept_first, &agents);
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-agents");
+    let listed = |cx: &mut VisualTestContext| -> Vec<String> {
+        let said = agents_said(cx, &settings);
+        let listed = said.iter().filter(|line| line.contains(" ENABLED"));
+        listed.cloned().collect()
+    };
+    assert_eq!(listed(cx).len(), 2);
+
+    click(cx, &workspace, "agents-filter");
+    cx.simulate_input("ech");
+    settled(cx, &workspace);
+    assert_eq!(listed(cx).len(), 1, "{:?}", listed(cx));
+    assert!(listed(cx)[0].starts_with("Agent \"Echo\""));
+    fill(cx, &workspace, "agents-filter", "");
+    assert_eq!(listed(cx).len(), 2);
+
+    // One of the human's own is added by its name and its command.
+    click(cx, &workspace, "agents-custom");
+    let said = agents_said(cx, &settings);
+    assert!(
+        said.contains(&"Agent shown: Custom".to_owned()),
+        "{said:#?}"
+    );
+    click(cx, &workspace, "agents-custom-name");
+    cx.simulate_input("Mine");
+    click(cx, &workspace, "agents-custom-add");
+    let said = agents_said(cx, &settings);
+    let asked = "Agent told: Give the program the agent runs.";
+    assert!(said.contains(&asked.to_owned()), "{said:#?}");
+    click(cx, &workspace, "agents-custom-command");
+    cx.simulate_input("KEY=1 mine --acp");
+    click(cx, &workspace, "agents-custom-add");
+    assert_eq!(
+        agents_kept()[2],
+        json!({"name": "Mine", "command": ["KEY=1", "mine", "--acp"]})
+    );
+    let said = agents_said(cx, &settings);
+    assert!(line(&said, "Agent shown").starts_with("Agent shown: \"Mine\""));
+    assert_eq!(listed(cx).len(), 3);
+
+    // Under Override its command is changed, and it is renamed, with
+    // what the settings say of it.
+    click(cx, &workspace, "agent-pin");
+    click(cx, &workspace, "agents-override");
+    fill(cx, &workspace, "agent-command", "mine --fast");
+    assert_eq!(agents_kept()[2]["command"], json!(["mine", "--fast"]));
+    fill(cx, &workspace, "agent-name", "Ours");
+    assert_eq!(
+        agents_kept()[2],
+        json!({"name": "Ours", "command": ["mine", "--fast"]})
+    );
+    assert_eq!(coxd::settings::subagent_agent().as_deref(), Some("Ours"));
+    let said = agents_said(cx, &settings);
+    assert!(line(&said, "Agent shown").starts_with("Agent shown: \"Ours\""));
+    assert!(line(&said, "Agent \"Ours\"").contains("[subagents]"));
+
+    click(cx, &workspace, "agent-remove");
+    assert_eq!(agents_kept().as_array().unwrap().len(), 2);
+    assert_eq!(listed(cx).len(), 2);
+}
+
+#[gpui::test]
+fn a_command_written_for_an_agent_of_the_registry_runs_in_its_place_until_it_is_removed(
+    cx: &mut TestAppContext,
+) {
+    let (kept_first, agents) = parrot_and_echo();
+    agents.list(vec![Known {
+        id: "registry:gemini".to_owned(),
+        name: "Gemini CLI".to_owned(),
+        command: ["npx", "-y", "@google/gemini-cli@0.66.0", "--acp"]
+            .map(str::to_owned)
+            .to_vec(),
+        listed: true,
+        program: Program::Named,
+    }]);
+    let (workspace, cx) = open_window_with(cx, &kept_first, &agents);
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-agents");
+    let said = agents_said(cx, &settings);
+    assert_eq!(
+        line(&said, "Agent \"Gemini CLI\""),
+        "Agent \"Gemini CLI\" ENABLED: npx, runs Fetched as it runs"
+    );
+
+    // An agent of the registry is set as the default by its name there.
+    click(cx, &workspace, "agents-item-registry:gemini");
+    click(cx, &workspace, "agent-default");
+    assert_eq!(kept(), json!({"agent": "Gemini CLI"}));
+    assert_eq!(agents.of(None).id, "registry:gemini");
+    click(cx, &workspace, "agents-item-Parrot");
+    click(cx, &workspace, "agent-default");
+
+    click(cx, &workspace, "agents-item-registry:gemini");
+    click(cx, &workspace, "agents-override");
+    fill(cx, &workspace, "agent-command", "gemini --acp");
+    assert_eq!(
+        agents_kept()[2],
+        json!({"name": "Gemini CLI", "command": ["gemini", "--acp"]})
+    );
+    assert_eq!(agents.of(Some("Gemini CLI")).command, ["gemini", "--acp"]);
+    let said = agents_said(cx, &settings);
+    assert!(line(&said, "Agent shown").starts_with("Agent shown: \"Gemini CLI\""));
+    assert!(said.contains(&"Agent override: \"Gemini CLI\" \"gemini --acp\"".to_owned()));
+
+    click(cx, &workspace, "agent-remove");
+    assert_eq!(agents_kept().as_array().unwrap().len(), 2);
+    let said = agents_said(cx, &settings);
+    assert_eq!(
+        line(&said, "Agent \"Gemini CLI\""),
+        "Agent \"Gemini CLI\" ENABLED: npx, runs Fetched as it runs"
+    );
+}
+
+#[gpui::test]
+fn the_agents_pane_is_a_list_between_the_panes_and_the_detail_of_the_one_chosen(
+    cx: &mut TestAppContext,
+) {
+    let (kept_first, agents) = parrot_and_echo();
+    let (workspace, cx) = open_window_with(cx, &kept_first, &agents);
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-agents");
+    let bounds = |cx: &mut VisualTestContext, selector: &'static str| {
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"))
+    };
+    let (nav, list) = (bounds(cx, "settings-nav"), bounds(cx, "agents-list"));
+    assert_eq!((nav.size.width, list.size.width), (px(200.), px(310.)));
+    assert_eq!(nav.right(), list.left());
+    let row = bounds(cx, "agents-item-Echo");
+    assert!(list.left() <= row.left() && row.right() <= list.right());
+    assert!(list.right() <= bounds(cx, "agents-enabled-Parrot").left());
+
+    click(cx, &workspace, "agents-item-Echo");
+    let said = agents_said(cx, &settings);
+    assert!(line(&said, "Agent shown").starts_with("Agent shown: \"Echo\""));
+    assert!(list.right() <= bounds(cx, "agents-enabled-Echo").left());
+    assert!(list.right() <= bounds(cx, "agents-rescan").left());
+}
+
+/// What the Language servers pane says of itself.
+fn servers_said(cx: &mut VisualTestContext, settings: &Entity<SettingsView>) -> Vec<String> {
+    let said = described(cx, settings);
+    let of_servers = said.into_iter().filter(|line| line.starts_with("Server"));
+    of_servers.collect()
+}
+
+/// What the human's `servers.json` holds of its servers.
+fn servers_kept() -> Value {
+    let bytes = std::fs::read(scratch::data().join("servers.json")).unwrap();
+    serde_json::from_slice::<Value>(&bytes).unwrap()["servers"].take()
+}
+
+#[gpui::test]
+fn the_servers_pane_lists_what_cox_got_beside_the_paths_and_runs_the_one_chosen(
+    cx: &mut TestAppContext,
+) {
+    use cox::stage::servers;
+    use cox_editor::lsp::servers::Got;
+
+    // A server of the human's that Cox gets, got already, whose command
+    // names `sh`, which every PATH has.
+    let file = scratch::data().join("servers.json");
+    let named = json!({"servers": {"shls": {
+        "command": ["sh", "--stdio"],
+        "languages": ["zig"],
+        "source": {"go": "example.com/tools/shls"},
+        "version": "v1.0.0",
+    }}});
+    std::fs::write(&file, named.to_string()).unwrap();
+    let server = || {
+        let (all, left_out) = cox_editor::lsp::Servers::of_files([file.as_path()]);
+        assert_eq!(left_out, Vec::<String>::new());
+        let server = all.all().iter().find(|server| server.name == "shls");
+        server.unwrap().clone()
+    };
+    let got = coxd::storage::path(coxd::storage::Kept::ServerDownloads)
+        .unwrap()
+        .join("shls/v1.0.0");
+    let shls = server();
+    let Some(Got::Go { program, .. }) = shls.got_on(&coxd::agents::download::platform()) else {
+        panic!("Cox gets shls with Go");
+    };
+    self::program(&got.join(&program), "1.0.0");
+    std::fs::write(got.join(".cox-unpacked"), "").unwrap();
+    let managed = got.join(&program);
+
+    let (workspace, cx) = open_window(cx, &json!({}));
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-servers");
+    click(cx, &workspace, "servers-item-shls");
+    let said = servers_said(cx, &settings);
+    assert_eq!(
+        line(&said, "Server \"shls\""),
+        format!(
+            "Server \"shls\" ENABLED: Installed, runs {}",
+            shortened(&managed)
+        )
+    );
+    assert_eq!(
+        line(&said, "Server candidate 0:"),
+        format!(
+            "Server candidate 0: Managed v1.0.0 {} (in use)",
+            shortened(&managed)
+        )
+    );
+    let on_path = servers::binary(&shls).candidates[0].path.clone();
+    let second = line(&said, "Server candidate 1:").to_owned();
+    assert!(second.ends_with(&shortened(&on_path)), "{second}");
+    assert!(line(&said, "Server shown").starts_with("Server shown: \"shls\", "));
+
+    // The program of the PATH, chosen, runs as the command names it.
+    click(cx, &workspace, "servers-candidate-1");
+    let said = servers_said(cx, &settings);
+    assert!(line(&said, "Server candidate 1:").ends_with("(in use)"));
+    assert!(line(&said, "Server \"shls\"").starts_with("Server \"shls\" ENABLED: PATH, runs "));
+    assert_eq!(
+        kept(),
+        json!({"binaries": {"servers": {"shls": on_path.to_str().unwrap()}}})
+    );
+    assert_eq!(
+        servers::to_start(server()).unwrap().command,
+        ["sh", "--stdio"]
+    );
+
+    // What Cox got, chosen again, runs from where Cox keeps it.
+    click(cx, &workspace, "servers-candidate-0");
+    let said = servers_said(cx, &settings);
+    assert!(line(&said, "Server candidate 0:").ends_with("(in use)"));
+    assert_eq!(
+        kept(),
+        json!({"binaries": {"servers": {"shls": "managed"}}})
+    );
+    assert_eq!(
+        servers::to_start(server()).unwrap().command,
+        [managed.to_str().unwrap(), "--stdio"]
+    );
+}
+
+#[gpui::test]
+fn the_servers_pane_turns_a_server_off_and_keeps_adds_and_removes_one_of_the_humans(
+    cx: &mut TestAppContext,
+) {
+    let (workspace, cx) = open_window(cx, &json!({}));
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-servers");
+    let said = servers_said(cx, &settings);
+    assert!(line(&said, "Server \"gopls\"").starts_with("Server \"gopls\" ENABLED"));
+    let (nav, list) = (
+        cx.debug_bounds("settings-nav").unwrap(),
+        cx.debug_bounds("servers-list").unwrap(),
+    );
+    assert_eq!((nav.right(), list.size.width), (list.left(), px(310.)));
+    assert!(list.right() <= cx.debug_bounds("servers-rescan").unwrap().left());
+
+    // One of Cox's turned off is named so, and on again not at all.
+    click(cx, &workspace, "servers-switch-gopls");
+    assert_eq!(servers_kept(), json!({"gopls": null}));
+    let said = servers_said(cx, &settings);
+    assert!(line(&said, "Server \"gopls\"").starts_with("Server \"gopls\" AVAILABLE"));
+    click(cx, &workspace, "servers-item-gopls");
+    click(cx, &workspace, "servers-enabled-gopls");
+    assert_eq!(servers_kept(), json!({}));
+
+    // A command under Override runs in place of Cox's, until it is
+    // emptied.
+    click(cx, &workspace, "servers-override");
+    fill(cx, &workspace, "server-command", "gopls serve -v");
+    assert_eq!(
+        servers_kept(),
+        json!({"gopls": {"command": ["gopls", "serve", "-v"]}})
+    );
+    let said = servers_said(cx, &settings);
+    assert!(
+        said.contains(&"Server override: \"gopls serve -v\"".to_owned()),
+        "{said:#?}"
+    );
+    fill(cx, &workspace, "server-command", "");
+    assert_eq!(servers_kept(), json!({}));
+
+    // One of the human's is added by its name, languages and command.
+    click(cx, &workspace, "servers-filter");
+    cx.simulate_input("zig");
+    settled(cx, &workspace);
+    let said = servers_said(cx, &settings);
+    assert!(
+        !said.iter().any(|line| line.contains(" ENABLED")),
+        "{said:#?}"
+    );
+    fill(cx, &workspace, "servers-filter", "");
+    click(cx, &workspace, "servers-custom");
+    click(cx, &workspace, "servers-custom-name");
+    cx.simulate_input("zls");
+    click(cx, &workspace, "servers-custom-languages");
+    cx.simulate_input("zig, zon");
+    click(cx, &workspace, "servers-custom-add");
+    let said = servers_said(cx, &settings);
+    let asked = "Server told: Give the program the server runs.";
+    assert!(said.contains(&asked.to_owned()), "{said:#?}");
+    click(cx, &workspace, "servers-custom-command");
+    cx.simulate_input("zls --stdio");
+    click(cx, &workspace, "servers-custom-add");
+    let zls = json!({"command": ["zls", "--stdio"], "languages": ["zig", "zon"]});
+    assert_eq!(servers_kept(), json!({"zls": zls}));
+    let said = servers_said(cx, &settings);
+    assert!(line(&said, "Server shown").starts_with("Server shown: \"zls\""));
+    assert!(
+        said.contains(&"Server override: \"zls --stdio\"".to_owned()),
+        "{said:#?}"
+    );
+
+    // Turned off, it keeps its command, for when it is turned on.
+    click(cx, &workspace, "servers-switch-zls");
+    assert_eq!(
+        servers_kept(),
+        json!({"zls": {"command": ["zls", "--stdio"], "languages": ["zig", "zon"], "off": true}})
+    );
+    let said = servers_said(cx, &settings);
+    assert!(line(&said, "Server \"zls\"").starts_with("Server \"zls\" AVAILABLE"));
+    click(cx, &workspace, "servers-switch-zls");
+    assert_eq!(servers_kept(), json!({"zls": zls}));
+
+    click(cx, &workspace, "server-remove");
+    assert_eq!(servers_kept(), json!({}));
+    let said = servers_said(cx, &settings);
+    assert!(!said.iter().any(|line| line.contains("zls")), "{said:#?}");
 }

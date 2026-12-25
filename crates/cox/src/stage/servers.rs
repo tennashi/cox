@@ -209,42 +209,6 @@ pub fn install(server: &Server) -> anyhow::Result<()> {
     download::server_program(server.clone()).map(drop)
 }
 
-/// Where the program of a server is, as the settings screen says it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Found {
-    /// Downloaded, at this version.
-    Downloaded(String),
-    /// Downloaded at this version the first time a tab needs it.
-    ToDownload(String),
-    /// Here: on `PATH`, or where the command says.
-    At(PathBuf),
-    /// Nowhere: the program the command names is not on `PATH`, or not
-    /// where it says.
-    Missing(String),
-}
-
-impl Found {
-    /// Where the program of `server` that runs is (see [`binary`]), on
-    /// `PATH` as Cox has it.
-    #[must_use]
-    pub fn of(server: &Server) -> Self {
-        let binary = binary(server);
-        match (binary.runs, binary.managed) {
-            (Runs::Managed, Managed::Download { version, installed }) => {
-                if installed.is_some() {
-                    Self::Downloaded(version)
-                } else {
-                    Self::ToDownload(version)
-                }
-            }
-            (Runs::At(at), _) if at < binary.candidates.len() => {
-                Self::At(binary.candidates[at].path.clone())
-            }
-            _ => Self::Missing(server.command.first().cloned().unwrap_or_default()),
-        }
-    }
-}
-
 /// A project's language server, as the tabs see it.
 pub struct LanguageServer {
     server: Server,
@@ -492,7 +456,6 @@ mod tests {
         let scratch = TempDir::new();
         let server = gopls(&scratch, FROM_GO);
         assert_eq!(binary(&server).runs, Runs::Managed);
-        assert_eq!(Found::of(&server), Found::ToDownload("v1.0.0".to_owned()));
 
         // `sh` is on every PATH, so it stands for a server installed.
         let sh = Server {
@@ -500,9 +463,8 @@ mod tests {
             ..server
         };
         let on_path = binary(&sh).candidates[0].path.clone();
-        binaries::choose(Kind::Server, "gopls", Some(&Choice::At(on_path.clone()))).unwrap();
+        binaries::choose(Kind::Server, "gopls", Some(&Choice::At(on_path))).unwrap();
         assert_eq!(binary(&sh).runs, Runs::At(0));
-        assert_eq!(Found::of(&sh), Found::At(on_path));
         assert_eq!(to_start(sh.clone()).unwrap().command, ["sh"]);
 
         binaries::choose(Kind::Server, "gopls", None).unwrap();

@@ -20,7 +20,7 @@ use crate::ui::Copy;
 use crate::ui::text::{Reading, Writer};
 use crate::ui::translation::Translate;
 use crate::ui::translation::Written;
-use coxd::theme::{FAINT, FOREGROUND};
+use coxd::theme::{CODE_FONT, FAINT, FOREGROUND};
 
 /// The words of the whole screen, which the screen and each of its
 /// sections share.
@@ -159,6 +159,15 @@ impl Part {
             .text_size(px(11.))
             .font_weight(FontWeight::BOLD)
             .text_color(rgb(FAINT))
+            .child(self.0.plain(text, "\n"))
+    }
+
+    /// What a program is called, or where it is, as a path, in `color`.
+    pub fn code(&mut self, text: &str, color: u32) -> Div {
+        div()
+            .font_family(CODE_FONT)
+            .text_size(px(11.5))
+            .text_color(rgb(color))
             .child(self.0.plain(text, "\n"))
     }
 

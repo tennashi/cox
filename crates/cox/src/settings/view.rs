@@ -3,6 +3,9 @@
 //!
 //! Down its left is the list of its panes, in groups ([`NAV`]), and
 //! beside it the pane chosen there ([`Pane`]), which scrolls on its own.
+//! A pane of things to turn on and to run, as the agents and the language
+//! servers are, lists them in a column of its own between the two, and
+//! shows the one chosen there (see [`registry`]).
 //! The screen opens on General, with the keyboard in the input of Cox's
 //! home, the folder Cox's own chats work in, which sets what the human
 //! typed, a whole path or one from `~`, on Enter or as the keyboard
@@ -40,6 +43,7 @@ mod keys;
 mod login;
 mod mcp;
 mod phone;
+mod registry;
 mod search;
 mod servers;
 mod translation;
@@ -248,7 +252,7 @@ pub struct SettingsView {
     focus: FocusHandle,
     /// How far down the pane shown is scrolled.
     scroll: ScrollHandle,
-    _subscriptions: [Subscription; 6],
+    _subscriptions: [Subscription; 8],
 }
 
 impl SettingsView {
@@ -264,6 +268,8 @@ impl SettingsView {
         let words = Words::default();
         let phone = cx.new(|cx| PhoneSection::new(words.clone(), cx));
         let mcp = cx.new(|cx| McpSection::new(words.clone(), cx));
+        let agents = cx.new(|cx| AgentsSection::new(words.clone(), cx));
+        let servers = cx.new(|cx| ServersSection::new(words.clone(), cx));
         let subscriptions = [
             cx.subscribe_in(&input, window, |view, _, Submitted, _, cx| {
                 view.submit(cx);
@@ -276,6 +282,9 @@ impl SettingsView {
             cx.subscribe(&mcp, |_, _, Asked(ask), cx| cx.emit(Asked(ask.clone()))),
             // The list says whether the phone's page is on.
             cx.observe(&phone, |_, _, cx| cx.notify()),
+            // The screen draws the lists of these panes.
+            cx.observe(&agents, |_, _, cx| cx.notify()),
+            cx.observe(&servers, |_, _, cx| cx.notify()),
         ];
         let folder = |key, label, fallback, cx: &mut Context<Self>| {
             let words = words.clone();
@@ -296,9 +305,9 @@ impl SettingsView {
             wiki: folder("wiki", "Wiki", coxd::settings::Folder::Wiki.in_home(), cx),
             raw: folder("raw", "Raw", coxd::settings::raw_in_home(), cx),
             general: cx.new(|cx| GeneralSection::new(words.clone(), cx)),
-            agents: cx.new(|cx| AgentsSection::new(words.clone(), cx)),
+            agents,
             mcp,
-            servers: cx.new(|cx| ServersSection::new(words.clone(), cx)),
+            servers,
             translation: cx.new(|cx| TranslationSection::new(words.clone(), cx)),
             keys: cx.new(|_| KeysSection::new(words.clone())),
             search: cx.new(|cx| SearchSection::new(words.clone(), cx)),
@@ -713,7 +722,16 @@ impl Render for SettingsView {
         // render after it.
         self.words.start();
         let mut words = self.words.part();
-        let title = words.title(self.pane.title());
+        // A pane with a list of its own heads its detail itself.
+        let list = match self.pane {
+            Pane::Agents => Some(self.agents.update(cx, |agents, cx| agents.list(window, cx))),
+            Pane::Servers => Some(
+                self.servers
+                    .update(cx, |servers, cx| servers.list(window, cx)),
+            ),
+            Pane::General | Pane::Mcp | Pane::Translation | Pane::Keys | Pane::Phone => None,
+        };
+        let title = list.is_none().then(|| words.title(self.pane.title()));
         let content = self.render_pane(&mut words, window, cx);
         let pane = self.words.selectable(
             div()
@@ -758,7 +776,8 @@ impl Render for SettingsView {
                     .min_h_0()
                     .flex()
                     .child(self.render_nav(cx))
-                    .child(pane.child(title).child(content)),
+                    .children(list)
+                    .child(pane.children(title).child(content)),
             )
     }
 }

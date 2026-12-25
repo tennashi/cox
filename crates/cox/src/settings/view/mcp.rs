@@ -28,11 +28,11 @@
 use std::fmt::Write as _;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, Focusable, Subscription, Window, div, prelude::*, px, rgb,
+    App, Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Window, div,
+    prelude::*, px, rgb,
 };
 use serde_json::{Map, Value, json};
 
-use super::agents::choice;
 use super::chip;
 use super::form::{self, Tone};
 use super::words::{Part, Words};
@@ -1506,6 +1506,29 @@ impl Render for McpSection {
                     .when(adding, |section| section.child(Self::render_adding(cx)))
             })
     }
+}
+
+/// A choice of the list "Add server" opens, which says `name`, and `said`
+/// under it, and a test finds by `id`.
+fn choice(id: SharedString, name: String, said: String) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id.clone())
+        .debug_selector(move || id.to_string())
+        .px_3()
+        .py(px(6.))
+        .flex()
+        .flex_col()
+        .rounded(px(8.))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(HOVER)))
+        .child(div().text_size(px(13.)).child(name))
+        .child(
+            div()
+                .text_size(px(11.))
+                .text_color(rgb(FAINT))
+                .truncate()
+                .child(said),
+        )
 }
 
 #[cfg(test)]

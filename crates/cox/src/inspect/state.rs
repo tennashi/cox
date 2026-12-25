@@ -93,8 +93,8 @@ pub fn describe(
             "The settings are open, the home's input holding {:?}",
             settings.read(cx).input().read(cx).text()
         );
-        for agent in settings.read(cx).agents().read(cx).described(cx) {
-            let _ = writeln!(told, "  Agent row {agent}");
+        for line in settings.read(cx).agents().read(cx).described(cx) {
+            let _ = writeln!(told, "  {line}");
         }
         for line in settings.read(cx).described(cx) {
             let _ = writeln!(told, "  {line}");
