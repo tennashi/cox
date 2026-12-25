@@ -1,70 +1,95 @@
-Make the map `{name}` of this project with me. What starts the project working: {drivers}.
+Make the C4 map of this repository with me. Who uses the system and what is around it, as I know it already: {around}.
 
-A map tells a reader who does not know the project what its parts mean and how they work together. It is not a list of its files. It is told from whoever starts the project working, its drivers: the map shows, for one driver at a time, only what that driver sets working. You write the map's vocabulary, which says what the code cannot: who the drivers are, what the boxes are, which code each owns, where they sit, and the lines no code backs. Cox reads the rest from an index of the code, draws it, works out what each driver sets working, and marks drift wherever the vocabulary and the code disagree. The form of the vocabulary is at the end of this message.
+Cox draws the map from a specification you write: the repository's components, in AEL, in `.ael/`, and beside it, in `.cox/`, what each component is in C4's words and what crosses each boundary. The map has three depths, as the C4 model has them, and a reader who does not know the system reads them in that order: the system among the people who use it and the systems around it; the containers inside it; the parts inside a container. It is not a list of the repository's folders, and many folders are no box of it. How the files are written is at the end of this message.
+
+What each depth holds. Keep to it: it is what makes two maps of one repository come out alike.
+
+- The system and what is around it. One system is ours: the product this repository builds, whole, however many programs it builds. Around it stand the people who use it, each named by what they use it for, and the systems outside it: whatever it talks to whose code is not in this repository, as a service it calls, a device it drives, or a client app or another product that calls it, even one the same company makes.
+- Containers. Inside the system stand only the things that run on their own and the things that keep its data: a server, a web app a browser loads, a mobile or desktop app, a worker, a daemon, a scheduled job, a command-line tool the system's people use, a database, a file store, a queue, a cache. Each is started, deployed or installed as one, and fails as one. A program deployed as several services, each kept running or started on a schedule for a job of its own, as one image run as a web service, a worker and a nightly job, is a container for each, and the code they all start from is the system's. The same job run as several copies is one.
+- Parts. Inside a large container stand the parts a reader would name, each a folder or module of its code. A small container has none.
+
+What is no box, and where its files go instead:
+
+- A library or package that containers import, link or generate code from, as shared types, a wire format, a client, a UI kit. It runs nowhere on its own. When two or more containers use it, the system itself owns its files; when one does, that container owns them. It ships inside the containers, so it is owned, never left out.
+- What a container starts for itself, or what only prepares it: a child process or a helper it runs, a mode of its command that answers and ends, a job run once at each deployment to migrate its database or to seed it. It is part of that container, and its files are that container's.
+- Tests, end-to-end suites, fixtures and stand-ins; scripts and stacks for running the system on a developer's machine; build, release and CI tooling; infrastructure code, as Terraform or Kubernetes manifests; generated and vendored code; documents. They are left out of the specification, by `ignore`.
+- A person who only builds, tests or ships the system, and the tools only that person runs. But a tool the system's people run as part of using it, as an operator's command-line tool or a program installed on a device, is a container, and when building software is what the system is for, the developer is its user.
 
 Work in these steps, and tell me briefly what you found and decided at each.
 
-1. Survey the project before you write anything.
-   - Its repositories, the languages of each, and how each is built.
-   - The programs it runs, and where each starts: binaries, servers, daemons, workers, command-line tools, apps, scripts that run on their own. Note how they talk to each other: sockets, HTTP, pipes, files, queues.
-   - What starts it working: the people who use it, and what each uses it for; the systems outside it that call into it; the clocks, schedules and events that set it off.
-   - The systems outside it that it calls: services, devices, other apps, the operating system, stores of data it does not own.
-   - Read the README and any architecture notes, then the entry points, then the modules they reach. Read the module tree of each package, as the index names modules, so that you know every module you will have to give a box.
+1. Survey the repository before you write anything.
+   - Read the README, the design documents, the wiki and the decision records it has.
+   - Read what builds and deploys it: the workspace's manifest, each package's manifest, Dockerfiles, compose files, deployment and infrastructure code, CI workflows. They say what is built into a program of its own, where it runs, and what it is given to keep data in.
+   - Find where each program starts: a `main`, a server's start, a binary target, an app's root.
+   - Find where data is kept: database drivers, migrations and schemas, object stores, queues, caches, files on disk.
+   - Find what is outside: the services and devices the code calls, and what calls it, from clients, addresses and keys in its settings, webhooks and protocols.
+   - If the repository has `.ael/` already, read all of it, and read "When the repository has a specification already" below before you go on.
 
-2. Settle the drivers with me, before you write any box.
-   - A driver is whoever or whatever starts the project working: a person, by what they use it for, as "Person using it" or "Person building it"; a system outside that calls into it, as a webhook's sender; a clock or an event that sets it off.
-   - One person with two purposes is two drivers when the purposes set different parts working, as using the project and building it. One person with two ways in for the same purpose is one driver, as someone who uses a desktop window and a phone page.
-   - What the project calls, and what only answers it, is not a driver: it goes around the project, not among the drivers.
-   - Propose the drivers to me, each with a name and one line on what it starts, and ask me whether they are the right ones. Most projects have two to five.
-   - One map holds all the drivers. Code that only one of them reaches, as the build tasks, the tests and the stand-ins the tests run against, is in this map too, in boxes of its own.
-   - Say in one line what the map shows, for `says`.
+2. Sort the repository, and show me the table. Give every top-level folder, and every package, app or crate inside a folder of them, one row with one of four answers. Ask these in order, and take the first that holds:
+   - Is it built into something that is started, deployed or installed on its own? It has an entry point, a binary target, an image or a place it is deployed to. Then it is a `container`.
+   - Is it only imported or linked by other code of the repository? Then it is a `library`, of the one container that uses it, or of the system when several do.
+   - Does it only run on a developer's machine or in CI, to build, test, try out or ship the system? Then it is `left out`.
+   - Is it generated, vendored, fixtures or documents? Then it is `left out`.
+   Under the table, list each store of data the system keeps for itself. Each is a `container` too, though it has no code.
+   - One for each database, bucket, queue or cache service the system is given, as its deployment or its settings name them.
+   - One for each database file a program keeps on disk, as an SQLite file.
+   - One for the other files a program keeps as its record on disk, all of them together, as "Data folder". Logs, temporary files and a cache a program can make again are part of the program, not stores.
+   - A store another system owns, or that a contract of the repository names as outside, is outside.
 
-3. Write the top level. Put the project as one box in the centre. Name the drivers in `top.drivers`, each an `outside` node. Around the centre put the other people and outside systems from your survey, as `outside` nodes in `left` and `right`. Draw the lines between them and the centre by hand, each from the end that starts it: from a driver to the centre, from the centre to what it calls. `both: true` only draws the answer's way too. Keep the top to what a newcomer needs first: the drivers, and about three to ten nodes around the centre.
+3. Settle the system and what is around it with me, before you write a component.
+   - The system: one name, the product's, and one sentence on what it does for its people.
+   - The people: each by what they use the system for. One person with two purposes that meet different containers is two.
+   - The systems outside: each service, device, client or product the system talks to whose code is not here. Leave out only what every program has under it: the operating system, the network, the clock. Leave out none that starts a container, as a scheduler that calls it, and none a container calls to do its job. Where that makes more than about twelve nodes around the system, put those the system treats alike into one, as "Package registries" for three registries it reads the same way, rather than drop one.
+   - Propose them to me, and ask me whether they are right.
 
-4. Split the project into boxes, a level at a time.
-   - Name each box in plain words for what it is or does to the person using the project, as "Window", "Payment checker", "Scheduler", capitalised as a title and without an article. Do not name a box after a module, a crate, a class or a folder. The module goes in `code`, under the name.
-   - Keep a name short enough to draw: at most about 16 characters, which fit on one line. A longer name of two words or more, up to about 30 characters, is drawn on two lines and leaves less room for `code`; anything longer may be cut short. Keep `code` to about 30 characters too.
-   - Pick the icon that reads best for each.
-   - Use `many: true` for a box there are several of at run time, as one per connection or per document.
-   - Inside the centre, start from the programs the survey found: one box for each process or app. Then split each box that owns too much into the parts a reader would name.
-   - A box that owns code opens on its types. Keep each such box to a number of types a person can read on one level: roughly up to twenty, rarely more than thirty. When a box owns more, give it no code of its own, and split it into boxes on a level inside it that own that code. Nest as deep as the project needs. Large projects need two or three levels.
-   - Keep each level readable too: about four to twelve boxes on it.
+4. Write the components in `.ael/`, each with a title and a one-sentence statement of what it is responsible for.
+   - The system, with no parent.
+   - Each person and each system outside, with `external = True` and no parent.
+   - Each container, with the system as its `parent`, its `runtime`, and the files it owns. Its id is the name of its folder or its program, in `snake_case`, without the system's name before it: `store_core` for `apps/store-core`, and `hub` for `apps/hub` though it is deployed as `shop-hub`. Containers that come from one folder take the names they are deployed under, the same way, as `web`, `worker` and `sweep`. Keep the system's name only where the id would else be another's. The title is in plain words.
+   - Each store, with the system as its `parent`, its engine as `runtime`, and no files, unless it has a schema or migrations no container owns. Its id is the id of the one container that writes it, then its kind: `_db`, `_bucket`, `_queue`, `_cache` or `_files`, as `hub_db`. A store several containers write, or the second of a kind one container keeps, is named by what it holds, one word in the singular, then its kind, as `order_queue` or `firmware_bucket`.
+   - Code several containers start from, as one program run as three services, is the system's, as a library's is.
+   - Give each library's files to the system or to its one container, as the table says, by another `owns` glob. Put what is left out in `ignore`.
+   - Ignore nothing a container ships or reads as it runs, wherever it lies: what its image, its package or its build takes in, as assets, templates, packaging and files it embeds.
+   - Every source file that is not ignored is to have one owner. Do not own leftovers with a glob over everything: sort them.
 
-5. Give every piece of code an owner.
-   - Use `claims` for the modules each box owns, as the index names them. A module goes to the box with the longest claim it is in, so a box can claim a package and a box inside it a module of it.
-   - Use `files` only where a module holds several files that belong to different boxes, or where the index names no module for them, as for tests and build scripts that sit beside a package's code.
-   - Leave no module unowned. The map reports an unowned module as drift only when the boxes use it often, so check the module list from your survey against your claims yourself. Generated code belongs to the box that uses it.
-   - Do not leave a box empty. A box that owns no code and holds no boxes is drift.
+5. Draw the lines, each from the end that starts the exchange: the one that opens the connection, sends the request, or puts the message. An answer on the same exchange is no second line. Draw a line only for an exchange you found in the code, from the container whose code makes it, and say in its `purpose` only what that code does.
+   - A line is a `uses` of the component that starts it, with a `purpose` that says what it is for.
+   - From each person to the container they touch: the app they look at, the tool they run. A person who reaches the system through an outside client uses that client, and the client uses the container it calls.
+   - From each container to the container it calls, to each store it reads or writes, and to each outside system it calls. From each outside system that calls in to the container that takes the call.
+   - Where a queue or another store stands between two containers, the lines go to it and from it, and none goes between the two: from the container that puts a message to the queue, and from the queue to the container it delivers to, or from the container that takes from it.
+   - Give each line between two containers, and between a container and an outside system, an interface: what crosses there, as an HTTP API, a socket's protocol, a queue's messages or a file's format. The end that answers `implements` it, and the `uses` names it in `via`. Two containers that call the same outside system the same way cross one interface. Lines from people and lines to a store need none.
+   - Leave no container, person or outside system without a line.
 
-6. Draw each driver's lines in, and the other lines no code backs. Lines between boxes that own code, or hold boxes that do, come from the code; writing one is a mistake the map reports. Write a line by hand only between processes, between the project and the people and systems around it, and between `outside` nodes.
-   - A line goes from the end that starts it. What a driver sets working follows the lines from their `from` only, so a line written the wrong way round cuts the driver off, or lets it reach what it does not start.
-   - Start at each driver: draw a line from it to the box that takes it first, the window a person looks at, the command a developer runs, the endpoint a system calls. Where it reaches the project through something outside, as a network or another tool, draw it through that.
-   - Then draw the lines between the processes on from there, each from the one that asks: from the window to the server it talks to, from the server to the store it keeps, from the project to each system it calls.
-   - Draw each line that leaves a box that opens on boxes on, in the level inside, from the part that starts it, and so on down to a box that owns code. A driver's walk follows a line from a box that owns code once the code comes into the box; a line left at the edge of a box of boxes it follows only where the driver comes in at all of that box.
-   - When a line reaches a box that opens, carry it into the box, and do it with a rule first. Find in the code the types that handle what comes in on the line: the ones that implement the trait or interface, or subclass the class, that the request, the event or the drawing goes through (as a protocol's handler trait for a socket, a server's request handler for HTTP, a view trait for what a person sees), or the ones whose code uses the type or function the talk arrives as. End the line at the box with `{"box": ..., "implements": ...}` or `{"box": ..., "uses": ...}` naming it. The line then goes on, as the box opens, to the boxes and the types that rule picks, and follows the code as it moves. These types are where the driver comes in.
-   - A line from a driver that no rule and no line inside carries on comes in at all of the box: every type in it. That is right for a small box that serves that driver alone, and too wide for a large one.
-   - Draw the line on by hand, from the same node to the part it reaches on the level inside, only where no type or trait names what handles it.
-   - Give a line `stops: true` where what the driver starts ends at the line's `to`, though the code or the lines would lead on: as from a build task to the app it starts, whose working is another driver's.
+6. Say in `.cox/` what each component is and where it runs.
+   - A `C4Role` for the system (`system`), each person (`person`), each outside system (`external`), and each container and store (`container`), with an icon.
+   - A place for each container and store: the process, device or service it runs in, which fails as one, as "API server", "Customer's browser", "Database server". Two containers in one process share a place. Give outside systems a place where it tells something.
+   - A `BoundaryProfile` for each interface: its two ends, with `from_comp` the end that starts the exchange; `direction`, `both` when an answer comes back and `one_way` when none does; `sync`, whether the starter waits for the answer; and `irreversible` where the exchange does something outside the system that cannot be taken back, as a payment made, a message sent or a page printed. Where several components cross one interface, its profile is of the one that crosses it most.
 
-7. Place the levels. For each box that opens on boxes, give the level its `box`, place its `parts` in a compact grid (each part is 216 by 56): rows of the same columns, each row filled from the left before the next begins, with no cell left empty between parts, and the same step between columns and between rows, as 320 across and 200 down. Order the parts the way the talk goes, from the left, where the drivers are, to the right, where the systems the project calls are. Cox may trade the places of parts to shorten the lines, so it is the set of places that you choose. Place the nodes of the levels above around it with `outer` or `at`, and leave room for the lines to run between them. Within the grid, put parts that talk to each other in cells next to each other, and the ones that talk to the outside in the column nearest the side the outside node is on. For a driver's slice Cox closes the parts up over those the driver does not reach, on the same grid.
+7. Split a large container into parts. Count the source files the container owns itself, without tests, generated code and libraries: split one of more than 40, and leave a smaller one whole.
+   - Take the parts from the folders directly under the container's source, one part for a folder, and put small folders that do one job together, until there are three to nine. A container whose source is one flat folder stays whole.
+   - A folder of helpers or widgets the other parts all use, as `lib`, `utils`, `shared` or a UI kit, is no part: it stays the container's own. Where fewer than three folders are left, take the parts from the folders under the largest of them instead, as one part for each folder of `features`. A container that still has fewer than two parts stays whole.
+   - Each part has the container as its `parent` and a narrower `owns` glob. The container keeps its own glob, so what no part owns is still its.
+   - A `uses` between two parts where one calls the other. Where you know which part takes a line from outside the container, end the line at that part: Cox draws it at each depth between what stands there.
+   - A part has no `C4Role`.
 
-8. Show the map and work its drift down.
-   - Write the vocabulary to the map's file, then call `show_map` with the map `{name}`. With no driver named it answers the drivers, each with how many boxes and types it sets working; with `driver: "*"` it shows all of the map.
-   - Read what it answers: how the indexes stand, and the drift. Wait for the index if it is not ready yet, and show the map again.
-   - Fix the vocabulary for each item of drift that is a mistake of the map: an unowned module, a claim that names nothing, a hand line that the code backs, a rule that picks nothing, a box with too many types. Then show it again.
-   - Open the boxes with `show_map` and `driver: "*"` as you go, and check that each level reads as you meant: that the boxes say what they do, the lines go where the talk goes, and no level is crowded.
-   - Repeat until the drift is down to the few items that are not mistakes of the map.
+8. Show the map and fix what it finds. Call `show_map` with the map `ael`, then with `at` the system's id, then with each container that has parts.
+   - It answers what `ael check` found and what Cox left out. Fix each, and show the map again, until it finds nothing wrong.
+   - A file with no owner: give it to the component it belongs to, or to `ignore` when it is left out. A glob that matches nothing: correct it or take it out.
+   - See with `git status` that Git would keep `.ael/` and `.cox/`. Where a rule of `.gitignore` leaves one out, tell me, and do not change `.gitignore`.
 
-9. Check each driver's slice with me. For each driver, call `show_map` with that `driver`, and open the boxes it comes in at.
-   - Tell me how many boxes and types the driver sets working, of how many, and which boxes it leaves out. Ask me whether that is what this driver really starts.
-   - A slice that is nearly all of the map, for a driver that should start little, comes in too wide: a line into a whole large box, a line written the wrong way round, or a line that should stop. Narrow the line with a rule, turn it, or give it `stops: true`.
-   - A slice that misses what the driver plainly starts lacks a line: from the driver to where it comes in, between two processes on the way, or on from a box of boxes to the part that starts it.
-   - A type the walk ends at is where another driver comes in: the slice shows it and goes no further. Check that those are the places where one driver's work hands over to another's.
-   - Change the lines, show the slice again, and go on until each slice is one I agree with.
+9. Check the map against what each depth holds, and tell me the result of each.
+   - The top has exactly one system of ours, and every other node there is a person or an outside system.
+   - Every box inside the system is started, deployed or installed on its own, or keeps data. None is a library, a test suite, a developer's tool or infrastructure code.
+   - Each store the code keeps data in is a box, with a line from each container that reads or writes it.
+   - Each line starts at the end that starts the exchange, and each container and store has a place.
+   - Then tell me the table of step 2 as it ended, what you decided on my behalf, and what you were unsure of.
 
-10. Say where the boxes run and what they share, where that applies. Skip the whole step for a project that is one process and keeps nothing several boxes write. Propose each to me before you write it.
-   - Places. A place is a process, a device or a service that fails as one, as "Server", "Phone app", "Database". Write them in `places`, and give `place` to the box of each program and to the outside nodes worth telling; the boxes inside take theirs. A line between two places is where what it carries can be lost, come twice, or come late.
-   - Effects. Mark the few lines where a change becomes definite with `effect: "commit"`, as a transaction's commit to a database, and those that do something outside that cannot be taken back with `effect: "irreversible"`, as a message sent or a payment made. Find each call in the code first, and end the line with a rule that names it, so that it goes on to the types that make it.
-   - States. For each thing several boxes read and change, as a database, a file of settings or a cache, write a state: `in`, the box that keeps it, or a rule that picks its types when the box holds other types too; `changes`, the calls its code changes it by where it writes no field of its types, as a library's `Connection/execute`; and no `writers` yet. Show the map: it tells every box whose code writes the state, each as drift. Read the places it tells, then go through them with me: list in `writers` those meant to write it, and tell me of each that looks unintended instead of listing it. Add `drivers` when only some drivers are to set a write working.
+When the repository has a specification already:
 
-11. Talk the rest through with me. For each item of drift that is left, tell me what it is and what you think: fix the vocabulary, change the code, or leave it. When we agree to leave one, record it in `agreed` with its id and why, and show the map once more.
+- It is to be made to keep to the depths above, not written anew. Keep the id of every component, interface and invariant that something names: a contract's actors and boundaries, a boundary's ends, an invariant's scope, a decision's `governs`, a requirement, another component's `uses`. List who names what before you change anything.
+- A contract's actors are the system, its containers and what is outside. Cox reads a boundary's end inside an actor as that actor's, so a component may move under an actor, or be split inside one, and the contract still reads. Do not move a component a contract names out from under its actor, and do not make an actor that is outside a container or a container one that is outside.
+- Leave a boundary a contract names as it is: its two ends, which of them starts it, its `direction`, `sync` and `irreversible`. A contract's model is written against them. Where one looks wrong by the rules above, as a line that starts at the end that answers, tell me and change nothing.
+- To take a library, a test suite or a tool out of the containers: give its files to the system, to its one container, or to `ignore`; take its component out; and where a decision, an invariant or a `uses` named it, name the component that now owns the files, or drop the `uses`. If the component had `forbids`, tell me which: `ael` checks them no longer once it is gone.
+- Leave contracts, checks, invariants and their bindings as they are, but for a name that has to change.
+- Keep the roles and boundaries where the repository has them: in `.cox/`, or, in a repository without `.cox/kcl.mod`, in `.ael/` beside the components, by the schemas of `.ael/ext/cox.k`. Do not move them from one to the other unless I ask.
+- `ael check` reports each change to a specification that is committed as `spec/readonly`, until I have reviewed and committed it. That is as it should be: leave those, tell me of them, and fix everything else.

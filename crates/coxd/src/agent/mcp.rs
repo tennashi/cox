@@ -1471,7 +1471,7 @@ mod tests {
         assert_eq!(
             offered,
             [
-                ("make_map", vec!["name", "drivers"]),
+                ("make_map", vec!["around"]),
                 ("make_contract", vec!["name", "about"]),
             ]
         );
@@ -1501,26 +1501,27 @@ mod tests {
     /// for the prompt in their workflow: what the text says is tried in
     /// [`calls`], with no workflow.
     #[test]
-    fn answers_the_map_prompt_with_the_form_of_a_vocabulary_after_it() {
+    fn answers_the_map_prompt_with_how_a_c4_map_is_written_after_it() {
         let (sent, _requests) = unbounded_channel();
         let got = ask(
             "prompts/get",
-            &json!({ "name": "make_map", "arguments": { "name": "shop" } }),
+            &json!({ "name": "make_map", "arguments": { "around": "store staff" } }),
         );
         let got = answer_now(&got, Path::new("/"), &sent).unwrap();
 
         assert_eq!(
             got["result"]["description"],
-            "Make the map `shop` of the project"
+            "Make the C4 map of the repository"
         );
         let messages = got["result"]["messages"].as_array().unwrap();
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0]["role"], "user");
         let text = messages[0]["content"]["text"].as_str().unwrap();
         assert!(
-            text.contains("`says`: one line on what the map shows"),
-            "the format"
+            text.contains("as I know it already: store staff."),
+            "{text}"
         );
+        assert!(text.contains("cox.C4Role(cox.component("), "the format");
     }
 
     /// A server with no tools and no prompts of its own, as one that
@@ -1564,7 +1565,7 @@ mod tests {
         assert_eq!(missing["error"]["code"], INVALID_PARAMS);
         let wrong = ask(
             "prompts/get",
-            &json!({ "name": "make_map", "arguments": { "name": 3 } }),
+            &json!({ "name": "make_map", "arguments": { "around": 3 } }),
         );
         let wrong = answer_now(&wrong, cwd, &sent).unwrap();
         assert_eq!(wrong["error"]["code"], INVALID_PARAMS);
