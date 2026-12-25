@@ -29,6 +29,9 @@
 //! with what it gives in place of Cox's, as `rust-analyzer` above, which
 //! checks the code as it is saved; named as `null`, as `gopls` above, it
 //! is not started at all. A server of the human's goes the same way.
+//! One named with `"off": true` is not started either, and keeps what
+//! the file says of it for when it is turned on again, as
+//! `"zls": { "command": ["zls"], "languages": ["zig"], "off": true }`.
 //!
 //! A server may also say where Cox gets its program from, its `source`,
 //! and at which `version`:
@@ -290,6 +293,9 @@ struct Entry {
     settings: Option<Value>,
     source: Option<SourceEntry>,
     version: Option<String>,
+    /// Whether it is not started, though the file says the rest of it.
+    #[serde(default)]
+    off: bool,
 }
 
 /// A file of servers: each by its name, or `null` for none.
@@ -309,9 +315,11 @@ enum Writer {
 }
 
 /// The servers Cox knows, the first of a language going before the rest.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Servers {
     servers: Vec<Server>,
+    /// Those a file turned off, each as it would run were it on.
+    off: Vec<Server>,
 }
 
 /// The file of a project, in its folder, that names servers of its own.
@@ -319,8 +327,12 @@ const PROJECT_SERVERS: &str = "servers.json";
 
 /// Cox's own servers.
 static BUILT_IN: LazyLock<Servers> = LazyLock::new(|| {
-    Servers::over(&[], include_str!("servers.json"), Writer::Trusted)
-        .unwrap_or_else(|error| panic!("Cox's servers.json: {error}"))
+    Servers::over(
+        &Servers::default(),
+        include_str!("servers.json"),
+        Writer::Trusted,
+    )
+    .unwrap_or_else(|error| panic!("Cox's servers.json: {error}"))
 });
 
 /// The variable of the environment that says `what` of the server `name`,
@@ -397,7 +409,7 @@ impl Servers {
         let mut left_out = Vec::new();
         for (path, writer) in files {
             let read = match std::fs::read_to_string(path) {
-                Ok(text) => Self::over(&servers.servers, &text, writer),
+                Ok(text) => Self::over(&servers, &text, writer),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(error) => Err(error.to_string()),
             };
@@ -441,17 +453,31 @@ impl Servers {
         &self.servers
     }
 
+    /// Those a file turned off, named as `null` or with `"off": true`,
+    /// each as it would run were it on, for the settings screen to turn
+    /// on again.
+    #[must_use]
+    pub fn off(&self) -> &[Server] {
+        &self.off
+    }
+
     /// The servers `text`, a file of servers `writer` wrote, names, ahead
     /// of those of `under` it leaves be.
-    fn over(under: &[Server], text: &str, writer: Writer) -> Result<Self, String> {
+    fn over(under: &Self, text: &str, writer: Writer) -> Result<Self, String> {
         let file: File = serde_json::from_str(text).map_err(|error| error.to_string())?;
         let named: Vec<String> = file.servers.keys().cloned().collect();
         let mut servers = Vec::new();
+        let mut off = Vec::new();
         for (name, entry) in file.servers {
+            let base = under
+                .servers
+                .iter()
+                .chain(&under.off)
+                .find(|server| server.name == name);
             let Some(entry) = entry else {
+                off.extend(base.cloned());
                 continue;
             };
-            let base = under.iter().find(|server| server.name == name);
             let given =
                 |what: &str, field: &Option<Vec<String>>, of_base: fn(&Server) -> &Vec<String>| {
                     field
@@ -475,7 +501,8 @@ impl Servers {
                 None if entry.command.is_some() => None,
                 None => base.and_then(|base| base.source.clone()),
             };
-            servers.push(Server {
+            let turned = if entry.off { &mut off } else { &mut servers };
+            turned.push(Server {
                 command: given("command", &entry.command, |base| &base.command)?,
                 languages: given("languages", &entry.languages, |base| &base.languages)?,
                 markers: entry
@@ -497,13 +524,13 @@ impl Servers {
                 name,
             });
         }
-        servers.extend(
-            under
-                .iter()
-                .filter(|server| !named.contains(&server.name))
-                .cloned(),
-        );
-        Ok(Self { servers })
+        let left = |under: &[Server]| -> Vec<Server> {
+            let left = under.iter().filter(|server| !named.contains(&server.name));
+            left.cloned().collect()
+        };
+        servers.extend(left(&under.servers));
+        off.extend(left(&under.off));
+        Ok(Self { servers, off })
     }
 
     /// The server that knows `language`, as the protocol names it, if one
@@ -546,7 +573,7 @@ mod tests {
     #[test]
     fn a_project_names_servers_over_coxs() {
         let servers = Servers::over(
-            &Servers::built_in().servers,
+            &Servers::built_in(),
             r#"{ "servers": {
                 "pylsp": { "command": ["pylsp"], "languages": ["python"] },
                 "rust-analyzer": { "settings": { "rust-analyzer": { "checkOnSave": true } } },
@@ -626,7 +653,7 @@ mod tests {
 
     #[test]
     fn a_project_says_the_version_and_not_the_source() {
-        let over = |text: &str, writer| Servers::over(&Servers::built_in().servers, text, writer);
+        let over = |text: &str, writer| Servers::over(&Servers::built_in(), text, writer);
         let older = over(
             r#"{ "servers": { "rust-analyzer": { "version": "2026-10-01" } } }"#,
             Writer::Project,
@@ -668,7 +695,7 @@ mod tests {
     fn a_source_is_github_with_its_asset_and_program_or_go() {
         let fails = |source: &str| {
             Servers::over(
-                &[],
+                &Servers::default(),
                 &format!(
                     r#"{{ "servers": {{ "zls": {{ "command": ["zls"], "languages": ["zig"],
                         "source": {source}, "version": "0.15.0" }} }} }}"#
@@ -685,7 +712,7 @@ mod tests {
         assert!(fails("{}").contains("either github"));
         assert!(fails(r#"{ "gitlab": "zigtools/zls" }"#).contains("gitlab"));
         let no_version = Servers::over(
-            &[],
+            &Servers::default(),
             r#"{ "servers": { "zls": { "command": ["zls"], "languages": ["zig"], "version": "" } } }"#,
             Writer::Trusted,
         );
@@ -727,7 +754,8 @@ mod tests {
 
     #[test]
     fn a_server_of_its_own_needs_a_command_and_languages() {
-        let fails = |text: &str| Servers::over(&[], text, Writer::Trusted).unwrap_err();
+        let fails =
+            |text: &str| Servers::over(&Servers::default(), text, Writer::Trusted).unwrap_err();
         assert_eq!(
             fails(r#"{ "servers": { "zls": { "languages": ["zig"] } } }"#),
             "the server zls has no command"
@@ -781,6 +809,49 @@ mod tests {
         assert_eq!(servers.of("zig").unwrap().command, ["/opt/zls"]);
         assert_eq!(servers.of("python"), None);
         assert!(servers.of("rust").is_some());
+    }
+
+    #[test]
+    fn a_server_turned_off_is_not_started_and_keeps_what_its_file_says_of_it() {
+        let root = Folder::new();
+        let user = root.join("user.json");
+        std::fs::write(
+            &user,
+            r#"{ "servers": {
+                "zls": { "command": ["/opt/zls"], "languages": ["zig"], "off": true },
+                "rust-analyzer": { "settings": { "x": 1 }, "off": true },
+                "gopls": null,
+                "gone": null
+            } }"#,
+        )
+        .unwrap();
+        let (servers, left_out) = Servers::of_project_in(Some(&user), &root, &|_| None);
+        assert!(left_out.is_empty(), "{left_out:?}");
+        assert_eq!(servers.of("zig"), None);
+        assert_eq!(servers.of("rust"), None);
+        assert_eq!(servers.of("go"), None);
+        let off = |name: &str| servers.off().iter().find(|server| server.name == name);
+        assert_eq!(off("zls").unwrap().command, ["/opt/zls"]);
+        assert_eq!(off("rust-analyzer").unwrap().settings, json!({ "x": 1 }));
+        let built_in = Servers::built_in();
+        assert_eq!(off("gopls"), built_in.of("go"));
+        assert_eq!(off("gone"), None);
+        assert_eq!(built_in.off(), &[] as &[Server]);
+
+        // A project turns one on again for its code, as the human has it.
+        std::fs::write(
+            root.join(PROJECT_SERVERS),
+            r#"{ "servers": { "zls": {}, "pyright": { "off": true } } }"#,
+        )
+        .unwrap();
+        let (servers, left_out) = Servers::of_project_in(Some(&user), &root, &|_| None);
+        assert!(left_out.is_empty(), "{left_out:?}");
+        assert_eq!(servers.of("zig").unwrap().command, ["/opt/zls"]);
+        assert_eq!(servers.of("python"), None);
+        let off: Vec<&str> = (servers.off().iter())
+            .map(|server| server.name.as_str())
+            .collect();
+        assert_eq!(off, ["pyright", "gopls", "rust-analyzer"]);
     }
 
     #[test]
