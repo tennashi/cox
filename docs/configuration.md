@@ -371,7 +371,7 @@ started and how long it took:
 
 | Span | Under | Tells | Carries |
 | --- | --- | --- | --- |
-| `turn` | nothing | A turn, from the line that started it to its end. | `ended`, as `cox.agent.turn.duration` has it. `cost`, what the chat's sessions cost more while it ran, in US dollars. `questions`, how many it asked you. `delegations`, how many subagents it asked for. The first turn of a subagent opened on this machine also carries what the `delegation` that asked for it does, but `child`. `left_out`, when the turn had more than 512 spans under it: how many are not in the trace. |
+| `turn` | nothing | A turn, from the line that started it to its end. | `ended`, as `cox.agent.turn.duration` has it. `cost`, what the chat's sessions cost more while it ran, in US dollars. `questions`, how many it asked you. `delegations`, how many subagents it asked for. `time.work`, `time.human` and `time.subagent`, the seconds of it that went to each, as `cox.agent.turn.time` has them. The first turn of a subagent opened on this machine also carries what the `delegation` that asked for it does, but `child`. `left_out`, when the turn had more than 512 spans under it: how many are not in the trace. |
 | `delegation` | `turn` | An agent asked for a subagent with `agent`. It has no length. | `prompt.bytes` and `context.bytes`, as `cox.subagent.handover.size` has them. `places`, as `cox.subagent.handover.places` has it. `goal`, whether a goal came with it. What the turn had done before it asked: `lead.seconds`, how long it had run, `lead.read`, `lead.search`, `lead.fetch`, `lead.execute`, `lead.change` and `lead.other`, the tool calls it had ended, as `cox.subagent.handover.lead.calls` has them, `lead.cost`, in US dollars, `lead.questions` and `lead.delegations`. `child`, the number of the chat it opened, when it opened one on this machine. |
 | `first_output` | `turn` | The wait until the agent first said or did something. | |
 | `tool_call` | `turn` | A tool call, with its wait for your permission. | `tool` and `result`, as `cox.agent.tool.calls` has them. `waited`, the seconds of it that waited for your permission. |
@@ -470,6 +470,8 @@ them as the service `cox-window`. `coxd` records every other.
 | `cox.daemon.process.duration` | histogram | s | `program`, `ended` | How long a program `coxd` ran and waited for took, as an indexer of the maps. `program` is the name of its file when it is one Cox knows, as `rust-analyzer`. `ended` is `ok`, `failed`, `deadline` or `stopped`. Its count is how many ran. |
 | `cox.daemon.telemetry.sends` | counter | {send} | `signal`, `result` | How often `coxd` sent its telemetry. `signal` is `metrics`, `logs` or `traces`. `result` is `ok`, `refused`, when the endpoint answered with an error, or `failed`, when it did not answer. |
 | `cox.agent.turn.duration` | histogram | s | `project`, `ended`, `role` | How long a turn of an agent took, from the line it was sent until it ended. `ended` says how: `done`, `stopped`, `too_long`, `too_many_requests`, `refused`, `failed`, `limited`, `closed`. `role` says who the turn's chat is: see below. Its count is how many turns ended. |
+| `cox.agent.turn.work` | histogram | s | `role` | How long a turn of an agent took without what it waited for you and for subagents: see below. A turn is in it however it ended. |
+| `cox.agent.turn.time` | counter | s | `role`, `spent` | How many seconds the turns of agents took, by what the time went to: `work`, the agent's own, `human`, a wait for you to answer what it asked, or `subagent`, a wait for a subagent. A turn is counted as it ends. |
 | `cox.agent.turn.first_output` | histogram | s | `project` | How long after a turn's line the agent first said or did something: text, a thought, a plan, a tool call, or something it asked. |
 | `cox.agent.tool.calls` | counter | {call} | `project`, `tool`, `result`, `role` | How many tool calls of agents ended. `tool` is the kind the agent said: `read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`, `switch_mode`. `result` is `completed`, `failed` or `cancelled`. |
 | `cox.agent.tool.duration` | histogram | s | `tool` | How long a tool call took, without the time it waited for you to give it permission. |
@@ -576,6 +578,27 @@ chat's child. A chat whose opener is deleted is told as `human` from
 then on. `coxd` works a role out from who opened each chat, which it
 keeps, so a subagent is told as one after `coxd` starts again. A sum
 over `role` is what the instrument told before it had the label.
+
+`cox.agent.turn.duration` is a turn's length by the clock, so it holds
+what the agent waited for: a turn that takes longer does not say an
+agent that works slower. `cox.agent.turn.time` splits that length in
+three parts that share no moment, so that they add up to it: the sum of
+the three over a `role` is the sum of `cox.agent.turn.duration` over
+it. `human` is a wait for you to answer a permission request or a
+question, as `cox.agent.ask.wait` has it. `subagent` is a wait for a
+subagent to end its turn, in `agent_report`, `agent_stop`,
+`agent_continue`, or an `agent` that waits for the report, until the
+call answers or the agent gives up on it. A moment waited for both
+counts as `human`: your answer would have ended it. `work` is the rest,
+and what `cox.agent.turn.work` measures of each turn. It holds what Cox
+cannot tell from the agent's work: the opening of a subagent, as the
+making of its worktree, an agent that starts in the turn, and the
+subagents Claude Code runs itself, with its own `Agent` and `Task`
+tools. A wait that outlives its turn counts up to the turn's end, and
+is none of the next turn's. They are not told by project, to keep the
+series few. `coxd` sets every series of `cox.agent.turn.time` to 0 as
+it starts, for each `role` but `other`, as it does of the handovers'
+below.
 
 The counters named `cox.subagent.handover.*` are sums over the
 handovers that `cox.subagent.handovers` counts, so each over that one is
@@ -711,6 +734,30 @@ curl -s http://127.0.0.1:19090/api/v1/query --data-urlencode \
 What happened since the last whole minute is counted once the next one
 begins, so a count read this way shows up to a minute late, and is not
 lost.
+
+`cox.agent.turn.duration` holds what a turn waited for you and for
+its subagents. To ask how long half of the turns of the last day took
+without those waits, by who the chat is:
+
+```sh
+curl -s http://127.0.0.1:19090/api/v1/query --data-urlencode \
+  'query=histogram_quantile(0.5, sum by (role, le) (rate(cox_agent_turn_work_seconds_bucket[1d])))'
+```
+
+To ask what share of the time of the turns of the last day went to the
+agents' own work, to waiting for you and to waiting for subagents, read
+`cox.agent.turn.time` as a total, as above, over the same total of
+every `spent`. The three shares of a `role` add up to 1:
+
+```sh
+curl -s http://127.0.0.1:19090/api/v1/query --data-urlencode \
+  'query=sum by (role, spent) (sum_over_time(((cox_agent_turn_time_seconds_total - last_over_time(cox_agent_turn_time_seconds_total[7d] offset 1m)) >= 0 or cox_agent_turn_time_seconds_total * 1)[1d:1m])) / ignoring (spent) group_left () (sum by (role) (sum_over_time(((cox_agent_turn_time_seconds_total - last_over_time(cox_agent_turn_time_seconds_total[7d] offset 1m)) >= 0 or cox_agent_turn_time_seconds_total * 1)[1d:1m])) > 0)'
+```
+
+A turn's time is counted as the turn ends, all of it at once, so a turn
+of hours is in the minute it ended in. To find the turns that waited
+long one at a time, read their `turn` spans, whose `time.human` and
+`time.subagent` say how long each waited.
 
 To compare how an agent handed work to its subagents before and after
 you changed how it does, ask the same of the days before and of the

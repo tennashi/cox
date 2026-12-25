@@ -10372,9 +10372,20 @@ fn the_telemetry_is_told_what_a_chat_s_agent_does_as_of_its_project() {
                 measured(1),
             ),
             ("turn.first_output{project=shop}", measured(1)),
+            ("turn.work{role=human}", measured(1)),
         ]
         .map(|(series, held)| (format!("cox.agent.{series}"), held));
-        assert_eq!(series_of(&sent, "cox.agent."), expected);
+        // How long the turn took is the clock's to say.
+        let (time, rest): (Vec<_>, Vec<_>) = series_of(&sent, "cox.agent.")
+            .into_iter()
+            .partition(|(series, _)| series.starts_with("cox.agent.turn.time"));
+        assert_eq!(rest, expected);
+        let time: Vec<_> = time.iter().map(|(series, _)| series.as_str()).collect();
+        assert_eq!(
+            time,
+            ["human", "subagent", "work"]
+                .map(|spent| format!("cox.agent.turn.time{{role=human,spent={spent}}}"))
+        );
         let chats = |stands| {
             held(
                 &sent,
@@ -10551,6 +10562,13 @@ fn span_of<'sent>(spans: &'sent [Spanned], name: &str, with: (&str, &str)) -> &'
     span
 }
 
+/// What `span` tells: its name, and the value of each thing it carries.
+/// A key is a word of Cox's own, as `time.work`, whatever a chat said.
+fn told_by(span: &Spanned) -> String {
+    let values: Vec<_> = span.carries.values().map(String::as_str).collect();
+    format!("{} {values:?}", span.name)
+}
+
 fn carries(span: &Spanned) -> Vec<(&str, &str)> {
     let carries = span.carries.iter();
     carries
@@ -10603,7 +10621,7 @@ fn a_turn_is_traced_as_where_its_time_went_with_nothing_the_chat_said() {
                 );
             }
             for said in SAID_IN_A_CHAT {
-                let told = format!("{} {:?}", span.name, span.carries);
+                let told = told_by(span);
                 assert!(!told.contains(said), "{told} holds {said:?}");
             }
         }
@@ -11148,11 +11166,75 @@ fn the_telemetry_is_told_how_much_an_agent_said_and_did_as_it_asked_for_a_subage
             assert_eq!(first.told(key), Some(told), "{key}");
         }
         for span in &spans {
-            let told = format!("{} {:?}", span.name, span.carries);
+            let told = told_by(span);
             for said in SAID_IN_A_CHAT.into_iter().chain(["look", "Look", "Read"]) {
                 assert!(!told.contains(said), "{told} holds {said:?}");
             }
         }
+    });
+}
+
+#[test]
+fn a_turn_that_waits_for_a_subagent_is_told_as_waiting_and_not_as_work() {
+    on_daemon(async {
+        let collector = Collector::start();
+        let home = TempDir::new();
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard) =
+            metered_daemon(&home, &agents, &collector, serde_json::json!({}));
+        let key = chat_in(&mut daemon, &mut heard, &home, "shop").await;
+        // allow-sleep: the wait and the work are to have lengths, which are time that passed
+        let pause = || std::thread::sleep(Duration::from_millis(5));
+        let ends = || AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn);
+
+        told(&mut daemon, &mut heard, &agents, 0, [opened_new()]).await;
+        submit(&mut daemon, key);
+        let look = hands_over(&mut daemon, key, Within::default(), A_BRIEF).unwrap();
+        pump(&mut daemon, &mut heard).await;
+        told(&mut daemon, &mut heard, &agents, 1, [opened_new()]).await;
+        let (answer, waited) = oneshot::channel();
+        let (wait, waited) = Wait::for_subagent(waited);
+        let chat = look.number;
+        daemon.asked(key, ChatRequest::WaitChat { chat, wait, answer });
+        pause();
+        told(&mut daemon, &mut heard, &agents, 1, [ends()]).await;
+        waited.await.unwrap().unwrap();
+        pause();
+        told(&mut daemon, &mut heard, &agents, 0, [ends()]).await;
+
+        let sent = collector.sent_by(&daemon.telemetry);
+        let seconds = |role, spent| {
+            let with = [("role", role), ("spent", spent)];
+            match held(&sent, "cox.agent.turn.time", &with) {
+                Some(Held::Total(seconds)) => seconds,
+                other => panic!("the time of {role} on {spent} is {other:?}"),
+            }
+        };
+        assert!(seconds("human", "subagent") >= 0.005, "the first pause");
+        assert!(seconds("human", "work") >= 0.005, "the second pause");
+        let none = |role, spent| seconds(role, spent).to_bits() == 0.0_f64.to_bits();
+        assert!(none("human", "human"));
+        assert!(
+            none("child_of_human", "subagent"),
+            "the subagent worked while the agent that opened it waited"
+        );
+        assert!(seconds("child_of_human", "work") >= 0.005);
+        for role in ["human", "child_of_human"] {
+            let work = held(&sent, "cox.agent.turn.work", &[("role", role)]);
+            assert_eq!(work, Some(Held::Measurements(1)), "{role}");
+        }
+
+        let spans = collector.spans_by(&daemon.telemetry);
+        let turn = span_of(&spans, "turn", ("role", "human"));
+        let time = |key| -> f64 { turn.told(key).unwrap().parse().unwrap() };
+        assert!(time("time.subagent") >= 0.005);
+        let parts = time("time.work") + time("time.human") + time("time.subagent");
+        #[expect(clippy::cast_precision_loss, reason = "a few milliseconds")]
+        let length = (turn.to - turn.from) as f64 / 1e9;
+        assert!(
+            (parts - length).abs() < 1e-6,
+            "{parts} is not the turn's {length}"
+        );
     });
 }
 

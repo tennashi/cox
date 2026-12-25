@@ -194,11 +194,14 @@ impl Measured {
                 );
             }
             Self::NotStarted { .. } => telemetry.count(Counter::StartFailures, &[project]),
-            Self::Turn { ended, time, .. } => telemetry.record(
-                Histogram::TurnDuration,
-                time.whole().as_secs_f64(),
-                &[project, ended.word(), role.word()],
-            ),
+            Self::Turn { ended, time, .. } => {
+                telemetry.lasted(
+                    Histogram::TurnDuration,
+                    time.whole(),
+                    &[project, ended.word(), role.word()],
+                );
+                time.record(telemetry, role);
+            }
             Self::Handed { handover, .. } => handover.record(telemetry, role),
             Self::FirstOutput(took) => {
                 telemetry.record(Histogram::TurnFirstOutput, took.as_secs_f64(), &[project]);
@@ -307,7 +310,7 @@ impl Noted {
                 opened_by,
             } => {
                 let failed = matches!(ended, Ended::Failed | Ended::Limited);
-                let told = turn_told(ended, did, opened_by);
+                let told = turn_told(ended, time, did, opened_by);
                 vec![span("turn", time.whole(), &told).failed_if(failed)]
             }
             Measured::Handed { handover, child } => {
@@ -413,15 +416,22 @@ fn start_spans(
     std::iter::once(whole).chain(parts).collect()
 }
 
-/// What the span of a turn that ended as `ended` says carries, in which
-/// the agent `did` this, the first of a subagent `opened_by` a handover.
-fn turn_told(ended: Ended, did: Tally, opened_by: Option<Handover>) -> Vec<(&'static str, Told)> {
+/// What the span of a turn that ended as `ended` says carries, whose
+/// `time` went to this, in which the agent `did` this, the first of a
+/// subagent `opened_by` a handover.
+fn turn_told(
+    ended: Ended,
+    time: Split,
+    did: Tally,
+    opened_by: Option<Handover>,
+) -> Vec<(&'static str, Told)> {
     let mut told = vec![
         ("ended", Told::Word(ended.word())),
         ("cost", Told::Dollars(did.cost.dollars())),
         ("questions", Told::Number(did.questions.into())),
         ("delegations", Told::Number(did.delegations.into())),
     ];
+    told.extend(time.told());
     told.extend(opened_by.iter().flat_map(Handover::told));
     told
 }

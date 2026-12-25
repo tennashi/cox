@@ -10,6 +10,10 @@ use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::chat::handover::Role;
+use crate::telemetry::traces::Told;
+use crate::telemetry::{Counter, Histogram, Telemetry};
+
 /// What a moment of a turn went to. The one list, [`Self::EACH`], gives
 /// the label `spent` its words and the span of a turn its keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,6 +174,39 @@ impl Split {
             TimeOn::Subagent => self.subagent,
         }
     }
+
+    /// Records the work on [`Histogram::TurnWork`], and each part on
+    /// [`Counter::TurnTime`], a part of no length too, of a chat that is
+    /// `role`.
+    pub fn record(&self, telemetry: &Telemetry, role: Role) {
+        telemetry.lasted(Histogram::TurnWork, self.work, &[role.word()]);
+        self.count(telemetry, role);
+    }
+
+    /// Adds each part to its series of [`Counter::TurnTime`].
+    fn count(&self, telemetry: &Telemetry, role: Role) {
+        for what in TimeOn::EACH {
+            let seconds = self.on(what).as_secs_f64();
+            telemetry.add(Counter::TurnTime, seconds, &[role.word(), what.word()]);
+        }
+    }
+
+    /// It as the attributes of the turn's span.
+    #[must_use]
+    pub fn told(&self) -> [(&'static str, Told); 3] {
+        TimeOn::EACH.map(|what| (what.key(), Told::Seconds(self.on(what).as_secs_f64())))
+    }
+}
+
+/// Tells `telemetry`, as coxd starts, none of every series
+/// [`Counter::TurnTime`] has, as [`handover::starts`] does of its own, so
+/// that the first turn of a run is counted.
+///
+/// [`handover::starts`]: crate::chat::handover::starts
+pub fn starts(telemetry: &Telemetry) {
+    for role in Role::EACH {
+        Split::default().count(telemetry, role);
+    }
 }
 
 /// How long `whiles` last together, each moment counted once.
@@ -237,6 +274,55 @@ mod tests {
         assert_eq!(before, Split::of(turn(), &[]));
         assert_eq!(after, before);
         assert_eq!(parts(after), [seconds(100), seconds(0), seconds(0)]);
+    }
+
+    #[test]
+    fn every_series_a_turn_s_time_adds_to_is_told_none_as_coxd_starts() {
+        use crate::telemetry::testing::{Collector, Held, Series};
+        let start = Instant::now();
+        let at = |second| start + seconds(second);
+        let series = |turns: bool| {
+            let collector = Collector::start();
+            let telemetry = collector.telemetry();
+            starts(&telemetry);
+            for role in Role::EACH.into_iter().filter(|_| turns) {
+                let waits = [Wait::for_human(at(1), at(3))];
+                Split::of(start..at(10), &waits).record(&telemetry, role);
+            }
+            let mut sent = collector.sent_by(&telemetry);
+            sent.retain(|series| series.name == "cox.agent.turn.time");
+            sent.sort_by_key(|series| series.labels.clone());
+            sent
+        };
+        let named = |sent: &[Series]| -> Vec<_> {
+            let series = sent.iter();
+            series.map(|series| series.labels.clone()).collect()
+        };
+
+        let started = series(false);
+        assert_eq!(started.len(), Role::EACH.len() * TimeOn::EACH.len());
+        for series in &started {
+            assert_eq!(series.held, Held::Total(0.0), "{series:?}");
+        }
+        let turned = series(true);
+        assert_eq!(
+            named(&turned),
+            named(&started),
+            "a turn adds to no series that was not told none"
+        );
+        let of_the_human: Vec<_> = turned
+            .iter()
+            .filter(|series| series.labels["role"] == "human")
+            .map(|series| (series.labels["spent"].as_str(), series.held))
+            .collect();
+        assert_eq!(
+            of_the_human,
+            [
+                ("human", Held::Total(2.0)),
+                ("subagent", Held::Total(0.0)),
+                ("work", Held::Total(8.0)),
+            ]
+        );
     }
 
     #[test]
