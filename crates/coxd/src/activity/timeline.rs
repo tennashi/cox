@@ -89,10 +89,7 @@ pub struct Sub {
 /// chat stands in `told`, or null when coxd keeps no such chat.
 #[must_use]
 pub fn timeline(told: &Told, of: &Of) -> Value {
-    let read = crate::storage::path(crate::storage::Kept::Chats)
-        .ok_or_else(|| anyhow::anyhow!("no place keeps the chats"))
-        .and_then(|path| kept(&Store::read(&path)?, of.chat));
-    match read {
+    match super::reading(|store| kept(store, of.chat)) {
         Ok(Some(kept)) => story(&kept, told, &TimeZone::system(), cox_core::store::now()),
         Ok(None) => Value::Null,
         Err(error) => {
@@ -156,15 +153,12 @@ fn kept(store: &Store, chat: ChatId) -> anyhow::Result<Option<Kept>> {
 /// chat of Cox's own as run in the home of `told`.
 #[must_use]
 pub fn command(told: &Told, of: &OfCommand) -> Value {
-    let read = crate::storage::path(crate::storage::Kept::Chats)
-        .ok_or_else(|| anyhow::anyhow!("no place keeps the chats"))
-        .and_then(|path| {
-            let store = Store::read(&path)?;
-            let Some(entry) = store.entry(of.chat, of.number)? else {
-                return Ok(None);
-            };
-            Ok(Some((entry, folder(&store, of.chat, &told.home)?)))
-        });
+    let read = super::reading(|store| {
+        let Some(entry) = store.entry(of.chat, of.number)? else {
+            return Ok(None);
+        };
+        Ok(Some((entry, folder(store, of.chat, &told.home)?)))
+    });
     match read {
         Ok(Some((entry, folder))) => command_of(&entry, &folder),
         Ok(None) => Value::Null,
