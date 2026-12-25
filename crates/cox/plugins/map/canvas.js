@@ -38,7 +38,7 @@
 import { faintBeside, pulled, tiedTo } from "./area.js";
 import { APART, apart, around, faced, leftOfTop, shape } from "./beside.js";
 import { ICON } from "./icons.js";
-import { hint } from "./owned.js";
+import { hint, shownIn } from "./owned.js";
 import { EVERYTHING, contractBadge, sameLine } from "./pick.js";
 import { narrow } from "./wide.js";
 
@@ -168,6 +168,7 @@ export function setMap(map, changed, who = null) {
     ? { top: { ...map.top, left: drivers, right: [], lines: map.top.lines.filter((line) => among(line.from) && among(line.to)) }, levels: {} }
     : (slice ?? map);
   marks = { idle, ends: new Set(slice?.ends ?? []) };
+  const cardless = shownIn(map);
   map = { ...map, top: drawn.top, levels: drawn.levels };
   const wire = (line) => [
     line.from,
@@ -191,6 +192,9 @@ export function setMap(map, changed, who = null) {
     };
     for (const part of Object.keys(level.parts)) parents[part] ??= id;
   }
+  // A type on no card is in the level it is shown in, where that is
+  // drawn, so that the page goes there for it and keeps it chosen.
+  for (const [id, level] of Object.entries(cardless)) if (level === "root" || levels[level]) parents[id] ??= level;
   states = Object.fromEntries((map.states ?? []).map((state) => [state.id, state]));
   places = map.places ?? {};
   order = Object.keys(places).sort();

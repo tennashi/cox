@@ -8,13 +8,22 @@
 //! Of what is generated, the types are kept, and the level each box that
 //! owns code opens on: the rest of the map stays as `.ael/` tells it,
 //! its drift too.
+//!
+//! A box that opens on the boxes inside it and owns code itself, as
+//! what those share, keeps its level: the types of that code are its
+//! own, on the map and in no level, found from the types that use them.
 
 use std::collections::BTreeMap;
 
-use cox_editor::map::generated::{Generated, Line, NodeKind};
+use cox_editor::map::generated::{Generated, Line, NodeKind, Type, Use};
 use cox_editor::map::vocabulary::Vocabulary;
 use cox_editor::scip::Index;
 use serde_json::{Value, json};
+
+/// What follows a box's id in the id of the node that owns its code in
+/// the vocabulary, where a box with a level owns none: no component's id
+/// has a `:`.
+const CODE: &str = ":code";
 
 /// `map`, the map of an AEL repository, with the types `index` has of
 /// the code its boxes own: `files` are the repository's, each by its path
@@ -45,7 +54,11 @@ pub(crate) fn typed(
     if claimed.is_empty() {
         return Ok(map.clone());
     }
-    let vocabulary = Vocabulary::parse(&vocabulary(map, &claimed).to_string())
+    let stands: BTreeMap<String, &str> = (claimed.keys())
+        .filter(|owner| map.levels.contains_key(**owner))
+        .map(|owner| (format!("{owner}{CODE}"), *owner))
+        .collect();
+    let vocabulary = Vocabulary::parse(&vocabulary(map, &claimed, &stands).to_string())
         .map_err(|error| error.problems.join("; "))?;
     let mut generated =
         cox_editor::map::generate::generate(index, &vocabulary, files_from, &[], &BTreeMap::new());
@@ -55,17 +68,41 @@ pub(crate) fn typed(
             typed.levels.insert(owner, level);
         }
     }
-    for (id, ty) in generated.types {
-        let opens = typed.levels.get(&ty.owner);
-        if opens.is_none_or(|level| level.size.is_none()) {
-            continue;
-        }
+    for (id, mut ty) in generated.types {
         if let Some(node) = generated.nodes.remove(&id) {
+            owned_by_the_boxes(&mut ty, &stands);
             typed.nodes.insert(id.clone(), node);
             typed.types.insert(id, ty);
         }
     }
     Ok(typed)
+}
+
+/// Names in `ty`, for each node of `stands` it names, the box that node
+/// owns the code of: as who owns it, where it and its members are used,
+/// and what its fields and its functions go to.
+fn owned_by_the_boxes(ty: &mut Type, stands: &BTreeMap<String, &str>) {
+    let own = |node: &mut String| {
+        if let Some(owner) = stands.get(node.as_str()) {
+            *node = (*owner).to_owned();
+        }
+    };
+    let used = |uses: &mut Vec<Use>| {
+        uses.iter_mut()
+            .filter_map(|used| used.node.as_mut())
+            .for_each(own);
+    };
+    own(&mut ty.owner);
+    used(&mut ty.uses);
+    for field in &mut ty.fields {
+        used(&mut field.uses);
+        field.to.iter_mut().for_each(own);
+    }
+    for function in &mut ty.functions {
+        used(&mut function.uses);
+        let calls = function.calls.iter_mut();
+        calls.filter_map(|call| call.node.as_mut()).for_each(own);
+    }
 }
 
 /// What each owner claims of `files`, into `claimed`: `files` are in the
@@ -101,7 +138,20 @@ pub(super) fn claims<'f>(
 /// `map` as a vocabulary, in JSON: its nodes, each with the files it
 /// owns, of `claimed`, its top and its levels, every line a person's, so
 /// that none is made of the code between two boxes.
-fn vocabulary(map: &Generated, claimed: &BTreeMap<&str, Vec<&str>>) -> Value {
+///
+/// A vocabulary's box opens on a level or owns code, not both: each node
+/// of `stands`, by id, is in no level, and owns there what the box it
+/// stands for claims.
+fn vocabulary(
+    map: &Generated,
+    claimed: &BTreeMap<&str, Vec<&str>>,
+    stands: &BTreeMap<String, &str>,
+) -> Value {
+    let files = |owner: &str| claimed.get(owner).map_or(&[][..], Vec::as_slice);
+    let standing = stands.iter().map(|(id, owner)| {
+        let node = json!({ "name": id, "kind": "part", "lines": "hand", "files": files(owner) });
+        (id.clone(), node)
+    });
     let nodes = map.nodes.iter().map(|(id, node)| {
         let name = match node.name.trim() {
             "" => id,
@@ -111,7 +161,11 @@ fn vocabulary(map: &Generated, claimed: &BTreeMap<&str, Vec<&str>>) -> Value {
             NodeKind::Part => "part",
             _ => "outside",
         };
-        let files = claimed.get(id.as_str()).map_or(&[][..], Vec::as_slice);
+        let files = if map.levels.contains_key(id) {
+            &[][..]
+        } else {
+            files(id)
+        };
         let node = json!({ "name": name, "kind": kind, "lines": "hand", "files": files });
         (id.clone(), node)
     });
@@ -129,7 +183,7 @@ fn vocabulary(map: &Generated, claimed: &BTreeMap<&str, Vec<&str>>) -> Value {
         Some((id.clone(), level))
     });
     json!({
-        "nodes": nodes.collect::<serde_json::Map<String, Value>>(),
+        "nodes": nodes.chain(standing).collect::<serde_json::Map<String, Value>>(),
         "top": {
             "center": map.top.center,
             "left": map.top.left,

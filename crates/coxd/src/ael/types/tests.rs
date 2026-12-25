@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use cox_editor::map::generated::{DriftKind, Generated, NodeKind};
+use cox_editor::map::generated::{DriftKind, Generated, Level, NodeKind, Type};
 use cox_editor::scip::{Document, Index, Occurrence, SymbolInformation, kind, role};
 use prost::Message as _;
 use serde_json::Value;
@@ -76,8 +76,9 @@ fn rust(path: &str) -> String {
 }
 
 /// The files of the shop the index is of, each by its path from the
-/// repository's folder: the orders' cart and its items, the core's own
-/// entry, which holds a cart, and the printer's driver.
+/// repository's folder: the orders' cart and its items, the entry, which
+/// the core owns itself, holds a cart, and an item comes from, and the
+/// printer's driver.
 const FILES: [(&str, &str); 3] = [
     (
         "apps/core/src/orders/cart.rs",
@@ -86,7 +87,8 @@ const FILES: [(&str, &str); 3] = [
              items: Vec<Item>,\n\
          }\n\
          pub struct Item {\n    \
-             name: String,\n\
+             name: String,\n    \
+             from: Entry,\n\
          }\n\
          impl Cart {\n    \
              pub fn add(&mut self, item: Item) {\n        \
@@ -95,12 +97,21 @@ const FILES: [(&str, &str); 3] = [
              }\n\
          }\n\
          impl Item {\n    \
-             pub fn rename(&mut self) {}\n\
+             pub fn rename(&mut self) {}\n    \
+             pub fn enter(&self) {\n        \
+                 self.from.open();\n        \
+                 self.from.cart;\n    \
+             }\n\
          }\n",
     ),
     (
         "apps/core/src/entry.rs",
-        "pub struct Entry {\n    cart: Cart,\n}\n",
+        "pub struct Entry {\n    \
+             cart: Cart,\n\
+         }\n\
+         impl Entry {\n    \
+             pub fn open(&self) {}\n\
+         }\n",
     ),
     ("apps/printer/src/driver.rs", "pub struct Driver {}\n"),
 ];
@@ -112,28 +123,42 @@ fn index() -> Index {
     cart.define("orders/cart/Cart#", kind::STRUCT, 1, "Cart", (0, 3));
     cart.define("orders/cart/Cart#items.", kind::FIELD, 2, "items", (2, 2));
     cart.refer("orders/cart/Item#", 2, "Item");
-    cart.define("orders/cart/Item#", kind::STRUCT, 4, "Item", (4, 6));
+    cart.define("orders/cart/Item#", kind::STRUCT, 4, "Item", (4, 7));
     cart.define("orders/cart/Item#name.", kind::FIELD, 5, "name", (5, 5));
+    cart.define("orders/cart/Item#from.", kind::FIELD, 6, "from", (6, 6));
+    cart.refer("entry/Entry#", 6, "Entry");
     cart.define(
         "orders/cart/impl#[Cart]add().",
         kind::METHOD,
-        8,
+        9,
         "add",
-        (8, 11),
+        (9, 12),
     );
-    cart.refer("orders/cart/Item#", 8, "Item");
-    cart.refer("orders/cart/impl#[Item]rename().", 9, "rename");
-    cart.refer("orders/cart/Cart#items.", 10, "items");
+    cart.refer("orders/cart/Item#", 9, "Item");
+    cart.refer("orders/cart/impl#[Item]rename().", 10, "rename");
+    cart.refer("orders/cart/Cart#items.", 11, "items");
     cart.define(
         "orders/cart/impl#[Item]rename().",
         kind::METHOD,
-        14,
+        15,
         "rename",
-        (14, 14),
+        (15, 15),
     );
+    cart.define(
+        "orders/cart/impl#[Item]enter().",
+        kind::METHOD,
+        16,
+        "enter",
+        (16, 19),
+    );
+    cart.refer("orders/cart/Item#from.", 17, "from");
+    cart.refer("entry/impl#[Entry]open().", 17, "open");
+    cart.refer("orders/cart/Item#from.", 18, "from");
+    cart.refer("entry/Entry#cart.", 18, "cart");
     entry.define("entry/Entry#", kind::STRUCT, 0, "Entry", (0, 2));
     entry.define("entry/Entry#cart.", kind::FIELD, 1, "cart", (1, 1));
     entry.refer("orders/cart/Cart#", 1, "Cart");
+    entry.define("entry/impl#[Entry]open().", kind::METHOD, 4, "open", (4, 4));
     driver.define("driver/Driver#", kind::STRUCT, 0, "Driver", (0, 0));
     let documents = [cart, entry, driver].into_iter().map(|file| Document {
         relative_path: file.path.to_owned(),
@@ -208,7 +233,7 @@ fn a_box_that_owns_code_opens_on_the_types_of_its_code() {
         types,
         [
             ("shop/driver/Driver", "printer_driver"),
-            ("shop/entry/Entry", "core:own"),
+            ("shop/entry/Entry", "core"),
             ("shop/orders/cart/Cart", "orders"),
             ("shop/orders/cart/Item", "orders"),
         ]
@@ -233,16 +258,122 @@ fn a_box_that_owns_code_opens_on_the_types_of_its_code() {
         "shop/orders/cart/Cart",
         "shop/orders/cart/Item"
     ));
-    // What the core owns itself opens in the box of its own code, whose
-    // type's field names a type of the orders beside it.
-    assert!(map.levels["core"].parts.contains_key("core:own"));
-    let own = &map.levels["core:own"];
-    assert_eq!(own.parts.keys().collect::<Vec<_>>(), ["shop/entry/Entry"]);
-    assert!(line("core:own", "shop/entry/Entry", "orders"));
     // A line of the level above that goes on to no type stays, to the
     // edge of the box opened.
     assert!(line("orders", "handy", "orders"));
     assert!(map.levels.contains_key("printer_driver"));
+}
+
+/// The nodes `ty` names beside itself: who owns it, where it and its
+/// members are used from, and what its fields and its functions go to.
+fn named(ty: &Type) -> Vec<&str> {
+    let uses = (ty.fields.iter().map(|field| &field.uses))
+        .chain(ty.functions.iter().map(|function| &function.uses))
+        .chain([&ty.uses]);
+    let from = uses.flatten().filter_map(|used| used.node.as_deref());
+    let to = ty.fields.iter().flat_map(|field| &field.to);
+    let calls = ty.functions.iter().flat_map(|function| &function.calls);
+    let on = calls.filter_map(|call| call.node.as_deref());
+    let named = from.chain(to.map(String::as_str)).chain(on);
+    named.chain([ty.owner.as_str()]).collect()
+}
+
+#[test]
+fn the_levels_hold_the_components_and_the_types_and_no_other_box() {
+    let map = shop(&index());
+    let bundle = bundle();
+    let known = |id: &str| bundle.components.contains_key(id) || map.types.contains_key(id);
+    for (opens, level) in &map.levels {
+        assert!(known(opens), "{opens}");
+        for part in level.parts.keys() {
+            assert!(known(part), "{part} in {opens}");
+        }
+        for line in &level.lines {
+            assert!(known(&line.from) && known(&line.to), "{line:?} in {opens}");
+        }
+    }
+    for id in map.nodes.keys() {
+        assert!(known(id), "{id}");
+    }
+    for ty in map.types.values() {
+        for node in named(ty) {
+            assert!(known(node), "{node} in {}", ty.id);
+        }
+    }
+    // The core and the shop open on the components inside them alone.
+    let parts = |level: &str| -> Vec<&str> {
+        let parts = map.levels[level].parts.keys();
+        parts.map(String::as_str).collect()
+    };
+    assert_eq!(parts("core"), ["orders", "slips"]);
+    assert_eq!(parts("shop"), bundle.inside("shop").collect::<Vec<_>>());
+}
+
+#[test]
+fn a_type_of_what_a_box_with_boxes_inside_owns_is_in_no_level_and_found_from_those_that_use_it() {
+    let map = shop(&index());
+    let entry = "shop/entry/Entry";
+    assert_eq!(map.types[entry].owner, "core");
+    assert_eq!(map.nodes[entry].kind, NodeKind::Type);
+    let placed = map
+        .levels
+        .values()
+        .any(|level| level.parts.contains_key(entry));
+    assert!(!placed);
+
+    // An item of the orders comes from it, calls it and reads its field:
+    // each names it as a type of the map, or the core that owns it.
+    let item = map.detail("shop/orders/cart/Item").unwrap();
+    let from = item.ty.fields.iter().find(|field| field.name == "from");
+    assert_eq!(from.unwrap().to, ["core"]);
+    let enter = item
+        .ty
+        .functions
+        .iter()
+        .find(|function| function.name == "enter");
+    let calls: Vec<(&str, Option<&str>, Option<&str>)> = (enter.unwrap().calls.iter())
+        .map(|call| {
+            (
+                call.name.as_str(),
+                call.key.as_deref(),
+                call.node.as_deref(),
+            )
+        })
+        .filter(|(_, _, node)| *node == Some(entry))
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            ("Entry::open", Some("shop/entry/Entry::open"), Some(entry)),
+            ("Entry.cart", Some("shop/entry/Entry.cart"), Some(entry)),
+        ]
+    );
+    assert_eq!(item.to["shop/entry/Entry.cart"], ["orders"]);
+
+    // Its own detail answers, and says who uses it.
+    let detail = map.detail(entry).unwrap();
+    let open = &detail.ty.functions[0];
+    assert_eq!(open.name, "open");
+    let by = &open.uses[0];
+    assert_eq!(by.function.as_deref(), Some("shop/orders/cart/Item::enter"));
+    assert_eq!(by.node.as_deref(), Some("shop/orders/cart/Item"));
+    let cart = &map.types["shop/orders/cart/Cart"];
+    let held = cart.uses.iter().find(|used| used.within == "Entry.cart");
+    assert_eq!(held.unwrap().node.as_deref(), Some("core"));
+}
+
+#[test]
+fn a_type_of_a_box_in_no_level_with_none_inside_it_is_in_no_level() {
+    let files: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
+    let mut bundle = bundle();
+    bundle.components.get_mut("printer_driver").unwrap().parent = None;
+    let told = super::super::map::generated(&bundle, &files, "");
+    let map = typed(&told, &files, "", &index()).unwrap();
+    assert_eq!(map.types["shop/driver/Driver"].owner, "printer_driver");
+    assert!(map.nodes.contains_key("shop/driver/Driver"));
+    assert!(!map.levels.contains_key("printer_driver"));
+    let placed = |level: &Level| level.parts.contains_key("shop/driver/Driver");
+    assert!(!map.levels.values().any(placed));
 }
 
 #[test]
@@ -391,15 +522,15 @@ impl Indexed {
     }
 }
 
-/// What the C4 map of the shop has whatever its index: its levels, the
-/// box of the core's own code, and what `ael check` found, which no
+/// What the C4 map of the shop has whatever its index: its levels, of
+/// the components inside each, and what `ael check` found, which no
 /// index is waited for to tell.
 fn assert_told_as_the_ael_folder_tells(told: &Told) {
     assert!(told.whole);
     let map = told.map.as_ref().unwrap();
     assert_eq!(map.top.center, "shop");
     let parts: Vec<&String> = map.levels["core"].parts.keys().collect();
-    assert_eq!(parts, ["core:own", "orders", "slips"]);
+    assert_eq!(parts, ["orders", "slips"]);
     assert!(map.levels["shop"].parts.contains_key("printer_driver"));
     assert_ne!(map.drift, []);
     assert!(map.drift.iter().all(|drift| drift.kind == DriftKind::Spec));
@@ -439,7 +570,7 @@ fn the_types_of_an_ael_repository_fill_in_once_its_code_is_indexed() {
     let cart = &map.types["shop/orders/cart/Cart"];
     assert_eq!(cart.owner, "orders");
     assert_eq!(cart.file, "directories/shop/apps/core/src/orders/cart.rs");
-    assert_eq!(map.types["shop/entry/Entry"].owner, "core:own");
+    assert_eq!(map.types["shop/entry/Entry"].owner, "core");
     let lines = &map.levels["orders"].lines;
     let between = |line: &&cox_editor::map::generated::Line| {
         line.from == "shop/orders/cart/Cart" && line.to == "shop/orders/cart/Item"
@@ -459,7 +590,18 @@ fn the_types_of_an_ael_repository_fill_in_once_its_code_is_indexed() {
         outline["map"]["nodes"]["shop/orders/cart/Cart"]["kind"],
         "type"
     );
-    assert!(outline["map"]["levels"]["core:own"]["size"].is_array());
+    // A type of what the core owns itself is told as the core's, and no
+    // box but the components is told, or opens.
+    assert_eq!(outline["map"]["types"]["shop/entry/Entry"]["box"], "core");
+    assert_eq!(outline["map"]["nodes"]["shop/entry/Entry"]["kind"], "type");
+    for told in ["levels", "nodes"] {
+        let ids = outline["map"][told].as_object().unwrap().keys();
+        let other: Vec<&String> = ids.filter(|id| id.contains(':')).collect();
+        assert_eq!(other, [] as [&String; 0], "{told}");
+    }
+    let levels = outline["map"]["levels"].as_object().unwrap();
+    let placed = |level: &Value| level["parts"].get("shop/entry/Entry").is_some();
+    assert!(!levels.values().any(placed));
     let part = Part::Type("shop/orders/cart/Cart".to_owned());
     let detail: Value = serde_json::from_str(&told.json(&part)).unwrap();
     assert_eq!(detail["tag"].as_str(), told.tag.as_deref());
@@ -482,11 +624,14 @@ fn the_types_of_an_ael_repository_fill_in_once_its_code_is_indexed() {
         calls,
         [("function", "Item::rename"), ("field", "Cart.items")]
     );
-    // Who names it is told too: the entry's field, in the box of the
-    // core's own code.
+    // Who names it is told too: the entry's field, in what the core owns
+    // itself.
     let named = &detail["type"]["uses"][0];
     assert_eq!(named["in"], "Entry.cart");
-    assert_eq!(named["node"], "core:own");
+    assert_eq!(named["node"], "core");
+    let part = Part::Type("shop/entry/Entry".to_owned());
+    let detail: Value = serde_json::from_str(&told.json(&part)).unwrap();
+    assert_eq!(detail["type"]["box"], "core");
 
     // Asked again, the map is the one drawn, not drawn again.
     let again = indexed.told();
@@ -512,12 +657,10 @@ fn what_changed_in_a_file_falls_on_its_types_and_on_the_boxes_around_them() {
         ]
     );
     assert_eq!(changed["shop/orders/cart/Cart"].files, 1);
-    // What the core owns itself falls on the box of its own code, and on
-    // the core around it.
+    // What the core owns itself falls on its type, and on the core.
     indexed.shop.write(FILES[1].0, "pub struct Entry {}\n");
     let changed = indexed.settled().changed;
     assert_eq!(changed["shop/entry/Entry"].files, 1);
-    assert_eq!(changed["core:own"].files, 1);
     assert_eq!(changed["core"].files, 2);
     assert_eq!(changed["shop"].files, 2);
 }

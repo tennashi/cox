@@ -509,11 +509,11 @@ fn a_file_is_of_the_component_whose_glob_says_the_most_of_its_path() {
         owner("directories/shop/apps/core/src/slips/queue.ts"),
         Some("slips")
     );
-    // The core has components inside it: what it owns itself is of the
-    // box of its own code.
+    // The core has components inside it, and owns itself what none of
+    // them does.
     assert_eq!(
         owner("directories/shop/apps/core/src/entry.ts"),
-        Some("core:own")
+        Some("core")
     );
     assert_eq!(
         owner("directories/shop/apps/printer/src/driver.ts"),
@@ -570,74 +570,30 @@ fn the_module_says_what_is_left_out_or_nothing_is() {
 }
 
 #[test]
-fn the_box_of_own_code_says_the_first_glob_that_holds_a_file_and_how_many_more_do() {
-    let owns = |globs: Value| {
-        let inspected = inspected_with(|id, found| {
-            if id == "core" {
-                found["impl_binding"] = json!({ "owns": globs });
-            }
-        });
-        Bundle::of(&inspected, CHECKED, Some(COLLECTED)).unwrap()
-    };
-    let files = [
-        "apps/core/package.json",
-        "apps/core/src/entry.ts",
-        "apps/core/src/orders/rules.ts",
-        "packages/wire/index.ts",
-    ];
-    let files: Vec<String> = files.iter().map(|file| (*file).to_owned()).collect();
-    let own = |bundle: &Bundle| {
-        let map = super::map::generated(bundle, &files, "directories/shop/");
-        map.nodes["core:own"].clone()
-    };
-    let said = |bundle: &Bundle| own(bundle).code;
-    // The rules are the orders', and nothing is in `packages/queue`.
-    let many = owns(json!([
-        "packages/queue/**",
-        "apps/core/src/**",
-        "apps/core/*.json",
-        "packages/wire/**",
-    ]));
-    assert_eq!(said(&many).as_deref(), Some("apps/core/src and 2 more"));
-    // Those it holds files by are told where it is chosen or pointed at.
-    assert_eq!(
-        own(&many).owns,
-        ["apps/core/src", "apps/core/*.json", "packages/wire"]
-    );
-    let two = owns(json!(["apps/core/docs/**", "apps/core/src/*.ts"]));
-    assert_eq!(said(&two).as_deref(), Some("apps/core/src/*.ts"));
-    assert_eq!(said(&bundle()).as_deref(), Some("apps/core/src"));
-}
-
-#[test]
-fn a_component_that_owns_code_and_opens_on_no_types_has_a_box_of_its_own_code() {
+fn a_level_holds_the_components_inside_it_and_nothing_else() {
     let files = [
         "apps/core/src/orders/rules.ts",
         "apps/core/src/entry.ts",
         "apps/printer/src/driver.ts",
     ];
     let files: Vec<String> = files.iter().map(|file| (*file).to_owned()).collect();
-    let map = super::map::generated(&bundle(), &files, "");
-    // The core opens on its components, so the box is one of them.
-    let own = &map.nodes["core:own"];
-    assert_eq!(own.name, "Store core's own code");
-    assert_eq!(own.kind, NodeKind::Part);
-    assert_eq!(own.code.as_deref(), Some("apps/core/src"));
-    assert_eq!(own.place, map.nodes["core"].place);
-    let parts: Vec<&String> = map.levels["core"].parts.keys().collect();
-    assert_eq!(parts, ["core:own", "orders", "slips"]);
-    // A component in a level with none inside it opens on its own types.
-    let boxes: Vec<&String> = (map.nodes.keys())
-        .filter(|id| id.ends_with(":own"))
-        .collect();
-    assert_eq!(boxes, ["core:own"]);
+    let bundle = bundle();
+    let map = super::map::generated(&bundle, &files, "");
+    // The core owns a file itself, and the shop's containers are in its
+    // level as the core's parts are in the core's.
+    assert_eq!(map.files["apps/core/src/entry.ts"], "core");
+    let parts = |level: &str| -> Vec<&str> {
+        let parts = map.levels[level].parts.keys();
+        parts.map(String::as_str).collect()
+    };
+    assert_eq!(parts("core"), ["orders", "slips"]);
+    assert_eq!(parts("shop"), bundle.inside("shop").collect::<Vec<_>>());
     assert_eq!(map.levels.keys().collect::<Vec<_>>(), ["core", "shop"]);
-    // With no file of its own, the core has no such box.
-    let map = super::map::generated(&bundle(), &files[..1], "");
-    assert!(!map.nodes.contains_key("core:own"));
+    let declared: Vec<&String> = bundle.components.keys().collect();
+    assert_eq!(map.nodes.keys().collect::<Vec<_>>(), declared);
 
-    // One in no level has a level of that box alone; a system around the
-    // project owns none of its code, whatever it says.
+    // A component in no level, with none inside it, owns its files and
+    // opens on nothing; a system around the project owns what it says.
     let inspected = inspected_with(|id, found| match id {
         "printer_driver" => {
             found["entity"]["body"]["Component"]
@@ -650,18 +606,11 @@ fn a_component_that_owns_code_and_opens_on_no_types_has_a_box_of_its_own_code() 
     });
     let bundle = Bundle::of(&inspected, CHECKED, Some(COLLECTED)).unwrap();
     let map = super::map::generated(&bundle, &files, "");
-    assert_eq!(
-        map.files["apps/printer/src/driver.ts"],
-        "printer_driver:own"
-    );
-    let level = &map.levels["printer_driver"];
-    assert_eq!(
-        level.parts.keys().collect::<Vec<_>>(),
-        ["printer_driver:own"]
-    );
+    assert_eq!(map.files["apps/printer/src/driver.ts"], "printer_driver");
     assert_eq!(map.files["apps/core/src/entry.ts"], "printers");
-    assert!(!map.nodes.contains_key("printers:own"));
-    assert!(!map.levels.contains_key("printers"));
+    assert_eq!(map.levels.keys().collect::<Vec<_>>(), ["core", "shop"]);
+    let declared: Vec<&String> = bundle.components.keys().collect();
+    assert_eq!(map.nodes.keys().collect::<Vec<_>>(), declared);
 }
 
 #[test]
