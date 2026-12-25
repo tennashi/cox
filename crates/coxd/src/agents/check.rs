@@ -165,7 +165,7 @@ pub fn find(program: &str, path: Option<&std::ffi::OsStr>, here: &Path) -> Optio
 }
 
 /// Whether `file` is a program: a file that someone may run.
-pub(super) fn runs(file: &Path) -> bool {
+pub(crate) fn runs(file: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::metadata(file)
         .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
