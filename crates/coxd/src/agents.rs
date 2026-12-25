@@ -18,6 +18,10 @@
 //!    `registry` in `settings.json`, as `{"registry":
 //!    "https://mirror.example.com/registry.json"}`.
 //!
+//! With no agent on the command line, a new chat talks to the agent
+//! `settings.json` names: one of the human's, or else one of the
+//! registry's, by the name the registry gives it.
+//!
 //! An agent of the registry whose program the human installed already,
 //! as with Homebrew or `npm install -g`, runs that program, where it is
 //! on Cox's `PATH`, not one Cox fetches or downloads (see `installed.rs`).
@@ -139,6 +143,9 @@ pub struct Agents(Arc<Mutex<Lists>>);
 struct Lists {
     /// The agent of the command line, if it gives one.
     command: Vec<String>,
+    /// The agent the settings name for a new chat to talk to, which it
+    /// does while the command line gives none.
+    named: Option<String>,
     own: Vec<Known>,
     /// The registry's agents, each as the registry runs it.
     listed: Vec<Known>,
@@ -300,7 +307,23 @@ impl Lists {
                 .filter(|listed| !self.own.iter().any(|own| self.same(own, listed)))
                 .map(|listed| self.located(listed)),
         );
+        if let Some(at) = self.named_listed(&all) {
+            all[0] = all.remove(at);
+        }
         all
+    }
+
+    /// Where in `all`, every agent with the human's first, the agent of
+    /// the registry is that a new chat talks to: the one the settings
+    /// name, while the command line gives no agent and the human lists
+    /// none of that name, so that no agent comes first.
+    fn named_listed(&self, all: &[Known]) -> Option<usize> {
+        let named = self.named.as_deref()?;
+        if !self.command.is_empty() || !all.first()?.command.is_empty() {
+            return None;
+        }
+        all.iter()
+            .position(|known| known.listed && known.name == named)
     }
 
     /// The agents to choose from: every one but those the human turned
@@ -330,8 +353,9 @@ impl Agents {
 
     /// The agents of `named`, the one of `own` a new chat talks to, then
     /// the rest of `own`, then `listed`; or, when `own` has none of that
-    /// name, as [`Self::new`] has them with no command, which a chat says
-    /// it cannot start.
+    /// name, the one of `listed` named so, then `own`, then the rest of
+    /// `listed`; or, when neither has one, as [`Self::new`] has them with
+    /// no command, which a chat says it cannot start.
     #[must_use]
     pub fn named(named: &str, own: Vec<Known>, listed: Vec<Known>) -> Self {
         Self::arranged(Vec::new(), Some(named), own, listed)
@@ -345,9 +369,10 @@ impl Agents {
         own: Vec<Known>,
         listed: Vec<Known>,
     ) -> Self {
-        let own = first(&command, named, own);
+        let own = first(&command, named, own, &listed);
         Self(Arc::new(Mutex::new(Lists {
             command,
+            named: named.map(str::to_owned),
             own,
             listed,
             path: OsString::new(),
@@ -403,7 +428,8 @@ impl Agents {
     fn relist(&self, named: Option<&str>, own: Vec<Known>) {
         {
             let mut lists = self.lock();
-            lists.own = first(&lists.command, named, own);
+            lists.own = first(&lists.command, named, own, &lists.listed);
+            lists.named = named.map(str::to_owned);
         }
         self.locate();
     }
@@ -419,7 +445,8 @@ impl Agents {
         {
             let mut lists = self.lock();
             lists.command = command;
-            lists.own = first(&lists.command, named, own);
+            lists.own = first(&lists.command, named, own, &lists.listed);
+            lists.named = named.map(str::to_owned);
         }
         self.locate();
     }
@@ -674,12 +701,20 @@ fn is_variable(name: &str) -> bool {
 }
 
 /// The agents of `command`, the agent of the command line, or with none,
-/// of the one of `own` that `named` names, then the rest of `own`.
-fn first(command: &[String], named: Option<&str>, mut own: Vec<Known>) -> Vec<Known> {
+/// of the one of `own` that `named` names, then the rest of `own`. When
+/// `own` has none of that name, no agent comes first, for the one of
+/// `listed`, the registry's, named so to take its place (see
+/// [`Lists::all`]).
+fn first(
+    command: &[String],
+    named: Option<&str>,
+    mut own: Vec<Known>,
+    listed: &[Known],
+) -> Vec<Known> {
     let at = named.filter(|_| command.is_empty()).and_then(|named| {
         let at = own.iter().position(|known| known.name == named);
-        if at.is_none() {
-            tracing::error!("agents.json lists no agent named {named}, which settings.json names");
+        if at.is_none() && listed.iter().all(|known| known.name != named) {
+            tracing::error!("Cox knows no agent named {named}, which settings.json names");
         }
         at
     });
@@ -1111,6 +1146,49 @@ mod tests {
         assert_eq!(ids(&agents), ["", "Codex"]);
         assert_eq!(agents.of(None).name, "No agent");
         assert_eq!(agents.of(None).command, Vec::<String>::new());
+    }
+
+    #[test]
+    fn with_no_command_a_new_chat_talks_to_the_agent_of_the_registry_the_settings_name() {
+        let known = |id: &str, name: &str, command: &str, listed: bool| Known {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            command: args(command),
+            listed,
+            program: Program::Named,
+        };
+        let own = || vec![known("Codex", "Codex", "my-agent --acp", false)];
+        let listed = || {
+            vec![
+                known("registry:amp", "Amp", "npx -y amp-acp", true),
+                known("registry:gemini", "Gemini CLI", "npx -y gemini --acp", true),
+            ]
+        };
+        let ids = |agents: &Agents| -> Vec<String> {
+            agents.all().into_iter().map(|known| known.id).collect()
+        };
+
+        let agents = Agents::named("Gemini CLI", own(), listed());
+        assert_eq!(ids(&agents), ["registry:gemini", "Codex", "registry:amp"]);
+        assert_eq!(agents.of(None).command, args("npx -y gemini --acp"));
+        // Turned off, it stays the one a new chat talks to.
+        assert_eq!(agents.offered()[0].id, "registry:gemini");
+
+        // The registry arrives after the settings were read.
+        let agents = Agents::named("Amp", own(), Vec::new());
+        assert_eq!(ids(&agents), ["", "Codex"]);
+        agents.list(listed());
+        assert_eq!(ids(&agents), ["registry:amp", "Codex", "registry:gemini"]);
+
+        // One of the human's named so goes before the registry's, and
+        // the agent of the command line before both.
+        let agents = Agents::named("Codex", own(), listed());
+        assert_eq!(ids(&agents)[0], "Codex");
+        let agents = Agents::new(args("cox-fake-agent tour"), own(), listed());
+        agents.relist(Some("Amp"), own());
+        assert_eq!(ids(&agents)[0], "cox-fake-agent");
+        agents.relist(None, own());
+        assert_eq!(ids(&agents)[0], "cox-fake-agent");
     }
 
     #[test]

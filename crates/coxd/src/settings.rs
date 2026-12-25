@@ -817,9 +817,9 @@ fn keep_home_in(file: &Path, home: &Path) -> anyhow::Result<()> {
     keep_in(file, "home", Some(Value::String(home.to_owned())))
 }
 
-/// Keeps `agent`, by its name in `agents.json`, as the agent a new chat
-/// talks to when the command line names none, or, with none, names none,
-/// in this Cox's `settings.json`.
+/// Keeps `agent`, by its name in `agents.json`, or the name the registry
+/// gives it, as the agent a new chat talks to when the command line names
+/// none, or, with none, names none, in this Cox's `settings.json`.
 ///
 /// # Errors
 ///
