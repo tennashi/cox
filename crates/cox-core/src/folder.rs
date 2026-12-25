@@ -18,6 +18,19 @@ pub fn taken(to: &Path, from: &Path) -> bool {
     to.exists() && to.canonicalize().ok() != from.canonicalize().ok()
 }
 
+/// Why a project cannot be named `name`, which is its folder's name too,
+/// if it cannot.
+#[must_use]
+pub fn why_not_named(name: &str) -> Option<&'static str> {
+    if name.is_empty() {
+        return Some("A project needs a name.");
+    }
+    if name.starts_with('.') || name.contains(['/', '\\']) {
+        return Some("The name is its folder's: no / in it, nor a . first.");
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::taken;

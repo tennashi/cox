@@ -99,8 +99,8 @@ impl Workspace {
                     .hover(|style| style.bg(rgb(HOVER)).text_color(rgb(FOREGROUND)))
                     .tooltip(tip("New project"))
                     .child(icon(Icon::Plus, 16., FAINT))
-                    .on_hint_click(cx.listener(|workspace, _, _, _| {
-                        workspace.new_project();
+                    .on_hint_click(cx.listener(|workspace, _, window, cx| {
+                        workspace.new_project(window, cx);
                     })),
             )
             .child(self.render_settings_button(cx))

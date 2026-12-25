@@ -841,6 +841,54 @@ fn a_folder_opened_with_a_slash_after_it_is_of_its_project() {
 }
 
 #[test]
+fn a_project_is_made_as_its_draft_says_or_not_at_all() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let (store, _) = one_chat(&home.join("elsewhere"));
+        let (mut daemon, mut told) = daemon_of_silent(&store, &home);
+        let projects = home.join("projects");
+        std::fs::create_dir_all(projects.join("taken")).unwrap();
+        let draft = |name: &str| wire::Draft {
+            name: Some(name.to_owned()),
+            about: Some(" Sells teas. ".to_owned()),
+            directory: Some("app".to_owned()),
+        };
+
+        // A name a folder there has, or that is no folder's, makes none.
+        for name in ["taken", "a/b", ".hidden"] {
+            daemon.act(ToDaemon::NewProject(draft(name)));
+        }
+        daemon.settle();
+        assert_eq!(store.projects().unwrap().len(), 1);
+        assert!(!projects.join("a").exists() && !projects.join(".hidden").exists());
+
+        daemon.act(ToDaemon::NewProject(draft(" shop ")));
+        daemon.act(ToDaemon::NewProject(wire::Draft::default()));
+        daemon.settle();
+
+        let kept = store.projects().unwrap();
+        let folders: Vec<_> = kept[1..].iter().map(|kept| kept.folder.clone()).collect();
+        assert_eq!(
+            folders,
+            [projects.join("shop"), projects.join("untitled-1")]
+        );
+        assert!(folders.iter().all(|folder| folder.is_dir()));
+        assert_eq!(kept[1].about.as_deref(), Some("Sells teas."));
+        assert_eq!(kept[2].about, None);
+        // The window's card is told to make the first directory, of the
+        // project that was given one alone.
+        let mut directories = Vec::new();
+        while let Ok(message) = told.try_recv() {
+            if let FromDaemon::MakeDirectory { project, typed } = message {
+                directories.push((project, typed));
+            }
+        }
+        assert_eq!(directories, [(kept[1].id, "app".to_owned())]);
+    });
+}
+
+#[test]
 fn a_chat_opens_in_a_folder_again_in_a_new_project_once_its_project_was_deleted() {
     on_daemon(async {
         let home = TempDir::new();

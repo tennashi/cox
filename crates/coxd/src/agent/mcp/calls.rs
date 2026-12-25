@@ -1051,8 +1051,8 @@ fn propose_name_tool() -> Value {
     {
         "name": PROPOSE_NAME,
         "description": "Proposes a name for this chat's project to the human, which is the \
-            name of the project's folder too. A new project starts with no name of its own, \
-            as `untitled-1`, for you and the human to work out what it is to be: once that \
+            name of the project's folder too. A project made with no name starts as \
+            `untitled-1`, for you and the human to work out what it is to be: once that \
             is clear, propose a short name for it, as a folder is named, with no / in it nor \
             a . first. The human sees it on a card in the conversation, and renames the \
             project to it or lets it be; it is not the project's name until they do. \

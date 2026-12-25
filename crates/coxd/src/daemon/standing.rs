@@ -371,7 +371,7 @@ pub(super) fn talks(message: &ToDaemon, thread: u64) -> bool {
         | ToDaemon::Habit(_)
         | ToDaemon::Pulse { .. }
         | ToDaemon::Open { .. }
-        | ToDaemon::NewProject
+        | ToDaemon::NewProject(_)
         | ToDaemon::NewProjectAside
         | ToDaemon::NewChat { .. }
         | ToDaemon::StageOf { .. }
@@ -566,7 +566,7 @@ pub(super) fn directly<'a>(
         | ToDaemon::Habit(_)
         | ToDaemon::Pulse { .. }
         | ToDaemon::Open { .. }
-        | ToDaemon::NewProject
+        | ToDaemon::NewProject(_)
         | ToDaemon::NewProjectAside
         | ToDaemon::NewChat { .. }
         | ToDaemon::StageOf { .. }
@@ -1962,7 +1962,7 @@ pub(super) fn takes(message: &ToDaemon, standing: u64) -> bool {
         | ToDaemon::Habit(_)
         // What is done to no chat.
         | ToDaemon::Open { .. }
-        | ToDaemon::NewProject
+        | ToDaemon::NewProject(_)
         | ToDaemon::NewProjectAside
         | ToDaemon::NewChat { .. }
         | ToDaemon::StageOf { .. }
@@ -3121,7 +3121,7 @@ mod tests {
             ToDaemon::SetGoal { key: 1, goal: None },
             ToDaemon::SaveToWiki { key: 1 },
             ToDaemon::Float { open: true },
-            ToDaemon::NewProject,
+            ToDaemon::NewProject(wire::Draft::default()),
         ] {
             assert_eq!(did(message.clone()), None, "{message:?}");
         }

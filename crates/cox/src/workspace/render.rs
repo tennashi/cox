@@ -1,10 +1,11 @@
 //! How the window draws itself: the rail, the stage and the panel side by
 //! side, and the settings or a project's card over them.
 
-use gpui::{App, Context, Div, MouseButton, Window, deferred, div, prelude::*, px, rgb};
+use gpui::{AnyView, App, Context, Div, MouseButton, Window, deferred, div, prelude::*, px, rgb};
 
 use super::{
-    BACKDROP, NewChat, NewProject, NextChat, PreviousChat, RAIL_WIDTH, ToggleChat, Workspace,
+    BACKDROP, NewChat, NewProject, NextChat, OpenCard, PreviousChat, RAIL_WIDTH, ToggleChat,
+    Workspace,
 };
 use crate::chat::region::{self, AddRegionToChat};
 use crate::float::ToggleStanding;
@@ -49,10 +50,14 @@ impl Workspace {
         )
     }
 
-    /// The card of a project, over the window and dimming it, while it is
-    /// open: a click beside it closes it.
+    /// The card of a project, or the one that makes a project, over the
+    /// window and dimming it, while it is open: a click beside it closes
+    /// it.
     fn render_project_card(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let (card, _) = self.project_card.as_ref()?;
+        let card: AnyView = match self.project_card.as_ref()? {
+            OpenCard::Edit { card, .. } => card.clone().into(),
+            OpenCard::Make { card, .. } => card.clone().into(),
+        };
         Some(
             deferred(
                 div()
@@ -71,9 +76,10 @@ impl Workspace {
                         MouseButton::Left,
                         cx.listener(|workspace, _, window, cx| {
                             workspace.close_project_card(window, cx);
+                            workspace.close_new_project_card(window, cx);
                         }),
                     )
-                    .child(card.clone()),
+                    .child(card),
             )
             .with_priority(3),
         )
@@ -207,8 +213,8 @@ impl Workspace {
             .on_action(cx.listener(|workspace, _: &NewChat, window, cx| {
                 workspace.open(None, window, cx);
             }))
-            .on_action(cx.listener(|workspace, _: &NewProject, _, _| {
-                workspace.new_project();
+            .on_action(cx.listener(|workspace, _: &NewProject, window, cx| {
+                workspace.new_project(window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &OpenSettings, window, cx| {
                 workspace.open_settings(window, cx);

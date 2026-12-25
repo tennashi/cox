@@ -1125,6 +1125,10 @@ pub struct Daemon {
     /// shows as [`Self::reveals`] without taking the keyboard from the
     /// float.
     thread_shows: Vec<u64>,
+    /// The projects made with a first directory given, and what was
+    /// typed of it, which the window's card makes once it is told of
+    /// the project.
+    first_directories: Vec<(ProjectId, String)>,
     /// The project the human chose last, by its place in the projects, as
     /// kept past a restart.
     chosen: usize,
@@ -1357,6 +1361,7 @@ impl Daemon {
             relays: door::WindowRelays::default(),
             last_id: 0,
             reveals: Vec::new(),
+            first_directories: Vec::new(),
             thread_shows: Vec::new(),
             chosen: 0,
             window_id: None,
@@ -2317,15 +2322,57 @@ impl Daemon {
             .expect("some number is free")
     }
 
-    /// Makes a project with nothing set yet, in a folder of its own (see
-    /// [`Self::untitled`]), and answers its folder.
-    fn new_project(&mut self) -> Option<PathBuf> {
-        let folder = self.untitled();
+    /// The folder of a project to be named `name`, in the projects of
+    /// Cox's home, or why none can be named so.
+    fn named(&self, name: &str) -> Result<PathBuf, String> {
+        if let Some(why) = cox_core::folder::why_not_named(name) {
+            return Err(why.to_owned());
+        }
+        let folder = self.projects[0]
+            .folder
+            .join(crate::settings::PROJECTS)
+            .join(name);
+        if folder.exists() || self.project_at(&folder).is_some() {
+            return Err("There is a folder of that name there already.".to_owned());
+        }
+        Ok(folder)
+    }
+
+    /// Makes a project in a folder of its own, named `name`, or, with
+    /// none, with nothing set yet (see [`Self::untitled`]), and answers
+    /// its folder.
+    fn new_project(&mut self, name: Option<&str>) -> Option<PathBuf> {
+        let folder = match name.map(str::trim).filter(|name| !name.is_empty()) {
+            None => self.untitled(),
+            Some(name) => self
+                .named(name)
+                .inspect_err(|why| tracing::error!(name, "the project is not made: {why}"))
+                .ok()?,
+        };
         if let Err(error) = std::fs::create_dir_all(&folder) {
             tracing::error!("cannot make {}: {error}", folder.display());
             return None;
         }
         Some(folder)
+    }
+
+    /// Makes the project `draft` says, with a chat in it, which the
+    /// window shows, and has its card make its first directory, if the
+    /// draft gives one.
+    fn make_project(&mut self, draft: &wire::Draft) {
+        let Some(folder) = self.new_project(draft.name.as_deref()) else {
+            return;
+        };
+        let index = self.project(folder);
+        if let Some(about) = &draft.about {
+            self.set_about(index, about);
+        }
+        let key = self.open_in(index, OpenedBy::Human, None, None);
+        self.reveals.push(key);
+        let typed = draft.directory.as_deref().map_or_default(str::trim);
+        if let (Some(project), false) = (self.projects[index].id, typed.is_empty()) {
+            self.first_directories.push((project, typed.to_owned()));
+        }
     }
 
     /// Opens a chat in the project at `index`, as `by` opens it, set up
@@ -2593,13 +2640,9 @@ impl Daemon {
             ToDaemon::Open { folder } => {
                 self.open(folder);
             }
-            ToDaemon::NewProject => {
-                if let Some(folder) = self.new_project() {
-                    self.open(Some(folder));
-                }
-            }
+            ToDaemon::NewProject(draft) => self.make_project(&draft),
             ToDaemon::NewProjectAside => {
-                if let Some(folder) = self.new_project() {
+                if let Some(folder) = self.new_project(None) {
                     let index = self.project(folder);
                     self.open_in(index, OpenedBy::Human, None, None);
                 }
@@ -5713,6 +5756,9 @@ impl Daemon {
         }
         for key in std::mem::take(&mut self.thread_shows) {
             self.tell(FromDaemon::ThreadShows { key });
+        }
+        for (project, typed) in std::mem::take(&mut self.first_directories) {
+            self.tell(FromDaemon::MakeDirectory { project, typed });
         }
         self.tell_homes();
         let now = Instant::now();

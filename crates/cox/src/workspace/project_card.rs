@@ -10,8 +10,14 @@
 //! repository and be linked to a remote. A repository's worktrees are
 //! listed under it, wherever they are, each with how it stands. A
 //! project whose folder is not there says so. Escape, the ×, or a click beside the card closes it.
+//!
+//! A project is made on a card of its own (see [`new`]), which makes
+//! nothing until the human asks.
 
 mod directory;
+mod new;
+
+pub use new::{Make, NewProjectCard};
 
 use crate::ui::depth::Stand as _;
 use coxd::theme::OVERLAY;
@@ -25,9 +31,9 @@ use std::sync::Arc;
 
 use cox_core::store::ProjectId;
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Image, KeyBinding,
-    MouseButton, ScrollHandle, SharedString, Subscription, Window, actions, div, img, prelude::*,
-    px, rgb,
+    App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Image,
+    KeyBinding, MouseButton, ScrollHandle, SharedString, Subscription, Window, actions, div, img,
+    prelude::*, px, rgb,
 };
 
 use crate::ui::button::{INPUT_HEIGHT, Kind, button};
@@ -47,6 +53,11 @@ actions!(
     [
         /// Closes the card of the project.
         CloseProjectCard,
+        /// Gives the keyboard to the next input of the card that makes a
+        /// project.
+        NextInput,
+        /// Gives the keyboard to the input before, there.
+        PreviousInput,
     ]
 );
 
@@ -62,13 +73,14 @@ const ROW_HEIGHT: f32 = 34.;
 /// How big the square of the project's icon is.
 const ICON_SIZE: f32 = 44.;
 
-/// Binds the key that closes the card.
+/// Binds the key that closes the card, and those that go from an input
+/// to the next on the card that makes a project.
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new(
-        "escape",
-        CloseProjectCard,
-        Some(KEY_CONTEXT),
-    )]);
+    cx.bind_keys([
+        KeyBinding::new("escape", CloseProjectCard, Some(KEY_CONTEXT)),
+        KeyBinding::new("tab", NextInput, Some(KEY_CONTEXT)),
+        KeyBinding::new("shift-tab", PreviousInput, Some(KEY_CONTEXT)),
+    ]);
 }
 
 /// The human renamed the project, and so its folder.
@@ -153,6 +165,44 @@ fn input_box(
         .text_size(px(13.))
         .text_color(rgb(FOREGROUND))
         .child(input.clone())
+}
+
+/// The heading of a card, `title`, with the × that closes it, as `close`
+/// does.
+fn header(
+    title: String,
+    close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    div()
+        .px(px(22.))
+        .py(px(16.))
+        .flex()
+        .items_center()
+        .gap_2()
+        .border_b_1()
+        .border_color(rgb(BORDER))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(16.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title),
+        )
+        .child(
+            div()
+                .id("close-project-card")
+                .debug_selector(|| "close-project-card".to_owned())
+                .size(px(26.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(8.))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(HOVER)))
+                .child(icon(Icon::Close, 14., FAINT))
+                .on_hint_click(close),
+        )
 }
 
 /// What the line under the input of a directory says.
@@ -349,7 +399,15 @@ impl ProjectCard {
     /// none, the project's, or clones the repository whose URL it holds
     /// into one named after it, in the background, if it can.
     fn make_directory(&mut self, cx: &mut Context<Self>) {
-        let mut typed = self.directory.read(cx).text().trim().to_owned();
+        let typed = self.directory.read(cx).text().trim().to_owned();
+        self.make_directory_of(&typed, cx);
+    }
+
+    /// Makes the directory `typed` names, or, when it names none, the
+    /// project's, or clones the repository whose URL it is into one
+    /// named after it, in the background, if it can.
+    pub fn make_directory_of(&mut self, typed: &str, cx: &mut Context<Self>) {
+        let mut typed = typed.trim().to_owned();
         if typed.is_empty() {
             typed = named(&self.standing.folder);
         }
@@ -719,40 +777,6 @@ impl ProjectCard {
                     .then(|| missing(&self.standing.folder)),
             )
             .collect()
-    }
-
-    /// The card's heading, with the × that closes it.
-    fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        div()
-            .px(px(22.))
-            .py(px(16.))
-            .flex()
-            .items_center()
-            .gap_2()
-            .border_b_1()
-            .border_color(rgb(BORDER))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(16.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!("Edit {}", named(&self.standing.folder))),
-            )
-            .child(
-                div()
-                    .id("close-project-card")
-                    .debug_selector(|| "close-project-card".to_owned())
-                    .size(px(26.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(8.))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(rgb(HOVER)))
-                    .child(icon(Icon::Close, 14., FAINT))
-                    .on_hint_click(cx.listener(|_, _, _, cx| cx.emit(Dismissed))),
-            )
     }
 
     /// The input of the project's name, under its heading, with what it
@@ -1225,11 +1249,8 @@ impl ProjectCard {
 /// and its folder with it, if it cannot.
 #[must_use]
 pub fn why_not_renamed(standing: &Standing, name: &str) -> Option<&'static str> {
-    if name.is_empty() {
-        return Some("A project needs a name.");
-    }
-    if name == "." || name == ".." || name.starts_with('.') || name.contains(['/', '\\']) {
-        return Some("The name is its folder's: no / in it, nor a . first.");
+    if let Some(why) = cox_core::folder::why_not_named(name) {
+        return Some(why);
     }
     if name == named(&standing.folder) {
         return None;
@@ -1305,7 +1326,10 @@ impl Render for ProjectCard {
                 motion.scroll(&card.scroll, window.line_height());
                 cx.notify();
             }))
-            .child(self.render_header(cx))
+            .child(header(
+                format!("Edit {}", named(&self.standing.folder)),
+                cx.listener(|_, _, _, cx| cx.emit(Dismissed)),
+            ))
             .child(
                 div()
                     .id("project-card-body")
