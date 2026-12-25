@@ -8,6 +8,7 @@ import { canOpen, chain, node, partsOf, placeOf, placesDrawn, stateOf, statesDra
 import { h } from "../dom.js";
 import { driftIn } from "../drift.js";
 import { ICON } from "../icons.js";
+import { ownedBy } from "../owned.js";
 import { row as fold } from "../plain/folds.js";
 import { place } from "./chips.js";
 import { coded } from "./figure.js";
@@ -175,6 +176,7 @@ function head(target, close) {
     "div.hd",
     h("div.ttl", id ? iconOf(id) : null, h("b", name), id ? null : h("span.tag", target.kind === "state" ? "共有状態" : "接続"), where ? h("span.tag", placesDrawn().find((one) => one.id === where)?.name) : null, h("span.grow"), h("button.close", { "aria-label": "詳細を閉じる", onclick: close }, "×")),
     id && node(id).says ? h("p.doc", node(id).says) : null,
+    id ? ownedBy(node(id)).map((path) => h("p.k.where", path)) : null,
   );
 }
 

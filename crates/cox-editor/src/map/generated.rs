@@ -217,6 +217,11 @@ pub struct Node {
     /// kind of type, as `struct`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+    /// The folders and files it owns, told where it is chosen or
+    /// pointed at rather than on its card: none where the map does not
+    /// say them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub owns: Vec<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub many: bool,
 }

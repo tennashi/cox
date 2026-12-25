@@ -38,6 +38,7 @@
 import { faintBeside, pulled, tiedTo } from "./area.js";
 import { APART, apart, around, faced, leftOfTop, shape } from "./beside.js";
 import { ICON } from "./icons.js";
+import { hint } from "./owned.js";
 import { EVERYTHING, contractBadge, sameLine } from "./pick.js";
 import { narrow } from "./wide.js";
 
@@ -649,14 +650,15 @@ const NAME = "600 14.5px";
 const CODE = "400 11.5px";
 // A card's name over what it is in the code, on three lines at most
 // between them, in the `room` right of `x`, around the middle of `h`;
-// where some was cut, all of it shows as the card is pointed at.
+// where some was cut, all of it shows as the card is pointed at, as
+// does the code it owns.
 function label(p, x, room, h) {
   const name = wrapped(p.name, NAME, room, 2);
   const code = p.code ? wrapped(p.code, CODE, room, 3 - name.length) : [];
   const from = (h - 17 * name.length - 14 * code.length - (code.length ? 2 : 0)) / 2;
-  const cut = [...name, ...code].some((line) => line.endsWith("…"));
+  const told = hint(p, [...name, ...code].some((line) => line.endsWith("…")));
   return (
-    (cut ? `<title>${esc(p.name)}${p.code ? `\n${esc(p.code)}` : ""}</title>` : "") +
+    (told ? `<title>${esc(told)}</title>` : "") +
     name
       .map(
         (line, i) =>
