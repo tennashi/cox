@@ -6,11 +6,17 @@
 //! lasts, which the settings screen changes (see [`listing`]), over what
 //! Cox knows (see [`cox_editor::lsp::servers`]). The app holds them as a
 //! global, which the stages find them in.
+//!
+//! Which program runs a server is the human's to choose, of those on this
+//! machine and the one Cox gets (see [`binary`] and [`coxd::binaries`]):
+//! with no choice, what Cox gets, where it gets one, or else the program
+//! on `PATH`.
 
 pub mod listing;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::rc::Rc;
@@ -19,6 +25,7 @@ use cox_editor::lsp::{self, Client, Error, Server, Status, languages};
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 
 use coxd::agents::download;
+use coxd::binaries::{self, Binary, Choice, Kind, Managed, Prefers, Runs};
 use coxd::settings::DIRECTORIES;
 use coxd::storage::Kept;
 
@@ -40,13 +47,13 @@ type Running = HashMap<(PathBuf, String), Entity<LanguageServer>>;
 impl Global for Servers {}
 
 impl Default for Servers {
-    /// Servers started as programs: got as each says, for a server that
-    /// says where from on this platform, or else found on `PATH` (see
-    /// [`download::server_program`]).
+    /// Servers started as programs: the one the human chose of each, or
+    /// else got as the server says, for one that says where from on this
+    /// platform, or found on `PATH` (see [`to_start`]).
     fn default() -> Self {
         Self::new(Rc::new(|server, root| {
             Box::pin(async move {
-                let server = download::server_program(server)
+                let server = to_start(server)
                     .map_err(|error| Error::Io(std::io::Error::other(format!("{error:#}"))))?;
                 Client::start(&server, &root).await
             })
@@ -124,6 +131,84 @@ fn root_of(cwd: &Path, path: &Path, markers: &[String]) -> Option<PathBuf> {
     Some(directory.unwrap_or_else(|| cwd.to_owned()))
 }
 
+/// The programs of `server` on this machine, on `PATH` as Cox has it, what
+/// Cox gets of it on this platform, and which runs, as the human chose.
+/// No program was asked its version (see [`Binary::versioned`]). It reads
+/// the folders of the `PATH` and `settings.json`, so it is not for where
+/// the window draws.
+#[must_use]
+pub fn binary(server: &Server) -> Binary {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let choice = binaries::chosen(Kind::Server, &server.name);
+    binary_on(server, &path, choice.as_ref())
+}
+
+/// The programs of `server` on `path`, a `PATH`, what Cox gets of it, and
+/// which runs, with `choice` as what the human chose.
+fn binary_on(server: &Server, path: &OsStr, choice: Option<&Choice>) -> Binary {
+    let managed =
+        server
+            .got_on(&download::platform())
+            .map_or(Managed::None, |got| {
+                let version = got.version().to_owned();
+                let (lsp::servers::Got::GitHub { program, .. }
+                | lsp::servers::Got::Go { program, .. }) = got;
+                let installed =
+                    download::installed_at(Kept::ServerDownloads, &server.name, &version)
+                        .map(|folder| folder.join(program));
+                Managed::Download { version, installed }
+            });
+    let here = std::env::current_dir().unwrap_or_default();
+    let found = server
+        .command
+        .first()
+        .map_or_default(|program| binaries::programs(program, path, &here));
+    Binary::of(found, managed, choice, Prefers::Managed)
+}
+
+/// `server`, to start with the program that runs of it (see [`binary`]):
+/// the one Cox gets, got first if it is not there yet, or the one the
+/// human chose on this machine, or else as its command names it.
+///
+/// # Errors
+///
+/// When the program Cox gets cannot be downloaded or installed.
+pub fn to_start(server: Server) -> anyhow::Result<Server> {
+    let binary = binary(&server);
+    started_as(server, &binary)
+}
+
+/// `server`, to start with the program `binary` says runs.
+fn started_as(mut server: Server, binary: &Binary) -> anyhow::Result<Server> {
+    if binary.runs == Runs::Managed {
+        return download::server_program(server);
+    }
+    if let Some(path) = binary.runs.named(&binary.candidates)
+        && let Some(program) = server.command.first_mut()
+    {
+        *program = path.to_string_lossy().into_owned();
+    }
+    Ok(server)
+}
+
+/// Gets the program of `server` now, downloaded or installed as it says
+/// for this platform, unless it is there already, in place of the first
+/// time a tab needs it. It blocks until the program is there, so it runs
+/// on a thread of its own.
+///
+/// # Errors
+///
+/// When Cox gets no program of the server on this platform, or it cannot
+/// be downloaded or installed.
+pub fn install(server: &Server) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        server.got_on(&download::platform()).is_some(),
+        "Cox gets no program of {} on this platform",
+        server.name
+    );
+    download::server_program(server.clone()).map(drop)
+}
+
 /// Where the program of a server is, as the settings screen says it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Found {
@@ -139,21 +224,24 @@ pub enum Found {
 }
 
 impl Found {
-    /// Where the program of `server` is, on `PATH` as Cox has it.
+    /// Where the program of `server` that runs is (see [`binary`]), on
+    /// `PATH` as Cox has it.
     #[must_use]
     pub fn of(server: &Server) -> Self {
-        if let Some(got) = server.got_on(&download::platform()) {
-            let version = got.version();
-            return if download::is_installed(Kept::ServerDownloads, &server.name, version) {
-                Self::Downloaded(version.to_owned())
-            } else {
-                Self::ToDownload(version.to_owned())
-            };
+        let binary = binary(server);
+        match (binary.runs, binary.managed) {
+            (Runs::Managed, Managed::Download { version, installed }) => {
+                if installed.is_some() {
+                    Self::Downloaded(version)
+                } else {
+                    Self::ToDownload(version)
+                }
+            }
+            (Runs::At(at), _) if at < binary.candidates.len() => {
+                Self::At(binary.candidates[at].path.clone())
+            }
+            _ => Self::Missing(server.command.first().cloned().unwrap_or_default()),
         }
-        let program = server.command.first().cloned().unwrap_or_default();
-        let here = std::env::current_dir().unwrap_or_default();
-        coxd::agents::check::find(&program, std::env::var_os("PATH").as_deref(), &here)
-            .map_or(Self::Missing(program), Self::At)
     }
 }
 
@@ -299,5 +387,125 @@ mod tests {
         let elsewhere = scratch.join("elsewhere");
         fs::create_dir_all(&elsewhere).unwrap();
         assert_eq!(root(&elsewhere.join("main.rs")), scratch.path());
+    }
+
+    /// Writes a program at `file`, making the folders it is in.
+    fn program(file: &Path) {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "#!/bin/sh\n").unwrap();
+        fs::set_permissions(file, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// The server `gopls` as a `servers.json` in `scratch` names it,
+    /// with `source` as where Cox gets it from, if anywhere.
+    fn gopls(scratch: &Path, source: &str) -> Server {
+        let file = scratch.join("servers.json");
+        let named = format!(
+            r#"{{"servers": {{"gopls": {{"command": ["gopls", "serve"], "languages": ["go"]{source}}}}}}}"#
+        );
+        fs::write(&file, named).unwrap();
+        let (servers, left_out) = lsp::Servers::of_files([file.as_path()]);
+        assert_eq!(left_out, Vec::<String>::new());
+        let server = servers.all().iter().find(|server| server.name == "gopls");
+        server.unwrap().clone()
+    }
+
+    const FROM_GO: &str = r#", "source": {"go": "example.com/tools/gopls"}, "version": "v1.0.0""#;
+
+    #[test]
+    fn a_server_cox_gets_runs_what_cox_gets_unless_the_human_chose_one_on_the_path() {
+        coxd::testing::scratch::data();
+        let scratch = TempDir::new();
+        let (first, second) = (scratch.join("first"), scratch.join("second"));
+        program(&first.join("gopls"));
+        program(&second.join("gopls"));
+        let path = std::env::join_paths([&first, &second]).unwrap();
+        let server = gopls(&scratch, FROM_GO);
+        let binary = |choice: Option<Choice>| binary_on(&server, &path, choice.as_ref());
+
+        let got = binary(None);
+        let paths: Vec<&Path> = (got.candidates.iter())
+            .map(|candidate| candidate.path.as_path())
+            .collect();
+        assert_eq!(paths, [first.join("gopls"), second.join("gopls")]);
+        assert_eq!(
+            got.managed,
+            Managed::Download {
+                version: "v1.0.0".to_owned(),
+                installed: None
+            }
+        );
+        assert_eq!(got.runs, Runs::Managed);
+        assert_eq!(binary(Some(Choice::Managed)).runs, Runs::Managed);
+
+        // The PATH's first runs as the command names it; another, by its
+        // path. Neither has Cox get anything.
+        let chosen = binary(Some(Choice::At(first.join("gopls"))));
+        assert_eq!(chosen.runs, Runs::At(0));
+        let started = started_as(server.clone(), &chosen).unwrap();
+        assert_eq!(started.command, ["gopls", "serve"]);
+
+        let chosen = binary(Some(Choice::At(second.join("gopls"))));
+        assert_eq!(chosen.runs, Runs::At(1));
+        let started = started_as(server.clone(), &chosen).unwrap();
+        assert_eq!(
+            started.command,
+            [second.join("gopls").to_str().unwrap(), "serve"]
+        );
+
+        // One chosen that is gone gives way to what Cox gets.
+        let gone = binary(Some(Choice::At(scratch.join("gone/gopls"))));
+        assert_eq!(gone.runs, Runs::Managed);
+    }
+
+    #[test]
+    fn a_server_cox_gets_nowhere_runs_from_the_path() {
+        coxd::testing::scratch::data();
+        let scratch = TempDir::new();
+        let bin = scratch.join("bin");
+        let server = gopls(&scratch, "");
+        let missing = binary_on(&server, bin.as_os_str(), None);
+        assert_eq!(
+            (missing.managed.clone(), missing.runs),
+            (Managed::None, Runs::Nothing)
+        );
+        assert_eq!(
+            started_as(server.clone(), &missing).unwrap().command,
+            ["gopls", "serve"]
+        );
+        assert!(install(&server).is_err(), "there is nothing for Cox to get");
+
+        program(&bin.join("gopls"));
+        // Cox manages nothing of it, so that choice does not hold.
+        let found = binary_on(&server, bin.as_os_str(), Some(&Choice::Managed));
+        assert_eq!(found.runs, Runs::At(0));
+        assert_eq!(
+            started_as(server.clone(), &found).unwrap().command,
+            ["gopls", "serve"]
+        );
+    }
+
+    #[test]
+    fn the_choice_kept_for_a_server_is_the_one_its_binary_goes_by() {
+        coxd::testing::scratch::data();
+        let scratch = TempDir::new();
+        let server = gopls(&scratch, FROM_GO);
+        assert_eq!(binary(&server).runs, Runs::Managed);
+        assert_eq!(Found::of(&server), Found::ToDownload("v1.0.0".to_owned()));
+
+        // `sh` is on every PATH, so it stands for a server installed.
+        let sh = Server {
+            command: vec!["sh".to_owned()],
+            ..server
+        };
+        let on_path = binary(&sh).candidates[0].path.clone();
+        binaries::choose(Kind::Server, "gopls", Some(&Choice::At(on_path.clone()))).unwrap();
+        assert_eq!(binary(&sh).runs, Runs::At(0));
+        assert_eq!(Found::of(&sh), Found::At(on_path));
+        assert_eq!(to_start(sh.clone()).unwrap().command, ["sh"]);
+
+        binaries::choose(Kind::Server, "gopls", None).unwrap();
+        assert_eq!(binary(&sh).runs, Runs::Managed);
     }
 }
