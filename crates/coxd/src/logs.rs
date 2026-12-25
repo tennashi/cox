@@ -4,7 +4,9 @@
 //!
 //! It goes to standard error, as `RUST_LOG` asks, and only the errors
 //! unless it asks for more. The Cox that runs as the app also keeps it
-//! down to `debug`, or as `COX_LOG` asks, in a file of each run's own,
+//! down to `debug`, or as `COX_LOG` asks, or else `log` in
+//! `settings.json`, as `{"log": "info,cox=debug"}`, in a file of each
+//! run's own,
 //! one JSON object a line, for an agent that debugs Cox to read and search
 //! once the run is over too: `logs/<time>-<process id>.jsonl` where Cox
 //! keeps what lasts (see [`crate::storage`]). Unless `COX_LOG` asks, the
@@ -77,7 +79,29 @@ pub const RUNS_KEPT: usize = 20;
 /// says, down to `debug`.
 pub const WITH_MESSAGES: &str = "info,cox=debug";
 
-/// What the file of a run keeps when `COX_LOG` does not say: all Cox
+/// The key of `settings.json` that says what the file of a run keeps.
+pub const SETTING: &str = "log";
+
+/// What the file of a run is asked to keep: what `COX_LOG` says, `env`,
+/// or else what `settings.json` holds as `log`, `kept`.
+fn asked(env: Option<String>, kept: Option<&serde_json::Value>) -> Option<String> {
+    env.or_else(|| kept?.as_str().map(str::to_owned))
+}
+
+/// Whether `text` asks for what a run's file keeps, as `COX_LOG` and the
+/// setting do, as `info,cox=debug`.
+///
+/// # Errors
+///
+/// What is wrong with `text`, for the human to read.
+pub fn asks(text: &str) -> Result<(), String> {
+    EnvFilter::try_new(text)
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
+/// What the file of a run keeps when neither `COX_LOG` nor the settings
+/// say: all Cox
 /// says down to `debug`, but nothing below `info` of [`NEVER_SENT`].
 fn kept_unasked() -> EnvFilter {
     let quiet: Vec<String> = NEVER_SENT
@@ -151,7 +175,13 @@ pub fn init(directory: Option<&Path>) -> Option<PathBuf> {
         let _ = FILE.set(path.clone());
     }
     let kept = file.map(|(_, file)| {
-        let filter = EnvFilter::try_from_env("COX_LOG").unwrap_or_else(|_| kept_unasked());
+        let asked = asked(
+            std::env::var("COX_LOG").ok(),
+            crate::settings::kept(SETTING).as_ref(),
+        );
+        let filter = asked
+            .and_then(|asked| EnvFilter::try_new(asked).ok())
+            .unwrap_or_else(kept_unasked);
         kept(file).with_filter(filter)
     });
     tracing_subscriber::registry()
@@ -305,6 +335,30 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    #[test]
+    fn the_file_keeps_what_cox_log_asks_or_else_what_the_settings_ask() {
+        let kept = json!("info,cox=trace");
+        assert_eq!(
+            asked(Some("warn".to_owned()), Some(&kept)).as_deref(),
+            Some("warn"),
+            "COX_LOG goes ahead of the setting"
+        );
+        assert_eq!(asked(None, Some(&kept)).as_deref(), Some("info,cox=trace"));
+        assert_eq!(asked(None, None), None);
+        assert_eq!(
+            asked(None, Some(&json!(true))),
+            None,
+            "no text asks nothing"
+        );
+    }
+
+    #[test]
+    fn what_asks_for_no_level_is_refused_as_the_settings_take_it() {
+        assert_eq!(asks("info,cox=debug"), Ok(()));
+        assert_eq!(asks("cox_acp::wire=trace"), Ok(()));
+        assert!(asks("cox=loud").is_err());
     }
 
     #[test]

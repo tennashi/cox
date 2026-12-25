@@ -26,7 +26,10 @@
 //! this one, as `{"machines": [{"name": "sub", "ssh": "mac-mini"}]}`
 //! (see [`Machine`]), and whether the standing thread is told of the
 //! chats that end or ask, as `{"standing": {"chats": false}}` (see
-//! [`Standing`]).
+//! [`Standing`]), and what the file of a run keeps of what Cox says, as
+//! `{"log": "info,cox=debug"}` (see [`crate::logs`]), and the registry
+//! Cox lists the agents of, as `{"registry":
+//! "https://mirror.example.com/registry.json"}` (see [`crate::agents`]).
 //!
 //! The window reads the file again as it changes, as when the human
 //! edits it while Cox runs (see `cox::settings::window`).
@@ -779,6 +782,13 @@ pub fn raw() -> PathBuf {
         .unwrap_or_else(|| home_for_chats(saved.home).join(crate::raw::RAW))
 }
 
+/// Where what the agents read is kept when the settings name no folder:
+/// `raw` in the home.
+#[must_use]
+pub fn raw_in_home() -> PathBuf {
+    home_for_chats(Saved::read().home).join(crate::raw::RAW)
+}
+
 /// How the human reads the wiki, and what they select, in a language of
 /// their own, if `settings.json` says (see [`Translation`]).
 #[must_use]
@@ -871,6 +881,46 @@ pub fn keep(key: &str, value: Option<Value>) -> anyhow::Result<()> {
     keep_in(&file, key, value)
 }
 
+/// What this Cox's `settings.json` holds as `inner` of the object it
+/// holds as `key`, as `chats` of `standing`, if it holds it.
+#[must_use]
+pub fn kept_within(key: &str, inner: &str) -> Option<Value> {
+    let Value::Object(mut within) = kept(key)? else {
+        return None;
+    };
+    within.remove(inner).filter(|value| !value.is_null())
+}
+
+/// Keeps `value` as `inner` of the object this Cox's `settings.json`
+/// holds as `key`, or takes `inner` out with none, and `key` with it
+/// once it holds nothing else, leaving the rest as it was.
+///
+/// # Errors
+///
+/// When Cox has no place to keep it, or the file cannot be read as
+/// settings or written.
+pub fn keep_within(key: &str, inner: &str, value: Option<Value>) -> anyhow::Result<()> {
+    keep(key, within(kept(key), inner, value))
+}
+
+/// `kept`, what the settings hold as a key, with `value` as `inner` of
+/// it, or without `inner`: none once it holds nothing.
+fn within(kept: Option<Value>, inner: &str, value: Option<Value>) -> Option<Value> {
+    let mut within = match kept {
+        Some(Value::Object(within)) => within,
+        _ => Map::new(),
+    };
+    match value {
+        Some(value) => {
+            within.insert(inner.to_owned(), value);
+        }
+        None => {
+            within.remove(inner);
+        }
+    }
+    (!within.is_empty()).then_some(Value::Object(within))
+}
+
 /// Keeps `value` as `key` of `file`, or takes `key` out with none,
 /// leaving the rest of what it holds as it was.
 ///
@@ -938,9 +988,10 @@ mod tests {
 
     use super::{
         By, IDLE, MACHINE_COX, MACHINE_DATA, Machine, Saved, SearchEngine, Server, Start, Style,
-        Subagents, Translation, folder_of, keep_home_in, keep_in,
+        Subagents, Translation, folder_of, keep_home_in, keep_in, within,
     };
     use crate::testing::TempDir;
+    use serde_json::json;
 
     #[test]
     fn the_home_is_read_and_kept_beside_what_else_the_file_holds() {
@@ -1026,6 +1077,27 @@ mod tests {
         assert_eq!(saved.home, Some(PathBuf::from("/work")));
         assert_eq!(saved.workflow, None);
         assert_eq!(Saved::parse(br#"{"workflow": 3}"#).unwrap().workflow, None);
+    }
+
+    #[test]
+    fn a_value_within_a_key_is_kept_beside_the_rest_and_takes_the_key_out_with_it() {
+        let kept = Some(json!({"endpoint": "http://127.0.0.1:4318", "logs": false}));
+        assert_eq!(
+            within(kept.clone(), "interval", Some(json!(30))),
+            Some(json!({"endpoint": "http://127.0.0.1:4318", "logs": false, "interval": 30}))
+        );
+        assert_eq!(
+            within(kept, "endpoint", None),
+            Some(json!({"logs": false})),
+            "the rest of the key stays"
+        );
+        assert_eq!(within(Some(json!({"chats": false})), "chats", None), None);
+        assert_eq!(
+            within(Some(json!(true)), "chats", Some(json!(false))),
+            Some(json!({"chats": false})),
+            "what is no object makes way"
+        );
+        assert_eq!(within(None, "chats", None), None);
     }
 
     #[test]

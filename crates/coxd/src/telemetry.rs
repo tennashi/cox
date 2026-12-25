@@ -23,7 +23,8 @@
 //!
 //! The OpenTelemetry SDK's periodic reader collects what was recorded and
 //! sends it on a thread of its own, once a minute, or as often as
-//! `OTEL_METRIC_EXPORT_INTERVAL` says, in milliseconds, and [`Ureq`]
+//! `OTEL_METRIC_EXPORT_INTERVAL` says, in milliseconds, or else the
+//! setting, in seconds, as `{"telemetry": {"interval": 30}}`, and [`Ureq`]
 //! sends from that thread: nothing of it runs on coxd's one thread but
 //! the recording itself. A gauge is therefore set from coxd's thread,
 //! where what it tells changes, and not read by the reader's.
@@ -39,7 +40,7 @@ use opentelemetry::{KeyValue, metrics};
 use opentelemetry_http::{Bytes, HttpClient, HttpError, Request, Response};
 use opentelemetry_otlp::{MetricExporter, WithExportConfig as _, WithHttpConfig as _};
 use opentelemetry_sdk::Resource;
-use opentelemetry_sdk::metrics::SdkMeterProvider;
+use opentelemetry_sdk::metrics::{OTEL_METRIC_EXPORT_INTERVAL, PeriodicReader, SdkMeterProvider};
 use serde_json::Value;
 
 pub mod aside;
@@ -51,7 +52,11 @@ pub use instruments::{Counter, Gauge, Histogram, Instrument, Service};
 use instruments::{ProjectNames, Spec};
 
 /// The key of `settings.json` that turns the telemetry on.
-const SETTING: &str = "telemetry";
+pub const SETTING: &str = "telemetry";
+
+/// How often what was recorded is sent unless the environment or the
+/// settings say.
+pub const INTERVAL: Duration = Duration::from_mins(1);
 
 /// Where under the endpoint OTLP/HTTP takes metrics.
 const METRICS: &str = "/v1/metrics";
@@ -119,6 +124,8 @@ struct Setting {
     logs: bool,
     /// Whether the traces are sent.
     traces: bool,
+    /// How often what was recorded is sent, if the settings say.
+    interval: Option<Duration>,
 }
 
 impl Setting {
@@ -171,7 +178,24 @@ impl Setting {
             chats: Self::on(setting, "chats")?,
             logs: Self::on(setting, "logs")?,
             traces: Self::on(setting, "traces")?,
+            interval: match setting.get("interval") {
+                None | Some(Value::Null) => None,
+                Some(interval) => Some(
+                    interval
+                        .as_u64()
+                        .filter(|seconds| *seconds > 0)
+                        .map(Duration::from_secs)
+                        .ok_or_else(|| format!("\"interval\" is {interval}, no seconds"))?,
+                ),
+            },
         }))
+    }
+
+    /// How often to send, when the settings say and
+    /// `OTEL_METRIC_EXPORT_INTERVAL`, which goes ahead of them, does
+    /// not: `environment` is what it holds.
+    fn every(&self, environment: Option<&str>) -> Option<Duration> {
+        self.interval.filter(|_| environment.is_none())
     }
 }
 
@@ -315,9 +339,16 @@ impl Telemetry {
             .with_endpoint(format!("{endpoint}{METRICS}"))
             .build()
             .with_context(|| format!("{endpoint} is no endpoint to send to"))?;
-        let provider = SdkMeterProvider::builder()
-            .with_resource(sender.resource(service.name()))
-            .with_periodic_exporter(exporter)
+        let provider = SdkMeterProvider::builder().with_resource(sender.resource(service.name()));
+        let provider =
+            match setting.every(std::env::var(OTEL_METRIC_EXPORT_INTERVAL).ok().as_deref()) {
+                Some(every) => provider.with_reader(
+                    PeriodicReader::builder(exporter)
+                        .with_interval(every)
+                        .build(),
+                ),
+                None => provider.with_periodic_exporter(exporter),
+            }
             .build();
         let meter = provider.meter(service.name());
         let own = |spec: &'static Spec| (spec.by == service).then_some(spec);
@@ -1253,6 +1284,28 @@ mod tests {
         assert!(endpoint(json!({"endpoint": "127.0.0.1:4318"})).is_err());
         assert!(endpoint(json!({"endpoint": 4318})).is_err());
         assert!(endpoint(json!(true)).is_err());
+    }
+
+    #[test]
+    fn sends_as_often_as_the_settings_say_unless_the_environment_says() {
+        let read = |interval: Value| {
+            Setting::read(Some(
+                &json!({"endpoint": "http://127.0.0.1:4318", "interval": interval}),
+            ))
+        };
+        let every = |interval: Value, environment: Option<&str>| {
+            read(interval).unwrap().unwrap().every(environment)
+        };
+        assert_eq!(every(json!(30), None), Some(Duration::from_secs(30)));
+        assert_eq!(
+            every(json!(30), Some("5000")),
+            None,
+            "OTEL_METRIC_EXPORT_INTERVAL goes ahead of the setting"
+        );
+        assert_eq!(every(Value::Null, None), None);
+        for wrong in [json!(0), json!(-5), json!("30s"), json!(1.5)] {
+            assert!(read(wrong.clone()).is_err(), "{wrong}");
+        }
     }
 
     #[test]

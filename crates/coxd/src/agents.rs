@@ -14,7 +14,9 @@
 //!    of those it runs through `npx` or `uvx`, or whose program it
 //!    downloads, for the platform it runs on, when the registry gives the
 //!    archive's SHA-256 to check it by (see [`download`]). `COX_REGISTRY`
-//!    names another registry, as a mirror of one's own.
+//!    names another registry, as a mirror of one's own, or else
+//!    `registry` in `settings.json`, as `{"registry":
+//!    "https://mirror.example.com/registry.json"}`.
 //!
 //! An agent of the registry whose program the human installed already,
 //! as with Homebrew or `npm install -g`, runs that program, where it is
@@ -45,7 +47,7 @@ use serde::Deserialize;
 pub use download::Download;
 
 /// Where the registry is.
-const REGISTRY: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
+pub const REGISTRY: &str = "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
 
 /// What the agents of the registry are listed under.
 pub const REGISTRY_GROUP: &str = "ACP Registry";
@@ -495,10 +497,24 @@ fn registry_path() -> Option<PathBuf> {
     crate::storage::path(crate::storage::Kept::Registry)
 }
 
+/// The key of `settings.json` that names another registry.
+pub const REGISTRY_SETTING: &str = "registry";
+
+/// Where the registry is fetched from: what `COX_REGISTRY` names, `env`,
+/// or else what `settings.json` holds as `registry`, `kept`, or else the
+/// ACP Registry.
+fn registry_at(env: Option<String>, kept: Option<&serde_json::Value>) -> String {
+    env.or_else(|| kept?.as_str().map(str::to_owned))
+        .unwrap_or_else(|| REGISTRY.to_owned())
+}
+
 /// The registry, as its JSON: the ACP Registry, or the one
-/// `COX_REGISTRY` names.
+/// `COX_REGISTRY` or the settings name.
 fn fetch() -> anyhow::Result<String> {
-    let registry = std::env::var("COX_REGISTRY").unwrap_or_else(|_| REGISTRY.to_owned());
+    let registry = registry_at(
+        std::env::var("COX_REGISTRY").ok(),
+        crate::settings::kept(REGISTRY_SETTING).as_ref(),
+    );
     web::text(&registry, &[], web::LIST)
 }
 
@@ -717,6 +733,22 @@ mod tests {
 
     fn args(command: &str) -> Vec<String> {
         command.split(' ').map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn the_registry_is_the_one_cox_registry_names_or_else_the_settings() {
+        let kept = serde_json::json!("https://mirror.example.com/registry.json");
+        assert_eq!(
+            registry_at(Some("http://127.0.0.1:9/r.json".to_owned()), Some(&kept)),
+            "http://127.0.0.1:9/r.json",
+            "COX_REGISTRY goes ahead of the setting"
+        );
+        assert_eq!(
+            registry_at(None, Some(&kept)),
+            "https://mirror.example.com/registry.json"
+        );
+        assert_eq!(registry_at(None, None), REGISTRY);
+        assert_eq!(registry_at(None, Some(&serde_json::json!(1))), REGISTRY);
     }
 
     const REGISTRY_JSON: &str = r#"{

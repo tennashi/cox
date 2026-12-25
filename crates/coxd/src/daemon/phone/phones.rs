@@ -318,6 +318,13 @@ pub(super) fn forget_all() -> anyhow::Result<()> {
     keep_at(&file, &[])
 }
 
+/// How many phones are paired now, as the file coxd keeps them in says.
+pub(super) fn paired() -> usize {
+    Paired::open(storage::path(Kept::PhoneSessions).as_deref(), now())
+        .phones
+        .len()
+}
+
 fn keep_at(file: &Path, phones: &[Phone]) -> anyhow::Result<()> {
     let json = serde_json::to_vec_pretty(phones)?;
     storage::keep_secret(file, &json).with_context(|| format!("cannot keep {}", file.display()))
