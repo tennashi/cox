@@ -861,13 +861,13 @@ enum Trade {
 
 impl Wires {
     /// How long the lines of `card` are, weighed, with it in the cell
-    /// `here` and the others `at` their cells, one not placed yet
+    /// `here` and each other in the cell `at` gives, one not placed yet
     /// counted as in the middle.
-    fn length(&self, card: usize, here: Cell, at: &[Option<Cell>]) -> f64 {
+    fn length(&self, card: usize, here: Cell, at: impl Fn(usize) -> Option<Cell>) -> f64 {
         let here = middle_of(here);
         let to_cards: f64 = self.cards[card]
             .iter()
-            .map(|&(other, weight)| weight * far(here, at[other].map_or(self.middle, middle_of)))
+            .map(|&(other, weight)| weight * far(here, at(other).map_or(self.middle, middle_of)))
             .sum();
         let to_boxes: f64 = self.boxes[card]
             .iter()
@@ -915,7 +915,8 @@ impl Wires {
             for (index, &cell) in free.iter().enumerate() {
                 // Of cells as near what it is wired to, the one nearest
                 // the middle.
-                let cost = self.length(next, cell, &at) + far(middle_of(cell), self.middle) * 1e-3;
+                let cost = self.length(next, cell, |other| at[other])
+                    + far(middle_of(cell), self.middle) * 1e-3;
                 if best.is_none_or(|(least, _)| cost < least - 1e-6) {
                     best = Some((cost, index));
                 }
@@ -941,6 +942,7 @@ impl Wires {
                     gain = Some((less, card, trade));
                 }
             };
+            let now = |other: usize| at[other];
             for a in 0..count {
                 let Some(here) = at[a] else {
                     continue;
@@ -949,14 +951,17 @@ impl Wires {
                     let Some(there) = at[b] else {
                         continue;
                     };
-                    let before = self.length(a, here, at) + self.length(b, there, at);
-                    let mut tried = at.to_vec();
-                    tried.swap(a, b);
-                    let after = self.length(a, there, &tried) + self.length(b, here, &tried);
+                    let before = self.length(a, here, now) + self.length(b, there, now);
+                    let traded = |other: usize| match other {
+                        other if other == a => at[b],
+                        other if other == b => at[a],
+                        other => at[other],
+                    };
+                    let after = self.length(a, there, traded) + self.length(b, here, traded);
                     better(before - after, a, Trade::With(b));
                 }
                 for (index, &cell) in free.iter().enumerate() {
-                    let less = self.length(a, here, at) - self.length(a, cell, at);
+                    let less = self.length(a, here, now) - self.length(a, cell, now);
                     better(less, a, Trade::To(index));
                 }
             }
