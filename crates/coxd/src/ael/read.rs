@@ -336,6 +336,9 @@ pub(crate) struct Bundle {
     pub checks: Vec<QuintCheck>,
     pub held: Vec<Held>,
     pub diagnostics: Vec<Diagnostic>,
+    /// The globs of the files the module of `.ael/` leaves out, which no
+    /// component owns.
+    pub ignore: Vec<String>,
     /// What is wrong with what Cox inserts: what it names that `.ael/`
     /// has none of, and what is said twice.
     pub problems: Vec<String>,
@@ -823,7 +826,24 @@ pub(crate) fn read_with(repository: &Path, tools: &Tools) -> Result<Bundle, Vec<
         (Some(kcl), Some(inserts)) => Some(collected(repository, kcl, tools, inserts)?),
         _ => None,
     };
-    Bundle::of(&inspected, &checked, collected.as_deref())
+    let mut bundle = Bundle::of(&inspected, &checked, collected.as_deref())?;
+    let module = std::fs::read_to_string(repository.join(AEL).join(MODULE));
+    bundle.ignore = module.map_or_else(|_| Vec::new(), |module| ignored(&module));
+    Ok(bundle)
+}
+
+/// The globs `[ael] ignore` of `module`, the text of the module of
+/// `.ael/`, says: none when it says none, or does not read.
+pub(super) fn ignored(module: &str) -> Vec<String> {
+    #[derive(Deserialize)]
+    struct Module {
+        ael: Ael,
+    }
+    #[derive(Deserialize)]
+    struct Ael {
+        ignore: Vec<String>,
+    }
+    toml::from_str::<Module>(module).map_or_else(|_| Vec::new(), |module| module.ael.ignore)
 }
 
 /// Where a repository says what Cox inserts, which `kcl` alone reads.

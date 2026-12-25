@@ -19,9 +19,14 @@ use crate::testing::{TempDir, run_git};
 const INSPECTED: &str = include_str!("testdata/inspect.json");
 const CHECKED: &str = include_str!("testdata/check.json");
 const COLLECTED: &str = include_str!("testdata/collected.json");
+const MODULE: &str = include_str!("testdata/shop/.ael/kcl.mod");
 
+/// The shop as its repository reads: what the programs answered of it,
+/// and what its module leaves out.
 pub(super) fn bundle() -> Bundle {
-    Bundle::of(INSPECTED, CHECKED, Some(COLLECTED)).unwrap()
+    let mut bundle = Bundle::of(INSPECTED, CHECKED, Some(COLLECTED)).unwrap();
+    bundle.ignore = read::ignored(MODULE);
+    bundle
 }
 
 /// The bundle of the shop with what it collects changed by `change`.
@@ -515,6 +520,53 @@ fn a_file_is_of_the_component_whose_glob_says_the_most_of_its_path() {
         Some("printer_driver")
     );
     assert_eq!(owner("directories/shop/specs/quint/order/verify.qnt"), None);
+}
+
+#[test]
+fn a_file_the_module_leaves_out_is_of_no_component() {
+    let files = [
+        "apps/core/src/orders/rules.ts",
+        "apps/core/src/orders/generated/api.ts",
+        "apps/core/src/orders/generated/deep/model.ts",
+        "apps/core/src/slips/queue.gen.ts",
+        "apps/core/src/slips/deep/queue.gen.ts",
+    ];
+    let files: Vec<String> = files.iter().map(|file| (*file).to_owned()).collect();
+    let owned = |ignore: &[&str]| {
+        let mut bundle = bundle();
+        bundle.ignore = ignore.iter().map(|glob| (*glob).to_owned()).collect();
+        let map = super::map::generated(&bundle, &files, "directories/shop/");
+        let from = "directories/shop/apps/core/src/";
+        let owned = map.files.keys().map(|file| file[from.len()..].to_owned());
+        owned.collect::<Vec<String>>()
+    };
+    assert_eq!(owned(&[]).len(), 5);
+    // A `**` takes every folder below, and a `*` stays in one, as in
+    // `owns`. A glob that does not read leaves nothing out.
+    assert_eq!(
+        owned(&[
+            "apps/core/src/orders/generated/**",
+            "apps/core/src/slips/*.gen.ts",
+            "apps/core/src/slips/[",
+        ]),
+        ["orders/rules.ts", "slips/deep/queue.gen.ts"]
+    );
+}
+
+#[test]
+fn the_module_says_what_is_left_out_or_nothing_is() {
+    assert_eq!(read::ignored(MODULE), ["specs/**"]);
+    let none: [&str; 0] = [];
+    for module in [
+        "",
+        "[package]\nname = \"shop\"\n",
+        "[ael]\npacks = [\"security\"]\n",
+        "[ael]\nignore = \"specs/**\"\n",
+        "[ael]\nignore = [\"specs/**\", 1]\n",
+        "[ael\nignore = [\"specs/**\"]\n",
+    ] {
+        assert_eq!(read::ignored(module), none, "{module}");
+    }
 }
 
 #[test]

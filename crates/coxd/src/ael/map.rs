@@ -562,23 +562,37 @@ pub(super) fn literal(glob: &str) -> &str {
     &glob[..wild]
 }
 
+/// What takes the paths `glob` says, with a `*` staying inside one folder,
+/// as `ael` reads the globs of `owns` and of `ignore`; none of a glob
+/// that does not read.
+fn matcher(glob: &str) -> Option<GlobMatcher> {
+    let built = GlobBuilder::new(glob).literal_separator(true).build();
+    built.ok().map(|built| built.compile_matcher())
+}
+
 /// The component that owns each of `files`, of those one owns, by the
 /// file's path from the project's folder: the one whose glob says the
-/// most of the file's path literally, of the globs that take it.
+/// most of the file's path literally, of the globs that take it. None
+/// owns a file the module of `.ael/` leaves out.
 fn owners(bundle: &Bundle, files: &[String], files_from: &str) -> BTreeMap<String, String> {
     let mut globs: Vec<(usize, &str, GlobMatcher)> = Vec::new();
     for (id, component) in &bundle.components {
         for glob in &component.owns {
-            let built = GlobBuilder::new(glob).literal_separator(true).build();
-            if let Ok(built) = built {
-                globs.push((literal(glob).len(), id, built.compile_matcher()));
+            if let Some(matcher) = matcher(glob) {
+                globs.push((literal(glob).len(), id, matcher));
             }
         }
     }
     // The longest first, and of two as long the one whose component's id
     // is first.
     globs.sort_by(|one, other| other.0.cmp(&one.0).then(one.1.cmp(other.1)));
+    let ignored: Vec<GlobMatcher> = (bundle.ignore.iter())
+        .filter_map(|glob| matcher(glob))
+        .collect();
     let owner = |file: &String| {
+        if ignored.iter().any(|glob| glob.is_match(file)) {
+            return None;
+        }
         let (_, owner, _) = globs.iter().find(|(_, _, glob)| glob.is_match(file))?;
         Some((format!("{files_from}{file}"), (*owner).to_owned()))
     };

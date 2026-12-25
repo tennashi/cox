@@ -246,6 +246,19 @@ fn a_box_that_owns_code_opens_on_the_types_of_its_code() {
 }
 
 #[test]
+fn code_the_module_leaves_out_has_no_types_on_the_map() {
+    let files: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
+    let mut bundle = bundle();
+    bundle.ignore = vec!["apps/core/src/orders/**".to_owned()];
+    let told = super::super::map::generated(&bundle, &files, "");
+    assert_eq!(told.files.get("apps/core/src/orders/cart.rs"), None);
+    let map = typed(&told, &files, "", &index()).unwrap();
+    let types: Vec<&str> = map.types.values().map(|ty| ty.id.as_str()).collect();
+    assert_eq!(types, ["shop/driver/Driver", "shop/entry/Entry"]);
+    assert!(!map.levels.contains_key("orders"));
+}
+
+#[test]
 fn the_map_stays_as_the_ael_folder_tells_it_but_for_the_types() {
     let files: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
     let told = super::super::map::generated(&bundle(), &files, "");
