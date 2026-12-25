@@ -186,18 +186,20 @@ const FRAMEWORK: &str = "Chromium Embedded Framework.framework";
 /// `Contents/Resources/Cox.icns`.
 const ICON: &str = include_str!("../../crates/coxd/assets/app-icon.svg");
 /// The images an `.icns` holds, each a PNG: the type macOS knows it by,
-/// and its width in pixels, for 16 to 512 points at 1x and 2x.
+/// and its width in pixels, the largest first, since a reader that parses
+/// the file itself may take the first image for the icon. The types of
+/// 16 and 32 points at 1x are left out, and macOS draws those sizes from
+/// the images at 2x: it draws a PNG in `icp4` or `icp5` as noise, and
+/// what `ic04` or `ic05` holds small, on a grey plate.
 const ICNS_IMAGES: &[(&[u8; 4], u16)] = &[
-    (b"icp4", 16),
-    (b"ic11", 32),
-    (b"icp5", 32),
-    (b"ic12", 64),
-    (b"ic07", 128),
-    (b"ic13", 256),
-    (b"ic08", 256),
+    (b"ic10", 1024),
     (b"ic14", 512),
     (b"ic09", 512),
-    (b"ic10", 1024),
+    (b"ic13", 256),
+    (b"ic08", 256),
+    (b"ic07", 128),
+    (b"ic12", 64),
+    (b"ic11", 32),
 ];
 
 /// Builds `cox` and `cox-helper`, then lays them out with CEF the way
@@ -1047,25 +1049,58 @@ mod tests {
         names
     }
 
-    #[test]
-    fn the_icon_is_an_icns_of_every_size() {
-        let icns = icns(ICON).unwrap();
+    /// The type and the width of each image of `icns`, read from its
+    /// bytes, once it has checked that every image is a square PNG and
+    /// that the lengths add up to the file's.
+    fn checked_images(icns: &[u8]) -> Vec<([u8; 4], u16)> {
         assert_eq!(&icns[..4], b"icns");
         let length = |at: usize| u32::from_be_bytes(icns[at..at + 4].try_into().unwrap()) as usize;
         assert_eq!(length(4), icns.len());
+        let mut images = Vec::new();
         let mut at = 8;
-        for (kind, size) in ICNS_IMAGES {
-            assert_eq!(&icns[at..at + 4], *kind);
+        while at < icns.len() {
             let png = &icns[at + 8..at + length(at + 4)];
             assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
             // The width and the height, in the PNG's IHDR chunk.
-            assert_eq!(
-                png[16..24],
-                [[0, 0], size.to_be_bytes(), [0, 0], size.to_be_bytes()].concat()
-            );
+            assert_eq!(png[16..18], [0, 0]);
+            assert_eq!(png[16..20], png[20..24]);
+            images.push((
+                icns[at..at + 4].try_into().unwrap(),
+                u16::from_be_bytes(png[18..20].try_into().unwrap()),
+            ));
             at += length(at + 4);
         }
         assert_eq!(at, icns.len());
+        images
+    }
+
+    #[test]
+    fn the_icon_is_an_icns_of_every_image() {
+        let expected: Vec<([u8; 4], u16)> = ICNS_IMAGES
+            .iter()
+            .map(|(kind, width)| (**kind, *width))
+            .collect();
+        assert_eq!(checked_images(&icns(ICON).unwrap()), expected);
+    }
+
+    #[test]
+    fn the_icon_starts_with_its_largest_image() {
+        let widths: Vec<u16> = checked_images(&icns(ICON).unwrap())
+            .iter()
+            .map(|(_, width)| *width)
+            .collect();
+        assert_eq!(widths.first(), widths.iter().max());
+    }
+
+    #[test]
+    fn the_icon_has_no_image_of_a_type_macos_draws_wrong() {
+        for (kind, _) in checked_images(&icns(ICON).unwrap()) {
+            assert!(
+                ![*b"icp4", *b"icp5", *b"ic04", *b"ic05"].contains(&kind),
+                "{}",
+                String::from_utf8_lossy(&kind)
+            );
+        }
     }
 
     #[test]
