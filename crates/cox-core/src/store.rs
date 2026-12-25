@@ -2847,11 +2847,15 @@ impl Store {
     /// The stages the worktrees of the project in `folder` had, each kept
     /// by the worktree's folder before the project's stage held their
     /// tabs, are taken into it first, and are gone from then on (see
-    /// [`KeptTabs::absorb`]).
+    /// [`KeptTabs::absorb`]). A page of Cox's own is among the tabs once
+    /// (see [`KeptTabs::without_repeats`]): a stage kept with one many
+    /// times, as each worktree's stage brought its own along once, is
+    /// kept with it once from then on.
     ///
     /// # Errors
     ///
-    /// When the database cannot be read, or holds tabs this Cox cannot.
+    /// When the database cannot be read or written, or holds tabs this
+    /// Cox cannot.
     pub fn stage(&self, folder: &Path) -> anyhow::Result<Option<KeptTabs>> {
         let own = self.stage_kept(folder)?;
         let mut within = folder
@@ -2872,7 +2876,15 @@ impl Store {
             .filter_map(|(worktree, tabs)| Some((worktree, serde_json::from_str(&tabs).ok()?)))
             .collect();
         if of_worktrees.is_empty() {
-            return Ok(own);
+            let Some(own) = own else {
+                return Ok(None);
+            };
+            let had = own.tabs.len();
+            let once = own.without_repeats();
+            if once.tabs.len() != had {
+                self.keep_stage(folder, &once)?;
+            }
+            return Ok(Some(once));
         }
         let mut all = own.unwrap_or_default();
         let transaction = self.connection.unchecked_transaction()?;
@@ -4697,6 +4709,183 @@ mod tests {
         assert_eq!(store.stage_kept(add).unwrap(), None);
         assert!(store.stage_kept(apart).unwrap().is_some());
         assert!(store.stage_kept(other).unwrap().is_some());
+    }
+
+    #[test]
+    fn the_stage_of_a_project_takes_in_its_worktrees_tabs_but_the_page_each_showed_first() {
+        let store = Store::in_memory().unwrap();
+        let project = Path::new("/work/shop");
+        let page = |url: &str| KeptTab::Page {
+            url: url.to_owned(),
+            title: String::new(),
+        };
+        let activity = || page("cox://activity/");
+        store
+            .keep_stage(
+                project,
+                &KeptTabs {
+                    tabs: vec![activity()],
+                    ..KeptTabs::default()
+                },
+            )
+            .unwrap();
+        let mut chats = Vec::new();
+        for name in ["add", "fix", "tidy"] {
+            let chat = store.add_chat(None, name).unwrap();
+            chats.push(chat);
+            let worktree = project.join("worktrees/app").join(name);
+            let tabs = KeptTabs {
+                tabs: vec![
+                    activity(),
+                    KeptTab::Markdown {
+                        path: worktree.join("plan.md"),
+                    },
+                    page(&format!("http://localhost/{name}")),
+                ],
+                owners: vec![None, Some(chat), None],
+                shown: 1,
+                ..KeptTabs::default()
+            };
+            store.keep_stage(&worktree, &tabs).unwrap();
+        }
+
+        let all = store.stage(project).unwrap().unwrap();
+
+        let plan = |name: &str| KeptTab::Markdown {
+            path: project.join("worktrees/app").join(name).join("plan.md"),
+        };
+        assert_eq!(
+            all.tabs,
+            [
+                activity(),
+                plan("add"),
+                page("http://localhost/add"),
+                plan("fix"),
+                page("http://localhost/fix"),
+                plan("tidy"),
+                page("http://localhost/tidy"),
+            ]
+        );
+        let owners: Vec<_> = (0..7).map(|index| all.owner(index)).collect();
+        assert_eq!(
+            owners,
+            [
+                None,
+                Some(chats[0]),
+                None,
+                Some(chats[1]),
+                None,
+                Some(chats[2]),
+                None
+            ]
+        );
+        assert_eq!(all.shown, 0, "the tab shown stays");
+        for name in ["add", "fix", "tidy"] {
+            let worktree = project.join("worktrees/app").join(name);
+            assert_eq!(store.stage_kept(&worktree).unwrap(), None);
+        }
+        assert_eq!(store.stage(project).unwrap(), Some(all), "once");
+    }
+
+    #[test]
+    fn a_stage_kept_with_a_page_of_cox_many_times_has_it_once_from_then_on() {
+        let store = Store::in_memory().unwrap();
+        let chat = store.add_chat(None, "Chat 1").unwrap();
+        let folder = Path::new("/work/shop");
+        let kept = |shown: usize| -> KeptTabs {
+            serde_json::from_str(&format!(
+                r#"{{"tabs":[{{"page":{{"url":"cox://activity/","title":"Activity"}}}},{{"page":{{"url":"https://docs/","title":"Docs"}}}},{{"page":{{"url":"cox://activity/","title":"Activity"}}}},{{"terminal":{{"title":"sh"}}}},{{"page":{{"url":"cox://activity/","title":"Activity"}}}},{{"page":{{"url":"cox://map/","title":"Map"}}}},{{"page":{{"url":"cox://activity/","title":"Activity"}}}},{{"page":{{"url":"cox://map/","title":"Map"}}}},{{"page":{{"url":"cox://activity/","title":"Activity"}}}},{{"markdown":{{"path":"/work/shop/plan.md"}}}}],"shown":{shown},"owners":[null,null,null,{chat},null,null,null,null,null,{chat}],"ids":[1,3,4,6,7,9,12,13,15,16],"given":20}}"#,
+                chat = chat.0,
+            ))
+            .unwrap()
+        };
+        let names = |tabs: &KeptTabs| -> Vec<String> {
+            (0..tabs.tabs.len())
+                .map(|index| tabs.id(index).to_string())
+                .collect()
+        };
+
+        // The tab shown is one of the page's, a late one.
+        store.keep_stage(folder, &kept(6)).unwrap();
+        let once = store.stage(folder).unwrap().unwrap();
+        assert_eq!(names(&once), ["1", "3", "6", "9", "16"]);
+        assert_eq!(
+            once.tabs
+                .iter()
+                .filter(|tab| tab.seeing().name() == "activity")
+                .count(),
+            1
+        );
+        let owners: Vec<_> = (0..5).map(|index| once.owner(index)).collect();
+        assert_eq!(owners, [None, None, Some(chat), None, Some(chat)]);
+        assert_eq!(once.shown, 0, "the page that stays is shown");
+        assert_eq!(once.given, kept(6).given);
+        assert_eq!(store.stage_kept(folder).unwrap(), Some(once.clone()));
+        let wrote = store.connection.total_changes();
+        assert_eq!(store.stage(folder).unwrap(), Some(once));
+        assert_eq!(store.connection.total_changes(), wrote, "kept once");
+
+        // The tab shown is another, after many of the page's.
+        store.keep_stage(folder, &kept(9)).unwrap();
+        let once = store.stage(folder).unwrap().unwrap();
+        assert_eq!(names(&once), ["1", "3", "6", "9", "16"]);
+        assert_eq!(once.shown, 4, "the tab shown is shown still");
+        assert_eq!(
+            once.tabs[4],
+            KeptTab::Markdown {
+                path: "/work/shop/plan.md".into()
+            }
+        );
+        assert_eq!(store.stage_kept(folder).unwrap(), Some(once));
+    }
+
+    #[test]
+    fn a_stage_keeps_a_web_page_twice_and_the_pages_of_its_chats() {
+        let store = Store::in_memory().unwrap();
+        let one = store.add_chat(None, "Chat 1").unwrap();
+        let other = store.add_chat(None, "Chat 2").unwrap();
+        let folder = Path::new("/work/shop");
+        let page = |url: &str| KeptTab::Page {
+            url: url.to_owned(),
+            title: String::new(),
+        };
+        let tabs = KeptTabs {
+            tabs: vec![
+                page("https://docs/"),
+                page("https://docs/"),
+                page("cox://map/"),
+                page("cox://map/"),
+            ],
+            owners: vec![None, None, Some(one), Some(other)],
+            shown: 3,
+            ..KeptTabs::default()
+        };
+        store.keep_stage(folder, &tabs).unwrap();
+
+        assert_eq!(store.stage(folder).unwrap(), Some(tabs));
+    }
+
+    #[test]
+    fn a_stage_kept_before_its_tabs_had_names_has_a_page_of_cox_once_too() {
+        let store = Store::in_memory().unwrap();
+        let folder = Path::new("/work/shop");
+        let kept: KeptTabs = serde_json::from_str(
+            r#"{"tabs":[{"page":{"url":"cox://activity/","title":"Activity"}},"mac_windows",{"page":{"url":"cox://activity/","title":"Activity"}},"android_devices"],"shown":3}"#,
+        )
+        .unwrap();
+        store.keep_stage(folder, &kept).unwrap();
+
+        let once = store.stage(folder).unwrap().unwrap();
+
+        let ids: Vec<String> = (0..3).map(|index| once.id(index).to_string()).collect();
+        assert_eq!(ids, ["1", "2", "4"], "their places, as they were named by");
+        assert_eq!(once.shown, 2);
+        assert_eq!(
+            crate::tabs::TabIds::past(&once).give().to_string(),
+            "5",
+            "past the place of the page that is gone"
+        );
+        assert_eq!(store.stage(folder).unwrap(), Some(once));
     }
 
     #[test]
