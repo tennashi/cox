@@ -819,7 +819,7 @@ fn wired_grid<'t>(
         .flat_map(|row| (0..columns).map(move |column| (column, row)))
         .collect();
     let mut at = wires.placed(&mut free);
-    wires.trade(&mut at, &mut free);
+    wires.trade(&mut at, &mut free, (columns, rows));
     by_name
         .iter()
         .zip(at)
@@ -929,52 +929,206 @@ impl Wires {
         at
     }
 
+    /// What the lines get shorter by as the cards `a` and `b`, `at`
+    /// their cells, trade them: the line between the two stays as long.
+    /// Nothing a trade is chosen for, where one of them has no cell.
+    fn trading(&self, a: usize, b: usize, at: &[Option<Cell>]) -> f64 {
+        let (Some(here), Some(there)) = (at[a], at[b]) else {
+            return f64::NEG_INFINITY;
+        };
+        let now = |other: usize| at[other];
+        let traded = |other: usize| match other {
+            other if other == a => at[b],
+            other if other == b => at[a],
+            other => at[other],
+        };
+        let before = self.length(a, here, now) + self.length(b, there, now);
+        let after = self.length(a, there, traded) + self.length(b, here, traded);
+        before - after
+    }
+
     /// Has two cards trade cells, or one move to a cell of `free`, the
-    /// trade that shortens the lines most each time, while one does. A
-    /// trade changes only the lines of the two cards, and the one
-    /// between them stays as long.
-    fn trade(&self, at: &mut [Option<Cell>], free: &mut [Cell]) {
+    /// trade that shortens the lines most each time, while one does, on
+    /// a `grid` of so many columns and rows.
+    fn trade(&self, at: &mut [Option<Cell>], free: &mut [Cell], grid: Cell) {
         let count = at.len();
+        let mut kept = Kept::new(self, count, grid);
         for _ in 0..count * count {
-            let mut gain: Option<(f64, usize, Trade)> = None;
-            let mut better = |less: f64, card: usize, trade: Trade| {
-                if less > 1e-6 && gain.is_none_or(|(most, ..)| less > most + 1e-6) {
-                    gain = Some((less, card, trade));
+            kept.work_out(at);
+            match kept.best(at, free) {
+                Some((a, Trade::With(b))) => {
+                    at.swap(a, b);
+                    kept.moved(a);
+                    kept.moved(b);
                 }
-            };
-            let now = |other: usize| at[other];
-            for a in 0..count {
-                let Some(here) = at[a] else {
-                    continue;
-                };
-                for b in a + 1..count {
-                    let Some(there) = at[b] else {
-                        continue;
-                    };
-                    let before = self.length(a, here, now) + self.length(b, there, now);
-                    let traded = |other: usize| match other {
-                        other if other == a => at[b],
-                        other if other == b => at[a],
-                        other => at[other],
-                    };
-                    let after = self.length(a, there, traded) + self.length(b, here, traded);
-                    better(before - after, a, Trade::With(b));
-                }
-                for (index, &cell) in free.iter().enumerate() {
-                    let less = self.length(a, here, now) - self.length(a, cell, now);
-                    better(less, a, Trade::To(index));
-                }
-            }
-            match gain {
-                Some((_, a, Trade::With(b))) => at.swap(a, b),
-                Some((_, a, Trade::To(index))) => {
+                Some((a, Trade::To(index))) => {
                     if let Some(was) = at[a].replace(free[index]) {
                         free[index] = was;
                     }
+                    kept.moved(a);
                 }
                 None => break,
             }
         }
+    }
+}
+
+/// What [`Wires::trade`] keeps from one trade to the next. A trade moves
+/// a card or two, and the lines of a card change only as it moves or a
+/// card it is wired to does: what is kept is worked out again for those
+/// alone.
+struct Kept<'w> {
+    wires: &'w Wires,
+    /// How many columns the grid has, and how many cells.
+    columns: usize,
+    cells: usize,
+    /// How long the lines of each card are with it in each cell, by the
+    /// card and the cell.
+    lengths: Vec<f64>,
+    /// What the lines get shorter by as two cards trade cells, by the
+    /// first of the two and the second.
+    gains: Vec<f64>,
+    /// For each card, what no trade of it with a card after it gains
+    /// more than.
+    at_most: Vec<f64>,
+    /// The cards whose lines changed since what is kept of them was
+    /// worked out, and whether each card is one.
+    changed: Vec<usize>,
+    is_changed: Vec<bool>,
+    /// Whether each card has a line to itself, which is measured to the
+    /// cell the card is in: the lengths kept of it do not tell what a
+    /// trade of it gains.
+    to_itself: Vec<bool>,
+    /// Whether each card is wired to the one whose trades are worked
+    /// out now.
+    wired: Vec<bool>,
+}
+
+impl<'w> Kept<'w> {
+    /// Nothing worked out yet, of the `count` cards of `wires` on a grid
+    /// of so many columns and rows.
+    fn new(wires: &'w Wires, count: usize, (columns, rows): Cell) -> Self {
+        let cells = columns * rows;
+        Self {
+            wires,
+            columns,
+            cells,
+            lengths: vec![0.0; count * cells],
+            gains: vec![f64::NEG_INFINITY; count * count],
+            at_most: vec![f64::INFINITY; count],
+            changed: (0..count).collect(),
+            is_changed: vec![true; count],
+            to_itself: (0..count)
+                .map(|card| wires.cards[card].iter().any(|&(other, _)| other == card))
+                .collect(),
+            wired: vec![false; count],
+        }
+    }
+
+    /// How long the lines of `card` are with it in the cell `here`, as
+    /// kept.
+    fn length(&self, card: usize, (column, row): Cell) -> f64 {
+        self.lengths[card * self.cells + row * self.columns + column]
+    }
+
+    /// What the lines get shorter by as the cards `a` and `b`, which no
+    /// line joins and which have none to themselves, trade the cells
+    /// they are `at`: what [`Wires::trading`] gives, of the lengths
+    /// kept, as neither card's lines go to a card the trade moves.
+    fn trading(&self, a: usize, b: usize, at: &[Option<Cell>]) -> f64 {
+        let (Some(here), Some(there)) = (at[a], at[b]) else {
+            return f64::NEG_INFINITY;
+        };
+        let before = self.length(a, here) + self.length(b, there);
+        let after = self.length(a, there) + self.length(b, here);
+        before - after
+    }
+
+    /// A trade moved `card`: its lines changed, and those of the cards
+    /// wired to it.
+    fn moved(&mut self, card: usize) {
+        let wires = self.wires;
+        let to = wires.cards[card].iter().map(|&(other, _)| other);
+        for card in std::iter::once(card).chain(to) {
+            if !std::mem::replace(&mut self.is_changed[card], true) {
+                self.changed.push(card);
+            }
+        }
+    }
+
+    /// Works out what is kept of the cards whose lines changed, the
+    /// cards being `at` their cells.
+    fn work_out(&mut self, at: &[Option<Cell>]) {
+        let (wires, count) = (self.wires, at.len());
+        let changed = std::mem::take(&mut self.changed);
+        for &card in &changed {
+            for cell in 0..self.cells {
+                let here = (cell % self.columns, cell / self.columns);
+                self.lengths[card * self.cells + cell] =
+                    wires.length(card, here, |other| at[other]);
+            }
+        }
+        for &a in &changed {
+            for &(other, _) in &wires.cards[a] {
+                self.wired[other] = true;
+            }
+            for b in 0..count {
+                // Two whose lines both changed are worked out once.
+                if b == a || (self.is_changed[b] && b < a) {
+                    continue;
+                }
+                let (first, second) = (a.min(b), a.max(b));
+                let gain = if self.wired[b] || self.to_itself[a] || self.to_itself[b] {
+                    wires.trading(first, second, at)
+                } else {
+                    self.trading(first, second, at)
+                };
+                self.gains[first * count + second] = gain;
+                self.at_most[first] = self.at_most[first].max(gain);
+            }
+            for &(other, _) in &wires.cards[a] {
+                self.wired[other] = false;
+            }
+        }
+        for card in changed {
+            self.is_changed[card] = false;
+        }
+    }
+
+    /// The trade that shortens the lines most, if one does, of the cards
+    /// `at` their cells with each other and to the cells of `free`: the
+    /// card, and what it trades with. Of trades that gain as much, the
+    /// first, by the card and then by what it trades with, a card
+    /// before a free cell.
+    fn best(&mut self, at: &[Option<Cell>], free: &[Cell]) -> Option<(usize, Trade)> {
+        let count = at.len();
+        let mut best: Option<(f64, usize, Trade)> = None;
+        // What a trade has to gain more than to be chosen: nothing, or
+        // what the one chosen so far gains.
+        let least = |best: Option<(f64, usize, Trade)>| best.map_or(0.0, |(most, ..)| most) + 1e-6;
+        for a in 0..count {
+            let Some(here) = at[a] else {
+                continue;
+            };
+            if self.at_most[a] > least(best) {
+                let mut most = f64::NEG_INFINITY;
+                for b in a + 1..count {
+                    let gain = self.gains[a * count + b];
+                    most = most.max(gain);
+                    if gain > least(best) {
+                        best = Some((gain, a, Trade::With(b)));
+                    }
+                }
+                self.at_most[a] = most;
+            }
+            for (index, &cell) in free.iter().enumerate() {
+                let gain = self.length(a, here) - self.length(a, cell);
+                if gain > least(best) {
+                    best = Some((gain, a, Trade::To(index)));
+                }
+            }
+        }
+        best.map(|(_, card, trade)| (card, trade))
     }
 }
 
