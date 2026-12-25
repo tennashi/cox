@@ -24,6 +24,10 @@
 //! Cox looks for it as it starts, as the registry arrives, and as a chat
 //! starts its agent.
 //!
+//! Of several programs of an agent on this machine, the human chooses
+//! which runs, or has what Cox fetches run over them all (see
+//! [`crate::binaries`]).
+//!
 //! An agent of the registry that runs the package one of the human's
 //! agents runs, or the program one of them runs, is left out, the human's
 //! being the one they set up, and the human's takes its name from the
@@ -37,12 +41,15 @@ pub mod listing;
 mod web;
 
 use std::collections::{BTreeMap, HashMap};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::Context as _;
 use serde::Deserialize;
+
+use crate::binaries::{self, Choice, Managed, Prefers, Runs};
+use crate::storage::Kept;
 
 pub use download::Download;
 
@@ -131,19 +138,107 @@ struct Lists {
     own: Vec<Known>,
     /// The registry's agents, each as the registry runs it.
     listed: Vec<Known>,
-    /// The `PATH` on which the programs of the registry's agents are
-    /// looked for, empty to look for none.
+    /// The `PATH` on which the agents' programs are looked for, empty to
+    /// look for none.
     path: OsString,
-    /// The programs of the registry's agents found installed when Cox
-    /// last looked, each by its agent's id.
-    installed: HashMap<String, installed::Found>,
+    looked: Looked,
+}
+
+/// What Cox found on this machine, and in `settings.json`, when it last
+/// looked.
+#[derive(Default)]
+struct Looked {
+    /// The programs of the registry's agents found installed, in the
+    /// order of the `PATH`, each by its agent's id.
+    installed: HashMap<String, Vec<installed::Found>>,
+    /// The programs the commands of the human's agents may run, in the
+    /// order of the `PATH`, each by its agent's id.
+    named: HashMap<String, Vec<PathBuf>>,
+    /// The programs of the registry's agents that Cox downloaded, each by
+    /// its agent's id.
+    downloaded: HashMap<String, PathBuf>,
+    /// Which program the human chose to run of an agent, by its id.
+    choices: HashMap<String, Choice>,
+}
+
+impl Looked {
+    /// Looks on `path`, a `PATH`, for the programs of `own`, the human's
+    /// agents, and of `listed`, the registry's, and reads what the human
+    /// chose of them. It reads folders and `settings.json`, so it is not
+    /// for where the window draws.
+    fn look(own: &[Known], listed: &[Known], path: &OsStr) -> Self {
+        let here = std::env::current_dir().unwrap_or_default();
+        let named = own
+            .iter()
+            .filter_map(|known| {
+                let found = binaries::programs(program(&known.command)?, path, &here);
+                (!found.is_empty()).then(|| (known.id.clone(), found))
+            })
+            .collect();
+        let downloaded = listed
+            .iter()
+            .filter_map(|known| {
+                let Program::Downloaded(download) = &known.program else {
+                    return None;
+                };
+                let folder = download::installed_at(Kept::Downloads, &known.id, &download.version)?;
+                let command = located(&known.command, &folder);
+                Some((known.id.clone(), PathBuf::from(program(&command)?)))
+            })
+            .collect();
+        Self {
+            installed: installed::installed(listed, path),
+            named,
+            downloaded,
+            choices: binaries::choices(binaries::Kind::Agent),
+        }
+    }
 }
 
 impl Lists {
+    /// The programs of `listed`, an agent of the registry, found
+    /// installed.
+    fn installed(&self, listed: &Known) -> &[installed::Found] {
+        self.looked
+            .installed
+            .get(&listed.id)
+            .map_or(&[], Vec::as_slice)
+    }
+
+    /// The programs the command of `own`, one of the human's agents, may
+    /// run.
+    fn named(&self, own: &Known) -> &[PathBuf] {
+        self.looked.named.get(&own.id).map_or(&[], Vec::as_slice)
+    }
+
+    /// What Cox fetches of `listed`, an agent of the registry.
+    fn managed(&self, listed: &Known) -> Managed {
+        match &listed.program {
+            Program::Downloaded(download) => Managed::Download {
+                version: download.version.clone(),
+                installed: self.looked.downloaded.get(&listed.id).cloned(),
+            },
+            Program::Named => runner(&listed.command)
+                .map_or(Managed::None, |runner| Managed::Runner(runner.to_owned())),
+            Program::Installed(_) => Managed::None,
+        }
+    }
+
+    /// The program of `listed`, an agent of the registry, that runs of
+    /// those found installed, if one of them does, not what Cox fetches.
+    fn runs_installed(&self, listed: &Known) -> Option<&installed::Found> {
+        let installed = self.installed(listed);
+        let choice = self.looked.choices.get(&listed.id);
+        match binaries::resolve(installed, &self.managed(listed), choice, Prefers::Path) {
+            Runs::At(at) => installed.get(at),
+            Runs::Managed | Runs::Nothing => None,
+        }
+    }
+
     /// `listed`, an agent of the registry, running its program where it
     /// was found installed, or as the registry runs it.
     fn located(&self, listed: &Known) -> Known {
-        match self.installed.get(&listed.id) {
+        match self.runs_installed(listed) {
             Some(found) => Known {
                 command: found.command.clone(),
                 program: Program::Installed(found.path.clone()),
@@ -153,15 +248,52 @@ impl Lists {
         }
     }
 
+    /// `own`, one of the human's agents, running the program the human
+    /// chose of those its command may run, or as its command is written.
+    fn chosen(&self, own: &Known) -> Known {
+        let named = self.named(own);
+        let choice = self.looked.choices.get(&own.id);
+        let runs = binaries::resolve(named, &Managed::None, choice, Prefers::Path);
+        match runs.named(named) {
+            Some(path) => Known {
+                command: with_program(&own.command, path),
+                ..own.clone()
+            },
+            None => own.clone(),
+        }
+    }
+
     /// Whether `own`, one of the human's agents, runs what `listed`, an
     /// agent of the registry, runs: its package, or its program where it
     /// was found installed.
     fn same(&self, own: &Known, listed: &Known) -> bool {
         let package = runs(own).is_some_and(|package| runs(listed) == Some(package));
         package
-            || self.installed.get(&listed.id).is_some_and(|found| {
+            || self.runs_installed(listed).is_some_and(|found| {
                 program(&own.command).is_some_and(|program| Path::new(program) == found.path)
             })
+    }
+
+    /// Every agent (see [`Agents::all`]).
+    fn all(&self) -> Vec<Known> {
+        let mut all: Vec<Known> = self
+            .own
+            .iter()
+            .map(|own| {
+                let named = self.listed.iter().find(|listed| self.same(own, listed));
+                Known {
+                    name: named.map_or_else(|| own.name.clone(), |listed| listed.name.clone()),
+                    ..self.chosen(own)
+                }
+            })
+            .collect();
+        all.extend(
+            self.listed
+                .iter()
+                .filter(|listed| !self.own.iter().any(|own| self.same(own, listed)))
+                .map(|listed| self.located(listed)),
+        );
+        all
     }
 }
 
@@ -197,12 +329,12 @@ impl Agents {
             own,
             listed,
             path: OsString::new(),
-            installed: HashMap::new(),
+            looked: Looked::default(),
         })))
     }
 
     /// Looks on `path`, a `PATH`, from now on, for the programs of the
-    /// registry's agents that the human installed.
+    /// agents that the human installed.
     #[must_use]
     pub fn on_path(self, path: OsString) -> Self {
         self.lock().path = path;
@@ -247,8 +379,11 @@ impl Agents {
     /// Lists `own` as the human's agents from now on, after the agent of
     /// the command line, or with none, the one of them `named` names.
     fn relist(&self, named: Option<&str>, own: Vec<Known>) {
-        let mut lists = self.lock();
-        lists.own = first(&lists.command, named, own);
+        {
+            let mut lists = self.lock();
+            lists.own = first(&lists.command, named, own);
+        }
+        self.locate();
     }
 
     /// Talks first to `command` from now on, the agent of the command line
@@ -259,9 +394,12 @@ impl Agents {
             tracing::error!("the agents the human lists are left out: {error:#}");
             Vec::new()
         });
-        let mut lists = self.lock();
-        lists.command = command;
-        lists.own = first(&lists.command, named, own);
+        {
+            let mut lists = self.lock();
+            lists.command = command;
+            lists.own = first(&lists.command, named, own);
+        }
+        self.locate();
     }
 
     /// Whether the command line gave the agent a new chat talks to, ahead
@@ -295,57 +433,93 @@ impl Agents {
 
     /// Lists `listed` as the agents of the registry from now on.
     pub fn list(&self, listed: Vec<Known>) {
-        let path = self.lock().path.clone();
-        let installed = installed::installed(&listed, &path);
-        let mut lists = self.lock();
-        lists.listed = listed;
-        lists.installed = installed;
+        self.lock().listed = listed;
+        self.locate();
     }
 
-    /// Looks again for the programs of the registry's agents that the
-    /// human installed, as one may have been installed, or taken away,
-    /// since Cox last looked. It reads the folders of the `PATH`, so it
-    /// is not for where the window draws.
+    /// Looks again for the programs of the agents that the human
+    /// installed, as one may have been installed, or taken away, since Cox
+    /// last looked, and reads again which of them the human chose to run.
+    /// It reads the folders of the `PATH` and `settings.json`, so it is not
+    /// for where the window draws.
     pub fn locate(&self) {
-        let (listed, path) = {
+        let (own, listed, path) = {
             let lists = self.lock();
-            (lists.listed.clone(), lists.path.clone())
+            (lists.own.clone(), lists.listed.clone(), lists.path.clone())
         };
-        let installed = installed::installed(&listed, &path);
+        let looked = Looked::look(&own, &listed, &path);
         let mut lists = self.lock();
-        // What was found is of the registry as it was looked for: one
-        // that arrived meanwhile was looked for as it was listed.
-        if lists.listed == listed && lists.path == path {
-            lists.installed = installed;
+        // What was found is of the agents as they were looked for: those
+        // that arrived meanwhile were looked for as they were listed.
+        if lists.own == own && lists.listed == listed && lists.path == path {
+            lists.looked = looked;
         }
     }
 
     /// Every agent, the one a chat starts with first: the human's, which
     /// take the names the registry gives what they run, then the
-    /// registry's that run something else, each running its program where
-    /// it was last found installed.
+    /// registry's that run something else, each running the program the
+    /// human chose of it, or else its program where it was last found
+    /// installed.
     #[must_use]
     pub fn all(&self) -> Vec<Known> {
+        self.lock().all()
+    }
+
+    /// The programs of the agent kept as `id` on this machine, what Cox
+    /// fetches of it, and which runs, as Cox last looked (see
+    /// [`Self::locate`]); none when there is no such agent. No program
+    /// was asked its version (see [`binaries::Binary::versioned`]).
+    #[must_use]
+    pub fn binary(&self, id: &str) -> Option<binaries::Binary> {
         let lists = self.lock();
-        let mut all: Vec<Known> = lists
-            .own
-            .iter()
-            .map(|own| {
-                let named = lists.listed.iter().find(|listed| lists.same(own, listed));
-                Known {
-                    name: named.map_or_else(|| own.name.clone(), |listed| listed.name.clone()),
-                    ..own.clone()
-                }
-            })
-            .collect();
-        all.extend(
+        let choice = lists.looked.choices.get(id);
+        if let Some(own) = lists.own.iter().find(|own| own.id == id) {
+            let named = lists.named(own).to_vec();
+            return Some(binaries::Binary::of(
+                named,
+                Managed::None,
+                choice,
+                Prefers::Path,
+            ));
+        }
+        let listed = lists.listed.iter().find(|listed| listed.id == id)?;
+        let installed = lists.installed(listed);
+        let found = installed.iter().map(|found| found.path.clone()).collect();
+        Some(binaries::Binary::of(
+            found,
+            lists.managed(listed),
+            choice,
+            Prefers::Path,
+        ))
+    }
+
+    /// Downloads the program of the agent kept as `id` now, one of the
+    /// registry whose program Cox downloads, unless it is there already,
+    /// after `told` is told so, in place of the first time a chat starts
+    /// it. It blocks until the program is unpacked, so it runs on a
+    /// thread of its own.
+    ///
+    /// # Errors
+    ///
+    /// When Cox downloads no program of such an agent, or it cannot be
+    /// downloaded, checked or unpacked.
+    pub fn install(&self, id: &str, told: &dyn Fn(String)) -> anyhow::Result<()> {
+        let download = {
+            let lists = self.lock();
             lists
                 .listed
                 .iter()
-                .filter(|listed| !lists.own.iter().any(|own| lists.same(own, listed)))
-                .map(|listed| lists.located(listed)),
-        );
-        all
+                .find(|listed| listed.id == id)
+                .and_then(|listed| match &listed.program {
+                    Program::Downloaded(download) => Some(download.clone()),
+                    Program::Named | Program::Installed(_) => None,
+                })
+        }
+        .with_context(|| format!("Cox downloads no program of an agent {id}"))?;
+        download::installed(Kept::Downloads, id, &download, told)?;
+        self.locate();
+        Ok(())
     }
 
     /// The agent kept as `id`, or the one a chat starts with, when there is
@@ -646,6 +820,24 @@ pub fn located(command: &[String], folder: &Path) -> Vec<String> {
         *program = folder.join(relative).to_string_lossy().into_owned();
     }
     command
+}
+
+/// `command` running the program at `path` in place of the one it
+/// names, with what it sets of the environment and its arguments as they
+/// were.
+fn with_program(command: &[String], path: &Path) -> Vec<String> {
+    let mut command = command.to_vec();
+    if let Some(program) = command.iter_mut().find(|arg| !is_assignment(arg)) {
+        *program = path.to_string_lossy().into_owned();
+    }
+    command
+}
+
+/// The runner `command` runs a package with, such as `npx`, by its name,
+/// when its program is one.
+fn runner(command: &[String]) -> Option<&str> {
+    package_at(command)?;
+    Path::new(program(command)?).file_name()?.to_str()
 }
 
 /// `command` with its program, when a relative path names it, as
