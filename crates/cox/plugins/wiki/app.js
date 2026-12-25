@@ -324,5 +324,4 @@ window.addEventListener("hashchange", () => {
   if (!shown().name) marked = null;
   load();
 });
-load();
-setInterval(load, EVERY);
+follow(load, EVERY);

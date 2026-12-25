@@ -517,58 +517,85 @@ pub fn waiting(told: &Told, root: &Path) -> usize {
 #[must_use]
 pub fn told(told: &Told, root: &Path, now: &dyn Fn(u64) -> Option<commands::Now>) -> Value {
     let at = jiff::Timestamp::now().as_millisecond();
-    let kept = plans();
-    let opened = opened();
+    let read = reading(|store| {
+        let kept = store.plans()?;
+        let on = kept
+            .iter()
+            .map(|plan| Ok((plan.chat, store.on_steps(plan.chat)?)))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        Ok((store.opened()?, on, store.progress(at - DONE_SHOWS)?, kept))
+    });
+    let (opened, on, moved, kept) = read.unwrap_or_else(|error| {
+        tracing::warn!("the plans of the chats, and what moved in them, are not read: {error:#}");
+        Default::default()
+    });
     told_of(
         told,
         root,
         &Plans {
-            on: &on_steps(&kept),
+            on: &on,
             opened: &opened,
             kept: &kept,
             dismissed: &Dismissed::read(),
-            moved: &progress(at - DONE_SHOWS),
+            moved: &moved,
             at,
         },
         now,
     )
 }
 
+/// The connection the chats are read from, kept open between reads, and
+/// the file it was opened on.
+struct Reader {
+    path: PathBuf,
+    file: (u64, u64),
+    store: Store,
+}
+
+/// The one connection this process reads the chats from for the page,
+/// when it has one. Each read holds it to its end, so they come one at a
+/// time: a connection for each read, with a cache of its own, of each of
+/// the page's many requests at once ran the process out of memory and of
+/// open files, which then failed coxd's writes.
+static KEPT: std::sync::Mutex<Option<Reader>> = std::sync::Mutex::new(None);
+
+/// What `read` reads of the chats, as coxd keeps them, from the one
+/// connection kept for it, once no other read holds it. The connection is
+/// opened when none is kept, or when the one kept is of another file, as
+/// after the chats were moved away and kept anew. One on which `read`
+/// fails is dropped, for the next read to open another.
+fn reading<T>(read: impl FnOnce(&Store) -> anyhow::Result<T>) -> anyhow::Result<T> {
+    use std::os::unix::fs::MetadataExt as _;
+    let path = crate::storage::path(crate::storage::Kept::Chats)
+        .ok_or_else(|| anyhow::anyhow!("no place keeps the chats"))?;
+    // A read that panicked took its connection with it, so what the lock
+    // holds is sound.
+    let mut kept = KEPT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // Taken out for as long as it is read from, so that it is put back
+    // only once the read went well.
+    let was = kept.take();
+    let file = std::fs::metadata(&path)
+        .map(|file| (file.dev(), file.ino()))
+        .map_err(|error| anyhow::anyhow!("cannot open {}: {error}", path.display()))?;
+    let reader = match was {
+        Some(reader) if reader.path == path && reader.file == file => reader,
+        _ => Reader {
+            store: Store::read(&path)?,
+            path,
+            file,
+        },
+    };
+    let told = read(&reader.store)?;
+    *kept = Some(reader);
+    Ok(told)
+}
+
 /// The plan each chat's agent sent last, as coxd keeps it, by the chat.
 fn plans() -> Vec<KeptPlan> {
-    let plans = crate::storage::path(crate::storage::Kept::Chats)
-        .ok_or_else(|| anyhow::anyhow!("no place keeps the chats"))
-        .and_then(|path| Store::read(&path)?.plans());
-    plans.unwrap_or_else(|error| {
+    reading(Store::plans).unwrap_or_else(|error| {
         tracing::warn!("the plans of the chats are not read: {error:#}");
-        Vec::new()
-    })
-}
-
-/// When each chat coxd keeps was opened, in milliseconds since the epoch.
-fn opened() -> Vec<(ChatId, i64)> {
-    let opened = crate::storage::path(crate::storage::Kept::Chats)
-        .ok_or_else(|| anyhow::anyhow!("no place keeps the chats"))
-        .and_then(|path| Store::read(&path)?.opened());
-    opened.unwrap_or_else(|error| {
-        tracing::warn!("when the chats were opened is not read: {error:#}");
-        Vec::new()
-    })
-}
-
-/// How many lines the human wrote on each step of the plans of the chats
-/// of `kept`, by the chat, as coxd keeps them.
-fn on_steps(kept: &[KeptPlan]) -> Vec<(ChatId, Vec<(u64, usize)>)> {
-    let read = crate::storage::path(crate::storage::Kept::Chats)
-        .ok_or_else(|| anyhow::anyhow!("no place keeps the chats"))
-        .and_then(|path| {
-            let store = Store::read(&path)?;
-            kept.iter()
-                .map(|plan| Ok((plan.chat, store.on_steps(plan.chat)?)))
-                .collect::<anyhow::Result<Vec<_>>>()
-        });
-    read.unwrap_or_else(|error| {
-        tracing::warn!("the lines on the steps of the plans are not read: {error:#}");
         Vec::new()
     })
 }
@@ -586,10 +613,7 @@ pub struct Open {
 /// the lines on it that wait for the turn of its chat, of `told`, to end.
 #[must_use]
 pub fn thread(told: &Told, open: &Open) -> Value {
-    let read = crate::storage::path(crate::storage::Kept::Chats)
-        .ok_or_else(|| anyhow::anyhow!("no place keeps the chats"))
-        .and_then(|path| Store::read(&path)?.thread(open.chat, open.step));
-    let said = read.unwrap_or_else(|error| {
+    let said = reading(|store| store.thread(open.chat, open.step)).unwrap_or_else(|error| {
         tracing::warn!("the thread of a step is not read: {error:#}");
         Vec::new()
     });
@@ -785,18 +809,6 @@ pub fn resume(told: &Told, asked: &Resume) -> Option<Say> {
             text: RESUME.to_owned(),
             step: None,
         })
-}
-
-/// What moved in the chats coxd keeps since `since`, in milliseconds
-/// since the epoch, as it keeps it.
-fn progress(since: i64) -> Progress {
-    let moved = crate::storage::path(crate::storage::Kept::Chats)
-        .ok_or_else(|| anyhow::anyhow!("no place keeps the chats"))
-        .and_then(|path| Store::read(&path)?.progress(since));
-    moved.unwrap_or_else(|error| {
-        tracing::warn!("what moved in the chats is not read: {error:#}");
-        Progress::default()
-    })
 }
 
 /// A plan the human dismissed from the Plans tier, as they saw it: its
@@ -3386,5 +3398,190 @@ mod tests {
         assert_eq!(keys(&json["plans"], false), [1, 2, 3, 4]);
         assert_eq!(keys(&json["plans"], true), [1, 3]);
         assert_eq!(super::waiting(&told, &root), 3);
+    }
+
+    /// A store in `data`, as coxd keeps it for this thread, with one chat
+    /// whose plan has the step `text` under way, and how the window lists
+    /// that chat in `root`.
+    fn planning(root: &Path, data: &Path, text: &str) -> (Store, Told) {
+        crate::storage::keep_on_this_thread(Some(data.to_owned()));
+        let store =
+            Store::open(&crate::storage::path(crate::storage::Kept::Chats).unwrap()).unwrap();
+        let planning = store.add_chat(None, "planning").unwrap();
+        store
+            .keep_entry(planning, 0, &Entry::Human("plan it".to_owned()))
+            .unwrap();
+        store
+            .keep_entry(
+                planning,
+                1,
+                &Entry::Plan(vec![step(text, StepState::InProgress)]),
+            )
+            .unwrap();
+        let mut listed = chat(1, root, root, false, false);
+        listed.kept = Some(planning);
+        listed.working = true;
+        let told = Told {
+            chats: vec![listed],
+            home: root.join("home"),
+            ..Told::default()
+        };
+        (store, told)
+    }
+
+    /// The first step of each plan the page is told of in `root`, for
+    /// the chats that have one.
+    fn first_steps(told: &Told, root: &Path) -> Vec<String> {
+        super::told(told, root, &|_| None)["plans"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|chat| Some(chat["plan"][0]["text"].as_str()?.to_owned()))
+            .collect()
+    }
+
+    /// How many files this process has open on `path`.
+    fn open_on(path: &Path) -> usize {
+        let listed = if cfg!(target_os = "linux") {
+            "/proc/self/fd"
+        } else {
+            "/dev/fd"
+        };
+        std::fs::read_dir(listed)
+            .unwrap()
+            .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+            .filter(|fd| file_at(*fd).as_deref() == Some(path))
+            .count()
+    }
+
+    /// The file open at `fd`, if one is.
+    #[cfg(target_os = "macos")]
+    fn file_at(fd: libc::c_int) -> Option<PathBuf> {
+        use std::os::unix::ffi::OsStringExt as _;
+        let mut path = vec![0_u8; libc::PATH_MAX as usize];
+        // SAFETY: `F_GETPATH` writes at most `PATH_MAX` bytes, which
+        // `path` holds, and fails on what is not an open file.
+        if unsafe { libc::fcntl(fd, libc::F_GETPATH, path.as_mut_ptr()) } != 0 {
+            return None;
+        }
+        path.truncate(path.iter().position(|byte| *byte == 0)?);
+        Some(std::ffi::OsString::from_vec(path).into())
+    }
+
+    /// The file open at `fd`, if one is.
+    #[cfg(not(target_os = "macos"))]
+    fn file_at(fd: libc::c_int) -> Option<PathBuf> {
+        std::fs::read_link(format!("/proc/self/fd/{fd}")).ok()
+    }
+
+    #[test]
+    fn many_reads_at_once_share_one_connection_beside_the_writer() {
+        const READERS: usize = 64;
+        const READS: usize = 8;
+        let root = TempDir::new();
+        let data = root.join("data");
+        let (store, told) = planning(&root, &data, "Read");
+        let path = crate::storage::path(crate::storage::Kept::Chats).unwrap();
+        let other = store.add_chat(None, "other").unwrap();
+        let start = std::sync::Barrier::new(READERS + 1);
+        let reading = std::sync::atomic::AtomicUsize::new(READERS);
+
+        let most_open = std::thread::scope(|scope| {
+            let readers: Vec<_> = (0..READERS)
+                .map(|_| {
+                    scope.spawn(|| {
+                        crate::storage::keep_on_this_thread(Some(data.clone()));
+                        start.wait();
+                        let most = (0..READS)
+                            .map(|_| {
+                                assert_eq!(first_steps(&told, &root), ["Read"]);
+                                open_on(&path)
+                            })
+                            .max();
+                        reading.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                        most.unwrap()
+                    })
+                })
+                .collect();
+            start.wait();
+            let mut number = 0;
+            while reading.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+                store
+                    .keep_entry(other, number, &Entry::Human("more".to_owned()))
+                    .unwrap();
+                number += 1;
+            }
+            readers
+                .into_iter()
+                .map(|reader| reader.join().unwrap())
+                .max()
+                .unwrap()
+        });
+        assert!(
+            most_open <= 2,
+            "{most_open} files were open on the chats at once, where the writer's and the one read from are two"
+        );
+
+        // What is written between two reads shows on the next.
+        let planning = told.chats[0].kept.unwrap();
+        store
+            .keep_entry(
+                planning,
+                1,
+                &Entry::Plan(vec![step("Fix", StepState::InProgress)]),
+            )
+            .unwrap();
+        assert_eq!(first_steps(&told, &root), ["Fix"]);
+        crate::storage::keep_on_this_thread(None);
+    }
+
+    #[test]
+    fn reads_follow_the_place_the_chats_are_kept_in() {
+        let root = TempDir::new();
+        let (_first, told) = planning(&root, &root.join("first"), "Of the first");
+        assert_eq!(first_steps(&told, &root), ["Of the first"]);
+
+        let (_second, told) = planning(&root, &root.join("second"), "Of the second");
+        assert_eq!(first_steps(&told, &root), ["Of the second"]);
+
+        crate::storage::keep_on_this_thread(Some(root.join("first")));
+        assert_eq!(first_steps(&told, &root), ["Of the first"]);
+        crate::storage::keep_on_this_thread(None);
+    }
+
+    #[test]
+    fn a_read_that_fails_leaves_the_next_to_read_the_chats_once_they_are_there() {
+        let root = TempDir::new();
+        let data = root.join("data");
+        crate::storage::keep_on_this_thread(Some(data.clone()));
+        let chats = crate::storage::path(crate::storage::Kept::Chats).unwrap();
+        let mut listed = chat(1, &root, &root, false, false);
+        listed.working = true;
+        let none_kept = Told {
+            chats: vec![listed],
+            home: root.join("home"),
+            ..Told::default()
+        };
+        assert_eq!(
+            first_steps(&none_kept, &root),
+            [] as [&str; 0],
+            "no chats are kept yet"
+        );
+
+        // Not the chats, as this Cox keeps them.
+        std::fs::write(&chats, "not a database").unwrap();
+        assert_eq!(first_steps(&none_kept, &root), [] as [&str; 0]);
+        std::fs::remove_file(&chats).unwrap();
+
+        let (store, told) = planning(&root, &data, "Read");
+        assert_eq!(first_steps(&told, &root), ["Read"]);
+
+        // Moved away, as the human does with chats a newer Cox kept, and
+        // kept anew in the same place.
+        drop(store);
+        std::fs::rename(chats.parent().unwrap(), root.join("away")).unwrap();
+        let (_store, told) = planning(&root, &data, "Anew");
+        assert_eq!(first_steps(&told, &root), ["Anew"]);
+        crate::storage::keep_on_this_thread(None);
     }
 }

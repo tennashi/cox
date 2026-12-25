@@ -18,6 +18,7 @@
 //! name it by; and how such a place sees a tab of each kind is one rule,
 //! [`KeptTab::seeing`].
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
@@ -106,6 +107,9 @@ impl<Of> KeptTabs<Of> {
     /// of the chat it was of, under names of this stage's own, past every
     /// name it gave: the tabs of the stage a worktree had, before its
     /// project's stage held them (see [`WORKTREES`]). The tab shown stays.
+    /// A page of Cox's own that this stage has already does not come
+    /// along (see [`Self::without_repeats`]): each stage opened the
+    /// Activity page first, so every worktree's had one.
     pub fn absorb(&mut self, other: Self) {
         let mut ids: Vec<TabId> = (0..self.tabs.len()).map(|index| self.id(index)).collect();
         let mut names = TabIds::past(self);
@@ -117,6 +121,7 @@ impl<Of> KeptTabs<Of> {
         self.tabs.extend(other.tabs);
         self.ids = ids;
         self.given = names.given();
+        *self = std::mem::take(self).without_repeats();
     }
 
     /// The tabs that are of a chat, without those of none, for another
@@ -136,6 +141,71 @@ impl<Of> KeptTabs<Of> {
             tabs,
             owners,
             ..Self::default()
+        }
+    }
+
+    /// The same tabs, but each page of Cox's own once: of the tabs of no
+    /// chat that show the page at one `cox:` address, the first stays.
+    /// Such a page is one for the whole stage, so a second tab of it
+    /// shows nothing the first does not, while it runs as the first does.
+    /// A tab of a chat stays, as does a page of the web open twice, which
+    /// the human may have opened so. The tabs left keep the names they
+    /// had, none of which the stage gives again, and the tab shown stays
+    /// shown: for a page that goes, the one that stays at its address is.
+    #[must_use]
+    pub fn without_repeats(self) -> Self {
+        let mut first: HashMap<&str, usize> = HashMap::new();
+        let stays: Vec<bool> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(index, tab)| match tab {
+                KeptTab::Page { url, .. }
+                    if url.starts_with(OF_COX)
+                        && self.owners.get(index).is_none_or(Option::is_none) =>
+                {
+                    *first.entry(url).or_insert(index) == index
+                }
+                _ => true,
+            })
+            .collect();
+        if !stays.contains(&false) {
+            return self;
+        }
+        let shown = match self.tabs.get(self.shown) {
+            Some(KeptTab::Page { url, .. }) if !stays[self.shown] => first[url.as_str()],
+            _ => self.shown,
+        };
+        self.only(&stays, shown)
+    }
+
+    /// The tabs `stays` says stay, in their order, each of the chat it
+    /// was of and under the name it had, with the tab at `shown` among
+    /// them shown. The stage gives none of the names again, those of the
+    /// tabs that go neither.
+    fn only(self, stays: &[bool], shown: usize) -> Self {
+        let ids = (0..self.tabs.len())
+            .filter(|index| stays[*index])
+            .map(|index| self.id(index))
+            .collect();
+        let given = TabIds::past(&self).given();
+        let mut owners = self.owners;
+        owners.resize_with(self.tabs.len(), || None);
+        Self {
+            ids,
+            given,
+            shown: stays.iter().take(shown).filter(|stays| **stays).count(),
+            owners: owners
+                .into_iter()
+                .zip(stays)
+                .filter_map(|(owner, stays)| stays.then_some(owner))
+                .collect(),
+            tabs: self
+                .tabs
+                .into_iter()
+                .zip(stays)
+                .filter_map(|(tab, stays)| stays.then_some(tab))
+                .collect(),
         }
     }
 }
@@ -159,35 +229,15 @@ impl<Of: Copy> KeptTabs<Of> {
         if !stays.contains(&false) {
             return self;
         }
-        let kept = |index: &usize| stays[*index];
-        let before_shown = stays
-            .iter()
-            .take(self.shown)
-            .filter(|stays| **stays)
-            .count();
         let shown = if stays.get(self.shown) == Some(&true) {
-            before_shown
+            self.shown
         } else {
-            before_shown.saturating_sub(1)
+            (0..self.shown.min(stays.len()))
+                .rev()
+                .find(|index| stays[*index])
+                .unwrap_or(0)
         };
-        Self {
-            ids: (0..stays.len())
-                .filter(kept)
-                .map(|index| self.id(index))
-                .collect(),
-            owners: (0..stays.len())
-                .filter(kept)
-                .map(|index| self.owners.get(index).copied().flatten())
-                .collect(),
-            given: TabIds::past(&self).given(),
-            shown,
-            tabs: self
-                .tabs
-                .into_iter()
-                .zip(&stays)
-                .filter_map(|(tab, stays)| stays.then_some(tab))
-                .collect(),
-        }
+        self.only(&stays, shown)
     }
 
     /// The same tabs, each of the chat `to` names for the chat it is of,
@@ -335,6 +385,10 @@ const MAP_PAGE: &str = "cox://map/";
 
 /// Where the page of the Activity plugin is, on the stage.
 const ACTIVITY_PAGE: &str = "cox://activity/";
+
+/// What the address of every page of Cox's own starts with, as those of
+/// its plugins: a page of the stage as a whole, not of the web.
+const OF_COX: &str = "cox://";
 
 /// How a tab is seen away from the window, as on the human's phone: as
 /// what coxd reads itself of what the tab is kept by, whether a window
@@ -562,6 +616,111 @@ mod tests {
 
         let ids: Vec<String> = (0..3).map(|index| project.id(index).to_string()).collect();
         assert_eq!(ids, ["1", "2", "3"]);
+    }
+
+    #[test]
+    fn a_page_of_cox_of_no_chat_is_on_a_stage_once() {
+        let kept: KeptTabs<u64> = serde_json::from_str(
+            r#"{"tabs":[{"page":{"url":"cox://activity/","title":"Activity"}},{"page":{"url":"https://docs/","title":"Docs"}},{"page":{"url":"cox://activity/","title":"Activity"}},{"terminal":{"title":"sh"}},{"page":{"url":"cox://map/","title":"Map"}},{"page":{"url":"cox://activity/","title":"Activity"}},{"page":{"url":"cox://map/","title":"Map"}},{"markdown":{"path":"/p/a.md"}}],"shown":5,"owners":[null,null,null,7,null,null,null,8],"ids":[1,3,4,6,9,12,13,16],"given":20}"#,
+        )
+        .unwrap();
+        let names = |tabs: &KeptTabs<u64>| -> Vec<String> {
+            (0..tabs.tabs.len())
+                .map(|index| tabs.id(index).to_string())
+                .collect()
+        };
+
+        let once = kept.clone().without_repeats();
+
+        assert_eq!(
+            names(&once),
+            ["1", "3", "6", "9", "16"],
+            "under their names"
+        );
+        let owners: Vec<_> = (0..5).map(|index| once.owner(index)).collect();
+        assert_eq!(owners, [None, None, Some(7), None, Some(8)]);
+        assert_eq!(once.given, kept.given, "no name is given again");
+        assert_eq!(once.shown, 0, "the page that stays at the address shown");
+        assert_eq!(once.clone().without_repeats(), once, "once is enough");
+
+        let shown_after = KeptTabs { shown: 7, ..kept }.without_repeats();
+        assert_eq!(shown_after.shown, 4, "the tab shown is shown still");
+        assert_eq!(names(&shown_after), ["1", "3", "6", "9", "16"]);
+    }
+
+    #[test]
+    fn a_web_page_twice_and_the_pages_of_chats_stay() {
+        let kept: KeptTabs<u64> = serde_json::from_str(
+            r#"{"tabs":[{"page":{"url":"https://docs/","title":"Docs"}},{"page":{"url":"https://docs/","title":"Docs"}},{"page":{"url":"cox://map/","title":"Map"}},{"page":{"url":"cox://map/","title":"Map"}},{"page":{"url":"cox://map/#use:app","title":"Map"}},{"terminal":{"title":"sh"}},{"terminal":{"title":"sh"}},"mac_windows","mac_windows"],"shown":3,"owners":[null,null,7,8,null,null,null,null,null],"ids":[1,2,3,4,5,6,7,8,9],"given":9}"#,
+        )
+        .unwrap();
+
+        assert_eq!(kept.clone().without_repeats(), kept);
+    }
+
+    #[test]
+    fn tabs_kept_before_they_had_names_keep_their_places_as_names_once_a_page_is_there_once() {
+        let kept: KeptTabs<u64> = serde_json::from_str(
+            r#"{"tabs":[{"page":{"url":"cox://activity/","title":"Activity"}},"mac_windows",{"page":{"url":"cox://activity/","title":"Activity"}},"android_devices"],"shown":2}"#,
+        )
+        .unwrap();
+
+        let once = kept.without_repeats();
+
+        let ids: Vec<String> = (0..3).map(|index| once.id(index).to_string()).collect();
+        assert_eq!(ids, ["1", "2", "4"]);
+        assert_eq!(once.shown, 0);
+        assert_eq!(TabIds::past(&once).give().to_string(), "5");
+
+        let unnamed: KeptTabs<u64> = serde_json::from_str(
+            r#"{"tabs":[{"page":{"url":"cox://activity/","title":"Activity"}},"mac_windows"],"shown":1}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            unnamed.clone().without_repeats(),
+            unnamed,
+            "a row with no page twice is kept as it was"
+        );
+    }
+
+    #[test]
+    fn a_stage_takes_in_another_s_tabs_but_the_pages_of_cox_it_has() {
+        let mut project: KeptTabs<u64> = serde_json::from_str(
+            r#"{"tabs":[{"page":{"url":"cox://activity/","title":"Activity"}},{"page":{"url":"https://docs/","title":"Docs"}}],"shown":1,"ids":[1,2],"given":2}"#,
+        )
+        .unwrap();
+        let worktree: KeptTabs<u64> = serde_json::from_str(
+            r#"{"tabs":[{"page":{"url":"cox://activity/","title":"Activity"}},{"page":{"url":"https://docs/","title":"Docs"}},{"page":{"url":"cox://map/","title":"Map"}},{"terminal":{"title":"sh"}}],"shown":0,"owners":[null,null,null,7],"ids":[1,2,3,4]}"#,
+        )
+        .unwrap();
+
+        project.absorb(worktree);
+
+        let urls: Vec<&str> = project
+            .tabs
+            .iter()
+            .map(|tab| match tab {
+                KeptTab::Page { url, .. } => url.as_str(),
+                _ => "",
+            })
+            .collect();
+        assert_eq!(
+            urls,
+            [
+                "cox://activity/",
+                "https://docs/",
+                "https://docs/",
+                "cox://map/",
+                ""
+            ]
+        );
+        assert_eq!(project.owner(4), Some(7));
+        assert_eq!(project.shown, 1, "the tab shown stays");
+        let mut ids: Vec<_> = (0..5).map(|index| project.id(index)).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 5, "no two tabs go by the same name");
+        assert!(project.given >= project.greatest());
     }
 
     #[test]

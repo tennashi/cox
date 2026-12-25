@@ -2,8 +2,9 @@
 //! for a page of the stage to show what a tab drawn by Cox would, such
 //! as the map of the project, in HTML and JavaScript instead. The
 //! stage gives each browser it opens what to [`Serve`] at a `cox:`
-//! address, which answers each request of a page on a thread of its own,
-//! and [`Served`] hands the answer to CEF as a response. CEF asks for the
+//! address, which answers each request of a page on one of a few threads
+//! kept for that, and [`Served`] hands the answer to CEF as a response.
+//! CEF asks for the
 //! response on its IO thread, which carries what the browser says to
 //! every page, as the wheel's scrolling and the asks for pictures: so the
 //! answer is not made there, where an answer that takes a while, as
@@ -40,8 +41,9 @@
 )]
 
 use std::os::raw::c_int;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 use std::time::{Duration, Instant};
 
 use cef::rc::Rc as _;
@@ -54,6 +56,8 @@ use cef::{
     wrap_resource_request_handler,
 };
 
+use crate::servers::Servers;
+
 /// The scheme, as an address starts.
 pub const SCHEME: &str = "cox";
 
@@ -62,6 +66,24 @@ const PREFIX: &str = "cox://";
 
 /// The header that says what a page may load.
 const POLICY: &str = "Content-Security-Policy";
+
+/// How many threads answer requests for `cox:` addresses, for all the
+/// pages together: a page that asks faster than Cox answers must not cost
+/// a thread, and the file handles an answer opens, for each request, as
+/// it did until Cox ran out of both. A few pages each read a few
+/// addresses at a time, so this many answers at once keep one slow
+/// answer from holding up the others.
+const THREADS: usize = 8;
+
+/// How many requests wait for one of those threads before the next is
+/// refused: a page that goes on asking faster than Cox answers must not
+/// cost memory for each request either. A page that loads asks for a few
+/// dozen files at once, which is well within it.
+const WAITING: usize = 256;
+
+/// The threads that answer requests for `cox:` addresses, of every
+/// browser.
+static SERVERS: LazyLock<Servers> = LazyLock::new(|| Servers::new("cox-serve", THREADS, WAITING));
 
 /// What a page gets at a `cox:` address.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -124,7 +146,8 @@ pub enum Asker {
 
 /// What a browser's pages get at `cox:` addresses: given the address
 /// and who asks for it, the resource there, or `None` for nothing there.
-/// It is called on a thread of its own, for each request.
+/// It is called on one of the few threads that answer requests, so
+/// several answers are made at once.
 pub type Serve = Arc<dyn Fn(&str, Asker) -> Option<Resource> + Send + Sync>;
 
 /// Registers the scheme with CEF, in each of its processes: standard, so
@@ -259,8 +282,10 @@ wrap_resource_handler! {
     }
 
     impl ResourceHandler {
-        /// The response is ready once `serve` answered, on a thread of
-        /// its own, which tells CEF so.
+        /// The response is ready once `serve` answered, on one of
+        /// the threads kept for that, which tells CEF so. A request
+        /// that finds [`WAITING`] others waiting for a thread is
+        /// cancelled, which its page sees as a fetch that failed.
         fn open(
             &self,
             _request: Option<&mut Request>,
@@ -279,14 +304,19 @@ wrap_resource_handler! {
             *handle_request = 0;
             let (serve, url, told) = (self.serve.clone(), self.url.clone(), self.answer.clone());
             let asker = self.asker;
-            let serving = std::thread::Builder::new()
-                .name("cox-serve".to_owned())
-                .spawn(move || {
-                    answer(&serve, &url, asker, &told);
-                    callback.cont();
-                });
-            if let Err(error) = serving {
-                tracing::error!("cannot answer {}: {error}", self.url);
+            let offered = SERVERS.offer(Box::new(move || {
+                // CEF waits for ever for a request it is not told of: one
+                // whose answer panicked is told of with no answer, which
+                // is read as nothing there.
+                if catch_unwind(AssertUnwindSafe(|| answer(&serve, &url, asker, &told))).is_err() {
+                    tracing::error!("answering {url} panicked");
+                }
+                callback.cont();
+            }));
+            if offered.is_err() {
+                // As many requests as may wait for a thread do, or no
+                // thread could be started, which the log says apart.
+                tracing::warn!("cannot answer {}: no thread takes it", self.url);
                 // Cancelled at once.
                 *handle_request = 1;
                 return 0;

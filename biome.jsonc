@@ -60,6 +60,17 @@
     {
       "includes": ["crates/coxd/src/daemon/phone/habits.js"],
       "javascript": { "globals": ["act", "el", "settle", "thread"] }
+    },
+    // Cox's own tabs are classic scripts too: each takes `follow` from
+    // the `poll.js` its page loads before it, which no script of that
+    // file itself calls.
+    {
+      "includes": ["crates/cox/plugins/{activity,wiki,triggers}/app.js"],
+      "javascript": { "globals": ["follow"] }
+    },
+    {
+      "includes": ["crates/cox/plugins/poll.js"],
+      "linter": { "rules": { "correctness": { "noUnusedVariables": "off" } } }
     }
   ]
 }
