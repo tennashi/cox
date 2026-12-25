@@ -144,6 +144,15 @@ pub const MAP_MAKE: Text = Text {
     own: include_str!("workflow/map/make.md"),
 };
 
+/// What the prompt `draft_map` has an agent do: make the C4 map of the
+/// repository with the human from what Cox reads of it, with who uses
+/// the system and what is around it as `{around}`. Nothing follows it:
+/// the tool `draft_map` tells the form of what the agent answers.
+pub const MAP_DRAFT: Text = Text {
+    name: "map/draft.md",
+    own: include_str!("workflow/map/draft.md"),
+};
+
 /// What the prompt `make_contract` has an agent do: make the contract
 /// `{name}` with the human, which is `{about}`. The form of a contract
 /// follows it, whoever wrote the text.
@@ -157,7 +166,7 @@ pub const CONTRACT_MAKE: Text = Text {
 pub const REPORT_LENGTH: usize = 2000;
 
 /// The texts Cox has of its own, by where the human keeps theirs.
-const OWN: [&Text; 15] = [
+const OWN: [&Text; 16] = [
     &SKETCH_START,
     &SKETCH_OPENED,
     &SKETCH_DISCARD,
@@ -172,6 +181,7 @@ const OWN: [&Text; 15] = [
     &SUBAGENT_CI,
     &CI_ENDED,
     &MAP_MAKE,
+    &MAP_DRAFT,
     &CONTRACT_MAKE,
 ];
 

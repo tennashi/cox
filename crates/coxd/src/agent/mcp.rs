@@ -22,7 +22,7 @@
 //! its stage, as a [`ToolRequest`], or of the window, as a
 //! [`ChatRequest`], such as opening another chat. So are the prompts,
 //! which the agent's client offers the human as slash commands, as
-//! `make_map` and `make_contract`.
+//! `make_map`, `draft_map` and `make_contract`.
 
 use std::collections::HashMap;
 use std::fmt;
@@ -58,6 +58,7 @@ mod calls;
 
 pub use bridge::{OPTION, bridge, bridge_to};
 pub(crate) use calls::RUN_COMMAND;
+pub use calls::draft_map_in_shell;
 pub use calls::guest::{at_home, for_guest};
 
 /// The tool that runs a subagent in a chat of its own, in the place of the
@@ -1443,7 +1444,7 @@ mod tests {
         let cwd = Path::new("/");
         let listed = answer_now(&ask("tools/list", &json!({})), cwd, &sent).unwrap();
         // Cox's own, the Android emulator's, and the Mac's windows' on macOS.
-        let tools = 38 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
+        let tools = 39 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
         assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), tools);
         let called = ask("tools/call", &json!({ "name": "no_such_tool" }));
         let called = answer_now(&called, cwd, &sent).unwrap();
@@ -1475,6 +1476,7 @@ mod tests {
             offered,
             [
                 ("make_map", vec!["around"]),
+                ("draft_map", vec!["around"]),
                 ("make_contract", vec!["name", "about"]),
             ]
         );

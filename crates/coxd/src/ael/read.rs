@@ -45,10 +45,10 @@ const MODULE: &str = "kcl.mod";
 /// What `kcl` writes beside [`MODULE`].
 const LOCK: &str = "kcl.mod.lock";
 /// The folder of [`AEL`] that `ael` generates.
-const GENERATED: &str = ".gen";
+pub(crate) const GENERATED: &str = ".gen";
 /// The folder of a repository that says what Cox inserts: a KCL package
 /// that depends on Cox's own.
-const COX: &str = ".cox";
+pub(crate) const COX: &str = ".cox";
 /// The folders a reading is of, each with the files, beside its `.k`
 /// files, that count.
 const STAMPED: [(&str, &[&str]); 2] = [(AEL, &[MODULE, "ael.pins"]), (COX, &[MODULE, LOCK])];

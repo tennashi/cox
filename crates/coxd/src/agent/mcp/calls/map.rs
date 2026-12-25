@@ -18,6 +18,8 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 
+pub(super) mod draft;
+
 use super::ask;
 use crate::agent::mcp::{ChatRequest, ToolRequest};
 use crate::map::{Changed, IndexState, Indexed, State, Told};
@@ -503,7 +505,11 @@ fn told_at(
         effects_told(map),
         states_told(map, told)
     );
-    let _ = write!(text, "{}", drift(map, told, &file.to_string(), &shown));
+    let _ = write!(
+        text,
+        "{}",
+        drift(map, told.whole, &file.to_string(), &shown)
+    );
     let _ = write!(text, "{}", unused(&told.problems));
     let at: Vec<String> = viewed
         .and_then(|(_, driver)| driver)
@@ -1411,12 +1417,12 @@ const DECLARED: &str = "The map is drawn from the repository's AEL specification
 /// The drift of `map`, where its vocabulary, `file`, and the code
 /// disagree, as the agent is told it to talk through with the human: that
 /// on the nodes `shown` first, as many as [`DRIFT_TOLD`].
-fn drift(map: &Generated, told: &Told, file: &str, shown: &BTreeSet<&str>) -> String {
+fn drift(map: &Generated, whole: bool, file: &str, shown: &BTreeSet<&str>) -> String {
     let (agreed, mut open): (Vec<_>, Vec<_>) =
         map.drift.iter().partition(|drift| drift.agreed.is_some());
     open.sort_by_key(|drift| !drift.nodes.iter().any(|node| shown.contains(node.as_str())));
     if open.is_empty() && agreed.is_empty() {
-        return if !told.whole {
+        return if !whole {
             String::new()
         } else if file.ends_with(crate::ael::AEL) {
             format!("\n`ael check` found nothing wrong with the specification, {file}.")
