@@ -41,6 +41,7 @@ pub mod selected;
 pub mod selection;
 pub mod sheet;
 pub mod snippet;
+pub mod switch;
 pub mod text;
 pub mod translation;
 

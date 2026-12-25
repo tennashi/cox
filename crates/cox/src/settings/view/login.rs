@@ -1,17 +1,19 @@
 //! Start at login on the settings screen: whether coxd starts as the
-//! human logs in, which is off until they turn it on here, having read
-//! what that writes (see [`crate::login_item`]). The section asks launchd
-//! how the launch agent stands, apart from the window's thread, and says
-//! it as it is: turned off in System Settings, or ended by launchd for
-//! Cox's code signature.
+//! human logs in, which is off until they turn it on here (see
+//! [`crate::login_item`]), as a switch of the General pane. The section
+//! asks launchd how the launch agent stands, apart from the window's
+//! thread, and says it only when the human has something to do about it:
+//! turned off in System Settings, or ended by launchd for Cox's code
+//! signature.
 
-use gpui::{Context, Window, div, prelude::*};
+use gpui::{Context, Window, prelude::*};
 
-use super::chip;
+use super::form;
 use super::words::Words;
 use crate::login_item::{self, State};
+use crate::ui::switch::switch;
 use crate::vim::hints::Hinted as _;
-use coxd::theme::{ACCENT, ASKING, FAILED, FAINT};
+use coxd::theme::{ASKING, FAILED, FAINT};
 
 /// Whether coxd starts at login, to change.
 pub struct LoginSection {
@@ -80,37 +82,27 @@ impl LoginSection {
         }
     }
 
-    /// What the line under the switch says, and in which color.
+    /// What the line under the switch says, and in which color, when
+    /// the human has something to do about how it stands.
     fn told(&self) -> Option<(String, u32)> {
         if let Some(why) = &self.failed {
             return Some((why.clone(), FAILED));
         }
         match self.state.as_ref()? {
-            State::Off => None,
-            State::On { last_stop: None } => {
-                Some(("coxd starts the next time you log in.".to_owned(), ACCENT))
-            }
+            State::Off | State::On { last_stop: None } => None,
             State::On {
                 last_stop: Some(why),
             } => Some((
-                format!(
-                    "launchd ended coxd at the last login for its code signature ({why}). \
-                     That can follow an update, since Cox is signed with a certificate of its \
-                     own, not one from Apple. Cox registered this build again as it opened, \
-                     and coxd starts when the window opens meanwhile."
-                ),
+                format!("launchd ended coxd at the last login for its code signature ({why})."),
                 ASKING,
             )),
             State::OffInLoginItems => Some((
-                "Cox is turned off under Login Items in System Settings: turn it on there \
-                 for coxd to start at login."
-                    .to_owned(),
+                "Turn Cox on under Login Items in System Settings.".to_owned(),
                 ASKING,
             )),
-            State::NotInstalled => Some((
-                "Only an installed Cox has coxd start at login.".to_owned(),
-                FAINT,
-            )),
+            State::NotInstalled => {
+                Some(("Only an installed Cox starts at login.".to_owned(), FAINT))
+            }
         }
     }
 }
@@ -119,35 +111,12 @@ impl Render for LoginSection {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut words = self.words.part();
         let on = matches!(self.state, Some(State::On { .. } | State::OffInLoginItems));
-        let chips =
-            [(false, "login-off", "Off"), (true, "login-on", "On")].map(|(choice, id, label)| {
-                chip(
-                    id.to_owned(),
-                    label.to_owned(),
-                    self.state.is_some() && on == choice,
-                )
-                .on_hint_click(cx.listener(move |_, _, _, cx| Self::ask(Some(choice), cx)))
-            });
-        let section = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(words.heading("START AT LOGIN"))
-            .child(words.about(&format!(
-                "Have coxd, which runs the chats, start when you log in, so that schedules \
-                 run before you open the window. Off until you turn it on. On, Cox writes \
-                 ~/Library/LaunchAgents/{}.plist, which starts Cox itself as coxd, and which \
-                 macOS lists under Login Items in System Settings. Off, Cox removes the file.",
-                login_item::LABEL
-            )))
-            .child(div().flex().flex_wrap().gap_2().children(chips));
-        match self.told() {
-            Some((told, color)) => section.child(
-                words
-                    .note(&told, color)
-                    .debug_selector(|| "login-told".to_owned()),
-            ),
-            None => section,
-        }
+        let switch = switch("login-switch", on)
+            .on_hint_click(cx.listener(move |_, _, _, cx| Self::ask(Some(!on), cx)));
+        form::rows()
+            .child(form::row("Start at login", switch))
+            .children(self.told().map(|(told, color)| {
+                form::under(words.note(&told, color)).debug_selector(|| "login-told".to_owned())
+            }))
     }
 }

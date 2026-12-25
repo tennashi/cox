@@ -1,14 +1,16 @@
 //! Vim's keys on the settings screen: whether the keys work as in Vim,
-//! as `settings.json` keeps it under `vim` (see [`crate::vim`]). A click
-//! keeps the choice, and the keys work so from the next one.
+//! as `settings.json` keeps it under `vim` (see [`crate::vim`]), as a
+//! switch of the Keys & search pane. A click keeps the choice, and the
+//! keys work so from the next one.
 
-use gpui::{Context, Window, div, prelude::*};
+use gpui::{Context, Window, prelude::*};
 use serde_json::Value;
 
-use super::chip;
+use super::form;
 use super::words::Words;
+use crate::ui::switch::switch;
 use crate::vim::hints::Hinted as _;
-use coxd::theme::{FAILED, FAINT};
+use coxd::theme::FAILED;
 
 /// Whether the keys work as in Vim, to change.
 pub struct KeysSection {
@@ -59,29 +61,14 @@ impl KeysSection {
 impl Render for KeysSection {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut words = self.words.part();
-        let chips = [(false, "vim-off", "Off"), (true, "vim-on", "On")].map(|(on, id, label)| {
-            chip(id.to_owned(), label.to_owned(), self.on == on).on_hint_click(
-                cx.listener(move |section, _, window, cx| section.choose(on, window, cx)),
-            )
-        });
-        let (told, color) = self.failed.as_ref().map_or(
-            (
-                "Esc goes to normal mode, where j and k move, : opens a line of commands, \
-                 and i types again; Ctrl-C stops the agent. Takes effect at once.",
-                FAINT,
-            ),
-            |why| (why.as_str(), FAILED),
+        let on = self.on;
+        let switch = switch("vim-switch", on).on_hint_click(
+            cx.listener(move |section, _, window, cx| section.choose(!on, window, cx)),
         );
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(words.heading("VIM'S KEYS"))
-            .child(words.about(
-                "The keys work as in Vim across the window, and in a web page as in \
-                 Vimperator.",
-            ))
-            .child(div().flex().flex_wrap().gap_2().children(chips))
-            .child(words.note(told, color))
+        form::rows().child(form::row("Vim keys", switch)).children(
+            self.failed
+                .as_ref()
+                .map(|why| form::under(words.note(why, FAILED))),
+        )
     }
 }

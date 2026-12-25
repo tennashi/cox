@@ -28,12 +28,13 @@
 use std::fmt::Write as _;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, Focusable, Subscription, Window, div, prelude::*, px, rgb,
+    App, Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Window, div,
+    prelude::*, px, rgb,
 };
 use serde_json::{Map, Value, json};
 
-use super::agents::choice;
 use super::chip;
+use super::form::{self, Tone};
 use super::words::{Part, Words};
 use crate::ui::button::{INPUT_HEIGHT, Kind as Look, button};
 use crate::ui::icons::{Icon, icon};
@@ -101,8 +102,8 @@ impl Field {
             Self::Redirect => "Redirect URL",
             Self::Scopes => "Scopes",
             Self::Command => "Command",
-            Self::Env => "Environment",
-            Self::Allow => "Allowed tools",
+            Self::Env => "Env",
+            Self::Allow => "Allow",
         }
     }
 
@@ -115,8 +116,8 @@ impl Field {
             Self::Redirect => listing::REDIRECT,
             Self::Scopes => "Those the server offers",
             Self::Command => "program arguments…",
-            Self::Env => "NAME=value …",
-            Self::Allow => "read_* search_*: asked for the rest",
+            Self::Env => "NAME=value",
+            Self::Allow => "read_* search_*",
         }
     }
 
@@ -382,6 +383,12 @@ fn set_text(input: &Entity<LineInput>, text: &str, cx: &mut App) {
 /// human to ask of it.
 #[derive(Debug, PartialEq, Eq)]
 struct Stands {
+    /// How it stands, in a word or two, for the row's pill; none for a
+    /// program, which the row calls one already.
+    pill: Option<&'static str>,
+    /// How it stands, in full: the row shows it under the pill only
+    /// while it asks the human or says what failed, and `cox --inspect
+    /// state` tells it always.
     words: String,
     color: u32,
     offers: &'static [Offer],
@@ -441,6 +448,15 @@ impl Offer {
 /// What a row whose server stands as `standing` says, in which color, and
 /// what it offers: every state the row shows is read off here.
 fn stands(standing: &Standing) -> Stands {
+    let pill = match standing {
+        Standing::Flawed(_) => Some("Flawed"),
+        Standing::Runs => None,
+        Standing::Open => Some("No token"),
+        Standing::Unconnected { .. } => Some("Not connected"),
+        Standing::Awaiting { .. } => Some("Waiting"),
+        Standing::Exchanging => Some("Connecting"),
+        Standing::Connected { .. } => Some("Connected"),
+    };
     let (words, color, offers, paste): (String, u32, &'static [Offer], Option<&'static str>) =
         match standing {
             Standing::Flawed(why) => (why.clone(), FAILED, &[], None),
@@ -518,6 +534,7 @@ fn stands(standing: &Standing) -> Stands {
             }
         };
     Stands {
+        pill,
         words,
         color,
         offers,
@@ -580,10 +597,10 @@ impl Chats {
 
     fn label(self) -> &'static str {
         match self {
-            Self::All => "All chats",
-            Self::Standing => "Standing thread",
-            Self::Home => "Cox's own chats",
-            Self::Project => "Projects' chats",
+            Self::All => "All",
+            Self::Standing => "Cox chat",
+            Self::Home => "Home",
+            Self::Project => "Projects",
         }
     }
 
@@ -989,7 +1006,7 @@ impl McpSection {
                     input.update(cx, |input, cx| input.set_text("", cx));
                 }
             }
-            row.told = Some(("Saved.".to_owned(), ACCENT));
+            row.told = None;
         }
         self.fill(listing, cx);
     }
@@ -1289,18 +1306,25 @@ impl McpSection {
             button((offer.selector(), key), offer.label(), offer.look())
                 .on_hint_click(cx.listener(move |section, _, _, cx| section.ask(key, offer, cx)))
         });
+        let tone = match color {
+            ACCENT => Tone::Well,
+            ASKING => Tone::Asks,
+            FAILED => Tone::Failed,
+            _ => Tone::Plain,
+        };
+        let asks = matches!(tone, Tone::Asks | Tone::Failed).then(|| {
+            words
+                .note(&said, color)
+                .debug_selector(move || format!("mcp-standing-{key}"))
+        });
         let line = div()
             .flex()
-            .items_start()
+            .items_center()
             .gap_2()
-            .child(
-                words
-                    .note(&said, color)
-                    .debug_selector(move || format!("mcp-standing-{key}"))
-                    .flex_1()
-                    .min_w_0()
-                    .pt(px(5.)),
-            )
+            .children(shown.pill.map(|pill| {
+                form::pill(tone, pill).debug_selector(move || format!("mcp-pill-{key}"))
+            }))
+            .child(div().flex_1())
             .children(offers);
         let paste = match (&row.form, shown.paste) {
             (Form::Remote { pasted, .. }, Some(how)) => Some(
@@ -1315,7 +1339,16 @@ impl McpSection {
             ),
             _ => None,
         };
-        Some(div().flex().flex_col().gap_2().child(line).children(paste))
+        let stands = shown.pill.is_some() || !shown.offers.is_empty();
+        (stands || asks.is_some() || paste.is_some()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children(stands.then_some(line))
+                .children(asks)
+                .children(paste)
+        })
     }
 
     fn render_row(
@@ -1427,14 +1460,8 @@ fn framed(input: &Entity<LineInput>, changed: bool) -> gpui::Div {
 impl Render for McpSection {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut words = self.words.part();
-        // The words are numbered as they are written, so the heading and
-        // the lines over the rows go first.
-        let heading = words.heading("MCP SERVERS");
-        let about = words.about(
-            "The MCP servers every chat's agent is handed, whichever agent it talks to. \
-             Cox connects to a remote one for you, keeps and renews its tokens, and relays \
-             it to the agents; a program the agents run themselves.",
-        );
+        // The words are numbered as they are written, so the line over
+        // the rows goes first.
         let unreadable = self.unreadable.as_ref().map(|why| {
             words.note(
                 &format!("mcp.json cannot be read, so it is left as it is: {why}"),
@@ -1446,51 +1473,62 @@ impl Render for McpSection {
             .iter()
             .map(|row| self.render_row(row, &mut words, cx))
             .collect();
-        let hint = words.note(
-            "A row is kept on Enter or as you leave it, for the chats started after.",
-            FAINT,
-        );
         let adding = self.adding;
         div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(heading)
-            .child(about)
             .children(unreadable)
             .child(div().mt_1().flex().flex_col().gap_3().children(rows))
             .when(self.unreadable.is_none(), |section| {
                 section
                     .child(
-                        div()
-                            .mt_1()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(
-                                button(
-                                    "add-mcp-server",
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(icon(Icon::Plus, 14., DIM))
-                                        .child("Add server"),
-                                    Look::Plain,
-                                )
-                                .h(px(INPUT_HEIGHT))
-                                .on_hint_click(cx.listener(
-                                    |section, _, _, cx| {
-                                        section.adding = !section.adding;
-                                        cx.notify();
-                                    },
-                                )),
+                        div().mt_1().flex().items_center().gap_3().child(
+                            button(
+                                "add-mcp-server",
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(icon(Icon::Plus, 14., DIM))
+                                    .child("Add server"),
+                                Look::Plain,
                             )
-                            .child(hint),
+                            .h(px(INPUT_HEIGHT))
+                            .on_hint_click(cx.listener(
+                                |section, _, _, cx| {
+                                    section.adding = !section.adding;
+                                    cx.notify();
+                                },
+                            )),
+                        ),
                     )
                     .when(adding, |section| section.child(Self::render_adding(cx)))
             })
     }
+}
+
+/// A choice of the list "Add server" opens, which says `name`, and `said`
+/// under it, and a test finds by `id`.
+fn choice(id: SharedString, name: String, said: String) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id.clone())
+        .debug_selector(move || id.to_string())
+        .px_3()
+        .py(px(6.))
+        .flex()
+        .flex_col()
+        .rounded(px(8.))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(HOVER)))
+        .child(div().text_size(px(13.)).child(name))
+        .child(
+            div()
+                .text_size(px(11.))
+                .text_color(rgb(FAINT))
+                .truncate()
+                .child(said),
+        )
 }
 
 #[cfg(test)]

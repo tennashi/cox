@@ -50,7 +50,7 @@ use fake_daemon::{
 use git::git;
 use gpui::{
     Entity, Focusable, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Point,
-    ScrollDelta, ScrollWheelEvent, TestAppContext, TouchPhase, VisualTestContext, point,
+    TestAppContext, VisualTestContext, point,
 };
 use waits::{GIVEN_UP, given_up};
 
@@ -646,6 +646,7 @@ fn the_settings_name_the_agent_the_chats_of_subagents_talk_to(cx: &mut TestAppCo
     let agents = Choices::read(vec!["touch".to_owned()], None);
     cx.update(|_, cx| cx.set_global(cox::settings::window::AppAgents(agents)));
     click(cx, "open-settings");
+    click(cx, "settings-nav-agents");
     let settings = workspace.read_with(cx, |workspace, _| {
         workspace.settings().expect("the settings are open").clone()
     });
@@ -655,17 +656,17 @@ fn the_settings_name_the_agent_the_chats_of_subagents_talk_to(cx: &mut TestAppCo
         })
     };
     assert!(
-        described(cx).contains("subagents talk to: The agent of the chat that runs them"),
+        described(cx).contains("Subagents: Same as chat"),
         "{}",
         described(cx)
     );
 
-    // The list opens on a click, and a choice of it is kept at once.
-    click(cx, "subagents-agent");
-    click(cx, "subagents-agent-touch");
+    // The agent shown is pinned on a click, which is kept at once.
+    click(cx, "agents-item-touch");
+    click(cx, "agent-pin");
     assert_eq!(coxd::settings::subagent_agent().as_deref(), Some("touch"));
     assert!(
-        described(cx).contains("subagents talk to: \"touch\""),
+        described(cx).contains("Subagents: pinned to \"touch\""),
         "{}",
         described(cx)
     );
@@ -674,14 +675,13 @@ fn the_settings_name_the_agent_the_chats_of_subagents_talk_to(cx: &mut TestAppCo
     coxd::settings::keep("subagent_agent", Some("Gone".into())).unwrap();
     settings.update(cx, cox::settings::view::SettingsView::reread);
     assert!(
-        described(cx).contains("subagents talk to: \"Gone\" (not known)"),
+        described(cx).contains("Subagents: pinned to \"Gone\" (not known)"),
         "{}",
         described(cx)
     );
 
-    // The first of the list names none again.
-    click(cx, "subagents-agent");
-    click(cx, "subagents-agent-openers");
+    // It is unpinned from beside what says so.
+    click(cx, "agent-unpin");
     assert_eq!(coxd::settings::subagent_agent(), None);
     assert_eq!(coxd::settings::kept("subagent_agent"), None);
 }
@@ -704,13 +704,7 @@ fn the_settings_name_the_search_engine(cx: &mut TestAppContext) {
         "https://www.google.com/search?q=a+b",
         "Google, when the settings name none"
     );
-    let card = cx.debug_bounds("settings").expect("the settings are drawn");
-    cx.simulate_event(ScrollWheelEvent {
-        position: card.center(),
-        delta: ScrollDelta::Lines(point(0., -1000.)),
-        modifiers: Modifiers::none(),
-        touch_phase: TouchPhase::Moved,
-    });
+    click(cx, "settings-nav-keys");
     click(cx, "search-input");
 
     cx.simulate_input("https://duckduckgo.com/");
@@ -730,8 +724,8 @@ fn the_settings_name_the_search_engine(cx: &mut TestAppContext) {
     cx.simulate_input("https://duckduckgo.com/?q=%s");
     cx.simulate_keystrokes("enter");
     assert!(
-        described(cx).contains("saying \"Set.\""),
-        "{}",
+        described(cx).contains("saying \"\""),
+        "a good one is kept with no more said: {}",
         described(cx)
     );
     assert_eq!(
@@ -780,13 +774,7 @@ async fn the_settings_unpair_every_phone(cx: &mut TestAppContext) {
     let described = |cx: &mut VisualTestContext| {
         settings.read_with(cx, |settings, cx| settings.described(cx).join("\n"))
     };
-    let card = cx.debug_bounds("settings").expect("the settings are drawn");
-    cx.simulate_event(ScrollWheelEvent {
-        position: card.center(),
-        delta: ScrollDelta::Lines(point(0., -1000.)),
-        modifiers: Modifiers::none(),
-        touch_phase: TouchPhase::Moved,
-    });
+    click(cx, "settings-nav-phone");
     click(cx, "unpair-phones");
     settle_until(cx, |cx| described(cx).contains("every phone unpaired")).await;
 
@@ -827,18 +815,12 @@ async fn the_settings_turn_the_phone_s_page_on_and_off(cx: &mut TestAppContext) 
     let described = |cx: &mut VisualTestContext| {
         settings.read_with(cx, |settings, cx| settings.described(cx).join("\n"))
     };
-    let card = cx.debug_bounds("settings").expect("the settings are drawn");
-    cx.simulate_event(ScrollWheelEvent {
-        position: card.center(),
-        delta: ScrollDelta::Lines(point(0., -1000.)),
-        modifiers: Modifiers::none(),
-        touch_phase: TouchPhase::Moved,
-    });
+    click(cx, "settings-nav-phone");
     assert!(described(cx).contains("Phone: off"), "{}", described(cx));
     assert!(!drawn(cx, "show-pairing"), "a page that is off pairs none");
     assert!(!listens());
 
-    click(cx, "phone-on");
+    click(cx, "phone-switch");
     settle_until(cx, |cx| described(cx).contains("coxd made the page so")).await;
     assert!(
         described(cx).contains("Phone: on, the pairing code hidden; coxd made the page so"),
@@ -848,7 +830,7 @@ async fn the_settings_turn_the_phone_s_page_on_and_off(cx: &mut TestAppContext) 
     assert!(listens(), "coxd serves the page on its port");
     assert!(drawn(cx, "show-pairing"));
 
-    click(cx, "phone-off");
+    click(cx, "phone-switch");
     settle_until(cx, |cx| {
         described(cx).contains("Phone: off; coxd made the page so")
     })

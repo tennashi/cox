@@ -476,6 +476,54 @@ pub fn keep_on(on: bool) -> anyhow::Result<()> {
     crate::settings::keep("phone", kept)
 }
 
+/// Keeps in this Cox's `settings.json` how the page is served: `value`
+/// as `key` of `phone`, its `port` or `tailscale`, or without `key`,
+/// leaving on or off whether the page is.
+///
+/// # Errors
+///
+/// When Cox has no place to keep it, or the file cannot be read as
+/// settings, which leaves it as it is, or written.
+pub fn keep_how(key: &str, value: Option<serde_json::Value>) -> anyhow::Result<()> {
+    crate::settings::keep("phone", how(crate::settings::kept("phone"), key, value))
+}
+
+/// `kept`, what the settings hold as `phone`, with `value` as `key` of
+/// it, or without `key`: a page that is off stays off, and one that is on
+/// on.
+fn how(
+    kept: Option<serde_json::Value>,
+    key: &str,
+    value: Option<serde_json::Value>,
+) -> Option<serde_json::Value> {
+    use serde_json::{Map, Value};
+    let mut phone = match kept {
+        Some(Value::Object(phone)) => phone,
+        Some(Value::Bool(true)) => Map::new(),
+        other => {
+            if value.is_none() {
+                return other;
+            }
+            Map::from_iter([("on".to_owned(), Value::Bool(false))])
+        }
+    };
+    match value {
+        Some(value) => {
+            phone.insert(key.to_owned(), value);
+        }
+        None => {
+            phone.remove(key);
+        }
+    }
+    Some(Value::Object(phone))
+}
+
+/// How many phones are paired, as coxd keeps them.
+#[must_use]
+pub fn paired() -> usize {
+    phones::paired()
+}
+
 /// The secret of the link that pairs a phone, made and kept the first
 /// time.
 ///
@@ -3019,6 +3067,45 @@ mod tests {
     }
 
     /// What `settings` turn on, for a Cox that is `installed` or not.
+    #[test]
+    fn how_the_page_is_served_is_kept_leaving_it_on_or_off() {
+        use serde_json::json;
+        let port = Some(json!(7422));
+        assert_eq!(
+            how(Some(json!({"tailscale": false})), "port", port.clone()),
+            Some(json!({"tailscale": false, "port": 7422}))
+        );
+        assert_eq!(
+            how(Some(json!(true)), "port", port.clone()),
+            Some(json!({"port": 7422})),
+            "a page that is on stays on"
+        );
+        for off in [None, Some(json!(false))] {
+            assert_eq!(
+                how(off.clone(), "port", port.clone()),
+                Some(json!({"on": false, "port": 7422})),
+                "a page that is off stays off"
+            );
+            assert_eq!(how(off.clone(), "port", None), off);
+        }
+        assert_eq!(
+            how(Some(json!({"on": false, "port": 7422})), "port", None),
+            Some(json!({"on": false}))
+        );
+        for kept in [
+            json!({"port": 7422}),
+            json!({"on": false, "port": 7422}),
+            json!(true),
+        ] {
+            let on = |kept: &serde_json::Value| {
+                let settings = json!({ "phone": kept }).to_string();
+                said_in(settings.as_bytes(), true).unwrap().on
+            };
+            let after = how(Some(kept.clone()), "tailscale", Some(json!(false))).unwrap();
+            assert_eq!(on(&after), on(&kept), "{kept}");
+        }
+    }
+
     fn turned_on(settings: &str, installed: bool) -> Result<Option<Config>, String> {
         said_in(settings.as_bytes(), installed).map(|said| said.on.then_some(said.config))
     }

@@ -60,6 +60,7 @@ fn open_settings(
         fake_daemon::open_window(cx, home, Kept::Memory, fakes, FakeStages::default());
     settled(cx, &workspace);
     click(cx, "open-settings");
+    click(cx, "settings-nav-mcp");
     let settings = workspace.read_with(cx, |workspace, _| {
         workspace.settings().expect("the settings are open").clone()
     });
@@ -149,7 +150,7 @@ fn a_remote_server_is_added_changed_and_removed_in_mcp_json(cx: &mut TestAppCont
     std::fs::write(file(), by_hand.to_string()).unwrap();
     settings.update(cx, SettingsView::reread);
     let said = described(cx, &settings);
-    assert!(said.contains("Allowed tools \"slack_read_*\""), "{said}");
+    assert!(said.contains("Allow \"slack_read_*\""), "{said}");
     fill(cx, "mcp-scopes-0", "search:read.public, chat:write");
     fill(cx, "mcp-redirect-0", "http://localhost:8080/callback");
     cx.simulate_keystrokes("enter");
@@ -191,7 +192,7 @@ fn a_remote_server_is_added_changed_and_removed_in_mcp_json(cx: &mut TestAppCont
 
     assert_eq!(listed(), json!({ "version": 1, "mcpServers": {} }));
     let said = described(cx, &settings);
-    assert!(!said.contains("MCP server"), "{said}");
+    assert!(!said.contains("\nMCP server "), "{said}");
 }
 
 #[gpui::test]
@@ -226,10 +227,7 @@ async fn a_program_is_added_with_its_command_environment_and_allowed_tools(
         } } })
     );
     let said = described(cx, &settings);
-    assert!(
-        said.contains("Environment \"ECHO_TOKEN=… MODE=…\""),
-        "{said}"
-    );
+    assert!(said.contains("Env \"ECHO_TOKEN=… MODE=…\""), "{said}");
     assert!(!said.contains("t0ken"), "{said}");
     settle_until(cx, |cx| {
         described(cx, &settings).contains("The agents run it themselves.")
@@ -245,7 +243,7 @@ async fn a_program_is_added_with_its_command_environment_and_allowed_tools(
     );
     let said = described(cx, &settings);
     assert!(
-        said.contains("Allowed tools \"echo_read_* echo_search_*\""),
+        said.contains("Allow \"echo_read_* echo_search_*\""),
         "{said}"
     );
     assert!(!said.contains("(not kept)"), "{said}");

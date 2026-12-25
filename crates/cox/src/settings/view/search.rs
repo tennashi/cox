@@ -2,18 +2,17 @@
 //! with `%s` where the words go, as `settings.json` keeps it under
 //! `search` (see [`coxd::settings::SearchEngine`]), in an input that
 //! keeps it on Enter or as the keyboard leaves it, or, emptied, goes by
-//! Google's.
+//! Google's, which the empty input shows: a row of the Keys & search
+//! pane, which says only what is wrong with the address.
 
-use crate::ui::depth::Stand as _;
-use coxd::theme::INPUT_RADIUS;
-use gpui::{Context, Entity, Subscription, Window, div, prelude::*, px, rgb};
+use gpui::{Context, Entity, Focusable as _, Subscription, Window, prelude::*};
 use serde_json::Value;
 
+use super::form;
 use super::words::Words;
-use crate::ui::button::INPUT_HEIGHT;
 use crate::ui::input::{Blurred, LineInput, Submitted};
 use coxd::settings::{DEFAULT_SEARCH, SearchEngine};
-use coxd::theme::{ACCENT, FAILED, FAINT, FOREGROUND};
+use coxd::theme::FAILED;
 
 /// The key of the engine in `settings.json`.
 const KEY: &str = "search";
@@ -24,8 +23,8 @@ pub struct SearchSection {
     input: Entity<LineInput>,
     /// What `settings.json` held as the section read it last.
     kept: Option<Value>,
-    /// What the line under the input says, and in which color.
-    told: Option<(String, u32)>,
+    /// What is wrong with the address, if anything is.
+    told: Option<String>,
     words: Words,
     _subscriptions: [Subscription; 2],
 }
@@ -70,7 +69,7 @@ impl SearchSection {
         self.told = kept.as_ref().and_then(|_| {
             SearchEngine::of(&text)
                 .err()
-                .map(|why| (format!("{why} Google is searched until it is."), FAILED))
+                .map(|why| format!("{why} Google is searched until it is."))
         });
         self.kept = kept;
         cx.notify();
@@ -79,7 +78,7 @@ impl SearchSection {
     /// What the section shows, for `cox --inspect state`.
     #[must_use]
     pub fn described(&self, cx: &gpui::App) -> String {
-        let told = self.told.as_ref().map_or("", |(told, _)| told.as_str());
+        let told = self.told.as_deref().unwrap_or_default();
         format!(
             "Search engine input holding {:?}, saying {told:?}",
             self.input.read(cx).text()
@@ -108,64 +107,39 @@ impl SearchSection {
         } else {
             match SearchEngine::of(&text) {
                 Ok(engine) => Some(engine),
-                Err(why) => return self.tell(why.to_owned(), FAILED, cx),
+                Err(why) => return self.tell(why.to_owned(), cx),
             }
         };
         let value = engine.map(|engine| Value::String(engine.as_str().to_owned()));
         if let Err(error) = coxd::settings::keep(KEY, value.clone()) {
             tracing::error!("the search engine is not kept: {error:#}");
-            return self.tell(format!("Cox cannot keep it: {error:#}"), FAILED, cx);
+            return self.tell(format!("Cox cannot keep it: {error:#}"), cx);
         }
         self.input.update(cx, |input, cx| input.set_text(&text, cx));
-        let told = if value.is_some() {
-            "Set."
-        } else {
-            "Google is searched."
-        };
         self.kept = value;
-        self.tell(told.to_owned(), ACCENT, cx);
+        self.told = None;
+        cx.notify();
     }
 
-    fn tell(&mut self, told: String, color: u32, cx: &mut Context<Self>) {
-        self.told = Some((told, color));
+    fn tell(&mut self, told: String, cx: &mut Context<Self>) {
+        self.told = Some(told);
         cx.notify();
     }
 }
 
 impl Render for SearchSection {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut words = self.words.part();
-        let (told, color) = self.told.clone().unwrap_or_else(|| {
-            (
-                "The address of the results, from https://, with %s where the words go, is kept \
-                 on Enter or as you leave it; emptied, Google is searched."
-                    .to_owned(),
-                FAINT,
-            )
-        });
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(words.heading("SEARCH ENGINE"))
-            .child(words.about(
-                "Where the words typed after Vim's t, :open or :tabopen are searched for, \
-                 when they are no address, file or path; !command runs the command.",
+        let focused = self.input.focus_handle(cx).is_focused(window);
+        form::rows()
+            .child(form::row(
+                "Search",
+                form::framed(&self.input, focused).debug_selector(|| "search-input".to_owned()),
             ))
-            .child(
-                div()
-                    .debug_selector(|| "search-input".to_owned())
-                    .mt_1()
-                    .h(px(INPUT_HEIGHT))
-                    .px_2()
-                    .flex()
-                    .items_center()
-                    .sink(false)
-                    .rounded(px(INPUT_RADIUS))
-                    .text_size(px(13.))
-                    .text_color(rgb(FOREGROUND))
-                    .child(self.input.clone()),
+            .children(
+                self.told
+                    .as_ref()
+                    .map(|why| form::under(words.note(why, FAILED))),
             )
-            .child(words.note(&told, color))
     }
 }

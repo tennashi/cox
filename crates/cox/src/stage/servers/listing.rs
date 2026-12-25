@@ -12,8 +12,9 @@ use serde_json::{Map, Value};
 /// The servers the human's `servers.json` names, in its order.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Listing {
-    /// Each server by its name: an object, or `null` for one of Cox's
-    /// turned off.
+    /// Each server by its name: an object, which says `"off": true`
+    /// when it is turned off, or `null` for one of Cox's turned off of
+    /// which the file says nothing else.
     servers: Map<String, Value>,
 }
 
@@ -115,10 +116,33 @@ impl Listing {
         }
     }
 
-    /// Turns off the server named `name`, one of Cox's, naming it as
-    /// `null`.
+    /// Turns off the server named `name`: what the file says of it stays,
+    /// for when it is turned on again, and one of Cox's of which it says
+    /// nothing is named as `null`.
     pub fn turn_off(&mut self, name: &str) {
-        self.servers.insert(name.to_owned(), Value::Null);
+        match self.servers.get_mut(name) {
+            Some(Value::Object(server)) => {
+                server.insert("off".to_owned(), Value::Bool(true));
+            }
+            _ => {
+                self.servers.insert(name.to_owned(), Value::Null);
+            }
+        }
+    }
+
+    /// Turns the server named `name` on again, as the file has it, or,
+    /// for one of Cox's of which it says nothing, as Cox has it.
+    pub fn turn_on(&mut self, name: &str) {
+        let says_more = match self.servers.get_mut(name) {
+            Some(Value::Object(server)) => {
+                server.remove("off");
+                !server.is_empty()
+            }
+            _ => false,
+        };
+        if !says_more {
+            self.servers.shift_remove(name);
+        }
     }
 
     /// Leaves the server named `name` out of the file: one of Cox's is as
@@ -241,6 +265,45 @@ mod tests {
 
         assert_eq!(listing.named("gopls"), Named::Off);
         assert_eq!(listing.named("clangd"), Named::No);
+    }
+
+    #[test]
+    fn a_server_turned_off_keeps_what_the_file_says_of_it_until_it_is_turned_on() {
+        let (_folder, file) = listing_file();
+        kept(&file, |listing| {
+            listing.set("zls", &words(&["zls"]), Some(&words(&["zig"])));
+        });
+        let started = |language: &str| {
+            let (servers, left_out) = cox_editor::lsp::Servers::of_files([file.as_path()]);
+            assert!(left_out.is_empty(), "{left_out:?}");
+            servers.of(language).map(|server| server.command.clone())
+        };
+
+        let listing = kept(&file, |listing| {
+            listing.turn_off("zls");
+            listing.turn_off("rust-analyzer");
+            listing.turn_off("gopls");
+        });
+        assert_eq!(listing.named("zls"), Named::Given(Some(words(&["zls"]))));
+        assert_eq!(listing.named("rust-analyzer"), Named::Given(None));
+        assert_eq!(listing.named("gopls"), Named::Off);
+        assert_eq!(
+            (started("zig"), started("rust"), started("go")),
+            (None, None, None)
+        );
+
+        let listing = kept(&file, |listing| {
+            listing.turn_on("zls");
+            listing.turn_on("rust-analyzer");
+            listing.turn_on("gopls");
+        });
+        assert_eq!(started("zig"), Some(words(&["zls"])));
+        assert_eq!(
+            listing.servers["rust-analyzer"],
+            serde_json::json!({"settings": {"rust-analyzer": {}}})
+        );
+        assert_eq!(listing.named("gopls"), Named::No);
+        assert!(started("go").is_some());
     }
 
     #[test]

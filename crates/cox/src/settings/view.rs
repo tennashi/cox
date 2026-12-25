@@ -1,21 +1,34 @@
 //! The settings screen: a card over the window, which the gear at the
 //! foot of the rail opens, as Command-, does (Control-, off macOS).
 //!
-//! It shows Cox's home, the folder Cox's own chats work in, in an
-//! input, which sets what the human typed, a whole path or one from `~`,
-//! on Enter or as the keyboard leaves it, and "Choose…" asks for a folder
-//! and sets it. Set, the home is
-//! kept (see [`coxd::settings::keep_home`]), and the window opens the chats in no
-//! project there from then on. Under it are the folders of the human's
-//! workflow and wiki (see [`folder`]), the agents they run (see
+//! Down its left is the list of its panes, in groups ([`NAV`]), and
+//! beside it the pane chosen there ([`Pane`]), which scrolls on its own.
+//! A pane of things to turn on and to run, as the agents and the language
+//! servers are, lists them in a column of its own between the two, and
+//! shows the one chosen there (see [`registry`]).
+//! The screen opens on General, with the keyboard in the input of Cox's
+//! home, the folder Cox's own chats work in, which sets what the human
+//! typed, a whole path or one from `~`, on Enter or as the keyboard
+//! leaves it, and "Choose…" asks for a folder and sets it. Set, the home
+//! is kept (see [`coxd::settings::keep_home`]), and the window opens the
+//! chats in no project there from then on. Under it on that pane are the
+//! folders of the human's workflow and wiki, and of what the agents read
+//! (see [`folder`]), on macOS whether coxd starts as the human logs in
+//! (see [`login`]), and the rest of what is set of Cox itself (see
+//! [`general`]). The other panes are the agents the human runs (see
 //! [`agents`]), the MCP servers every agent is handed (see [`mcp`]), the
-//! language servers of the code tabs (see [`servers`]),
-//! the language they read in (see [`translation`]), whether the keys
-//! work as in Vim (see [`keys`]), the engine the stage searches with
-//! (see [`search`]), and whether coxd serves the phone its page, with
-//! the code a phone pairs with, beside the button that unpairs every
-//! phone (see [`phone`]), and, on macOS, whether coxd starts as the human
-//! logs in (see [`login`]).
+//! language they read in (see [`translation`]), the language servers of
+//! the code tabs (see [`servers`]), whether the keys work as in Vim (see
+//! [`keys`]) with the engine the stage searches with (see [`search`]),
+//! and whether coxd serves the phone its page, with the code a phone
+//! pairs with (see [`phone`]).
+//!
+//! Every pane's part of the screen lives while the screen is open,
+//! whichever shows, so that what the human typed on one is kept as the
+//! screen closes, and each follows `settings.json` as it changes.
+//! A pane says little: what a setting is called, its control, and a
+//! line only when the human has something to do or something failed
+//! (see [`form`]).
 //! What the screen says the human selects, copies and translates (see
 //! [`words`]).
 //! Escape, the ×, or a click beside the card closes it, keeping what
@@ -23,29 +36,33 @@
 
 mod agents;
 mod folder;
+mod form;
+mod general;
 mod keys;
 #[cfg(target_os = "macos")]
 mod login;
 mod mcp;
 mod phone;
+mod registry;
 mod search;
 mod servers;
 mod translation;
 mod words;
 
 use crate::ui::depth::Stand as _;
-use coxd::theme::INPUT_RADIUS;
 use coxd::theme::OVERLAY;
 use std::path::PathBuf;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, KeyBinding,
-    MouseButton, PathPromptOptions, ScrollHandle, Subscription, Window, actions, div, prelude::*,
-    px, rgb,
+    AnyElement, App, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, KeyBinding,
+    MouseButton, PathPromptOptions, ScrollHandle, Subscription, Window, actions, div, point,
+    prelude::*, px, rgb,
 };
 
 use self::agents::AgentsSection;
 use self::folder::FolderField;
+use self::form::Tone;
+use self::general::GeneralSection;
 use self::keys::KeysSection;
 #[cfg(target_os = "macos")]
 use self::login::LoginSection;
@@ -66,7 +83,8 @@ use crate::vim::hints::Hinted as _;
 use coxd::home::home;
 use coxd::paths::shortened;
 use coxd::theme::{
-    ACCENT, ACCENT_GROUND, BORDER, BUTTON, BUTTON_HOVER, DIM, FAILED, FAINT, FOREGROUND, HOVER,
+    ACCENT, ACCENT_GROUND, BORDER, BUTTON, BUTTON_HOVER, DIM, DISABLED, FAILED, FAINT, FOREGROUND,
+    HOVER, SELECTED,
 };
 
 actions!(
@@ -82,8 +100,111 @@ actions!(
 /// The key context of the settings screen.
 pub(crate) const KEY_CONTEXT: &str = "Settings";
 
-/// How wide the card is.
-const WIDTH: f32 = 680.;
+/// How wide the card is, where the window has the room.
+const WIDTH: f32 = 1080.;
+
+/// How tall the card is, where the window has the room.
+const HEIGHT: f32 = 680.;
+
+/// How wide the list of the panes is.
+const NAV_WIDTH: f32 = 200.;
+
+/// A pane of the screen: what the list down its left chooses among.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pane {
+    /// Cox itself: its folders, and what else is set of it.
+    General,
+    /// The agents the human runs.
+    Agents,
+    /// The MCP servers every agent is handed.
+    Mcp,
+    /// The language the human reads in, and what translates into it.
+    Translation,
+    /// The language servers of the code tabs.
+    Servers,
+    /// Vim's keys, and the engine the stage searches with.
+    Keys,
+    /// The page a phone follows the chats on.
+    Phone,
+}
+
+/// A pane as the list names it.
+struct Item {
+    pane: Pane,
+    /// What a test finds it in the list by, after `settings-nav-`.
+    id: &'static str,
+    /// What the list and the head of the pane call it.
+    title: &'static str,
+}
+
+/// The list of the panes, by group, down the screen: what [`Pane`]
+/// there is to choose, and what each is called. A pane is added as a
+/// row here and what [`SettingsView::render_pane`] draws of it.
+const NAV: &[(&str, &[Item])] = &[
+    (
+        "COX",
+        &[Item {
+            pane: Pane::General,
+            id: "general",
+            title: "General",
+        }],
+    ),
+    (
+        "AGENTS",
+        &[
+            Item {
+                pane: Pane::Agents,
+                id: "agents",
+                title: "Agents",
+            },
+            Item {
+                pane: Pane::Mcp,
+                id: "mcp",
+                title: "MCP servers",
+            },
+            Item {
+                pane: Pane::Translation,
+                id: "translation",
+                title: "Translation",
+            },
+        ],
+    ),
+    (
+        "CODE",
+        &[Item {
+            pane: Pane::Servers,
+            id: "servers",
+            title: "Language servers",
+        }],
+    ),
+    (
+        "STAGE",
+        &[Item {
+            pane: Pane::Keys,
+            id: "keys",
+            title: "Keys & search",
+        }],
+    ),
+    (
+        "DEVICES",
+        &[Item {
+            pane: Pane::Phone,
+            id: "phone",
+            title: "Phone",
+        }],
+    ),
+];
+
+impl Pane {
+    /// What the list and the head of the pane call it.
+    #[must_use]
+    pub fn title(self) -> &'static str {
+        NAV.iter()
+            .flat_map(|(_, items)| items.iter())
+            .find(|item| item.pane == self)
+            .map_or("", |item| item.title)
+    }
+}
 
 /// Binds the keys that close the screen and copy what is selected of it.
 /// The window binds the one that opens it.
@@ -100,27 +221,22 @@ pub struct HomeChanged(pub PathBuf);
 /// The human closed the screen.
 pub struct Dismissed;
 
-/// What the line under the input says.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Told {
-    /// How to set the home.
-    Hint,
-    /// The home was set, and kept.
-    Set,
-    /// What the human typed is not a folder, or it could not be kept.
-    Failed(String),
-}
-
 pub struct SettingsView {
+    /// The pane shown.
+    pane: Pane,
     /// The home the window has now.
     home: PathBuf,
     /// Whether `--home` gave the home, for this run, ahead of the
     /// setting, and the human has not set it since.
     given: bool,
     input: Entity<LineInput>,
-    told: Told,
+    /// Why what the human typed is not the home: it is no folder, or
+    /// it could not be kept.
+    failed: Option<String>,
     workflow: Entity<FolderField>,
     wiki: Entity<FolderField>,
+    raw: Entity<FolderField>,
+    general: Entity<GeneralSection>,
     agents: Entity<AgentsSection>,
     mcp: Entity<McpSection>,
     servers: Entity<ServersSection>,
@@ -134,13 +250,14 @@ pub struct SettingsView {
     words: Words,
     /// What has the keyboard while the human selects the words.
     focus: FocusHandle,
+    /// How far down the pane shown is scrolled.
     scroll: ScrollHandle,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 8],
 }
 
 impl SettingsView {
-    /// The screen of the window whose own chats work in `home`,
-    /// which `--home` gave when `given` says so.
+    /// The screen of the window whose own chats work in `home`, which
+    /// `--home` gave when `given` says so, on its General pane.
     pub fn new(home: PathBuf, given: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let input = cx.new(|cx| {
             let mut input = LineInput::new(cx);
@@ -149,8 +266,10 @@ impl SettingsView {
             input
         });
         let words = Words::default();
-        let phone = cx.new(|_| PhoneSection::new(words.clone()));
+        let phone = cx.new(|cx| PhoneSection::new(words.clone(), cx));
         let mcp = cx.new(|cx| McpSection::new(words.clone(), cx));
+        let agents = cx.new(|cx| AgentsSection::new(words.clone(), cx));
+        let servers = cx.new(|cx| ServersSection::new(words.clone(), cx));
         let subscriptions = [
             cx.subscribe_in(&input, window, |view, _, Submitted, _, cx| {
                 view.submit(cx);
@@ -161,38 +280,34 @@ impl SettingsView {
             cx.subscribe(&phone, |_, _, UnpairPhones, cx| cx.emit(UnpairPhones)),
             cx.subscribe(&phone, |_, _, PhoneChanged, cx| cx.emit(PhoneChanged)),
             cx.subscribe(&mcp, |_, _, Asked(ask), cx| cx.emit(Asked(ask.clone()))),
+            // The list says whether the phone's page is on.
+            cx.observe(&phone, |_, _, cx| cx.notify()),
+            // The screen draws the lists of these panes.
+            cx.observe(&agents, |_, _, cx| cx.notify()),
+            cx.observe(&servers, |_, _, cx| cx.notify()),
         ];
+        let folder = |key, label, fallback, cx: &mut Context<Self>| {
+            let words = words.clone();
+            cx.new(|cx| FolderField::new(key, label, Some(fallback), words, cx))
+        };
         Self {
+            pane: Pane::General,
             home,
             given,
             input,
-            told: Told::Hint,
-            workflow: cx.new(|cx| {
-                FolderField::new(
-                    "workflow",
-                    "WORKFLOW",
-                    "The folder of how you work with Cox, whatever the project: its COX.md, \
-                     which every chat's agent is told first, and its sketch/ and wiki/, what Cox \
-                     tells the agent in your place.",
-                    Some(coxd::settings::Folder::Workflow.in_home()),
-                    words.clone(),
-                    cx,
-                )
-            }),
-            wiki: cx.new(|cx| {
-                FolderField::new(
-                    "wiki",
-                    "WIKI",
-                    "The folder of your wiki, one for all your projects, where the agents keep \
-                     what they learned, as an Obsidian vault or a Git repository of yours.",
-                    Some(coxd::settings::Folder::Wiki.in_home()),
-                    words.clone(),
-                    cx,
-                )
-            }),
-            agents: cx.new(|cx| AgentsSection::new(words.clone(), cx)),
+            failed: None,
+            workflow: folder(
+                "workflow",
+                "Workflow",
+                coxd::settings::Folder::Workflow.in_home(),
+                cx,
+            ),
+            wiki: folder("wiki", "Wiki", coxd::settings::Folder::Wiki.in_home(), cx),
+            raw: folder("raw", "Raw", coxd::settings::raw_in_home(), cx),
+            general: cx.new(|cx| GeneralSection::new(words.clone(), cx)),
+            agents,
             mcp,
-            servers: cx.new(|cx| ServersSection::new(words.clone(), cx)),
+            servers,
             translation: cx.new(|cx| TranslationSection::new(words.clone(), cx)),
             keys: cx.new(|_| KeysSection::new(words.clone())),
             search: cx.new(|cx| SearchSection::new(words.clone(), cx)),
@@ -203,6 +318,24 @@ impl SettingsView {
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             _subscriptions: subscriptions,
+        }
+    }
+
+    /// The pane shown.
+    #[must_use]
+    pub fn pane(&self) -> Pane {
+        self.pane
+    }
+
+    /// Shows `pane`, from its top, with the keyboard on what it says.
+    fn show(&mut self, pane: Pane, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pane != pane {
+            self.pane = pane;
+            self.scroll.set_offset(point(px(0.), px(0.)));
+            // The input that had the keyboard may be of the pane that
+            // goes, and the screen keeps the keys.
+            window.focus(&self.focus);
+            cx.notify();
         }
     }
 
@@ -243,6 +376,8 @@ impl SettingsView {
     pub fn reread(&mut self, cx: &mut Context<Self>) {
         self.workflow.update(cx, FolderField::reread);
         self.wiki.update(cx, FolderField::reread);
+        self.raw.update(cx, FolderField::reread);
+        self.general.update(cx, GeneralSection::reread);
         self.agents.update(cx, AgentsSection::reread);
         self.mcp.update(cx, McpSection::reread);
         self.servers.update(cx, ServersSection::reread);
@@ -253,16 +388,20 @@ impl SettingsView {
     }
 
     /// What the screen shows past the home and the agents, a line each, for
-    /// `cox --inspect state`.
+    /// `cox --inspect state`: the pane shown first, then every pane's
+    /// part, whichever shows.
     #[must_use]
     pub fn described(&self, cx: &App) -> Vec<String> {
         let mut lines = vec![
+            format!("Pane: {}", self.pane.title()),
             format!(
                 "Workflow input holding {:?}",
                 self.workflow.read(cx).text(cx)
             ),
             format!("Wiki input holding {:?}", self.wiki.read(cx).text(cx)),
+            format!("Raw input holding {:?}", self.raw.read(cx).text(cx)),
         ];
+        lines.extend(self.general.read(cx).described(cx));
         lines.extend(self.mcp.read(cx).described(cx));
         lines.extend(self.servers.read(cx).described(cx));
         lines.push(self.translation.read(cx).described(cx));
@@ -279,11 +418,14 @@ impl SettingsView {
         self.keep_typed(cx);
         self.workflow.update(cx, FolderField::keep_typed);
         self.wiki.update(cx, FolderField::keep_typed);
+        self.raw.update(cx, FolderField::keep_typed);
+        self.general.update(cx, GeneralSection::keep_typed);
         self.agents.update(cx, AgentsSection::save_all);
         self.mcp.update(cx, McpSection::save_all);
         self.servers.update(cx, ServersSection::save_all);
         self.translation.update(cx, TranslationSection::keep_typed);
         self.search.update(cx, SearchSection::keep_typed);
+        self.phone.update(cx, PhoneSection::keep_typed);
     }
 
     /// The input of the home's folder.
@@ -317,7 +459,7 @@ impl SettingsView {
         let text = self.input.read(cx).text().to_owned();
         match coxd::settings::folder_of(&text, home().as_deref()) {
             Ok(folder) => self.set(folder, cx),
-            Err(why) => self.tell(Told::Failed(why.to_owned()), cx),
+            Err(why) => self.fail(why.to_owned(), cx),
         }
     }
 
@@ -325,7 +467,7 @@ impl SettingsView {
     fn set(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
         if let Err(error) = coxd::settings::keep_home(&folder) {
             tracing::error!("the home is not kept: {error:#}");
-            self.tell(Told::Failed(format!("Cox cannot keep it: {error:#}")), cx);
+            self.fail(format!("Cox cannot keep it: {error:#}"), cx);
             return;
         }
         let shown = shortened(&folder);
@@ -340,12 +482,16 @@ impl SettingsView {
         self.wiki.update(cx, |field, cx| {
             field.set_fallback(coxd::settings::Folder::Wiki.in_home(), cx);
         });
-        self.tell(Told::Set, cx);
+        self.raw.update(cx, |field, cx| {
+            field.set_fallback(coxd::settings::raw_in_home(), cx);
+        });
+        self.failed = None;
+        cx.notify();
         cx.emit(HomeChanged(folder));
     }
 
-    fn tell(&mut self, told: Told, cx: &mut Context<Self>) {
-        self.told = told;
+    fn fail(&mut self, why: String, cx: &mut Context<Self>) {
+        self.failed = Some(why);
         cx.notify();
     }
 
@@ -371,37 +517,12 @@ impl SettingsView {
         .detach();
     }
 
-    /// What the line under the input says, and in which color.
-    fn told(&self) -> (String, u32) {
-        match &self.told {
-            Told::Failed(why) => (why.clone(), FAILED),
-            Told::Set => (
-                format!(
-                    "Set: Cox's own chats open in {} from now on.",
-                    shortened(&self.home)
-                ),
-                ACCENT,
-            ),
-            Told::Hint if self.given => (
-                "Cox was started with --home, which stands for this run; \
-                 what is set here goes from now on, and for the runs without it."
-                    .to_owned(),
-                FAINT,
-            ),
-            Told::Hint => (
-                "The path typed, from / or ~, is set on Enter or as you leave it; \
-                 Escape closes."
-                    .to_owned(),
-                FAINT,
-            ),
-        }
-    }
-
     /// The card's heading, with the × that closes it.
     fn render_header(cx: &mut Context<Self>) -> impl IntoElement + use<> {
         div()
+            .flex_shrink_0()
             .px(px(22.))
-            .py(px(16.))
+            .py(px(14.))
             .flex()
             .items_center()
             .border_b_1()
@@ -459,33 +580,176 @@ impl Focusable for SettingsView {
     }
 }
 
+impl SettingsView {
+    /// The list of the panes, by group, the one shown lit.
+    fn render_nav(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let phone_on = self.phone.read(cx).on();
+        let mut nav = div()
+            .id("settings-nav")
+            .debug_selector(|| "settings-nav".to_owned())
+            .flex_shrink_0()
+            .w(px(NAV_WIDTH))
+            .h_full()
+            .overflow_y_scroll()
+            .px(px(10.))
+            .py_3()
+            .flex()
+            .flex_col()
+            .border_r_1()
+            .border_color(rgb(BORDER));
+        for (at, (group, items)) in NAV.iter().enumerate() {
+            nav = nav.child(
+                div()
+                    .px(px(10.))
+                    .pb_1()
+                    .when(at > 0, gpui::Styled::pt_3)
+                    .text_size(px(10.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(DISABLED))
+                    .child(*group),
+            );
+            for item in *items {
+                let (pane, id) = (item.pane, item.id);
+                let shown = pane == self.pane;
+                let stands = (pane == Pane::Phone)
+                    .then(|| form::dot(if phone_on { Tone::Well } else { Tone::Off }));
+                nav = nav.child(
+                    div()
+                        .id(("settings-nav", pane as usize))
+                        .debug_selector(move || format!("settings-nav-{id}"))
+                        .flex_shrink_0()
+                        .h(px(32.))
+                        .px(px(10.))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .rounded(px(8.))
+                        .text_size(px(13.))
+                        .text_color(rgb(if shown { FOREGROUND } else { DIM }))
+                        .cursor_pointer()
+                        .map(|row| {
+                            if shown {
+                                row.bg(rgb(SELECTED))
+                            } else {
+                                row.hover(|style| style.bg(rgb(HOVER)))
+                            }
+                        })
+                        .child(div().flex_1().min_w_0().truncate().child(item.title))
+                        .children(stands)
+                        .on_hint_click(
+                            cx.listener(move |view, _, window, cx| view.show(pane, window, cx)),
+                        ),
+                );
+            }
+        }
+        nav
+    }
+
+    /// What the line under the home's input says, and in which color: why
+    /// what was typed is not the home, or that `--home` stands for this
+    /// run.
+    fn told(&self) -> Option<(&str, u32)> {
+        match &self.failed {
+            Some(why) => Some((why, FAILED)),
+            None => self
+                .given
+                .then_some(("--home sets the home for this run.", FAINT)),
+        }
+    }
+
+    /// The row of the home's folder, with what its line says.
+    fn render_home(
+        &self,
+        words: &mut words::Part,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let focused = self.input.focus_handle(cx).is_focused(window);
+        let control = div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(form::framed(&self.input, focused).debug_selector(|| "home-input".to_owned()))
+            .child(Self::render_choose(cx));
+        form::rows()
+            .child(form::row("Home", control))
+            .children(self.told().map(|(told, color)| {
+                form::under(words.note(told, color)).debug_selector(|| "home-told".to_owned())
+            }))
+    }
+
+    /// What the pane shown holds, under its head.
+    fn render_pane(
+        &self,
+        words: &mut words::Part,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        match self.pane {
+            Pane::General => {
+                #[cfg(target_os = "macos")]
+                let login = Some(self.login.clone());
+                #[cfg(not(target_os = "macos"))]
+                let login = None::<gpui::Div>;
+                form::rows()
+                    .child(self.render_home(words, window, cx))
+                    .child(self.workflow.clone())
+                    .child(self.wiki.clone())
+                    .child(self.raw.clone())
+                    .child(form::rule())
+                    .children(login)
+                    .child(self.general.clone())
+                    .into_any_element()
+            }
+            Pane::Agents => self.agents.clone().into_any_element(),
+            Pane::Mcp => self.mcp.clone().into_any_element(),
+            Pane::Translation => self.translation.clone().into_any_element(),
+            Pane::Servers => self.servers.clone().into_any_element(),
+            Pane::Keys => form::rows()
+                .child(self.keys.clone())
+                .child(self.search.clone())
+                .into_any_element(),
+            Pane::Phone => self.phone.clone().into_any_element(),
+        }
+    }
+}
+
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let focused = self.input.focus_handle(cx).is_focused(window);
-        let (told, color) = self.told();
-        // The sections write their words after the home's, as they render
-        // after the screen.
+        // The sections write their words after the screen's, as they
+        // render after it.
         self.words.start();
         let mut words = self.words.part();
-        let body = self.words.selectable(
+        // A pane with a list of its own heads its detail itself.
+        let list = match self.pane {
+            Pane::Agents => Some(self.agents.update(cx, |agents, cx| agents.list(window, cx))),
+            Pane::Servers => Some(
+                self.servers
+                    .update(cx, |servers, cx| servers.list(window, cx)),
+            ),
+            Pane::General | Pane::Mcp | Pane::Translation | Pane::Keys | Pane::Phone => None,
+        };
+        let title = list.is_none().then(|| words.title(self.pane.title()));
+        let content = self.render_pane(&mut words, window, cx);
+        let pane = self.words.selectable(
             div()
-                .id("settings-body")
+                .id(("settings-pane", self.pane as usize))
+                .debug_selector(|| "settings-pane".to_owned())
                 .flex_1()
-                .min_h_0()
+                .min_w_0()
+                .h_full()
                 .overflow_y_scroll()
                 .track_scroll(&self.scroll)
                 .px(px(22.))
                 .pt(px(18.))
-                .pb(px(22.))
+                .pb(px(26.))
                 .flex()
                 .flex_col()
-                .gap_2(),
+                .gap(px(14.)),
             &self.focus,
         );
-        #[cfg(target_os = "macos")]
-        let login = Some(div().mt_4().child(self.login.clone()));
-        #[cfg(not(target_os = "macos"))]
-        let login = None::<gpui::Div>;
         card()
             .id("settings")
             .debug_selector(|| "settings".to_owned())
@@ -493,6 +757,7 @@ impl Render for SettingsView {
             .occlude()
             .w(px(WIDTH))
             .max_w_full()
+            .h(px(HEIGHT))
             .max_h_full()
             .flex()
             .flex_col()
@@ -506,49 +771,13 @@ impl Render for SettingsView {
             }))
             .child(Self::render_header(cx))
             .child(
-                body.child(words.heading("HOME"))
-                    .child(words.about(
-                        "The folder Cox starts its own chats in, of no project, as New \
-                         chat opens them; the rail shows it as Cox's icon.",
-                    ))
-                    .child(
-                        div()
-                            .mt_1()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .debug_selector(|| "home-input".to_owned())
-                                    .flex_1()
-                                    .min_w_0()
-                                    .h(px(INPUT_HEIGHT))
-                                    .px_2()
-                                    .flex()
-                                    .items_center()
-                                    .sink(focused)
-                                    .rounded(px(INPUT_RADIUS))
-                                    .text_size(px(13.))
-                                    .text_color(rgb(FOREGROUND))
-                                    .child(self.input.clone()),
-                            )
-                            .child(Self::render_choose(cx)),
-                    )
-                    .child(
-                        words
-                            .note(&told, color)
-                            .debug_selector(|| "home-told".to_owned()),
-                    )
-                    .child(div().mt_4().child(self.workflow.clone()))
-                    .child(div().mt_4().child(self.wiki.clone()))
-                    .child(div().mt_4().child(self.agents.clone()))
-                    .child(div().mt_4().child(self.mcp.clone()))
-                    .child(div().mt_4().child(self.servers.clone()))
-                    .child(div().mt_4().child(self.translation.clone()))
-                    .child(div().mt_4().child(self.keys.clone()))
-                    .child(div().mt_4().child(self.search.clone()))
-                    .child(div().mt_4().child(self.phone.clone()))
-                    .children(login),
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(self.render_nav(cx))
+                    .children(list)
+                    .child(pane.children(title).child(content)),
             )
     }
 }

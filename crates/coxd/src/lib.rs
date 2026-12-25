@@ -30,6 +30,9 @@
 //! - [`project_icon`] is the icons the human gives the projects.
 //! - [`agents`] is the agents a chat can talk to: the command line's,
 //!   the human's, and the ACP Registry's.
+//! - [`binaries`] is which program on this machine runs an agent or a
+//!   language server: those found, what Cox fetches, and the human's
+//!   choice.
 //! - [`mcp`] is the MCP servers the human lists, which every chat's
 //!   agent is handed alike.
 //! - [`settings`] is what the human sets of Cox itself.
@@ -75,6 +78,7 @@ mod ael;
 pub mod agent;
 pub mod agents;
 pub mod awake;
+pub mod binaries;
 pub mod chat;
 pub mod check;
 pub mod commands;

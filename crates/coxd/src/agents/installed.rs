@@ -1,12 +1,14 @@
-//! Finding the program of an agent of the registry where the human
-//! installed it, on a `PATH`, so that Cox runs that one, not one it
+//! Finding the programs of an agent of the registry where the human
+//! installed them, on a `PATH`, so that Cox runs one of those, the first
+//! unless the human chose another (see [`crate::binaries`]), not one it
 //! fetches. What counts as the agent's program goes by how the registry
 //! has Cox come by it:
 //!
 //! - A package `npx` runs: a link on the `PATH` into the package's folder,
 //!   `node_modules/<package>`, which is how `npm install -g` and
 //!   Homebrew's formulae of npm packages lay one out. Of several such
-//!   links, the one `npx` would run, as the package's `package.json` says.
+//!   links into one folder, the one `npx` would run, as the package's
+//!   `package.json` says.
 //! - A package `uvx` runs: a program named as the package, which is what
 //!   `uvx` runs of it.
 //! - A program Cox downloads: a program named as the archive's.
@@ -33,9 +35,16 @@ pub(super) struct Found {
     pub path: PathBuf,
 }
 
+impl AsRef<Path> for Found {
+    fn as_ref(&self) -> &Path {
+        &self.path
+    }
+}
+
 /// The programs of `listed`, agents as the registry lists them, found on
-/// `path`, a `PATH`, each by its agent's id. None with no `path`.
-pub(super) fn installed(listed: &[Known], path: &OsStr) -> HashMap<String, Found> {
+/// `path`, a `PATH`, in its order, each file once, by their agent's id.
+/// None with no `path`.
+pub(super) fn installed(listed: &[Known], path: &OsStr) -> HashMap<String, Vec<Found>> {
     // A folder that is not absolute would be read from wherever Cox runs.
     // `npx` puts the folder of what it fetched, in its cache, `_npx`, on
     // the `PATH` of what it starts, Cox among them: that is not what the
@@ -46,41 +55,42 @@ pub(super) fn installed(listed: &[Known], path: &OsStr) -> HashMap<String, Found
     if folders.is_empty() {
         return HashMap::new();
     }
-    let named = |name: &OsStr| {
-        folders
-            .iter()
-            .map(|folder| folder.join(name))
-            .find(|file| check::runs(file))
-    };
+    let named = |name: &OsStr| crate::binaries::in_folders(name, &folders);
     let mut links = None;
     listed
         .iter()
         .filter_map(|known| {
             let command = &known.command;
             let program = command.iter().position(|arg| !is_assignment(arg))?;
-            let (path, args) = match (&known.program, package_at(command)) {
+            let (paths, args) = match (&known.program, package_at(command)) {
                 (Program::Downloaded(_), _) => {
-                    (named(Path::new(&command[program]).file_name()?)?, program)
+                    (named(Path::new(&command[program]).file_name()?), program)
                 }
                 (Program::Named, Some(package)) => {
                     let name = without_version(&command[package]);
                     let runner = Path::new(&command[program]).file_name()?;
-                    let path = if runner == "uvx" {
-                        named(OsStr::new(name))?
+                    let paths = if runner == "uvx" {
+                        named(OsStr::new(name))
                     } else {
-                        linked(links.get_or_insert_with(|| self::links(&folders)), name)?
+                        linked(links.get_or_insert_with(|| self::links(&folders)), name)
                     };
-                    (path, package)
+                    (paths, package)
                 }
                 _ => return None,
             };
-            let command = command[..program]
-                .iter()
-                .cloned()
-                .chain([path.to_string_lossy().into_owned()])
-                .chain(command[args + 1..].iter().cloned())
+            let found: Vec<Found> = paths
+                .into_iter()
+                .map(|path| Found {
+                    command: command[..program]
+                        .iter()
+                        .cloned()
+                        .chain([path.to_string_lossy().into_owned()])
+                        .chain(command[args + 1..].iter().cloned())
+                        .collect(),
+                    path,
+                })
                 .collect();
-            Some((known.id.clone(), Found { command, path }))
+            (!found.is_empty()).then(|| (known.id.clone(), found))
         })
         .collect()
 }
@@ -115,10 +125,10 @@ fn links(folders: &[PathBuf]) -> Vec<Link> {
         .collect()
 }
 
-/// The link of `links` that runs `package`, an npm package by its name:
-/// of the first folder of the package that any leads into, the one `npx`
-/// would run.
-fn linked(links: &[Link], package: &str) -> Option<PathBuf> {
+/// The links of `links` that run `package`, an npm package by its name:
+/// of each folder of the package that any leads into, in the order they
+/// lead there, the one `npx` would run.
+fn linked(links: &[Link], package: &str) -> Vec<PathBuf> {
     let mut folders: Vec<(PathBuf, Vec<&Path>)> = Vec::new();
     for link in links {
         let Some(folder) = package_folder(&link.to, package) else {
@@ -129,19 +139,22 @@ fn linked(links: &[Link], package: &str) -> Option<PathBuf> {
             None => folders.push((folder, vec![&link.link])),
         }
     }
-    folders.into_iter().find_map(|(folder, links)| {
-        let chosen = match bins(&folder) {
-            Some(bins) => {
-                let name = bin(&bins, package)?;
-                links
-                    .into_iter()
-                    .find(|link| link.file_name() == Some(OsStr::new(&name)))
-            }
-            None if links.len() == 1 => links.into_iter().next(),
-            None => None,
-        };
-        chosen.map(Path::to_owned)
-    })
+    folders
+        .into_iter()
+        .filter_map(|(folder, links)| {
+            let chosen = match bins(&folder) {
+                Some(bins) => {
+                    let name = bin(&bins, package)?;
+                    links
+                        .into_iter()
+                        .find(|link| link.file_name() == Some(OsStr::new(&name)))
+                }
+                None if links.len() == 1 => links.into_iter().next(),
+                None => None,
+            };
+            chosen.map(Path::to_owned)
+        })
+        .collect()
 }
 
 /// The folder of `package` that `file` is in, as
@@ -194,6 +207,7 @@ mod tests {
 
     use super::super::{Agents, registry_for};
     use super::*;
+    use crate::binaries::{self, Choice, Kind, Managed, Runs};
     use crate::testing::TempDir;
 
     const REGISTRY_JSON: &str = r#"{"agents": [
@@ -480,5 +494,210 @@ mod tests {
             agents.of(Some("registry:opencode")).program,
             Program::Installed(bin.join("opencode"))
         );
+    }
+
+    /// Two installs of `@google/gemini-cli`, each as `npm install -g`
+    /// makes one, and their links, in the order the agents look in them.
+    fn two_installs(scratch: &Path) -> (Agents, PathBuf, PathBuf) {
+        let manifest = Some(r#"{"bin": {"gemini": "dist/gemini.js"}}"#);
+        let first = npm(&scratch.join("first"), manifest, &["gemini"]);
+        let second = npm(&scratch.join("second"), manifest, &["gemini"]);
+        let agents = agents(Vec::new(), &[&first, &second]);
+        (agents, first.join("gemini"), second.join("gemini"))
+    }
+
+    fn choose(id: &str, choice: Option<&Choice>) {
+        binaries::choose(Kind::Agent, id, choice).unwrap();
+    }
+
+    #[test]
+    fn every_install_of_an_agent_is_a_candidate_and_the_first_runs() {
+        crate::testing::scratch::data();
+        let scratch = TempDir::new();
+        let (agents, first, second) = two_installs(&scratch);
+        let binary = agents.binary(GEMINI).unwrap();
+        let paths: Vec<&Path> = (binary.candidates.iter())
+            .map(|candidate| candidate.path.as_path())
+            .collect();
+        assert_eq!(paths, [first.as_path(), second.as_path()]);
+        assert_eq!(binary.managed, Managed::Runner("npx".to_owned()));
+        assert_eq!(binary.runs, Runs::At(0));
+        assert_eq!(
+            agents.of(Some(GEMINI)).program,
+            Program::Installed(first.clone())
+        );
+        assert_eq!(agents.binary("registry:none"), None);
+    }
+
+    #[test]
+    fn of_two_installs_the_one_the_human_chose_runs_until_it_is_gone() {
+        crate::testing::scratch::data();
+        let scratch = TempDir::new();
+        let (agents, first, second) = two_installs(&scratch);
+
+        choose(GEMINI, Some(&Choice::At(second.clone())));
+        // The choice holds from when Cox next looks, as a chat starts.
+        assert_eq!(
+            agents.of(Some(GEMINI)).program,
+            Program::Installed(first.clone())
+        );
+        agents.locate();
+        let gemini = agents.of(Some(GEMINI));
+        assert_eq!(
+            gemini.command,
+            ["GEMINI_MODE=acp", second.to_str().unwrap(), "--acp"]
+        );
+        assert_eq!(gemini.program, Program::Installed(second.clone()));
+        assert_eq!(agents.binary(GEMINI).unwrap().runs, Runs::At(1));
+
+        // Once the program chosen is gone, the first runs again, and the
+        // choice stays in the file, for when it is back.
+        std::fs::remove_file(&second).unwrap();
+        agents.locate();
+        assert_eq!(
+            agents.of(Some(GEMINI)).program,
+            Program::Installed(first.clone())
+        );
+        assert_eq!(
+            binaries::chosen(Kind::Agent, GEMINI),
+            Some(Choice::At(second))
+        );
+
+        choose(GEMINI, None);
+        agents.locate();
+        assert_eq!(agents.of(Some(GEMINI)).program, Program::Installed(first));
+    }
+
+    #[test]
+    fn what_cox_fetches_runs_over_an_install_when_the_human_chose_it() {
+        crate::testing::scratch::data();
+        let scratch = TempDir::new();
+        let (agents, first, _) = two_installs(&scratch);
+        program(&scratch.join("first/bin/opencode"));
+        agents.locate();
+        let opencode = "registry:opencode";
+        assert_eq!(
+            agents.of(Some(opencode)).program,
+            Program::Installed(scratch.join("first/bin/opencode"))
+        );
+
+        choose(GEMINI, Some(&Choice::Managed));
+        choose(opencode, Some(&Choice::Managed));
+        agents.locate();
+        let gemini = agents.of(Some(GEMINI));
+        assert_eq!(gemini.command, args(NPX_GEMINI));
+        assert_eq!(gemini.program, Program::Named);
+        let binary = agents.binary(GEMINI).unwrap();
+        assert_eq!(binary.runs, Runs::Managed);
+        assert_eq!(binary.candidates[0].path, first);
+
+        // One Cox downloads, not downloaded yet, is downloaded as it
+        // starts, as it is with nothing installed.
+        assert!(matches!(
+            agents.of(Some(opencode)).program,
+            Program::Downloaded(_)
+        ));
+        let binary = agents.binary(opencode).unwrap();
+        assert_eq!(binary.runs, Runs::Managed);
+        assert_eq!(
+            binary.managed,
+            Managed::Download {
+                version: "1.2.3".to_owned(),
+                installed: None
+            }
+        );
+    }
+
+    #[test]
+    fn the_humans_agent_runs_the_program_they_chose_of_those_its_command_names() {
+        crate::testing::scratch::data();
+        let scratch = TempDir::new();
+        let (first, second) = (scratch.join("first"), scratch.join("second"));
+        program(&first.join("my-agent"));
+        program(&second.join("my-agent"));
+        let agents = agents(vec![own("Mine", "A=1 my-agent --acp")], &[&first, &second]);
+        let binary = agents.binary("Mine").unwrap();
+        let paths: Vec<&Path> = (binary.candidates.iter())
+            .map(|candidate| candidate.path.as_path())
+            .collect();
+        assert_eq!(paths, [first.join("my-agent"), second.join("my-agent")]);
+        assert_eq!((binary.managed, binary.runs), (Managed::None, Runs::At(0)));
+        // With no choice, its command runs as it is written.
+        assert_eq!(agents.of(Some("Mine")).command, args("A=1 my-agent --acp"));
+
+        choose("Mine", Some(&Choice::At(second.join("my-agent"))));
+        agents.locate();
+        assert_eq!(
+            agents.of(Some("Mine")).command,
+            ["A=1", second.join("my-agent").to_str().unwrap(), "--acp"]
+        );
+        assert_eq!(agents.binary("Mine").unwrap().runs, Runs::At(1));
+    }
+
+    #[test]
+    fn the_humans_agent_whose_command_gives_a_path_has_that_one_program() {
+        let scratch = TempDir::new();
+        let file = scratch.join("tools/my-agent");
+        program(&file);
+        program(&scratch.join("bin/my-agent"));
+        let command = format!("{} --acp", file.display());
+        let agents = agents(vec![own("Mine", &command)], &[&scratch.join("bin")]);
+        let binary = agents.binary("Mine").unwrap();
+        assert_eq!(binary.candidates.len(), 1);
+        assert_eq!(binary.candidates[0].path, file);
+        assert_eq!(agents.of(Some("Mine")).command, args(&command));
+    }
+
+    #[test]
+    fn an_agent_turned_off_is_not_offered_but_a_chat_that_talks_to_it_keeps_it() {
+        crate::testing::scratch::data();
+        let folder = TempDir::new();
+        let listed = registry_for(REGISTRY_JSON, "here").unwrap();
+        let own = vec![own("First", "first-agent"), own("Mine", "my-agent")];
+        let agents = Agents::named("First", own, listed).on_path(folder.as_os_str().to_owned());
+        let ids = |offered: Vec<Known>| -> Vec<String> {
+            offered.into_iter().map(|known| known.id).collect()
+        };
+        let all = ids(agents.all());
+        assert_eq!(all[..2], ["First", "Mine"]);
+        assert_eq!(ids(agents.offered()), all, "every agent is on at first");
+
+        for id in ["First", "Mine", GEMINI] {
+            crate::agents::set_agent_off(id, true).unwrap();
+        }
+        agents.locate();
+        // The first, which a new chat talks to, is offered all the same.
+        assert_eq!(
+            ids(agents.offered()),
+            ["First", "registry:fast-agent", "registry:opencode"]
+        );
+        assert_eq!(ids(agents.all()), all);
+        assert_eq!(agents.of(Some("Mine")).id, "Mine");
+        assert_eq!(agents.of(Some(GEMINI)).name, "Gemini CLI");
+        assert_eq!(
+            agents.named_as("gemini cli").map(|known| known.id),
+            Ok(GEMINI.to_owned())
+        );
+        assert_eq!(
+            agents.named_as("none"),
+            Err("Cox knows no agent `none`: it knows `First`, `fast-agent`, `OpenCode`".to_owned())
+        );
+        // A chat that talks to one turned off still has it to choose.
+        assert_eq!(
+            ids(agents.offered_to(GEMINI)),
+            ["First", GEMINI, "registry:fast-agent", "registry:opencode"]
+        );
+
+        crate::agents::set_agent_off("Mine", false).unwrap();
+        agents.locate();
+        assert_eq!(ids(agents.offered())[..2], ["First", "Mine"]);
+    }
+
+    #[test]
+    fn only_an_agent_cox_downloads_is_installed_ahead_of_its_first_start() {
+        let folder = TempDir::new();
+        let agents = agents(Vec::new(), &[&folder]);
+        let error = agents.install(GEMINI, &|_| {}).unwrap_err();
+        assert!(error.to_string().contains(GEMINI), "{error}");
     }
 }

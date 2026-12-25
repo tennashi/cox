@@ -114,13 +114,6 @@ fn one_at_a_time(
     install()
 }
 
-/// Whether the program kept as `id` in `kept` is there at `version`,
-/// downloaded and unpacked (see [`installed`]).
-#[must_use]
-pub fn is_installed(kept: Kept, id: &str, version: &str) -> bool {
-    installed_at(kept, id, version).is_some()
-}
-
 /// The folder that holds the program kept as `id` in `kept` at
 /// `version`, if it is there, downloaded and unpacked (see
 /// [`installed`]).

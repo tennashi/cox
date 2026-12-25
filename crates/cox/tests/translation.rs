@@ -50,6 +50,7 @@ fn open_settings(cx: &mut TestAppContext) -> (Entity<SettingsView>, &mut VisualT
     );
     settled(cx, &workspace);
     click(cx, "open-settings");
+    click(cx, "settings-nav-translation");
     let settings = workspace.read_with(cx, |workspace, _| {
         workspace.settings().expect("the settings are open").clone()
     });
@@ -184,7 +185,7 @@ fn a_server_that_translates_is_kept_with_what_the_screen_does_not_show(cx: &mut 
     fill(cx, "translation-server-url", "http://127.0.0.1:1234");
     fill(cx, "translation-server-start", "");
     fill(cx, "translation-server-model", "");
-    click(cx, "translate-style-plamo");
+    click(cx, "translate-style-chat");
     assert_eq!(
         kept(),
         json!({
