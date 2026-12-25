@@ -1407,6 +1407,78 @@ const MID: &str = r#"{ "nodes": { "app": { "name": "App" }, "mid": { "name": "Mi
                        "levels": { "app": { "box": [0, 0, 600, 400], "parts": { "mid": [0, 0] } } } }"#;
 
 #[test]
+fn types_end_where_no_trade_of_cells_shortens_their_lines() {
+    // Cards in a chain, a hub that every fifth is wired to, and from
+    // each a line to one elsewhere in name order, which `spread` picks;
+    // fewer than fill a grid, which leaves cells to move to.
+    for (count, spread) in [(23, 7), (37, 11), (58, 37), (71, 29), (94, 53)] {
+        let ids: Vec<String> = (0..count).map(|index| format!("t{index:02}")).collect();
+        let mut lines: BTreeSet<(String, String)> = BTreeSet::new();
+        for index in 1..count {
+            lines.insert((ids[index - 1].clone(), ids[index].clone()));
+            if index % 5 == 0 {
+                lines.insert((ids[0].clone(), ids[index].clone()));
+            }
+            let other = (index * spread + 11) % count;
+            if other != index {
+                lines.insert((ids[index.min(other)].clone(), ids[index.max(other)].clone()));
+            }
+        }
+        let cards: Vec<super::layout::Card> = ids
+            .iter()
+            .map(|id| super::layout::Card { id, name: id })
+            .collect();
+        let (_, parts) =
+            super::layout::types(&cards, &lines, &BTreeSet::new(), &BTreeMap::new(), [0, 0]);
+        let length = |parts: &BTreeMap<String, [i32; 2]>| -> f64 {
+            lines
+                .iter()
+                .map(|(from, to)| {
+                    let (a, b) = (parts[from], parts[to]);
+                    f64::from(a[0] - b[0]).hypot(f64::from(a[1] - b[1]))
+                })
+                .sum()
+        };
+        let placed = length(&parts);
+        let taken: BTreeSet<[i32; 2]> = parts.values().copied().collect();
+        assert_eq!(
+            taken.len(),
+            count,
+            "each of {count} cards in a cell of its own"
+        );
+        let across: BTreeSet<i32> = taken.iter().map(|at| at[0]).collect();
+        let down: BTreeSet<i32> = taken.iter().map(|at| at[1]).collect();
+        let free: Vec<[i32; 2]> = across
+            .iter()
+            .flat_map(|&x| down.iter().map(move |&y| [x, y]))
+            .filter(|cell| !taken.contains(cell))
+            .collect();
+        assert!(!free.is_empty(), "{count} cards leave no cell free");
+        for (index, a) in ids.iter().enumerate() {
+            for b in &ids[index + 1..] {
+                let mut traded = parts.clone();
+                traded.insert(a.clone(), parts[b]);
+                traded.insert(b.clone(), parts[a]);
+                let shorter = placed - length(&traded);
+                assert!(
+                    shorter < 1e-3,
+                    "of {count}, {a} and {b} trading cells: {shorter}"
+                );
+            }
+            for &cell in &free {
+                let mut moved = parts.clone();
+                moved.insert(a.clone(), cell);
+                let shorter = placed - length(&moved);
+                assert!(
+                    shorter < 1e-3,
+                    "of {count}, {a} moving to {cell:?}: {shorter}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn types_wired_to_nothing_follow_the_others_apart_in_name_order() {
     let map = generated(
         MID,
