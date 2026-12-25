@@ -47,6 +47,7 @@ pub mod profile;
 pub mod relay;
 pub mod scheme;
 pub mod selection;
+mod servers;
 mod sight;
 mod timeline;
 mod viewport;
