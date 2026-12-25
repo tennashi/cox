@@ -1993,6 +1993,12 @@ fn a_slice_is_placed_with_no_room_left_for_what_it_leaves_out() {
         cut.size.unwrap()[0] < whole.size.unwrap()[0]
             || cut.size.unwrap()[1] < whole.size.unwrap()[1]
     );
+    // A box all of whose types a driver reaches has them where the
+    // whole map does.
+    for slice in [user, admin] {
+        assert_eq!(slice.levels["core"].parts, map.levels["core"].parts);
+        assert_eq!(slice.levels["core"].size, map.levels["core"].size);
+    }
     // The lines are those between what is left.
     for slice in &map.slices {
         let there: BTreeSet<&String> = slice

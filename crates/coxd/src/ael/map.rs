@@ -2,9 +2,10 @@
 //! components inside them as levels, placed by [`super::layout`], and
 //! the lines its boundaries and its `uses` say, each drawn on every
 //! level between what stands there for its two ends. It is made of what
-//! `.ael/` says alone, with no index of the code, and tells no driver's
-//! slice; the types of the code its components own are put on it from the
-//! indexes (see [`super::types`]).
+//! `.ael/` says alone, with no index of the code. Its top names the
+//! drivers, who start the system working; what each of them sets working,
+//! its slice, and the types of the code the components own are put on it
+//! with the indexes (see [`super::types`]).
 //!
 //! A level holds the components `.ael/` says are inside the one it
 //! opens, and nothing else: a component that owns files itself, beside
@@ -15,7 +16,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use cox_editor::map::generated::{
-    Allowed, By, Drift, DriftKind, Generated, Level, Line, Node, NodeKind, Site, State, Top, Writer,
+    Allowed, By, Drift, DriftKind, Generated, Level, Line, Node, NodeKind, Site, Slice, State, Top,
+    Writer,
 };
 use cox_editor::map::vocabulary::{Effect, Outer, Place, Side};
 use globset::{GlobBuilder, GlobMatcher};
@@ -203,6 +205,136 @@ impl Bundle {
     }
 }
 
+/// What stands around the system at the top, of a map or of a slice of
+/// it: left and right of it, and the row of each on the left where the
+/// people stand in a column of their own.
+struct Around<'b> {
+    center: &'b str,
+    left: Vec<&'b str>,
+    right: Vec<&'b str>,
+    rows: BTreeMap<&'b str, usize>,
+}
+
+impl Bundle {
+    /// The level inside the component `id`, of `lines` and of the
+    /// components `shown`: those inside it, placed as the lines between
+    /// them flow, with what stands beside them. None of a component none
+    /// of whose components is shown.
+    fn level(
+        &self,
+        id: &str,
+        lines: &[Said<'_>],
+        around: &Around<'_>,
+        shown: &dyn Fn(&str) -> bool,
+    ) -> Option<Level> {
+        let parts: BTreeSet<&str> = self.inside(id).filter(|part| shown(part)).collect();
+        if parts.is_empty() {
+            return None;
+        }
+        let open: BTreeSet<&str> = self.outwards(id).collect();
+        let level_lines = self.drawn(lines, &open, |from, to| {
+            (parts.contains(from) || parts.contains(to)) && shown(from) && shown(to)
+        });
+        let flows: Vec<(&str, &str)> = (level_lines.iter())
+            .map(|line| (line.from.as_str(), line.to.as_str()))
+            .collect();
+        let placed = layout::placed(&parts, &flows);
+        // Beside the system stands all that is around it. Beside a level
+        // inside it stands what its lines leave it for, or they would
+        // end nowhere: who starts one on the left, the rest on the right.
+        let (before, after): (Vec<&str>, Vec<&str>) = if id == around.center {
+            (around.left.clone(), around.right.clone())
+        } else {
+            let beside = |id: &str| !parts.contains(id);
+            let starts: BTreeSet<&str> = (flows.iter())
+                .filter(|(from, _)| beside(from))
+                .map(|(from, _)| *from)
+                .collect();
+            let ends: BTreeSet<&str> = (flows.iter())
+                .filter(|(_, to)| beside(to) && !starts.contains(to))
+                .map(|(_, to)| *to)
+                .collect();
+            (starts.into_iter().collect(), ends.into_iter().collect())
+        };
+        let mut outer = BTreeMap::new();
+        for (side, nodes) in [(Side::Left, &before), (Side::Right, &after)] {
+            let down = layout::beside(placed.area, nodes.len());
+            for (node, down) in nodes.iter().zip(down) {
+                outer.insert((*node).to_owned(), Outer(side, down));
+            }
+        }
+        // The people left of it stand in a column of their own, in the
+        // rows of the systems they use.
+        let rows = if id == around.center {
+            around.rows.clone()
+        } else {
+            let (people, systems): (Vec<&str>, Vec<&str>) =
+                (before.iter()).partition(|id| self.c4(id) == C4Kind::Person);
+            let all = self.drawn(lines, &open, |from, to| shown(from) && shown(to));
+            rows(self, &people, &systems, &ends(&all))
+        };
+        let count = rows.values().max().map_or(0, |last| last + 1);
+        let down = layout::beside(placed.area, count);
+        for (node, row) in &rows {
+            outer.insert((*node).to_owned(), Outer(Side::Left, down[*row]));
+        }
+        Some(Level {
+            area: Some(placed.area),
+            size: None,
+            outer,
+            at: BTreeMap::new(),
+            frames: BTreeMap::new(),
+            parts: placed.parts,
+            lines: level_lines,
+        })
+    }
+
+    /// `slice`, a driver's slice of the map of this bundle, placed as
+    /// the map is: each level of components by the lines between those
+    /// it shows, and the people left of the system in the rows of the
+    /// systems they use. A level of types stays as it is.
+    pub(crate) fn place(&self, slice: &mut Slice) {
+        let known = |id: &String| {
+            let known = self.components.get_key_value(id.as_str());
+            known.map(|(id, _)| id.as_str())
+        };
+        let top = &slice.top;
+        let parts = slice.levels.values().flat_map(|level| level.parts.keys());
+        let shown: BTreeSet<&str> = (parts.chain(&top.left).chain(&top.right))
+            .chain([&top.center])
+            .filter_map(known)
+            .collect();
+        let shown = |id: &str| shown.contains(id);
+        let left: Vec<&str> = top.left.iter().filter_map(known).collect();
+        let (people, systems): (Vec<&str>, Vec<&str>) =
+            (left.iter()).partition(|id| self.c4(id) == C4Kind::Person);
+        let around = Around {
+            center: known(&top.center).unwrap_or_default(),
+            rows: rows(self, &people, &systems, &ends(&top.lines)),
+            right: top.right.iter().filter_map(known).collect(),
+            left,
+        };
+        let lines = self.lines();
+        for (id, level) in &mut slice.levels {
+            if level.area.is_some()
+                && let Some(placed) = self.level(id, &lines, &around, &shown)
+            {
+                *level = placed;
+            }
+        }
+        slice.top.rows = (around.rows.iter())
+            .map(|(id, row)| ((*id).to_owned(), *row))
+            .collect();
+    }
+}
+
+/// The two ends of each of `lines`.
+fn ends(lines: &[Line]) -> Vec<(String, String)> {
+    let ends = lines.iter();
+    ends.map(|line| (line.from.clone(), line.to.clone()))
+        .collect()
+}
+
 /// The place a role says, by id: the one it names, or one named after
 /// what it says it runs on.
 fn place_said(role: &super::read::C4Role) -> Option<String> {
@@ -301,81 +433,29 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], files_from: &str) -> 
     }
     let (inbound, right): (Vec<&str>, Vec<&str>) =
         (systems.iter().copied()).partition(|id| before.contains(id));
-    let ends = |lines: &[Line]| -> Vec<(String, String)> {
-        let ends = lines.iter();
-        ends.map(|line| (line.from.clone(), line.to.clone()))
-            .collect()
-    };
     let top_ends = ends(&top_lines);
     let top_rows = rows(bundle, &people, &inbound, &top_ends);
-    let left: Vec<&str> = people.into_iter().chain(inbound).collect();
+    // Who starts a line from outside starts the system working, as a
+    // driver: a person who uses it, or a system around that calls it.
+    // The rest of the left stands after them: a person no line starts
+    // from, as one the system tells something, and a system of ours.
+    let starts = |id: &&str| {
+        bundle.node_kind(id) != NodeKind::Part && top_lines.iter().any(|line| line.from == *id)
+    };
+    let (drivers, rest): (Vec<&str>, Vec<&str>) =
+        people.into_iter().chain(inbound).partition(starts);
+    let left: Vec<&str> = drivers.iter().copied().chain(rest).collect();
 
-    let mut levels = BTreeMap::new();
-    for id in bundle.components.keys() {
-        let parts: BTreeSet<&str> = bundle.inside(id).collect();
-        if parts.is_empty() {
-            continue;
-        }
-        let open: BTreeSet<&str> = bundle.outwards(id).collect();
-        let level_lines = bundle.drawn(&lines, &open, |from, to| {
-            parts.contains(from) || parts.contains(to)
-        });
-        let flows: Vec<(&str, &str)> = (level_lines.iter())
-            .map(|line| (line.from.as_str(), line.to.as_str()))
-            .collect();
-        let placed = layout::placed(&parts, &flows);
-        // Beside the system stands all that is around it. Beside a level
-        // inside it stands what its lines leave it for, or they would
-        // end nowhere: who starts one on the left, the rest on the right.
-        let (before, after): (Vec<&str>, Vec<&str>) = if id == center {
-            (left.clone(), right.clone())
-        } else {
-            let beside = |id: &str| !parts.contains(id);
-            let starts: BTreeSet<&str> = (flows.iter())
-                .filter(|(from, _)| beside(from))
-                .map(|(from, _)| *from)
-                .collect();
-            let ends: BTreeSet<&str> = (flows.iter())
-                .filter(|(_, to)| beside(to) && !starts.contains(to))
-                .map(|(_, to)| *to)
-                .collect();
-            (starts.into_iter().collect(), ends.into_iter().collect())
-        };
-        let mut outer = BTreeMap::new();
-        for (side, nodes) in [(Side::Left, &before), (Side::Right, &after)] {
-            let down = layout::beside(placed.area, nodes.len());
-            for (node, down) in nodes.iter().zip(down) {
-                outer.insert((*node).to_owned(), Outer(side, down));
-            }
-        }
-        // The people left of it stand in a column of their own, in the
-        // rows of the systems they use.
-        let rows = if id == center {
-            top_rows.clone()
-        } else {
-            let (people, systems): (Vec<&str>, Vec<&str>) =
-                (before.iter()).partition(|id| bundle.c4(id) == C4Kind::Person);
-            let around = ends(&bundle.drawn(&lines, &open, |_, _| true));
-            rows(bundle, &people, &systems, &around)
-        };
-        let count = rows.values().max().map_or(0, |last| last + 1);
-        let down = layout::beside(placed.area, count);
-        for (node, row) in &rows {
-            outer.insert((*node).to_owned(), Outer(Side::Left, down[*row]));
-        }
-        levels.insert(
-            id.clone(),
-            Level {
-                area: Some(placed.area),
-                size: None,
-                outer,
-                at: BTreeMap::new(),
-                frames: BTreeMap::new(),
-                parts: placed.parts,
-                lines: level_lines,
-            },
-        );
-    }
+    let around = Around {
+        center,
+        left: left.clone(),
+        right: right.clone(),
+        rows: top_rows.clone(),
+    };
+    let everything = |_: &str| true;
+    let levels = (bundle.components.keys())
+        .filter_map(|id| Some((id.clone(), bundle.level(id, &lines, &around, &everything)?)))
+        .collect();
 
     let mut places: BTreeMap<String, Place> = BTreeMap::new();
     for role in bundle.roles.values() {
@@ -454,7 +534,7 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], files_from: &str) -> 
         nodes,
         top: Top {
             center: center.to_owned(),
-            drivers: Vec::new(),
+            drivers: drivers.into_iter().map(str::to_owned).collect(),
             left: left.into_iter().map(str::to_owned).collect(),
             rows: (top_rows.into_iter())
                 .map(|(id, row)| (id.to_owned(), row))

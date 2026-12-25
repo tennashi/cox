@@ -412,9 +412,10 @@ enum Source<'s> {
         codes: &'s [(String, Code)],
         partly: bool,
     },
-    /// The map an AEL repository's `.ael/` tells, and the repository's
-    /// files, each by its path from its folder.
+    /// The map an AEL repository's `.ael/` tells, what it tells it of,
+    /// and the repository's files, each by its path from its folder.
     Declared {
+        bundle: &'s crate::ael::read::Bundle,
         map: &'s Generated,
         files: &'s [String],
     },
@@ -434,7 +435,7 @@ impl Source<'_> {
                 codes: codes.to_vec(),
                 partly,
             },
-            Self::Declared { map, files } => Of::Declared {
+            Self::Declared { map, files, .. } => Of::Declared {
                 sum: declared_sum(map, files),
             },
         }
@@ -614,6 +615,7 @@ impl Maps {
             );
         }
         let source = Source::Declared {
+            bundle,
             map: &map,
             files: &files,
         };
@@ -693,13 +695,14 @@ impl Maps {
                 }
                 (map, None)
             }
-            Source::Declared { map, files } => {
-                match crate::ael::types::typed(map, files, &drawing.files_from, &index) {
+            Source::Declared { bundle, map, files } => {
+                let files_from = &drawing.files_from;
+                match crate::ael::types::typed(bundle, map, files, files_from, &index) {
                     Ok(typed) => (typed, None),
                     Err(why) => {
                         let why = format!(
-                            "the map has no types, as what `.ael/` tells reads as no \
-                             vocabulary: {why}"
+                            "the map has no types, and no slice of what each driver sets \
+                             working, as what `.ael/` tells reads as no vocabulary: {why}"
                         );
                         (map.clone(), Some(why))
                     }

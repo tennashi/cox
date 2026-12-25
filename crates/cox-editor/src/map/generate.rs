@@ -28,7 +28,8 @@
 //! - where the vocabulary and the code disagree, as drift;
 //! - for each driver the vocabulary's top names, what it sets working
 //!   (see `slices.rs`): the map drawn again with only that, each level
-//!   closed up over what is left out, and each box's types placed anew.
+//!   closed up over what is left out, and the types of each box that
+//!   shows some of them alone placed anew.
 //!
 //! It reads the index as SCIP defines it, the same for every language,
 //! but for the few conventions it holds to where the index does not say,
@@ -478,11 +479,16 @@ impl<'c, 'a> Map<'c, 'a> {
     /// each box that opens on its types, with the lines whose end is a
     /// rule drawn on, and those a box keeps as it opens; and how often
     /// the code of each two boxes meets that a level draws a line between
-    /// for boxes inside them.
-    fn drawn(&self, reaches: &[rules::Reach<'_>]) -> Drawn<'c> {
+    /// for boxes inside them. The types of a box that shows as many of
+    /// them as its level of `whole` has sit as they do there.
+    fn drawn(
+        &self,
+        reaches: &[rules::Reach<'_>],
+        whole: Option<&BTreeMap<String, Level>>,
+    ) -> Drawn<'c> {
         let placed = layout::place(self);
         let mut levels = placed.levels;
-        for (owner, level) in self.type_levels(&placed.slots, &levels, reaches) {
+        for (owner, level) in self.type_levels(&placed.slots, &levels, reaches, whole) {
             levels.insert(owner.to_owned(), level);
         }
         let top: Vec<Line> = self.vocabulary.top.lines.iter().map(hand_line).collect();
@@ -497,18 +503,26 @@ impl<'c, 'a> Map<'c, 'a> {
 
     /// The slice of the map each driver sets working, placed: the map
     /// drawn again from the vocabulary with what the driver does not
-    /// reach left out, of the types those it reaches alone.
+    /// reach left out, of the types those it reaches alone. A box all of
+    /// whose types it reaches keeps them where `whole`, the levels of
+    /// the map drawn whole, has them: the same box reads the same
+    /// whoever drives, and is placed once.
     ///
     /// `driven` is what each sets working, and `cuts` the vocabulary cut
     /// to each. It leaves the map with the last of them for vocabulary.
-    fn slices(&mut self, driven: &'c [slices::Driven], cuts: &'c [Vocabulary]) -> Vec<Slice> {
+    fn slices(
+        &mut self,
+        driven: &'c [slices::Driven],
+        cuts: &'c [Vocabulary],
+        whole: &BTreeMap<String, Level>,
+    ) -> Vec<Slice> {
         let map = self;
         let mut slices = Vec::new();
         for (at, (one, cut)) in driven.iter().zip(cuts).enumerate() {
             map.vocabulary = cut;
             map.inside_of = cut.inside_of();
             map.only = Some(&one.shown);
-            let drawn = map.drawn(&map.reaches());
+            let drawn = map.drawn(&map.reaches(), Some(whole));
             let placed: BTreeSet<&str> = drawn
                 .levels
                 .values()
@@ -567,7 +581,7 @@ impl<'c, 'a> Map<'c, 'a> {
     /// each driver sets working.
     fn into_generated(self) -> Generated {
         let reaches = self.reaches();
-        let whole = self.drawn(&reaches);
+        let whole = self.drawn(&reaches, None);
         let vocabulary = self.vocabulary;
         let driven = self.driven(&whole.levels, &whole.top);
         let (states, written) = self.states(&driven);
@@ -575,7 +589,7 @@ impl<'c, 'a> Map<'c, 'a> {
         let cuts: Vec<Vocabulary> = driven.iter().map(|one| one.cut(vocabulary)).collect();
         // The map, for as long as the cuts are there, which it borrows.
         let mut map: Map<'_, 'a> = self;
-        let slices = map.slices(&driven, &cuts);
+        let slices = map.slices(&driven, &cuts, &whole.levels);
         map.vocabulary = vocabulary;
         map.inside_of = vocabulary.inside_of();
         map.only = None;

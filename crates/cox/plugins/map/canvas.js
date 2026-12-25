@@ -126,9 +126,9 @@ export const view = {
 export { EVERYTHING };
 
 let nodes = {};
-// Whether the drivers alone are drawn, and the nodes the slice drawn
-// ends at.
-let marks = { idle: false, ends: new Set() };
+// Whether the drivers alone are drawn, the nodes the slice drawn ends
+// at, and whose slice it is.
+let marks = { idle: false, ends: new Set(), driver: null };
 let top = { center: "", left: [], rows: {}, right: [], wires: [] };
 // Who starts the map working, whatever of it is drawn.
 let starters = [];
@@ -167,7 +167,7 @@ export function setMap(map, changed, who = null) {
   const drawn = idle
     ? { top: { ...map.top, left: drivers, right: [], lines: map.top.lines.filter((line) => among(line.from) && among(line.to)) }, levels: {} }
     : (slice ?? map);
-  marks = { idle, ends: new Set(slice?.ends ?? []) };
+  marks = { idle, ends: new Set(slice?.ends ?? []), driver: slice?.driver ?? null };
   const cardless = shownIn(map);
   map = { ...map, top: drawn.top, levels: drawn.levels };
   const wire = (line) => [
@@ -444,7 +444,8 @@ const within = (g) => new Set(g.box ? [...g.parts, g.id] : g.parts);
 // what its lines reach, no farther from the box than a card's width or
 // what the level places at its edge: a level that keeps all of the level
 // above around its box has lines to the far ends of it, and fitting
-// those leaves the box small. The rest is drawn past the edges still.
+// those leaves the box small. The rest is drawn past the edges still,
+// but for the driver whose slice is drawn.
 function bounds(g) {
   // Of a contract's area, the area, and a little of what it is over.
   if (g.over) {
@@ -460,6 +461,9 @@ function bounds(g) {
     if (parts.has(x)) near.add(y);
     if (parts.has(y)) near.add(x);
   });
+  // Whoever's slice is drawn stays in view beside the box, as a person
+  // who uses it through a system that stands between.
+  if (g.edge.includes(marks.driver)) near.add(marks.driver);
   const reached = outline([g.box, ...[...near].filter((id) => g.r[id]).map((id) => g.r[id])]);
   const grown = R(g.box.x - IW, g.box.y - IW, g.box.w + 2 * IW, g.box.h + 2 * IW);
   const close = outline([grown, ...g.edge.map((id) => g.r[id])]);
