@@ -427,11 +427,17 @@ fn a_node_is_drawn_as_its_role_says_in_the_place_of_what_it_is_inside_of() {
     assert_eq!(node("core").icon.as_deref(), Some("server"));
     assert_eq!(node("orders").kind, NodeKind::Part);
     assert_eq!(node("orders").name, "Orders");
-    assert_eq!(node("core").code.as_deref(), Some("bun_container"));
+    // A container says its technology, and where its code is only where
+    // it is chosen; a part says where its code is in its container's.
+    assert_eq!(node("core").code.as_deref(), Some("Bun container"));
+    assert_eq!(node("core").owns, ["apps/core/src"]);
+    assert_eq!(node("orders").code.as_deref(), Some("orders"));
+    assert_eq!(node("orders").owns, ["apps/core/src/orders"]);
     assert_eq!(
-        node("orders").code.as_deref(),
-        Some("apps/core/src/orders/**")
+        node("printer_driver").code.as_deref(),
+        Some("apps/printer/src")
     );
+    assert_eq!(node("shop").code, None);
     // The orders are in the core, which is in the shop, which says where.
     assert_eq!(node("orders").place.as_deref(), Some("device"));
     assert_eq!(node("printer_driver").place.as_deref(), Some("printer_box"));
@@ -1527,4 +1533,81 @@ fn the_real_programs_read_the_package_from_a_tag_of_a_git_repository() {
         "{}",
         String::from_utf8_lossy(&check.stdout)
     );
+}
+
+#[test]
+fn a_system_that_owns_what_its_containers_share_shows_no_folder_on_its_card() {
+    let mut bundle = bundle();
+    let shop = bundle.components.get_mut("shop").unwrap();
+    shop.owns = vec!["packages/**".to_owned(), "apps/core/**".to_owned()];
+    let map = super::map::generated(&bundle, &[], "");
+    assert_eq!(map.nodes["shop"].code, None);
+    assert_eq!(map.nodes["shop"].owns, ["packages", "apps/core"]);
+    // The core is told from the one of the system's folders it is in.
+    let core = bundle.components.get_mut("core").unwrap();
+    core.runtime = None;
+    let map = super::map::generated(&bundle, &[], "");
+    assert_eq!(map.nodes["core"].code.as_deref(), Some("src"));
+}
+
+#[test]
+fn a_runtime_written_as_an_identifier_is_read_as_its_technology_without_where_it_runs() {
+    let read = |runtime: &str| super::face::technology(runtime);
+    for (runtime, technology) in [
+        ("react_spa_in_browser", "React SPA"),
+        ("react_single_page_app", "React SPA"),
+        ("bun_service_on_cloud_run", "Bun service"),
+        ("bun_http_server", "Bun HTTP server"),
+        ("bun_container_on_store_device", "Bun container"),
+        ("bun_cloud_run_job", "Bun Cloud Run job"),
+        ("go_daemon_on_abos", "Go daemon"),
+        ("go_cli_on_bench_gateway", "Go CLI"),
+        ("go_command_line_tool", "Go CLI"),
+        ("postgresql", "PostgreSQL"),
+        ("postgresql_on_cloud_sql", "PostgreSQL"),
+        ("sqlite", "SQLite"),
+        ("gcs", "GCS"),
+        ("google_cloud_storage", "GCS"),
+        ("local_files", "Local files"),
+        ("files_on_disk", "Files"),
+        ("file_system", "Files"),
+        ("grpc_server", "gRPC server"),
+        // What starts with the word says no place by it.
+        ("in_process_rust_crate", "In process Rust crate"),
+    ] {
+        assert_eq!(read(runtime), technology, "{runtime}");
+    }
+}
+
+#[test]
+fn a_runtime_a_human_wrote_to_be_read_is_shown_as_it_is() {
+    let read = |runtime: &str| super::face::technology(runtime);
+    assert_eq!(read("React SPA"), "React SPA");
+    assert_eq!(read("Bun HTTP on Cloud Run"), "Bun HTTP on Cloud Run");
+    assert_eq!(read("PostgreSQL 16"), "PostgreSQL 16");
+    assert_eq!(read("next.js"), "next.js");
+}
+
+#[test]
+fn owned_files_are_told_from_the_deepest_folder_around_them() {
+    let within = |glob, around: &[&'static str]| super::face::within(glob, around.iter().copied());
+    assert_eq!(
+        within("apps/admin/src/features/auth/**", &["apps/admin/src/**"]),
+        "features/auth"
+    );
+    assert_eq!(
+        within("apps/oesd/src/agent/**", &["apps/oesd/**"]),
+        "src/agent"
+    );
+    assert_eq!(
+        within("apps/hub/src/main.ts", &["apps/hub/**", "apps/hub/src/**"]),
+        "main.ts"
+    );
+    // A folder of the same name beside it is not around it.
+    assert_eq!(
+        within("apps/hub-kit/src/**", &["apps/hub/**"]),
+        "apps/hub-kit/src"
+    );
+    assert_eq!(within("apps/hub/**", &["apps/hub/**"]), "apps/hub");
+    assert_eq!(within("packages/kit/**/*.ts", &[]), "packages/kit/**/*.ts");
 }

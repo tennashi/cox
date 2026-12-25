@@ -10,6 +10,7 @@
 //! files of `maps/`, and its contracts the folders of `contracts/`.
 
 pub(crate) mod contract;
+mod face;
 mod layout;
 pub(crate) mod map;
 pub(crate) mod read;

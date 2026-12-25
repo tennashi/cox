@@ -624,6 +624,7 @@ impl<'c, 'a> Map<'c, 'a> {
                     kind: NodeKind::Type,
                     place: None,
                     code: Some(ty.kind.to_owned()),
+                    owns: Vec::new(),
                     many: false,
                 },
             );
@@ -720,6 +721,7 @@ fn drawn(node: &vocabulary::Node) -> Node {
             .code
             .clone()
             .or_else(|| node.claims.first().or(node.files.first()).cloned()),
+        owns: Vec::new(),
         many: node.many,
     }
 }

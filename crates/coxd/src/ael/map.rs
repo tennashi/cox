@@ -14,8 +14,8 @@ use cox_editor::map::generated::{
 use cox_editor::map::vocabulary::{Effect, Outer, Place, Side};
 use globset::{GlobBuilder, GlobMatcher};
 
-use super::layout;
 use super::read::{Bundle, C4Kind};
+use super::{face, layout};
 use crate::contract::model::Direction;
 
 /// A line as `.ael/` says it, between two components.
@@ -39,6 +39,21 @@ impl Bundle {
             Some(component) if component.parent.is_some() => C4Kind::Container,
             _ => C4Kind::System,
         }
+    }
+
+    /// Where the first files the component `id` owns are, from the
+    /// folders of the component it is inside of, or of the nearest
+    /// around it that owns any. None of a component inside no other: a
+    /// system owns what its containers share, which is in no one place.
+    fn folder_of(&self, id: &str) -> Option<&str> {
+        let component = self.components.get(id)?;
+        component.parent.as_ref()?;
+        let owned = |id: &str| self.components.get(id).map(|component| &component.owns);
+        let around = (self.outwards(id).skip(1))
+            .filter_map(owned)
+            .find(|owns| !owns.is_empty());
+        let around = around.into_iter().flatten().map(String::as_str);
+        Some(face::within(component.owns.first()?, around))
     }
 
     /// The lines `.ael/` says: one for each boundary, from its one end
@@ -354,7 +369,11 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], files_from: &str) -> 
                 _ => NodeKind::Part,
             },
             place: bundle.place_of(id),
-            code: (component.runtime.clone()).or_else(|| component.owns.first().cloned()),
+            code: (component.runtime.as_deref().map(face::technology))
+                .or_else(|| bundle.folder_of(id).map(str::to_owned)),
+            owns: (component.owns.iter())
+                .map(|glob| face::path(glob).to_owned())
+                .collect(),
             many: false,
         };
         (id.clone(), node)
