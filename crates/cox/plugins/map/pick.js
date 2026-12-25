@@ -23,6 +23,24 @@ export function sliceAt(at, { driver, drivers, whole }) {
   return { who: whole ? EVERYTHING : named ? at[0] : rest.length ? driver : null, at: rest };
 }
 
+/// The lines of `top` drawn while its drivers alone are, around the
+/// `center`: those between the nodes drawn, and, for each driver none of
+/// them ties to the center, one that stands for the way there through
+/// what is not drawn, as a person's through the system they use: a way
+/// follows each line from the end that starts it.
+export function driverLines({ center, drivers = [], lines }) {
+  const among = (id) => id === center || drivers.includes(id);
+  const drawn = lines.filter((line) => among(line.from) && among(line.to));
+  const reaches = (start, through) => {
+    const seen = new Set([start]);
+    for (const at of seen) if (at !== center) for (const line of through) if (line.from === at) seen.add(line.to);
+    return seen.has(center);
+  };
+  const tied = (id) => reaches(id, drawn) || drawn.some((line) => line.from === center && line.to === id);
+  const through = drivers.filter((id) => !tied(id) && reaches(id, lines));
+  return [...drawn, ...through.map((id) => ({ from: id, to: center }))];
+}
+
 /// Whether the line pressed, `line`, is the one chosen, `at`: the same
 /// way too, since two boxes may have a line each way, each its own.
 export const sameLine = (at, line) => at?.kind === "line" && at.from === line.from && at.to === line.to;

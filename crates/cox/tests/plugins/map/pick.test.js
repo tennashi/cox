@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { EVERYTHING, byDriver, contractBadge, contractsOf, keepsWhole, listOf, sameLine, sliceAt, tally } from "../../../plugins/map/pick.js";
+import { EVERYTHING, byDriver, contractBadge, contractsOf, driverLines, keepsWhole, listOf, sameLine, sliceAt, tally } from "../../../plugins/map/pick.js";
 
 const DRIVERS = ["staff", "customer"];
 const from = (driver, whole = false) => ({ driver, drivers: DRIVERS, whole });
@@ -119,4 +119,30 @@ test("of a map with no drivers, the card of the project says how many contracts 
   assert.deepEqual(of("oes"), { total: 9, broken: 8, text: "契約 9 · 違反 8" });
   assert.equal(of("handy"), null);
   assert.equal(of("oes", {}), null);
+});
+
+test("the drivers alone are drawn each with a line to the project, one that stands for the way through a system not drawn", () => {
+  const top = {
+    center: "oes",
+    drivers: ["staff", "admin", "boot", "auditor"],
+    lines: [
+      { from: "staff", to: "handy" },
+      { from: "handy", to: "oes", both: true },
+      { from: "admin", to: "oes" },
+      { from: "admin", to: "old_ui" },
+      { from: "old_ui", to: "oes" },
+      { from: "boot", to: "oes" },
+      { from: "oes", to: "mail" },
+      { from: "mail", to: "auditor" },
+    ],
+  };
+  assert.deepEqual(driverLines(top), [
+    { from: "admin", to: "oes" },
+    { from: "boot", to: "oes" },
+    { from: "staff", to: "oes" },
+  ]);
+  // A line between two drivers is theirs, and ties the first to the project.
+  const chained = { center: "oes", drivers: ["owner", "staff"], lines: [{ from: "owner", to: "staff" }, { from: "staff", to: "oes" }] };
+  assert.deepEqual(driverLines(chained), chained.lines);
+  assert.deepEqual(driverLines({ center: "oes", lines: [{ from: "oes", to: "mail" }] }), []);
 });

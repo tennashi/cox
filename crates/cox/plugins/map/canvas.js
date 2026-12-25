@@ -21,8 +21,9 @@
 // A map whose top names drivers, the people and systems that start the
 // project working, is drawn for one of them at a time: its slice, what
 // that driver sets working, which the map gives laid out on its own; or,
-// with none chosen, the drivers alone, to choose from; or all of it,
-// whoever drives. What a slice ends at, as a type another driver starts
+// with none chosen, the drivers alone, to choose from, each with a line
+// to the project, though it use it through a system not drawn then; or
+// all of it, whoever drives. What a slice ends at, as a type another driver starts
 // at, has a dashed edge.
 //
 // A function chosen splits the level: the cards of what it relates to
@@ -39,7 +40,7 @@ import { faintBeside, pulled, tiedTo } from "./area.js";
 import { APART, apart, around, faced, leftOfTop, shape } from "./beside.js";
 import { ICON } from "./icons.js";
 import { hint, shownIn } from "./owned.js";
-import { EVERYTHING, contractBadge, sameLine } from "./pick.js";
+import { EVERYTHING, contractBadge, driverLines, sameLine } from "./pick.js";
 import { narrow } from "./wide.js";
 
 // Sizes: an outside node's card, a part's or a type's card, whatever
@@ -162,11 +163,8 @@ export function setMap(map, changed, who = null) {
   const idle = slices.length > 0 && !slice && who !== EVERYTHING;
   const drivers = map.top.drivers ?? [];
   starters = drivers;
-  const among = (id) => id === map.top.center || drivers.includes(id);
   // What is drawn of the map: a slice has a top and levels of its own.
-  const drawn = idle
-    ? { top: { ...map.top, left: drivers, right: [], lines: map.top.lines.filter((line) => among(line.from) && among(line.to)) }, levels: {} }
-    : (slice ?? map);
+  const drawn = idle ? { top: { ...map.top, left: drivers, right: [], lines: driverLines(map.top) }, levels: {} } : (slice ?? map);
   marks = { idle, ends: new Set(slice?.ends ?? []), driver: slice?.driver ?? null };
   const cardless = shownIn(map);
   map = { ...map, top: drawn.top, levels: drawn.levels };

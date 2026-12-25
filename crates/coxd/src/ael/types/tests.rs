@@ -484,13 +484,13 @@ fn level(id: &str, parts: &[&str]) -> (String, Vec<String>) {
 fn each_driver_has_a_slice_of_what_its_lines_and_the_code_lead_to() {
     let files: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
     let told = super::super::map::generated(&shop_with_a_technician(), &files, "");
-    assert_eq!(told.top.drivers, ["staff", "handy", "technician"]);
+    assert_eq!(told.top.drivers, ["staff", "technician"]);
     let map = typed(&shop_with_a_technician(), &told, &files, "", &index()).unwrap();
     assert_eq!(map.top, told.top);
     let drivers: Vec<&str> = (map.slices.iter())
         .map(|slice| slice.driver.as_str())
         .collect();
-    assert_eq!(drivers, ["staff", "handy", "technician"]);
+    assert_eq!(drivers, ["staff", "technician"]);
 
     // The technician sets the printer's driver working, and what that
     // reaches: none of the core.
@@ -503,7 +503,7 @@ fn each_driver_has_a_slice_of_what_its_lines_and_the_code_lead_to() {
             level("shop", &["printer_driver"]),
         ]
     );
-    let technician = &map.slices[2];
+    let technician = &map.slices[1];
     assert_eq!(technician.types, 1);
     assert_eq!(technician.own, [] as [&str; 0]);
 
@@ -523,10 +523,17 @@ fn each_driver_has_a_slice_of_what_its_lines_and_the_code_lead_to() {
         ]
     );
     // A slice's levels of components are placed as the map's are, of
-    // what it shows: one that shows all of a level has it as the map does,
-    // and the people stand in the rows of the systems they use.
+    // what it shows, and the people stand in the rows of the systems
+    // they use. A level inside another keeps around it what the slice
+    // shows of the level above, and no more.
     let staff = &map.slices[0];
-    assert_eq!(staff.levels["core"], map.levels["core"]);
+    let core = &staff.levels["core"];
+    assert_eq!(core.parts, map.levels["core"].parts);
+    assert_eq!(core.lines, map.levels["core"].lines);
+    let around: Vec<&str> = core.at.keys().map(String::as_str).collect();
+    assert_eq!(around, ["handy", "printer_driver", "printers", "staff"]);
+    assert!(map.levels["core"].at.contains_key("technician"));
+    assert_eq!(core.frames.keys().collect::<Vec<_>>(), ["shop"]);
     assert_eq!(
         staff.top.rows,
         BTreeMap::from([("handy".to_owned(), 0), ("staff".to_owned(), 0)])
@@ -565,7 +572,7 @@ fn each_driver_has_a_slice_of_what_its_lines_and_the_code_lead_to() {
 
     // Who writes a state is told with the drivers whose slices show it.
     assert_eq!(map.states[0].writers[0].node, "orders");
-    assert_eq!(map.states[0].writers[0].drivers, ["staff", "handy"]);
+    assert_eq!(map.states[0].writers[0].drivers, ["staff"]);
 }
 
 #[test]
@@ -574,10 +581,10 @@ fn a_system_of_ours_that_calls_the_shop_is_no_driver() {
     bundle.components.get_mut("technician").unwrap().external = false;
     let files: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
     let told = super::super::map::generated(&bundle, &files, "");
-    assert_eq!(told.top.drivers, ["staff", "handy"]);
+    assert_eq!(told.top.drivers, ["staff"]);
     assert_eq!(told.top.left, ["staff", "handy", "technician"]);
     let map = typed(&bundle, &told, &files, "", &index()).unwrap();
-    assert_eq!(map.slices.len(), 2);
+    assert_eq!(map.slices.len(), 1);
     assert_eq!(map.types.len(), 4);
 }
 
@@ -596,8 +603,8 @@ fn a_map_with_no_index_of_its_code_has_the_slices_its_lines_give() {
         let (around, levels) = shown(&map, "technician");
         assert_eq!(around, ["technician", "printers"]);
         assert_eq!(levels, [level("shop", &["printer_driver"])]);
-        let (around, levels) = shown(&map, "handy");
-        assert_eq!(around, ["handy", "printers"]);
+        let (around, levels) = shown(&map, "staff");
+        assert_eq!(around, ["staff", "handy", "printers"]);
         assert_eq!(
             levels,
             [
@@ -717,11 +724,11 @@ fn assert_told_as_the_ael_folder_tells(told: &Told) {
     assert!(map.drift.iter().all(|drift| drift.kind == DriftKind::Spec));
     assert_eq!(told.problems, [] as [&str; 0]);
     // Nor are its drivers and their slices, which the lines alone give.
-    assert_eq!(map.top.drivers, ["staff", "handy"]);
+    assert_eq!(map.top.drivers, ["staff"]);
     let drivers: Vec<&str> = (map.slices.iter())
         .map(|slice| slice.driver.as_str())
         .collect();
-    assert_eq!(drivers, ["staff", "handy"]);
+    assert_eq!(drivers, ["staff"]);
 }
 
 #[test]
