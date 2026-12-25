@@ -32,6 +32,7 @@ use crate::chat::handover::{Brief, Handover};
 use crate::chat::judge::{Heard, Judge, Starts};
 use crate::chat::meter::{self, Measured, Meter, Noted};
 use crate::chat::spent::Spent;
+use crate::chat::waits::Wait;
 use crate::daemon::Internal;
 use crate::daemon::wire::{Background, BackgroundKind, OnStepLine};
 use crate::telemetry::traces::Ids;
@@ -640,6 +641,11 @@ impl Chat {
     /// the telemetry.
     pub fn opened_by(&mut self, handover: Handover) {
         self.meter.opened_by(handover);
+    }
+
+    /// The chat's agent waits as `wait` says, for the telemetry.
+    pub fn waits(&mut self, wait: Wait) {
+        self.meter.waits(wait);
     }
 
     /// What starts the agent of the closed chat again, if it can, and has

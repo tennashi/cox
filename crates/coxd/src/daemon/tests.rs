@@ -12,6 +12,7 @@ use super::wire::Version;
 use super::*;
 use crate::agent::mcp::{Gives, Relayed};
 use crate::chat::sketch;
+use crate::chat::waits::Wait;
 use crate::telemetry::testing::{Collector, Held, Series, Spanned, labels};
 use crate::testing::TempDir;
 
@@ -50,6 +51,12 @@ impl Spawns for NoAgents {
     fn starts(&self, _: &str) -> Starts {
         Rc::new(|_, _| unreachable!("no judge starts"))
     }
+}
+
+/// The wait of an agent that asks how a chat stands, in a test that
+/// tells nothing of how long it waited.
+fn no_wait() -> Wait {
+    Wait::for_subagent(std::future::ready(())).0
 }
 
 #[test]
@@ -1918,7 +1925,14 @@ fn a_subagent_s_report_stays_its_reply_once_cox_took_its_worktree_away() {
 
         let (answer, mut waited) = oneshot::channel();
         let chat = daemon.number_of(look).unwrap();
-        daemon.asked(key, ChatRequest::WaitChat { chat, answer });
+        daemon.asked(
+            key,
+            ChatRequest::WaitChat {
+                chat,
+                wait: no_wait(),
+                answer,
+            },
+        );
 
         let waited = waited.try_recv().unwrap().unwrap();
         assert_eq!(
@@ -5233,6 +5247,7 @@ fn the_number_agent_answered_names_the_same_chat_to_each_tool_once_coxd_starts_a
                 key,
                 ChatRequest::WaitChat {
                     chat: number,
+                    wait: no_wait(),
                     answer,
                 },
             );
@@ -5246,7 +5261,14 @@ fn the_number_agent_answered_names_the_same_chat_to_each_tool_once_coxd_starts_a
         }
 
         let (answer, mut waited) = oneshot::channel();
-        again.asked(key, ChatRequest::WaitChat { chat: 9999, answer });
+        again.asked(
+            key,
+            ChatRequest::WaitChat {
+                chat: 9999,
+                wait: no_wait(),
+                answer,
+            },
+        );
         assert_eq!(
             waited.try_recv().unwrap(),
             Err("This project has no chat 9999.".to_owned())
@@ -7084,7 +7106,14 @@ fn the_standing_thread_reads_every_chat_and_waits_for_and_marks_only_those_it_op
         assert_eq!(daemon.numbered(thread, shop), None);
         assert_eq!(daemon.resolve_chat(thread, shop), Err(not_its.to_owned()));
         let (answer, mut waited) = oneshot::channel();
-        daemon.asked(thread, ChatRequest::WaitChat { chat: shop, answer });
+        daemon.asked(
+            thread,
+            ChatRequest::WaitChat {
+                chat: shop,
+                wait: no_wait(),
+                answer,
+            },
+        );
         assert_eq!(waited.try_recv().unwrap().err().as_deref(), Some(not_its));
 
         // A chat of a project still reads only its project's.

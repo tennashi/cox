@@ -24,6 +24,7 @@ use cox_core::store::Ended;
 
 use crate::agent::{AgentEvent, Opened};
 use crate::chat::handover::{Brief, Did, Handover, Role, Tally};
+use crate::chat::waits::{Split, Wait};
 use crate::telemetry::traces::{Ids, Place, Span, Told};
 use crate::telemetry::{Counter, Histogram, Telemetry};
 use crate::trigger::{By, Scope};
@@ -66,12 +67,14 @@ pub enum Measured {
         took: Duration,
         connected: Option<Duration>,
     },
-    /// A turn ended as `ended` says, `took` after its line was sent, in
-    /// which the agent `did` this. The first turn of a subagent was
-    /// `opened_by` the handover that asked for it.
+    /// A turn ended as `ended` says, in which the agent `did` this. The
+    /// first turn of a subagent was `opened_by` the handover that asked
+    /// for it.
     Turn {
         ended: Ended,
-        took: Duration,
+        /// How long it took after its line was sent, by what that went
+        /// to.
+        time: Split,
         did: Tally,
         opened_by: Option<Handover>,
     },
@@ -191,9 +194,9 @@ impl Measured {
                 );
             }
             Self::NotStarted { .. } => telemetry.count(Counter::StartFailures, &[project]),
-            Self::Turn { ended, took, .. } => telemetry.record(
+            Self::Turn { ended, time, .. } => telemetry.record(
                 Histogram::TurnDuration,
-                took.as_secs_f64(),
+                time.whole().as_secs_f64(),
                 &[project, ended.word(), role.word()],
             ),
             Self::Handed { handover, .. } => handover.record(telemetry, role),
@@ -299,13 +302,13 @@ impl Noted {
         match self.measured {
             Measured::Turn {
                 ended,
-                took,
+                time,
                 did,
                 opened_by,
             } => {
                 let failed = matches!(ended, Ended::Failed | Ended::Limited);
                 let told = turn_told(ended, did, opened_by);
-                vec![span("turn", took, &told).failed_if(failed)]
+                vec![span("turn", time.whole(), &told).failed_if(failed)]
             }
             Measured::Handed { handover, child } => {
                 let mut told = handover.told();
@@ -466,6 +469,8 @@ struct Turn {
     /// The handover that opened the chat, for a subagent's first turn:
     /// boxed, as few turns have one.
     opened_by: Option<Box<Handover>>,
+    /// What the agent waited for in it so far, the waits that last too.
+    waits: Vec<Wait>,
 }
 
 impl Turn {
@@ -570,6 +575,7 @@ impl Meter {
                 spans: 0,
                 did: Tally::default(),
                 opened_by: self.opened_by.take(),
+                waits: Vec::new(),
             });
         }
     }
@@ -616,6 +622,14 @@ impl Meter {
         match &mut self.turn {
             Some(runs) => runs.opened_by = handover,
             None => self.opened_by = handover,
+        }
+    }
+
+    /// The agent waits as `wait` says: a wait of the turn that runs, or
+    /// of none.
+    pub fn waits(&mut self, wait: Wait) {
+        if let Some(turn) = &mut self.turn {
+            turn.waits.push(wait);
         }
     }
 
@@ -824,6 +838,9 @@ impl Meter {
             if let Some(tool) = tool {
                 tool.waited += waited;
             }
+            if let Some(turn) = &mut self.turn {
+                turn.waits.push(Wait::for_human(since, now));
+            }
             let place = self.turn.as_mut().and_then(|turn| match under_tool {
                 Some((tool, started)) => turn
                     .room()
@@ -845,10 +862,9 @@ impl Meter {
         self.waited(false, now);
         self.tools.clear();
         if let Some(turn) = self.turn.take() {
-            let took = now.saturating_duration_since(turn.since);
             let ended = Measured::Turn {
                 ended,
-                took,
+                time: Split::of(turn.since..now, &turn.waits),
                 did: turn.did,
                 opened_by: turn.opened_by.map(|handover| *handover),
             };
@@ -865,12 +881,33 @@ impl Meter {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::waits::TimeOn;
 
     /// What `meter` measured since it was last asked, without where it
     /// falls in a trace.
     fn measured(meter: &mut Meter) -> Vec<Measured> {
         let noted = meter.take().into_iter();
         noted.map(|noted| noted.measured).collect()
+    }
+
+    /// The length of a turn of `seconds` in which the agent waited for
+    /// nothing.
+    fn worked(seconds: u64) -> Split {
+        let start = Instant::now();
+        Split::of(start..start + Duration::from_secs(seconds), &[])
+    }
+
+    /// The seconds of the one turn among `measured` that went to the
+    /// agent's work, to waiting for the human and to waiting for
+    /// subagents.
+    fn time_of_turn(measured: &[Measured]) -> [u64; 3] {
+        let mut turns = measured.iter().filter_map(|measured| match measured {
+            Measured::Turn { time, .. } => Some(TimeOn::EACH.map(|on| time.on(on).as_secs())),
+            _ => None,
+        });
+        let turn = turns.next().expect("a turn ended");
+        assert_eq!(turns.next(), None, "one turn ended");
+        turn
     }
 
     fn tool_call(id: &str, kind: Option<ToolKind>, result: Option<ToolCallResult>) -> AgentEvent {
@@ -903,7 +940,7 @@ mod tests {
                 Measured::FirstOutput(Duration::from_secs(2)),
                 Measured::Turn {
                     ended: Ended::Done,
-                    took: Duration::from_secs(5),
+                    time: worked(5),
                     did: Tally::default(),
                     opened_by: None,
                 },
@@ -1033,7 +1070,13 @@ mod tests {
                 },
                 Measured::Turn {
                     ended: Ended::Stopped,
-                    took: Duration::from_secs(45),
+                    time: Split::of(
+                        start..after(45),
+                        &[
+                            Wait::for_human(after(1), after(31)),
+                            Wait::for_human(after(40), after(45)),
+                        ],
+                    ),
                     did: asked_twice,
                     opened_by: None,
                 },
@@ -1091,13 +1134,13 @@ mod tests {
                 },
                 Measured::Turn {
                     ended: Ended::Closed,
-                    took: Duration::from_secs(7),
+                    time: worked(7),
                     did: Tally::default(),
                     opened_by: None,
                 },
                 Measured::Turn {
                     ended: Ended::Failed,
-                    took: Duration::from_secs(1),
+                    time: worked(1),
                     did: Tally::default(),
                     opened_by: None,
                 },
@@ -1215,10 +1258,86 @@ mod tests {
 
         let turn = |took| Measured::Turn {
             ended: Ended::Done,
-            took: Duration::from_secs(took),
+            time: worked(took),
             did: Tally::default(),
             opened_by: None,
         };
         assert_eq!(measured(&mut meter), [turn(4), turn(2)]);
+    }
+
+    #[test]
+    fn a_turn_s_own_work_leaves_out_its_waits_for_the_human_and_for_subagents() {
+        let mut meter = Meter::default();
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+        let asks = AgentEvent::PermissionRequest {
+            id: "edit".to_owned(),
+            title: None,
+            content: None,
+            options: Vec::new(),
+        };
+
+        meter.prompted(start);
+        meter.hear(&tool_call("edit", Some(ToolKind::Edit), None), after(1));
+        meter.waits(Wait::for_subagent_at(after(20), Some(after(50))));
+        meter.hear(&asks, after(40));
+        meter.answered(after(60));
+        meter.hear(
+            &tool_call("edit", None, Some(ToolCallResult::Completed)),
+            after(61),
+        );
+        meter.hear(&AgentEvent::TurnEnded(StopReason::EndTurn), after(100));
+
+        let measured = measured(&mut meter);
+        assert_eq!(
+            time_of_turn(&measured),
+            [60, 20, 20],
+            "the ten seconds waited for both are the human's"
+        );
+        let waited = Duration::from_secs(20);
+        assert!(measured.contains(&Measured::Waited {
+            asked: Asked::Permission,
+            answered: true,
+            waited,
+        }));
+        assert!(
+            measured.contains(&Measured::ToolCall {
+                kind: Some(ToolKind::Edit),
+                result: ToolCallResult::Completed,
+                took: Duration::from_secs(40),
+                waited,
+            }),
+            "a wait for a subagent is no part of what a tool call waited: {measured:?}"
+        );
+    }
+
+    #[test]
+    fn a_wait_that_outlives_its_turn_is_none_of_the_next_turn_s() {
+        let mut meter = Meter::default();
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+        let ended = AgentEvent::TurnEnded(StopReason::EndTurn);
+
+        meter.prompted(start);
+        meter.waits(Wait::for_subagent_at(after(4), None));
+        meter.hear(&ended, after(10));
+        assert_eq!(time_of_turn(&measured(&mut meter)), [4, 0, 6]);
+
+        meter.prompted(after(20));
+        meter.hear(&ended, after(30));
+        assert_eq!(time_of_turn(&measured(&mut meter)), [10, 0, 0]);
+    }
+
+    #[test]
+    fn a_wait_in_no_turn_is_none_of_the_next_turn_s() {
+        let mut meter = Meter::default();
+        let start = Instant::now();
+        let after = |seconds| start + Duration::from_secs(seconds);
+
+        meter.waits(Wait::for_subagent_at(start, None));
+        meter.prompted(after(20));
+        meter.hear(&AgentEvent::TurnEnded(StopReason::EndTurn), after(30));
+
+        assert_eq!(time_of_turn(&measured(&mut meter)), [10, 0, 0]);
     }
 }

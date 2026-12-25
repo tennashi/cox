@@ -50,6 +50,7 @@ use tokio::task::AbortHandle;
 use crate::agent::setup::{Seat, Setup};
 use crate::chat::handover::Brief;
 use crate::chat::sketch::Sketch;
+use crate::chat::waits::Wait;
 use crate::socket::Bound;
 
 mod bridge;
@@ -404,6 +405,8 @@ pub enum ChatRequest {
     /// chat.
     WaitChat {
         chat: i64,
+        /// The asking agent's wait, for the turn it is in.
+        wait: Wait,
         answer: oneshot::Sender<Result<Waited, String>>,
     },
     /// Answer the number and the title of the chat `subagent` names, or

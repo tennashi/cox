@@ -35,6 +35,7 @@ use coxd::chat::conversation::{
     Check, CheckState, Conversation, Entry, Goal, QUIET, State, WENT_ON, Wake, WokenBy,
 };
 use coxd::chat::sketch::Sketch;
+use coxd::chat::waits::Wait;
 use coxd::needs::Needs;
 use coxd::settings::Subagents;
 use coxd::terminal::{Program, Running};
@@ -67,6 +68,12 @@ impl Deref for KeptStore {
     fn deref(&self) -> &Store {
         &self.store
     }
+}
+
+/// The wait of an agent that asks how a chat stands, in a test that
+/// tells nothing of how long it waited.
+fn no_wait() -> Wait {
+    Wait::for_subagent(std::future::ready(())).0
 }
 
 /// A store of its own for the test named `name`.
@@ -5699,7 +5706,11 @@ async fn an_agent_waits_for_the_chat_it_opened(cx: &mut TestAppContext) {
     let agent = Arc::clone(&agents.borrow()[1]);
     settle_until(cx, |_| agent.did(&Event::Held)).await;
     let (answer, mut waited) = tokio::sync::oneshot::channel();
-    ask(ChatRequest::WaitChat { chat: slow, answer });
+    ask(ChatRequest::WaitChat {
+        chat: slow,
+        wait: no_wait(),
+        answer,
+    });
     settled(cx, &workspace);
     assert!(waited.try_recv().is_err(), "answered before the turn ended");
     agent.go_on();
@@ -5723,6 +5734,7 @@ async fn an_agent_waits_for_the_chat_it_opened(cx: &mut TestAppContext) {
     let (answer, waited) = tokio::sync::oneshot::channel();
     ask(ChatRequest::WaitChat {
         chat: asking,
+        wait: no_wait(),
         answer,
     });
     wait_until(cx, &view, |conversation| {
@@ -5749,6 +5761,7 @@ async fn an_agent_waits_for_the_chat_it_opened(cx: &mut TestAppContext) {
     let (answer, waited) = tokio::sync::oneshot::channel();
     ask(ChatRequest::WaitChat {
         chat: asking,
+        wait: no_wait(),
         answer,
     });
     cx.run_until_parked();
@@ -5763,7 +5776,11 @@ async fn an_agent_waits_for_the_chat_it_opened(cx: &mut TestAppContext) {
 
     // A chat there is none of says so.
     let (answer, waited) = tokio::sync::oneshot::channel();
-    ask(ChatRequest::WaitChat { chat: 99, answer });
+    ask(ChatRequest::WaitChat {
+        chat: 99,
+        wait: no_wait(),
+        answer,
+    });
     cx.run_until_parked();
     assert_eq!(
         waited.await.unwrap(),
@@ -5801,7 +5818,11 @@ async fn a_subagent_goes_by_its_title_and_runs_with_the_model_asked_as_offered(
     let wait = |chat: i64| {
         let (answer, waited) = tokio::sync::oneshot::channel();
         asks.borrow()[0]
-            .send(ChatRequest::WaitChat { chat, answer })
+            .send(ChatRequest::WaitChat {
+                chat,
+                wait: no_wait(),
+                answer,
+            })
             .unwrap();
         waited
     };
@@ -6009,6 +6030,7 @@ async fn an_agent_waits_for_no_chat_of_another_project(cx: &mut TestAppContext) 
     asks.borrow()[1]
         .send(ChatRequest::WaitChat {
             chat: other,
+            wait: no_wait(),
             answer,
         })
         .unwrap();

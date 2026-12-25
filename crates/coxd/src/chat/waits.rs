@@ -98,6 +98,17 @@ impl Wait {
         }
     }
 
+    /// A wait for a subagent from `since` to `until`, or one that lasts,
+    /// for a test that sets the clock.
+    #[cfg(test)]
+    pub(crate) fn for_subagent_at(since: Instant, until: Option<Instant>) -> Self {
+        Self {
+            on: TimeOn::Subagent,
+            since,
+            until: Arc::new(until.map_or_default(OnceLock::from)),
+        }
+    }
+
     /// Whether it ended.
     #[cfg(test)]
     pub(crate) fn is_over(&self) -> bool {
@@ -183,15 +194,6 @@ mod tests {
         Duration::from_secs(seconds)
     }
 
-    /// A wait on `on` from `since` to `until`, or one that lasts.
-    fn wait(on: TimeOn, since: Instant, until: Option<Instant>) -> Wait {
-        Wait {
-            on,
-            since,
-            until: Arc::new(until.map_or_default(OnceLock::from)),
-        }
-    }
-
     fn parts(split: Split) -> [Duration; 3] {
         TimeOn::EACH.map(|what| split.on(what))
     }
@@ -201,9 +203,9 @@ mod tests {
         let start = Instant::now();
         let at = |second| start + seconds(second);
         let waits = [
-            wait(TimeOn::Subagent, at(40), Some(at(60))),
+            Wait::for_subagent_at(at(40), Some(at(60))),
             Wait::for_human(at(10), at(30)),
-            wait(TimeOn::Subagent, at(20), Some(at(50))),
+            Wait::for_subagent_at(at(20), Some(at(50))),
         ];
 
         let split = Split::of(start..at(100), &waits);
@@ -224,9 +226,9 @@ mod tests {
         let split = |wait| Split::of(turn(), &[wait]);
 
         let from_before = split(Wait::for_human(at(50), at(130)));
-        let lasts = split(wait(TimeOn::Subagent, at(170), None));
-        let ends_after = split(wait(TimeOn::Subagent, at(170), Some(at(900))));
-        let before = split(wait(TimeOn::Subagent, at(10), Some(at(90))));
+        let lasts = split(Wait::for_subagent_at(at(170), None));
+        let ends_after = split(Wait::for_subagent_at(at(170), Some(at(900))));
+        let before = split(Wait::for_subagent_at(at(10), Some(at(90))));
         let after = split(Wait::for_human(at(300), at(400)));
 
         assert_eq!(parts(from_before), [seconds(70), seconds(30), seconds(0)]);

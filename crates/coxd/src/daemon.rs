@@ -4630,7 +4630,12 @@ impl Daemon {
                     }
                 }
             }
-            ChatRequest::WaitChat { chat, answer } => self.wait_chat(key, chat, answer),
+            ChatRequest::WaitChat { chat, wait, answer } => {
+                if let Some(asking) = self.slot_mut(key).and_then(|slot| slot.chat.as_mut()) {
+                    asking.waits(wait);
+                }
+                self.wait_chat(key, chat, answer);
+            }
             ChatRequest::FindSubagent { subagent, answer } => {
                 let found = self
                     .find_subagent(key, &subagent)
