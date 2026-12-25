@@ -1,20 +1,21 @@
 //! A folder `settings.json` names, on the settings screen: the human's
-//! workflow or their wiki, in an input that keeps the path typed, whole
-//! or from `~`, on Enter or as the keyboard leaves it, kept from `~` when it is in the home directory, as
-//! the human would write it, or, emptied, Cox's own folder in its place;
-//! and "Choose…" asks for a folder and keeps it.
+//! workflow, their wiki, or where what the agents read is kept, as a row
+//! of the General pane, in an input that keeps the path typed, whole or
+//! from `~`, on Enter or as the keyboard leaves it, kept from `~` when it
+//! is in the home directory, as the human would write it, or, emptied,
+//! Cox's own folder in its place, which the empty input shows; and
+//! "Choose…" asks for a folder and keeps it. The row says only why what
+//! was typed is not kept.
 
-use crate::ui::depth::Stand as _;
-use coxd::theme::INPUT_RADIUS;
 use gpui::Focusable as _;
 use std::path::PathBuf;
 
 use gpui::{
     Context, Entity, PathPromptOptions, SharedString, Subscription, Window, div, prelude::*, px,
-    rgb,
 };
 use serde_json::Value;
 
+use super::form;
 use super::words::Words;
 use crate::ui::button::{INPUT_HEIGHT, Kind, button};
 use crate::ui::icons::{Icon, icon};
@@ -22,34 +23,31 @@ use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::vim::hints::Hinted as _;
 use coxd::home::home;
 use coxd::paths::shortened;
-use coxd::theme::{ACCENT, DIM, FAILED, FAINT, FOREGROUND};
+use coxd::theme::{DIM, FAILED};
 
 /// A folder of the settings, by its key in `settings.json`.
 pub struct FolderField {
     key: &'static str,
-    /// What the field is, as its heading says.
-    title: &'static str,
-    /// What the folder is for.
-    about: &'static str,
+    /// What the row calls the folder.
+    label: &'static str,
     /// The folder Cox goes by when the settings name none.
     fallback: Option<PathBuf>,
     input: Entity<LineInput>,
     /// What `settings.json` named as the field read it last.
     kept: Option<Value>,
-    /// What the line under the input says, and in which color.
-    told: Option<(String, u32)>,
+    /// Why what was typed is not kept, if it is not.
+    failed: Option<String>,
     words: Words,
     _subscriptions: [Subscription; 2],
 }
 
 impl FolderField {
-    /// The field of `key`, headed `title`, saying `about`, which goes by
+    /// The field of `key`, which its row calls `label`, and which goes by
     /// `fallback` when the settings name no folder, writing what it says
     /// in `words`.
     pub fn new(
         key: &'static str,
-        title: &'static str,
-        about: &'static str,
+        label: &'static str,
         fallback: Option<PathBuf>,
         words: Words,
         cx: &mut Context<Self>,
@@ -67,12 +65,11 @@ impl FolderField {
         ];
         let mut field = Self {
             key,
-            title,
-            about,
+            label,
             fallback,
             input,
             kept: None,
-            told: None,
+            failed: None,
             words,
             _subscriptions: subscriptions,
         };
@@ -133,7 +130,7 @@ impl FolderField {
         }
         match coxd::settings::folder_of(&text, home().as_deref()) {
             Ok(folder) => self.keep(Some(&folder), cx),
-            Err(why) => self.tell(why, FAILED, cx),
+            Err(why) => self.fail(why, cx),
         }
     }
 
@@ -143,7 +140,7 @@ impl FolderField {
         let value = folder.map(|folder| Value::String(shortened(folder)));
         if let Err(error) = coxd::settings::keep(self.key, value.clone()) {
             tracing::error!("the {} is not kept: {error:#}", self.key);
-            return self.tell(format!("Cox cannot keep it: {error:#}"), FAILED, cx);
+            return self.fail(format!("Cox cannot keep it: {error:#}"), cx);
         }
         let text = value
             .as_ref()
@@ -152,16 +149,12 @@ impl FolderField {
             .to_owned();
         self.input.update(cx, |input, cx| input.set_text(&text, cx));
         self.kept = value;
-        let told = match (folder, &self.fallback) {
-            (Some(_), _) => "Set.".to_owned(),
-            (None, Some(fallback)) => format!("Cox's own, {}, is used.", shortened(fallback)),
-            (None, None) => "None is named.".to_owned(),
-        };
-        self.tell(told, ACCENT, cx);
+        self.failed = None;
+        cx.notify();
     }
 
-    fn tell(&mut self, told: impl Into<String>, color: u32, cx: &mut Context<Self>) {
-        self.told = Some((told.into(), color));
+    fn fail(&mut self, why: impl Into<String>, cx: &mut Context<Self>) {
+        self.failed = Some(why.into());
         cx.notify();
     }
 
@@ -193,58 +186,35 @@ impl Render for FolderField {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused = self.input.focus_handle(cx).is_focused(window);
         let key = self.key;
-        let (told, color) = self.told.clone().unwrap_or_else(|| {
-            (
-                "The path typed, from / or ~, is kept on Enter or as you leave it; emptied, \
-                 Cox's own is used."
-                    .to_owned(),
-                FAINT,
-            )
-        });
         let choose: SharedString = format!("choose-{key}").into();
         let mut words = self.words.part();
-        div()
+        let control = div()
+            .flex_1()
+            .min_w_0()
             .flex()
-            .flex_col()
+            .items_center()
             .gap_2()
-            .child(words.heading(self.title))
-            .child(words.about(self.about))
             .child(
-                div()
-                    .mt_1()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .debug_selector(move || format!("{key}-input"))
-                            .flex_1()
-                            .min_w_0()
-                            .h(px(INPUT_HEIGHT))
-                            .px_2()
-                            .flex()
-                            .items_center()
-                            .sink(focused)
-                            .rounded(px(INPUT_RADIUS))
-                            .text_size(px(13.))
-                            .text_color(rgb(FOREGROUND))
-                            .child(self.input.clone()),
-                    )
-                    .child(
-                        button(
-                            choose,
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap_2()
-                                .child(icon(Icon::Folder, 14., DIM))
-                                .child("Choose…"),
-                            Kind::Plain,
-                        )
-                        .h(px(INPUT_HEIGHT))
-                        .on_hint_click(cx.listener(|_, _, window, cx| Self::choose(window, cx))),
-                    ),
+                form::framed(&self.input, focused).debug_selector(move || format!("{key}-input")),
             )
-            .child(words.note(&told, color))
+            .child(
+                button(
+                    choose,
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(icon(Icon::Folder, 14., DIM))
+                        .child("Choose…"),
+                    Kind::Plain,
+                )
+                .h(px(INPUT_HEIGHT))
+                .on_hint_click(cx.listener(|_, _, window, cx| Self::choose(window, cx))),
+            );
+        form::rows()
+            .child(form::row(self.label, control))
+            .children(self.failed.as_ref().map(|why| {
+                form::under(words.note(why, FAILED)).debug_selector(move || format!("{key}-told"))
+            }))
     }
 }

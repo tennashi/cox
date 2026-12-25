@@ -286,7 +286,7 @@ impl AgentsSection {
             row.command
                 .update(cx, |input, cx| input.set_text(&shown, cx));
             row.saved = (name, shown);
-            row.told = Some(("Saved.".to_owned(), ACCENT));
+            row.told = None;
         }
         cx.notify();
     }
@@ -788,15 +788,8 @@ impl Render for AgentsSection {
             .try_global::<AppAgents>()
             .is_some_and(|agents| agents.0.commanded());
         let mut words = self.words.part();
-        // The words are numbered as they are written, so the heading and
-        // the lines over the rows go first.
-        let heading = words.heading("AGENTS");
-        let about = words.about(
-            "The agents you run, beside those of the ACP Registry, each with the command \
-                 that runs it, NAME=value ahead of the program setting its environment. \
-                 The dot marks the one a new chat talks to when Cox opens with no agent \
-                 command, as from the Finder or a launcher.",
-        );
+        // The words are numbered as they are written, so the lines over
+        // the rows go first.
         let commanded = commanded.then(|| {
             words.note(
                 "Cox was started with an agent command, which a new chat talks to in this run.",
@@ -820,10 +813,6 @@ impl Render for AgentsSection {
             .iter()
             .map(|row| self.render_row(row, &mut words, cx))
             .collect();
-        let hint = words.note(
-            "A row is kept on Enter or as you leave it; Test tries it out.",
-            FAINT,
-        );
         let for_subagents = self.render_for_subagents(&mut words, cx);
         let not_named_for_subagents = self.not_named_for_subagents.as_ref().map(|why| {
             words.note(
@@ -836,8 +825,6 @@ impl Render for AgentsSection {
             .flex()
             .flex_col()
             .gap_2()
-            .child(heading)
-            .child(about)
             .children(commanded)
             .children(unreadable)
             .child(div().mt_1().flex().flex_col().gap_2().children(rows))
@@ -845,31 +832,25 @@ impl Render for AgentsSection {
             .when(self.unreadable.is_none(), |section| {
                 section
                     .child(
-                        div()
-                            .mt_1()
-                            .flex()
-                            .items_center()
-                            .gap_3()
-                            .child(
-                                button(
-                                    "add-agent",
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap_2()
-                                        .child(icon(Icon::Plus, 14., DIM))
-                                        .child("Add agent"),
-                                    Kind::Plain,
-                                )
-                                .h(px(INPUT_HEIGHT))
-                                .on_hint_click(cx.listener(
-                                    |section, _, _, cx| {
-                                        section.adding = !section.adding;
-                                        cx.notify();
-                                    },
-                                )),
+                        div().mt_1().flex().items_center().gap_3().child(
+                            button(
+                                "add-agent",
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(icon(Icon::Plus, 14., DIM))
+                                    .child("Add agent"),
+                                Kind::Plain,
                             )
-                            .child(hint),
+                            .h(px(INPUT_HEIGHT))
+                            .on_hint_click(cx.listener(
+                                |section, _, _, cx| {
+                                    section.adding = !section.adding;
+                                    cx.notify();
+                                },
+                            )),
+                        ),
                     )
                     .when(adding, |section| section.child(self.render_adding(cx)))
             })

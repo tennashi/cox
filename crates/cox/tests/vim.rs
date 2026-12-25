@@ -1066,24 +1066,18 @@ fn off_the_keys_are_as_they_were(cx: &mut TestAppContext) {
     assert_eq!(tags(cx).len(), 0);
 }
 
-/// Opens the settings, clicks `chip` of Vim's keys, and closes them.
-fn choose_on_the_settings(
-    cx: &mut VisualTestContext,
-    workspace: &Entity<Workspace>,
-    chip: &'static str,
-) {
+/// Opens the settings, turns the switch of Vim's keys on its pane, and
+/// closes them.
+fn switch_on_the_settings(cx: &mut VisualTestContext, workspace: &Entity<Workspace>) {
     keys::press(cx, workspace, "secondary-,");
-    let card = cx.debug_bounds("settings").expect("the settings are drawn");
-    cx.simulate_event(ScrollWheelEvent {
-        position: card.center(),
-        delta: ScrollDelta::Lines(gpui::point(0., -1000.)),
-        modifiers: gpui::Modifiers::none(),
-        touch_phase: TouchPhase::Moved,
-    });
-    settled(cx, workspace);
-    let at = cx.debug_bounds(chip).expect("the chip is drawn").center();
-    cx.simulate_click(at, gpui::Modifiers::none());
-    settled(cx, workspace);
+    for selector in ["settings-nav-keys", "vim-switch"] {
+        let at = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"))
+            .center();
+        cx.simulate_click(at, gpui::Modifiers::none());
+        settled(cx, workspace);
+    }
     keys::press(cx, workspace, "escape");
     assert!(workspace.read_with(cx, |workspace, _| workspace.settings().is_none()));
 }
@@ -1106,7 +1100,7 @@ fn the_settings_turn_the_keys_on_and_off_at_once(cx: &mut TestAppContext) {
     wait_for_waiting(cx, &view);
     assert_eq!(agent_state(cx, &view), State::Busy);
 
-    choose_on_the_settings(cx, &workspace, "vim-on");
+    switch_on_the_settings(cx, &workspace);
     assert_eq!(kept_vim(), Some(serde_json::Value::Bool(true)));
     assert_eq!(shown_mode(cx), Some("Normal"));
     keys::press(cx, &workspace, "i h i escape");
@@ -1118,7 +1112,7 @@ fn the_settings_turn_the_keys_on_and_off_at_once(cx: &mut TestAppContext) {
         "escape with Vim's keys"
     );
 
-    choose_on_the_settings(cx, &workspace, "vim-off");
+    switch_on_the_settings(cx, &workspace);
     assert_eq!(kept_vim(), None);
     assert_eq!(shown_mode(cx), None);
     // Where Escape left the cursor, on the i.
@@ -2681,38 +2675,32 @@ fn shift_f_hints_the_whole_window_and_typing_narrows_them_until_escape(cx: &mut 
 }
 
 #[gpui::test]
-fn f_on_the_settings_flips_a_chip_in_sight(cx: &mut TestAppContext) {
+fn f_on_the_settings_shows_a_pane_and_flips_its_switch(cx: &mut TestAppContext) {
     let (workspace, cx) = open_window(cx, "hints-settings");
     keys::press(cx, &workspace, "secondary-n escape secondary-,");
     assert!(in_part(cx, "Settings"));
     keys::press(cx, &workspace, "f");
     let settings = cx.debug_bounds("settings").expect("the settings are drawn");
     let shown = tags(cx);
-    let off = cx.debug_bounds("vim-off").expect("the chip is laid out");
-    assert!(off.origin.y > settings.bottom(), "the chip is out of sight");
     assert!(
-        shown.iter().all(|(_, over)| !off.contains(&over.center())),
-        "no hint for what is out of sight"
+        cx.debug_bounds("vim-switch").is_none(),
+        "the switch is on a pane that does not show"
     );
     assert_ne!(shown.len(), 0);
     assert!(
         shown.iter().all(|(_, tag)| settings.contains(&tag.origin)),
         "nothing under the settings: {shown:?}"
     );
-    keys::press(cx, &workspace, "escape");
+    let keys = tag_over(cx, "settings-nav-keys");
+    type_label(cx, &workspace, &keys);
 
-    cx.simulate_event(ScrollWheelEvent {
-        position: settings.center(),
-        delta: ScrollDelta::Lines(gpui::point(0., -1000.)),
-        modifiers: gpui::Modifiers::none(),
-        touch_phase: TouchPhase::Moved,
-    });
-    settled(cx, &workspace);
     keys::press(cx, &workspace, "f");
-    let off = tag_over(cx, "vim-off");
-    type_label(cx, &workspace, &off);
-    assert_eq!(kept_vim(), None);
-    assert_eq!(cx.update(|_, cx| cox::vim::mode(cx)), None);
+    let switch = tag_over(cx, "vim-switch");
+    type_label(cx, &workspace, &switch);
+    // The window of these tests has Vim's keys without the settings
+    // saying so, so the switch, off, is turned on.
+    assert_eq!(kept_vim(), Some(serde_json::Value::Bool(true)));
+    assert!(cx.update(|_, cx| cox::vim::mode(cx)).is_some());
 }
 
 /// A window with a button of its own and a page, in the page's key

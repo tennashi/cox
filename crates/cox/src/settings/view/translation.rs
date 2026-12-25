@@ -7,25 +7,23 @@
 //! the server, and a click keeps the choice of what translates; emptied,
 //! the language takes the translation out, so that Cox translates
 //! nothing. What else the file holds of it, as how long the server
-//! stays, stays.
+//! stays, stays. The pane says only what the human has yet to write, or
+//! why what they wrote is not kept.
 
-use crate::ui::depth::Stand as _;
-use coxd::theme::INPUT_RADIUS;
-use gpui::{App, Context, Entity, Focusable, Subscription, Window, div, prelude::*, px, rgb};
+use gpui::{App, Context, Entity, Focusable, Subscription, Window, div, prelude::*, px};
 use serde_json::{Map, Value};
 
 use super::chip;
+use super::form;
 use super::words::Words;
 use crate::settings::window::AppAgents;
-use crate::ui::button::INPUT_HEIGHT;
 use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::vim::hints::Hinted as _;
 use coxd::agents::line;
-use coxd::theme::{ACCENT, FAILED, FAINT, FOREGROUND};
+use coxd::theme::{ASKING, FAILED};
 
 /// What the section says while it waits for a way to reach the server.
-const WRITE_SERVER: &str = "Write the server's address, or the command that starts it, which is \
-     kept on Enter or as you leave it.";
+const WRITE_SERVER: &str = "Write the server's address, or the command that starts it.";
 
 /// What translates.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,7 +110,7 @@ impl TranslationSection {
         });
         let model = cx.new(|cx| {
             let mut input = LineInput::new(cx);
-            input.set_placeholder("model name (optional)", cx);
+            input.set_placeholder("model", cx);
             input
         });
         let start = cx.new(|cx| {
@@ -237,9 +235,10 @@ impl TranslationSection {
         self.keep_chosen(cx);
     }
 
-    /// Has the server's model be a `PLaMo` Translate one, or no longer.
-    fn toggle_plamo(&mut self, cx: &mut Context<Self>) {
-        self.plamo = !self.plamo;
+    /// Has the server's model be a `PLaMo` Translate one, or one that
+    /// chats.
+    fn choose_style(&mut self, plamo: bool, cx: &mut Context<Self>) {
+        self.plamo = plamo;
         self.keep_chosen(cx);
     }
 
@@ -247,11 +246,11 @@ impl TranslationSection {
     /// server, a way to reach it.
     fn keep_chosen(&mut self, cx: &mut Context<Self>) {
         if self.language.read(cx).text().trim().is_empty() {
-            self.tell("Name the language first.", FAINT, cx);
+            self.tell("Name the language first.", ASKING, cx);
         } else if self.by != By::Server || self.names_server(cx) {
             self.save(cx);
         } else {
-            self.tell(WRITE_SERVER, FAINT, cx);
+            self.tell(WRITE_SERVER, ASKING, cx);
         }
         cx.notify();
     }
@@ -278,7 +277,7 @@ impl TranslationSection {
             return;
         }
         if by_server && !self.names_server(cx) && !language.is_empty() {
-            return self.tell(WRITE_SERVER, FAINT, cx);
+            return self.tell(WRITE_SERVER, ASKING, cx);
         }
         self.save(cx);
     }
@@ -292,7 +291,8 @@ impl TranslationSection {
                 return self.tell(format!("Cox cannot keep it: {error:#}"), FAILED, cx);
             }
             self.kept = None;
-            return self.tell("Off: Cox translates nothing.", ACCENT, cx);
+            self.told = None;
+            return cx.notify();
         }
         let mut translation = match &self.kept {
             Some(Value::Object(kept)) => kept.clone(),
@@ -321,11 +321,7 @@ impl TranslationSection {
                     Err(why) => return self.tell(why, FAILED, cx),
                 };
                 if shown.url.is_empty() && start.is_empty() {
-                    return self.tell(
-                        "Write the server's address, or the command that starts it.",
-                        FAILED,
-                        cx,
-                    );
+                    return self.tell(WRITE_SERVER, FAILED, cx);
                 }
                 // Over what is kept of it, so that what the screen does
                 // not show, as how long the server stays, stays.
@@ -366,7 +362,8 @@ impl TranslationSection {
             return self.tell(format!("Cox cannot keep it: {error:#}"), FAILED, cx);
         }
         self.kept = Some(translation);
-        self.tell("Set.", ACCENT, cx);
+        self.told = None;
+        cx.notify();
     }
 
     fn tell(&mut self, told: impl Into<String>, color: u32, cx: &mut Context<Self>) {
@@ -394,24 +391,14 @@ impl TranslationSection {
 }
 
 impl Render for TranslationSection {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let input = |input: &Entity<LineInput>| {
-            div()
-                .min_h(px(INPUT_HEIGHT))
-                .px_2()
-                .py(px(4.))
-                .flex()
-                .items_center()
-                .sink(false)
-                .rounded(px(INPUT_RADIUS))
-                .text_size(px(13.))
-                .text_color(rgb(FOREGROUND))
-                .child(input.clone())
+            form::framed(input, input.focus_handle(cx).is_focused(window))
         };
         let mut chips = vec![
             chip(
                 "translate-by-default".to_owned(),
-                "The default agent".to_owned(),
+                "Default agent".to_owned(),
                 self.by == By::Agent(None),
             )
             .on_hint_click(cx.listener(|section, _, _, cx| section.choose(By::Agent(None), cx))),
@@ -428,7 +415,7 @@ impl Render for TranslationSection {
         chips.push(
             chip(
                 "translate-by-server".to_owned(),
-                "A server".to_owned(),
+                "Server".to_owned(),
                 self.by == By::Server,
             )
             .on_hint_click(cx.listener(|section, _, window, cx| {
@@ -436,51 +423,55 @@ impl Render for TranslationSection {
                 section.choose(By::Server, cx);
             })),
         );
-        let plamo = chip(
-            "translate-style-plamo".to_owned(),
-            "PLaMo Translate".to_owned(),
-            self.plamo,
-        )
-        .cursor_pointer()
-        .on_hint_click(cx.listener(|section, _, _, cx| section.toggle_plamo(cx)));
-        let (told, color) = self.told.clone().unwrap_or_else(|| {
-            (
-                "The language, or what you write of the server, is kept on Enter or as you \
-                 leave it; emptied, the language turns translation off."
-                    .to_owned(),
-                FAINT,
+        let styles = [
+            (false, "translate-style-chat", "Chat"),
+            (true, "translate-style-plamo", "PLaMo"),
+        ]
+        .map(|(plamo, id, label)| {
+            chip(id.to_owned(), label.to_owned(), self.plamo == plamo).on_hint_click(
+                cx.listener(move |section, _, _, cx| section.choose_style(plamo, cx)),
             )
         });
+        let wrapped = |chips: Vec<gpui::Stateful<gpui::Div>>| {
+            div().flex().flex_wrap().gap_2().children(chips)
+        };
+        let server = (self.by == By::Server).then(|| {
+            form::rows()
+                .child(form::row(
+                    "Server",
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            input(&self.url).debug_selector(|| "translation-server-url".to_owned()),
+                        )
+                        .child(
+                            input(&self.model)
+                                .flex_none()
+                                .w(px(150.))
+                                .debug_selector(|| "translation-server-model".to_owned()),
+                        ),
+                ))
+                .child(form::row(
+                    "Start",
+                    input(&self.start).debug_selector(|| "translation-server-start".to_owned()),
+                ))
+                .child(form::row("Style", wrapped(styles.into())))
+        });
         let mut words = self.words.part();
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(words.heading("TRANSLATION"))
-            .child(words.about(
-                "The language you read the wiki, and what you select, in: English goes into \
-                 it, and the rest into English, by an agent, or by a server that speaks \
-                 OpenAI's API, as llama-server does: one that runs at its address, or one Cox \
-                 starts with a command when there is something to translate, {port} standing \
-                 for the port Cox finds for it, and stops once it has had nothing for a while.",
+        form::rows()
+            .child(form::row(
+                "Language",
+                input(&self.language).debug_selector(|| "translation-language".to_owned()),
             ))
-            .child(
-                input(&self.language)
-                    .mt_1()
-                    .debug_selector(|| "translation-language".to_owned()),
-            )
-            .child(div().flex().flex_wrap().gap_2().children(chips))
-            .when(self.by == By::Server, |section| {
-                section
-                    .child(input(&self.url).debug_selector(|| "translation-server-url".to_owned()))
-                    .child(
-                        input(&self.model).debug_selector(|| "translation-server-model".to_owned()),
-                    )
-                    .child(
-                        input(&self.start).debug_selector(|| "translation-server-start".to_owned()),
-                    )
-                    .child(div().flex().child(plamo))
-            })
-            .child(words.note(&told, color))
+            .child(form::row("By", wrapped(chips)))
+            .children(server)
+            .children(self.told.as_ref().map(|(told, color)| {
+                form::under(words.note(told, *color))
+                    .debug_selector(|| "translation-told".to_owned())
+            }))
     }
 }

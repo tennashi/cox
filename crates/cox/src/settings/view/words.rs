@@ -1,6 +1,6 @@
-//! The words of the settings screen, as the human reads them: its
-//! headings, what each setting is for, and the lines under the inputs,
-//! which they select, copy and translate as they do the conversation's.
+//! The words of the settings screen, as the human reads them: what a
+//! pane is called, its headings, and the lines under the inputs, which
+//! they select, copy and translate as they do the conversation's.
 //!
 //! Every section writes its words through [`Words`], a [`Part`] each, so
 //! that what a section says is selectable without the section doing more:
@@ -20,7 +20,7 @@ use crate::ui::Copy;
 use crate::ui::text::{Reading, Writer};
 use crate::ui::translation::Translate;
 use crate::ui::translation::Written;
-use coxd::theme::{DIM, FAINT};
+use coxd::theme::{FAINT, FOREGROUND};
 
 /// The words of the whole screen, which the screen and each of its
 /// sections share.
@@ -144,20 +144,21 @@ fn of_settings(text: String) -> Attachment {
 pub struct Part(Writer);
 
 impl Part {
-    /// The heading of a section, as `HOME`.
+    /// What a pane is called, at its head, as `General`.
+    pub fn title(&mut self, text: &str) -> Div {
+        div()
+            .text_size(px(15.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(rgb(FOREGROUND))
+            .child(self.0.plain(text, "\n"))
+    }
+
+    /// The heading of a part of a pane, as `TELEMETRY & LOGS`.
     pub fn heading(&mut self, text: &str) -> Div {
         div()
             .text_size(px(11.))
             .font_weight(FontWeight::BOLD)
             .text_color(rgb(FAINT))
-            .child(self.0.plain(text, "\n"))
-    }
-
-    /// What a setting is for, under its heading.
-    pub fn about(&mut self, text: &str) -> Div {
-        div()
-            .text_size(px(13.))
-            .text_color(rgb(DIM))
             .child(self.0.plain(text, "\n"))
     }
 

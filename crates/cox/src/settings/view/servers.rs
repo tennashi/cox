@@ -27,7 +27,7 @@ use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
 use coxd::agents::line;
-use coxd::theme::{ACCENT, ASKING, BORDER, DIM, FAILED, FAINT, FOREGROUND, HOVER, LINK};
+use coxd::theme::{ASKING, BORDER, DIM, FAILED, FAINT, FOREGROUND, HOVER, LINK};
 
 /// The language servers Cox knows, as rows to change.
 pub struct ServersSection {
@@ -264,14 +264,8 @@ impl ServersSection {
     }
 
     /// Changes the human's `servers.json` as `change` does, then shows the
-    /// servers as it has them, saying `told` under the row of `key`.
-    fn change(
-        &mut self,
-        key: u64,
-        told: &str,
-        change: impl FnOnce(&mut Listing),
-        cx: &mut Context<Self>,
-    ) {
+    /// servers as it has them, the row of `key` saying nothing more.
+    fn change(&mut self, key: u64, change: impl FnOnce(&mut Listing), cx: &mut Context<Self>) {
         let kept = Listing::read().and_then(|mut listing| {
             change(&mut listing);
             listing.keep()
@@ -280,7 +274,10 @@ impl ServersSection {
             return self.tell(key, format!("{error:#}"), FAILED, cx);
         }
         self.reread(cx);
-        self.tell(key, told, ACCENT, cx);
+        if let Some(row) = self.at(key) {
+            row.told = None;
+        }
+        cx.notify();
     }
 
     /// Keeps the row of `key` in the human's `servers.json`, as its inputs
@@ -296,12 +293,7 @@ impl ServersSection {
         };
         let Some((name, languages)) = row.adding.as_ref() else {
             let name = row.name.clone().unwrap_or_default();
-            return self.change(
-                key,
-                "Saved.",
-                |listing| listing.set(&name, &command, None),
-                cx,
-            );
+            return self.change(key, |listing| listing.set(&name, &command, None), cx);
         };
         let name = name.read(cx).text().trim().to_owned();
         let languages: Vec<String> = languages
@@ -336,7 +328,6 @@ impl ServersSection {
         }
         self.change(
             key,
-            "Saved.",
             |listing| listing.set(&name, &command, Some(&languages)),
             cx,
         );
@@ -355,9 +346,9 @@ impl ServersSection {
             return cx.notify();
         };
         if row.of_cox {
-            self.change(key, "Turned off.", |listing| listing.turn_off(&name), cx);
+            self.change(key, |listing| listing.turn_off(&name), cx);
         } else {
-            self.change(key, "", |listing| listing.forget(&name), cx);
+            self.change(key, |listing| listing.forget(&name), cx);
         }
     }
 
@@ -366,7 +357,7 @@ impl ServersSection {
         let Some(name) = self.at(key).and_then(|row| row.name.clone()) else {
             return;
         };
-        self.change(key, "Turned on.", |listing| listing.forget(&name), cx);
+        self.change(key, |listing| listing.forget(&name), cx);
     }
 
     /// Has the server of the row of `key`, one of Cox's, run as Cox runs
@@ -380,12 +371,7 @@ impl ServersSection {
             row.saved = String::new();
             row.command.update(cx, |input, cx| input.set_text("", cx));
         }
-        self.change(
-            key,
-            "Back to Cox's.",
-            |listing| listing.unset_command(&name),
-            cx,
-        );
+        self.change(key, |listing| listing.unset_command(&name), cx);
     }
 
     /// Adds an empty row for one of the human's, with the keyboard in it.
@@ -597,13 +583,8 @@ fn said(row: &Row) -> (String, u32) {
 impl Render for ServersSection {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut words = self.words.part();
-        // The words are numbered as they are written, so the heading and
-        // the lines over the rows go first.
-        let heading = words.heading("LANGUAGE SERVERS");
-        let about = words.about(
-            "What the code tabs ask what the code means, each with the command that runs \
-                 it. A project's own servers.json goes over these for its code.",
-        );
+        // The words are numbered as they are written, so the line over
+        // the rows goes first.
         let unreadable = self.unreadable.as_ref().map(|why| {
             words.note(
                 &format!("servers.json cannot be read, so it is left as it is: {why}"),
@@ -615,42 +596,30 @@ impl Render for ServersSection {
             .iter()
             .map(|row| Self::render_row(row, &mut words, cx))
             .collect();
-        let hint = words.note(
-            "A command is kept on Enter or as you leave it, for code tabs opened after.",
-            FAINT,
-        );
         div()
             .flex()
             .flex_col()
             .gap_2()
-            .child(heading)
-            .child(about)
             .children(unreadable)
             .child(div().mt_1().flex().flex_col().gap_3().children(rows))
             .when(self.unreadable.is_none(), |section| {
                 section.child(
-                    div()
-                        .mt_1()
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .child(
-                            button(
-                                "add-server",
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(icon(Icon::Plus, 14., DIM))
-                                    .child("Add server"),
-                                Kind::Plain,
-                            )
-                            .h(px(INPUT_HEIGHT))
-                            .on_hint_click(
-                                cx.listener(|section, _, window, cx| section.add(window, cx)),
-                            ),
+                    div().mt_1().flex().items_center().gap_3().child(
+                        button(
+                            "add-server",
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .child(icon(Icon::Plus, 14., DIM))
+                                .child("Add server"),
+                            Kind::Plain,
                         )
-                        .child(hint),
+                        .h(px(INPUT_HEIGHT))
+                        .on_hint_click(
+                            cx.listener(|section, _, window, cx| section.add(window, cx)),
+                        ),
+                    ),
                 )
             })
     }
