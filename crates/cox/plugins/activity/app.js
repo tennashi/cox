@@ -126,9 +126,11 @@ async function load(url = address()) {
   if (text === toldText) return;
   toldText = text;
   told = text ? JSON.parse(text) : null;
-  // Something moved: the stories open are read again.
-  for (const chat of stories.keys()) tell(chat);
+  // Something moved: the stories open are read again, and the load ends
+  // only once they are, so that the next does not ask over them.
+  const retold = [...stories.keys()].map((chat) => tell(chat));
   draw();
+  await Promise.all(retold);
 }
 
 /// Reads the story of `chat`, as coxd keeps it, and draws it.
@@ -1101,5 +1103,4 @@ app.addEventListener("keydown", (event) => {
   send(event.target.form);
 });
 
-load();
-setInterval(() => load(), EVERY);
+follow(load, EVERY);

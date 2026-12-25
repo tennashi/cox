@@ -531,7 +531,7 @@ async function save() {
 
 /// Follows what goes on beside the card: the talk while the agent
 /// replies, and the try while it runs.
-async function follow() {
+async function followCard() {
   if (!card) return;
   const at = card;
   if (at.talking && at.talk?.working) {
@@ -658,7 +658,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && card) closeCard();
 });
 
-setInterval(follow, 700);
+follow(followCard, 700);
 
 app.addEventListener("click", (event) => {
   if (event.target.closest("[data-do='new']")) {
@@ -725,5 +725,4 @@ app.addEventListener("pointerup", (event) => {
   change({ folder, order });
 });
 
-load();
-setInterval(load, EVERY);
+follow(load, EVERY);
