@@ -17,6 +17,14 @@ const BELOW: i32 = 140;
 const BESIDE: i32 = 110;
 /// How tall a node beside a level is drawn.
 const TALL: i32 = 60;
+/// The card of a component, and that of a person or a system around the
+/// project, as the page draws them: `[width, height]`.
+pub(super) const PART: [i32; 2] = [216, 56];
+pub(super) const OUTSIDE: [i32; 2] = [248, TALL];
+/// How far from a level's edge the page draws a node beside it, and how
+/// far left of the systems there the people's column is.
+const OUT: i32 = 150;
+const APART: i32 = 110;
 
 /// A level, placed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -93,6 +101,85 @@ pub(super) fn beside(area: [i32; 4], count: usize) -> Vec<i32> {
     let count = i32::try_from(count).unwrap_or(0);
     let first = area[1] + (area[3] - TALL - BESIDE * (count - 1).max(0)) / 2;
     (0..count).map(|nth| first + BESIDE * nth).collect()
+}
+
+/// Where the page draws a card of `size` beside a level of `area`, `down`
+/// its side: right of it, or left of it, in the people's column when
+/// `apart`.
+pub(super) fn seat(
+    area: [i32; 4],
+    right: bool,
+    down: i32,
+    size: [i32; 2],
+    apart: bool,
+) -> [i32; 2] {
+    let [left, _, width, _] = area;
+    let across = match (right, apart) {
+        (true, _) => left + width + OUT,
+        (false, false) => left - OUT - size[0],
+        (false, true) => left - OUT - size[0] - APART - OUTSIDE[0],
+    };
+    [across, down]
+}
+
+/// A level as it is drawn: where each card it shows sits and how big it
+/// is, by node, the edges of the boxes it is inside of, and its own.
+pub(super) struct Shown {
+    pub cards: BTreeMap<String, ([i32; 2], [i32; 2])>,
+    pub frames: BTreeMap<String, [i32; 4]>,
+    pub area: [i32; 4],
+}
+
+/// What stays around a level of `area` that opens from the card of
+/// `opened` in the level `above`, inside `outer`: all that `above`
+/// shows, where each card sits and each edge is, as that level's own
+/// places tell it. The box grows from the middle of its card, and what
+/// is past the card moves aside by as much as the box grows that way,
+/// as the page has a level of types grow, and the map of a vocabulary a
+/// level a person placed nothing around. None when `above` has no card
+/// of `opened`.
+#[expect(
+    clippy::type_complexity,
+    reason = "the two maps a level has of what is around it"
+)]
+pub(super) fn moved_aside(
+    above: &Shown,
+    outer: &str,
+    opened: &str,
+    area: [i32; 4],
+) -> Option<(BTreeMap<String, [i32; 2]>, BTreeMap<String, [i32; 4]>)> {
+    let &(slot, card) = above.cards.get(opened)?;
+    let more = [(area[2] - card[0]) / 2, (area[3] - card[1]) / 2];
+    let from = [area[0] + more[0] - slot[0], area[1] + more[1] - slot[1]];
+    let aside = |at: [i32; 2], size: [i32; 2]| {
+        [0, 1].map(|axis| {
+            let way = if at[axis] >= slot[axis] + card[axis] {
+                more[axis]
+            } else if at[axis] + size[axis] <= slot[axis] {
+                -more[axis]
+            } else {
+                0
+            };
+            at[axis] + way + from[axis]
+        })
+    };
+    let grown = |[x, y, width, height]: [i32; 4]| {
+        [
+            x - more[0] + from[0],
+            y - more[1] + from[1],
+            width + 2 * more[0],
+            height + 2 * more[1],
+        ]
+    };
+    let at = (above.cards.iter())
+        .filter(|(id, _)| id.as_str() != opened)
+        .map(|(id, &(at, size))| (id.clone(), aside(at, size)))
+        .collect();
+    let mut frames: BTreeMap<String, [i32; 4]> = (above.frames.iter())
+        .map(|(id, &edge)| (id.clone(), grown(edge)))
+        .collect();
+    frames.insert(outer.to_owned(), grown(above.area));
+    Some((at, frames))
 }
 
 /// The row of each of `people` and of each of `systems`, from 0, where
@@ -233,6 +320,43 @@ mod tests {
         assert_eq!(beside([0, 0, 700, 420], 1), [180]);
         assert_eq!(beside([0, 0, 700, 420], 3), [70, 180, 290]);
         assert_eq!(beside([0, 0, 700, 420], 0), Vec::<i32>::new());
+    }
+
+    #[test]
+    fn what_is_above_a_level_stays_around_it_moved_aside_as_its_box_grows() {
+        let card = |at: [i32; 2]| (at, PART);
+        let above = Shown {
+            cards: BTreeMap::from([
+                ("left".to_owned(), card([60, 80])),
+                ("opened".to_owned(), card([380, 80])),
+                ("right".to_owned(), card([700, 80])),
+                ("under".to_owned(), card([380, 280])),
+                ("user".to_owned(), ([-398, 80], OUTSIDE)),
+            ]),
+            frames: BTreeMap::from([("system".to_owned(), [-100, -100, 1300, 700])]),
+            area: [0, 0, 1020, 420],
+        };
+        let (at, frames) = moved_aside(&above, "outer", "opened", [0, 0, 700, 420]).unwrap();
+        // The box grows 242 each way across and 182 each way down from
+        // the middle of its card, which was at [380, 80].
+        assert_eq!(at["left"], [-320, 182]);
+        assert_eq!(at["right"], [804, 182]);
+        assert_eq!(at["under"], [242, 564]);
+        assert_eq!(at["user"], [-778, 182]);
+        assert!(!at.contains_key("opened"));
+        // The edges above grow as much, so they hold what moved.
+        assert_eq!(frames["outer"], [-380, -80, 1504, 784]);
+        assert_eq!(frames["system"], [-480, -180, 1784, 1064]);
+        assert!(moved_aside(&above, "outer", "elsewhere", [0, 0, 700, 420]).is_none());
+    }
+
+    #[test]
+    fn a_card_beside_a_level_sits_where_the_page_draws_it() {
+        let area = [0, 0, 700, 420];
+        assert_eq!(seat(area, true, 180, OUTSIDE, false), [850, 180]);
+        assert_eq!(seat(area, false, 180, OUTSIDE, false), [-398, 180]);
+        assert_eq!(seat(area, false, 180, OUTSIDE, true), [-756, 180]);
+        assert_eq!(seat(area, false, 180, PART, false), [-366, 180]);
     }
 
     fn row_of(

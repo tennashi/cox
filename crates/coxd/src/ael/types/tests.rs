@@ -523,10 +523,17 @@ fn each_driver_has_a_slice_of_what_its_lines_and_the_code_lead_to() {
         ]
     );
     // A slice's levels of components are placed as the map's are, of
-    // what it shows: one that shows all of a level has it as the map does,
-    // and the people stand in the rows of the systems they use.
+    // what it shows, and the people stand in the rows of the systems
+    // they use. A level inside another keeps around it what the slice
+    // shows of the level above, and no more.
     let staff = &map.slices[0];
-    assert_eq!(staff.levels["core"], map.levels["core"]);
+    let core = &staff.levels["core"];
+    assert_eq!(core.parts, map.levels["core"].parts);
+    assert_eq!(core.lines, map.levels["core"].lines);
+    let around: Vec<&str> = core.at.keys().map(String::as_str).collect();
+    assert_eq!(around, ["handy", "printer_driver", "printers", "staff"]);
+    assert!(map.levels["core"].at.contains_key("technician"));
+    assert_eq!(core.frames.keys().collect::<Vec<_>>(), ["shop"]);
     assert_eq!(
         staff.top.rows,
         BTreeMap::from([("handy".to_owned(), 0), ("staff".to_owned(), 0)])

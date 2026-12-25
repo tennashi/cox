@@ -18,8 +18,8 @@
 
 use std::collections::BTreeMap;
 
-use cox_editor::map::generated::{Generated, Line, NodeKind, Slice, Type, Use};
-use cox_editor::map::vocabulary::Vocabulary;
+use cox_editor::map::generated::{Generated, Level, Line, NodeKind, Slice, Type, Use};
+use cox_editor::map::vocabulary::{Outer, Side, Vocabulary};
 use cox_editor::scip::Index;
 use serde_json::{Value, json};
 
@@ -204,10 +204,25 @@ fn vocabulary(
         let line = |line: &Line| json!({ "from": line.from, "to": line.to, "both": line.both, "effect": line.effect });
         lines.iter().map(line).collect()
     };
+    // A level that keeps the level above around it is told with what
+    // its lines reach there alone, as beside it: a type inside is wired
+    // to those, and placed towards none of them.
+    let reached = |level: &Level| -> BTreeMap<String, Outer> {
+        let ends = level.lines.iter().flat_map(|line| [&line.from, &line.to]);
+        let beside = ends.filter(|end| level.at.contains_key(*end));
+        beside
+            .map(|end| (end.clone(), Outer(Side::Left, 0)))
+            .collect()
+    };
     let levels = map.levels.iter().filter_map(|(id, level)| {
+        let outer = if level.at.is_empty() {
+            level.outer.clone()
+        } else {
+            reached(level)
+        };
         let level = json!({
             "box": level.area?,
-            "outer": level.outer,
+            "outer": outer,
             "parts": level.parts,
             "lines": lines(&level.lines),
         });

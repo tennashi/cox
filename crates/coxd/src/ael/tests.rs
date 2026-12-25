@@ -370,11 +370,25 @@ fn each_component_with_components_inside_is_a_level_placed_as_its_lines_flow() {
         ]
     );
     let core = &map.levels["core"];
-    // What a line leaves the core for stands beside it, or the line
-    // would end nowhere.
-    assert_eq!(core.outer["handy"], Outer(Side::Left, 80));
-    assert_eq!(core.outer["printer_driver"], Outer(Side::Right, 80));
-    assert_eq!(core.outer.len(), 2);
+    // All that the shop's level shows stays around the core, whether a
+    // line of the core's reaches it or not, moved aside as the core
+    // grows from its card, inside the shop's edge.
+    let around: Vec<&str> = core.at.keys().map(String::as_str).collect();
+    assert_eq!(around, ["handy", "printer_driver", "printers", "staff"]);
+    assert!(core.outer.is_empty());
+    assert_eq!(core.frames.keys().collect::<Vec<_>>(), ["shop"]);
+    let [left, top, width, height] = core.area.unwrap();
+    let [edge_left, edge_top, edge_width, edge_height] = core.frames["shop"];
+    assert!(edge_left < left && edge_top < top);
+    assert!(edge_left + edge_width > core.at["printer_driver"][0] + 216);
+    assert!(edge_top + edge_height > top + height);
+    // The driver of the printers was right of the core, and is right
+    // of its box; the handy and the staff left of the shop, the staff,
+    // a person, furthest; the printers right of it.
+    assert!(core.at["printer_driver"][0] >= left + width);
+    assert!(core.at["handy"][0] + 248 <= edge_left);
+    assert!(core.at["staff"][0] + 248 <= core.at["handy"][0]);
+    assert!(core.at["printers"][0] >= edge_left + edge_width);
     assert_eq!(core.parts["orders"], [60, 80]);
     assert_eq!(core.parts["slips"], [380, 80]);
     // A line that leaves the level goes to what is drawn beside it.

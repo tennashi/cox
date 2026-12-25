@@ -7,6 +7,11 @@
 //! its slice, and the types of the code the components own are put on it
 //! with the indexes (see [`super::types`]).
 //!
+//! The level inside the system has all that is around the system beside
+//! it, and a level further down keeps around it all that the level above
+//! shows, moved aside: whatever is opened, nothing that was drawn is
+//! gone, and the page draws faint what the open box's lines do not reach.
+//!
 //! A level holds the components `.ael/` says are inside the one it
 //! opens, and nothing else: a component that owns files itself, beside
 //! those of the components inside it, owns them on the map too, and
@@ -218,14 +223,17 @@ struct Around<'b> {
 impl Bundle {
     /// The level inside the component `id`, of `lines` and of the
     /// components `shown`: those inside it, placed as the lines between
-    /// them flow, with what stands beside them. None of a component none
-    /// of whose components is shown.
+    /// them flow, with what stands around them. Inside a component of the
+    /// level `above`, that is all `above` shows, moved aside for the box
+    /// to grow where its card sits there. None of a component none of
+    /// whose components is shown.
     fn level(
         &self,
         id: &str,
         lines: &[Said<'_>],
         around: &Around<'_>,
         shown: &dyn Fn(&str) -> bool,
+        above: Option<(&str, &Level)>,
     ) -> Option<Level> {
         let parts: BTreeSet<&str> = self.inside(id).filter(|part| shown(part)).collect();
         if parts.is_empty() {
@@ -239,9 +247,25 @@ impl Bundle {
             .map(|line| (line.from.as_str(), line.to.as_str()))
             .collect();
         let placed = layout::placed(&parts, &flows);
-        // Beside the system stands all that is around it. Beside a level
-        // inside it stands what its lines leave it for, or they would
-        // end nowhere: who starts one on the left, the rest on the right.
+        let level = |outer, at, frames| Level {
+            area: Some(placed.area),
+            size: None,
+            outer,
+            at,
+            frames,
+            parts: placed.parts.clone(),
+            lines: level_lines.clone(),
+        };
+        let kept = above.and_then(|(outer, above)| {
+            layout::moved_aside(&self.as_drawn(above)?, outer, id, placed.area)
+        });
+        if let Some((at, frames)) = kept {
+            return Some(level(BTreeMap::new(), at, frames));
+        }
+        // Beside the system stands all that is around it. Beside another
+        // that is in no level stands what its lines leave it for, or
+        // they would end nowhere: who starts one on the left, the rest
+        // on the right.
         let (before, after): (Vec<&str>, Vec<&str>) = if id == around.center {
             (around.left.clone(), around.right.clone())
         } else {
@@ -278,15 +302,56 @@ impl Bundle {
         for (node, row) in &rows {
             outer.insert((*node).to_owned(), Outer(Side::Left, down[*row]));
         }
-        Some(Level {
-            area: Some(placed.area),
-            size: None,
-            outer,
-            at: BTreeMap::new(),
-            frames: BTreeMap::new(),
-            parts: placed.parts,
-            lines: level_lines,
+        Some(level(outer, BTreeMap::new(), BTreeMap::new()))
+    }
+
+    /// `level` as the page draws it: its parts and what it places around
+    /// its box, each where its card sits. None of a level of types.
+    fn as_drawn(&self, level: &Level) -> Option<layout::Shown> {
+        let area = level.area?;
+        let size = |id: &str| match self.node_kind(id) {
+            NodeKind::Part => layout::PART,
+            _ => layout::OUTSIDE,
+        };
+        let person = |id: &str| self.node_kind(id) == NodeKind::Person;
+        // The people left of the box are in a column of their own where
+        // not all there are people.
+        let mut left = (level.outer.iter()).filter(|(_, at)| at.0 == Side::Left);
+        let apart = !left.by_ref().all(|(id, _)| person(id));
+        let placed = level.parts.iter().chain(&level.at);
+        let placed = placed.map(|(id, &at)| (id.clone(), (at, size(id))));
+        let beside = level.outer.iter().map(|(id, &Outer(side, down))| {
+            let apart = apart && side == Side::Left && person(id);
+            let at = layout::seat(area, side == Side::Right, down, size(id), apart);
+            (id.clone(), (at, size(id)))
+        });
+        Some(layout::Shown {
+            cards: placed.chain(beside).collect(),
+            frames: level.frames.clone(),
+            area,
         })
+    }
+
+    /// The levels of the components `shown`, of `lines`, by the
+    /// component each opens: from the top down, as a level inside
+    /// another keeps what that one shows around it.
+    fn levels(
+        &self,
+        lines: &[Said<'_>],
+        around: &Around<'_>,
+        shown: &dyn Fn(&str) -> bool,
+    ) -> BTreeMap<String, Level> {
+        let mut down: Vec<&str> = self.components.keys().map(String::as_str).collect();
+        down.sort_by_key(|id| self.outwards(id).count());
+        let mut levels: BTreeMap<String, Level> = BTreeMap::new();
+        for id in down {
+            let parent = self.components[id].parent.as_deref();
+            let above = parent.and_then(|parent| Some((parent, levels.get(parent)?)));
+            if let Some(level) = self.level(id, lines, around, shown, above) {
+                levels.insert(id.to_owned(), level);
+            }
+        }
+        levels
     }
 
     /// `slice`, a driver's slice of the map of this bundle, placed as
@@ -314,10 +379,10 @@ impl Bundle {
             right: top.right.iter().filter_map(known).collect(),
             left,
         };
-        let lines = self.lines();
+        let mut placed = self.levels(&self.lines(), &around, &shown);
         for (id, level) in &mut slice.levels {
             if level.area.is_some()
-                && let Some(placed) = self.level(id, &lines, &around, &shown)
+                && let Some(placed) = placed.remove(id)
             {
                 *level = placed;
             }
@@ -452,10 +517,7 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], files_from: &str) -> 
         right: right.clone(),
         rows: top_rows.clone(),
     };
-    let everything = |_: &str| true;
-    let levels = (bundle.components.keys())
-        .filter_map(|id| Some((id.clone(), bundle.level(id, &lines, &around, &everything)?)))
-        .collect();
+    let levels = bundle.levels(&lines, &around, &|_| true);
 
     let mut places: BTreeMap<String, Place> = BTreeMap::new();
     for role in bundle.roles.values() {
