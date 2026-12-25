@@ -323,18 +323,20 @@ async fn accept(
             }
         };
         last += 1;
-        tokio::task::spawn_local(connect(last, stream, to.clone(), internal.clone()));
+        let (to, internal) = (to.clone(), internal.clone());
+        tokio::task::spawn_local(connect(last, stream, to, internal, UNTAKEN));
     }
 }
 
 /// Serves the window of the connection `id` on `stream`, telling the
 /// daemon it came, and, once the daemon took it, what it says, until it
-/// goes.
+/// goes, or takes nothing of what it is told for as long as `untaken`.
 pub(super) async fn connect(
     id: u64,
     stream: UnixStream,
     to: UnboundedSender<ToDaemon>,
     internal: UnboundedSender<Internal>,
+    untaken: Duration,
 ) {
     let (read, mut write) = stream.into_split();
     let mut lines = BufReader::new(read).lines();
@@ -377,7 +379,7 @@ pub(super) async fn connect(
         _ => return,
     }
     tracing::info!("a window came");
-    let mut writes = tokio::task::spawn_local(tell(write, told));
+    let mut writes = tokio::task::spawn_local(tell(write, told, untaken));
     loop {
         let line = tokio::select! {
             line = lines.next_line() => line,
@@ -406,12 +408,13 @@ pub(super) async fn connect(
     writes.abort();
 }
 
-/// The most that may wait to be written to a window, in bytes, when
-/// more comes: twenty times what waited at the most for a window that
-/// read, as a chat told it half a megabyte ten times a second. For a
-/// window that does not read, as one stopped in a debugger, it would
-/// otherwise grow for as long as the chats go on.
-pub(super) const MOST_WAITING: usize = 64 << 20;
+/// How long a window may take nothing of what waits to be written to it
+/// before coxd lets it go, as one stopped in a debugger: what waits for
+/// it would otherwise grow for as long as the chats go on. How much
+/// waits does not tell such a window from one that reads: a window is
+/// told a long conversation whole as it comes, of tens of megabytes,
+/// faster than any window reads.
+pub(super) const UNTAKEN: Duration = Duration::from_secs(30);
 
 /// What waits to be written to a window, each message a line of JSON,
 /// the first of them written in part.
@@ -422,26 +425,38 @@ struct Waiting {
     written: usize,
     /// How much of them all is yet to be written.
     bytes: usize,
+    /// Where the last list of the projects and chats waits among the
+    /// lines, if one does.
+    listing: Option<usize>,
 }
 
 impl Waiting {
-    /// Has `message` wait behind the others.
+    /// Has `message` wait behind the others. A list of the projects and
+    /// chats takes the place of the one that waits, unless that is
+    /// written in part: the window is to show them as they are now, and
+    /// the lists of many chats that change at once would each wait whole.
     ///
     /// # Errors
     ///
-    /// When too much waits already, or the message cannot be written.
+    /// When the message cannot be written.
     fn add(&mut self, message: &FromDaemon) -> std::io::Result<()> {
-        if self.bytes > MOST_WAITING {
-            return Err(std::io::Error::other(format!(
-                "it takes too little of what it is told: {} messages wait, of {} bytes",
-                self.lines.len(),
-                self.bytes
-            )));
-        }
         let mut line = serde_json::to_vec(message)?;
         line.push(b'\n');
         self.bytes += line.len();
-        self.lines.push_back(line);
+        if !matches!(message, FromDaemon::Listing(_)) {
+            self.lines.push_back(line);
+            return Ok(());
+        }
+        match self.listing {
+            Some(at) if at > 0 || self.written == 0 => {
+                self.bytes -= self.lines[at].len();
+                self.lines[at] = line;
+            }
+            _ => {
+                self.listing = Some(self.lines.len());
+                self.lines.push_back(line);
+            }
+        }
         Ok(())
     }
 
@@ -461,28 +476,36 @@ impl Waiting {
         {
             self.lines.pop_front();
             self.written = 0;
+            self.listing = self.listing.and_then(|at| at.checked_sub(1));
         }
     }
 }
 
 /// Writes to the window each message the daemon tells it, `told`, until
-/// the daemon lets it go, or it cannot be written to, or it takes so
-/// little of them that too much waits (see [`MOST_WAITING`]).
+/// the daemon lets it go, or it cannot be written to, or it takes
+/// nothing of what waits for as long as `untaken` (see [`UNTAKEN`]).
 async fn tell(
     mut write: tokio::net::unix::OwnedWriteHalf,
     mut told: UnboundedReceiver<FromDaemon>,
+    untaken: Duration,
 ) {
     let mut waiting = Waiting::default();
     let mut tells = true;
+    let mut taken_at = tokio::time::Instant::now();
     while tells || waiting.next().is_some() {
-        // What the daemon tells is taken as it comes, while the window
-        // takes what waits, so that all that waits is counted here.
+        // In this order: all the daemon told is taken first, so that a
+        // list takes the place of the one that waits, and the window is
+        // let go only when nothing can be written to it.
         tokio::select! {
+            biased;
             message = told.recv(), if tells => {
                 let Some(message) = message else {
                     tells = false;
                     continue;
                 };
+                if waiting.next().is_none() {
+                    taken_at = tokio::time::Instant::now();
+                }
                 if let Err(error) = waiting.add(&message) {
                     tracing::warn!("the window is let go: {error}");
                     break;
@@ -490,13 +513,26 @@ async fn tell(
             }
             taken = write.write(waiting.next().unwrap_or_default()), if waiting.next().is_some() => {
                 match taken {
-                    Ok(taken) if taken > 0 => waiting.wrote(taken),
+                    Ok(taken) if taken > 0 => {
+                        waiting.wrote(taken);
+                        taken_at = tokio::time::Instant::now();
+                    }
                     Ok(_) => break,
                     Err(error) => {
                         tracing::warn!("the window could not be told: {error}");
                         break;
                     }
                 }
+            }
+            () = tokio::time::sleep_until(taken_at + untaken), if waiting.next().is_some() => {
+                tracing::warn!(
+                    "the window is let go: it took nothing of what it is told for {} s: \
+                     {} messages wait, of {} bytes",
+                    untaken.as_secs(),
+                    waiting.lines.len(),
+                    waiting.bytes
+                );
+                break;
             }
         }
     }
