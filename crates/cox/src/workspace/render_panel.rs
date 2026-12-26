@@ -125,7 +125,7 @@ impl Workspace {
                     .border_t_1()
                     .border_color(rgb(BORDER))
                     .child(body)
-                    .children(self.switching.then(|| self.render_list(window, cx))),
+                    .children(self.is_switching().then(|| self.render_list(window, cx))),
             )
             .children(keys_edge(&self.chat_card, window, cx))
     }
@@ -178,7 +178,7 @@ impl Workspace {
             .collect();
         let asking = others.contains(&Needs::Asks);
         let waiting = others.len();
-        let switching = self.switching;
+        let switching = self.is_switching();
         div()
             .id("chat-switcher")
             .debug_selector(|| "chat-switcher".to_owned())
@@ -201,7 +201,7 @@ impl Workspace {
                         workspace.rename(index, window, cx);
                     }
                     _ => {
-                        workspace.switching = !workspace.switching;
+                        workspace.toggle_list();
                         // The keyboard stays in the chat's input.
                         window.focus(&workspace.focus_handle(cx));
                         cx.notify();

@@ -6,8 +6,8 @@ use cox_core::goal::Goal;
 use cox_editor::fuzzy;
 use gpui::{Context, Entity, Focusable as _, Window};
 
-use super::Workspace;
 use super::list_rows::ListRow;
+use super::{Panel, Workspace};
 use crate::stage::Tabs;
 use crate::vim::ex::{Does, Names};
 use crate::vim::keymap::{Act, Toward, Width};
@@ -365,32 +365,30 @@ impl Workspace {
                     .iter()
                     .position(|index| *index == self.chosen)
                     .unwrap_or(0);
-                self.switching = false;
+                self.close_list();
                 window.focus(&self.rail.focus);
             }
             Part::Tabs => {
-                self.switching = false;
+                self.close_list();
                 self.tabs(Tabs::FocusColumn, window, cx);
             }
             Part::Tree => {
-                self.switching = false;
+                self.close_list();
                 self.tabs(Tabs::FocusFiles, window, cx);
             }
             Part::Stage => {
-                self.switching = false;
+                self.close_list();
                 self.tabs(Tabs::Focus, window, cx);
             }
             Part::Chat => {
-                self.switching = false;
-                self.folded = false;
+                self.panel = Panel::Chat;
                 window.focus(&self.focus_handle(cx));
             }
             Part::Reading => {
                 let Some(view) = self.shown().and_then(super::Chat::view).cloned() else {
                     return self.go(Part::List, window, cx);
                 };
-                self.switching = false;
-                self.folded = false;
+                self.panel = Panel::Chat;
                 view.update(cx, |view, cx| view.read_by_keys(window, cx));
             }
             Part::List => {
@@ -403,8 +401,7 @@ impl Workspace {
                         |row| matches!(row, ListRow::Chat { index, .. } if Some(*index) == shown),
                     )
                     .unwrap_or(0);
-                self.switching = true;
-                self.folded = false;
+                self.panel = Panel::List;
                 window.focus(&self.list.focus);
             }
         }

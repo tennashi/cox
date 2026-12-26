@@ -128,7 +128,7 @@ impl Workspace {
         let beside = self.centered().is_some_and(|stage| (stage.shows_files)(cx));
         let room = Room {
             row: f32::from(window.viewport_size().width) - RAIL_WIDTH - GAP,
-            chat_folded: self.folded,
+            chat_folded: self.is_folded(),
             column_folded: crate::stage::tabs_folded(cx),
             beside: if beside {
                 crate::stage::tree::WIDTH
@@ -145,7 +145,7 @@ impl Workspace {
     /// is: the handle that moves their boundary, or the gap alone beside
     /// the panel folded.
     fn render_between(&self, cx: &App) -> gpui::AnyElement {
-        if self.folded {
+        if self.is_folded() {
             div().flex_shrink_0().w(px(GAP)).into_any_element()
         } else {
             widths::handle(Boundary::Chat, cx).into_any_element()
@@ -156,7 +156,7 @@ impl Workspace {
 impl Workspace {
     /// The panel of the chat shown, or what it is folded to.
     fn render_chat(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
-        if self.folded {
+        if self.is_folded() {
             self.render_folded(cx).into_any_element()
         } else {
             self.render_panel(window, cx).into_any_element()
@@ -237,7 +237,7 @@ impl Workspace {
                 workspace.on_stage(window, cx, Stage::new_terminal);
             }))
             .on_action(cx.listener(|workspace, _: &ToggleChat, window, cx| {
-                workspace.fold(!workspace.folded, window, cx);
+                workspace.fold(!workspace.is_folded(), window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &OpenFile, window, cx| {
                 workspace.on_stage(window, cx, Stage::new_files);
