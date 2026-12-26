@@ -8,7 +8,7 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { test } = require("node:test");
 
-const { rowsOf, entriesOf, summaryOf, detailsOf } = require("../../src/daemon/phone/bubbles.js");
+const { rowsOf, entriesOf, summaryOf, detailsOf, timedOf } = require("../../src/daemon/phone/bubbles.js");
 
 const QUIET = "NOTHING TO TELL";
 const cases = JSON.parse(readFileSync(join(__dirname, "bubbles.json"), "utf8"));
@@ -16,7 +16,7 @@ const cases = JSON.parse(readFileSync(join(__dirname, "bubbles.json"), "utf8"));
 for (const { name, entries, asked = -1, running = false, rows } of cases) {
   test(name, () => {
     const read = rowsOf(entries, { asked, running, quiet: QUIET })
-      .map((row) => ({ row, summary: summaryOf(entries, row), details: detailsOf(row) }));
+      .map((row) => ({ row, summary: summaryOf(entries, row), details: detailsOf(row), timed: timedOf(row) }));
     assert.deepEqual(read, rows);
   });
 }

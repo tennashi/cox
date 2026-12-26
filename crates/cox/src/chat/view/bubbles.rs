@@ -4,7 +4,8 @@
 //! of words for the work behind it, and Cox's notes between them. The
 //! work itself, what the chats Cox opened reported among it, is drawn
 //! nowhere here: a click on its row, or on the reply under it, opens it
-//! over the conversation (see [`super::details`]).
+//! over the conversation (see [`super::details`]). Under a line of the
+//! human's, and under what Cox shows, is when it was said, small.
 
 use std::ops::Range;
 
@@ -18,6 +19,7 @@ use coxd::theme::{
 
 use super::ChatView;
 use super::entries::{Fold, INDENT};
+use crate::ui::clock::clock;
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::markdown::{self, Kind};
 use crate::vim::hints::Hinted as _;
@@ -91,6 +93,29 @@ impl ChatView {
         rows
     }
 
+    /// When what `row` tells the time of was said (see [`Row::timed`]),
+    /// as the float says a time, at `now`. None of an entry no time is
+    /// known of, as one a daemon that told none sent: it shows no time,
+    /// rather than a guess.
+    #[must_use]
+    pub fn said_at(&self, row: &Row, now: &jiff::Zoned) -> Option<String> {
+        let at = (*self.conversation.times().get(row.timed()?)?)?;
+        clock(at, now)
+    }
+
+    /// When `row` was said, under it, by the entry it is the time of.
+    fn render_time(&self, row: &Row) -> Option<gpui::Div> {
+        let said = self.said_at(row, &jiff::Zoned::now())?;
+        let timed = row.timed()?;
+        Some(
+            div()
+                .debug_selector(move || format!("time-{timed}"))
+                .text_size(px(11.))
+                .text_color(rgb(FAINT))
+                .child(said),
+        )
+    }
+
     /// `row`, the place numbered `place` of the conversation.
     pub(super) fn render_bubbles_row(
         &self,
@@ -99,7 +124,7 @@ impl ChatView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let element = match row {
-            Row::Said { at } => self.render_said(at.clone(), cx),
+            Row::Said { at } => self.render_said(row, at.clone(), cx),
             Row::Cox { .. } => self.render_cox(row, cx),
             Row::Line { at } => div()
                 .flex()
@@ -137,7 +162,7 @@ impl ChatView {
 
     /// A line of the human's in its bubble, and under it what they
     /// handed with it and the step they wrote it on.
-    fn render_said(&self, at: Range<usize>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_said(&self, row: &Row, at: Range<usize>, cx: &mut Context<Self>) -> AnyElement {
         let entries = self.conversation.entries();
         let first = at.start;
         let said = at.filter_map(|index| match entries.get(index)? {
@@ -155,10 +180,17 @@ impl ChatView {
         });
         // Every line among the entries was given the agent: one it was
         // not waits under the conversation (see [`super::unread`]).
+        let time = self.render_time(row);
+        let timed = time.is_some();
         let read = div()
             .debug_selector(move || format!("read-{first}"))
+            .flex()
+            .items_center()
+            .gap(px(4.))
             .text_size(px(11.))
             .text_color(rgb(FAINT))
+            .children(time)
+            .when(timed, |read| read.child("·"))
             .child(super::unread::READ);
         div()
             .flex()
@@ -199,6 +231,7 @@ impl ChatView {
             .gap(px(4.))
             .children(summary)
             .children(shown)
+            .children(self.render_time(row))
             .into_any_element()
     }
 

@@ -522,7 +522,7 @@ function connect(again = false) {
       thread: standing,
       kept: row ? row.kept : kept,
       key: row ? row.key : keyOf(kept),
-      entries: [], unread: [], from: 0, tag: null, state: null, steers: false, title: null, goal: null, settings: [], commands: [], came: false,
+      entries: [], times: [], unread: [], from: 0, tag: null, state: null, steers: false, title: null, goal: null, settings: [], commands: [], came: false,
     };
     contents.clear();
     closeSheets();
@@ -596,9 +596,14 @@ function hear(told) {
     // have changed meanwhile.
     if (patch.from !== undefined) {
       chat.entries = [];
+      chat.times = [];
       contents.clear();
     }
     chat.entries.length = patch.len;
+    // When each entry was said, by its place: none of one coxd told no
+    // time of, as a coxd of before it told any.
+    chat.times.length = patch.len;
+    for (const [at, said] of patch.times || []) chat.times[at] = said;
     for (const [at, entry] of patch.entries) {
       chat.entries[at] = entry;
       contents.delete(at);
@@ -2225,8 +2230,17 @@ function detailed(row) {
   return details !== null && details.of >= row.work.start && details.of < row.work.end;
 }
 
+// When `row` was said, as the page says a time, or nothing of a row that
+// tells no time, or whose entry coxd told no time of: it shows none
+// rather than a guess.
+function saidAt(row) {
+  const said = chat.times[timedOf(row)];
+  return said === undefined || said === null ? null : clock(said);
+}
+
 // What draws a row of each kind as a message, of the `entries` it was
-// read from, of which the one at `asked` waits for the human.
+// read from, of which the one at `asked` waits for the human. Under a
+// line of the human's, and under what Cox shows, is when it was said.
 const MESSAGES = {
   // The human's line in a bubble at the right, what they handed with it
   // under it. A line of pictures alone has no words, and no bubble.
@@ -2239,7 +2253,9 @@ const MESSAGES = {
     }
     // Every line among the entries was given the agent: one it was not
     // waits under the conversation (see `unreadPlace`).
-    return parts.length ? el("div", { class: "msg said" }, parts, el("div", { class: "receipt" }, "Read")) : null;
+    const said = saidAt(row);
+    const receipt = el("div", { class: "receipt" }, said === null ? "Read" : `${said} · Read`);
+    return parts.length ? el("div", { class: "msg said" }, parts, receipt) : null;
   },
   // What Cox shows at the left, a reply in a bubble and anything else as
   // it is, under one row of words that sums up the work that led to it,
@@ -2257,6 +2273,8 @@ const MESSAGES = {
       onclick: opens && open,
     }, opens ? "▸" : null, el("span", { class: row.live ? "mark" : "mark done" }), words);
     if (row.shows === null) return summary && el("div", { class: "msg cox" }, summary);
+    const said = saidAt(row);
+    const time = said === null ? null : el("div", { class: "said-at" }, said);
     const [kind, value] = kindOf(entries[row.shows]);
     if (row.shows === asked) {
       const told = JSON.stringify(value);
@@ -2266,7 +2284,7 @@ const MESSAGES = {
       }
       // The card stays where it is as the words over it change: taken
       // out and put back, it would lose the keyboard.
-      settle(asking.node, [summary, asking.card].filter(Boolean));
+      settle(asking.node, [summary, asking.card, time].filter(Boolean));
       return asking.node;
     }
     const shown = entryNode(row.shows, kind, value, false);
@@ -2282,7 +2300,7 @@ const MESSAGES = {
         };
       }
     }
-    return summary || shown ? el("div", { class: "msg cox" }, summary, shown) : null;
+    return summary || shown ? el("div", { class: "msg cox" }, summary, shown, shown && time) : null;
   },
   line(entries, row) {
     const [kind, value] = kindOf(entries[row.at]);
@@ -2465,6 +2483,7 @@ async function readEarlier() {
     .catch(() => null);
   if (!told || chat !== reading) return false;
   for (const [at, entry] of told.entries) reading.entries[at] = entry;
+  for (const [at, said] of told.times || []) reading.times[at] = said;
   reading.from = told.from;
   // The page holds more than coxd tagged.
   reading.tag = null;

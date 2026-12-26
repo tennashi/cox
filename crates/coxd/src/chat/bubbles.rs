@@ -69,6 +69,19 @@ impl Row {
         }
     }
 
+    /// The entry whose time the row tells, as when it was said: the
+    /// human's line, or what Cox shows. None of a row that tells no time,
+    /// as Cox's work that shows nothing yet, and a note, which says its
+    /// own when it has one.
+    #[must_use]
+    pub fn timed(&self) -> Option<usize> {
+        match self {
+            Self::Said { at } => Some(at.start),
+            Self::Cox { shows, .. } => *shows,
+            Self::Line { .. } | Self::Quiet { .. } => None,
+        }
+    }
+
     /// The words over what Cox shows, of the `entries` the row was read
     /// from: `1 report · 2 steps · 1 thought`, the reports counted by the
     /// chats that reported, `At work` for a turn that did nothing yet,
@@ -255,12 +268,14 @@ mod tests {
         rows: Vec<Read>,
     }
 
-    /// A row a case's entries read as, with its words and its details.
+    /// A row a case's entries read as, with its words, its details and
+    /// the entry whose time it tells.
     #[derive(Deserialize)]
     struct Read {
         row: Value,
         summary: Option<String>,
         details: Option<Range<usize>>,
+        timed: Option<usize>,
     }
 
     impl Case {
@@ -275,7 +290,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_each_case_to_its_rows_words_and_details() {
+    fn reads_each_case_to_its_rows_words_details_and_times() {
         for case in cases() {
             let entries = case.entries();
             let rows = rows(&entries, case.asked, case.running);
@@ -291,6 +306,7 @@ mod tests {
             for (row, read) in rows.iter().zip(&case.rows) {
                 assert_eq!(row.summary(&entries), read.summary, "{}", case.name);
                 assert_eq!(row.details(), read.details, "{}", case.name);
+                assert_eq!(row.timed(), read.timed, "{}", case.name);
             }
         }
     }

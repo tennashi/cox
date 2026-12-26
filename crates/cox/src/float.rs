@@ -55,6 +55,7 @@ use gpui::{
 use serde::{Deserialize, Serialize};
 
 use crate::chat::view::{ChatView, Look, Over, Row, SETTINGS_HEIGHT};
+use crate::ui::clock::clock;
 use crate::ui::depth::Stand as _;
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, app_icon, icon};
@@ -269,20 +270,6 @@ pub fn says(pill: Pill, now: &jiff::Zoned) -> String {
             .and_then(|next| clock(next, now))
             .map_or_default(|next| format!("Next wake {next}")),
     }
-}
-
-/// The time of day of `at`, in milliseconds since the epoch, as `20:05`,
-/// with the day before it, as `12/02 09:00`, on another day than `now`'s.
-fn clock(at: i64, now: &jiff::Zoned) -> Option<String> {
-    let at = jiff::Timestamp::from_millisecond(at)
-        .ok()?
-        .to_zoned(now.time_zone().clone());
-    let clock = if at.date() == now.date() {
-        "%H:%M"
-    } else {
-        "%m/%d %H:%M"
-    };
-    Some(at.strftime(clock).to_string())
 }
 
 /// When `wake`, which the thread booked, is due, at `now`, as its row
