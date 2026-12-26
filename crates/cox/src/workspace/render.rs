@@ -106,7 +106,12 @@ impl Workspace {
                 keys_edge(&self.stage_card, window, cx)
                     .filter(|_| Region::of(&window.context_stack()) != Region::Tabs),
             )
-            .child(self.float.render(self.beside_float(), window, cx))
+            .child(self.float.render(
+                self.beside_float(),
+                &|chat| self.key_of_kept(chat.number()),
+                window,
+                cx,
+            ))
     }
 }
 
