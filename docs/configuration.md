@@ -117,11 +117,10 @@ Every key is optional. Paths may be absolute or start with `~`.
   "raw": "~/notes/raw",
   "translation": {
     "language": "Japanese",
-    "server": {
-      "start": ["llama-server", "-m", "~/models/plamo-3-translate.gguf", "--host", "127.0.0.1", "--port", "{port}", "--jinja", "--no-prefill-assistant"],
-      "idle": 300,
-      "model": "plamo-3-translate",
-      "style": "plamo"
+    "engine": "llama.cpp",
+    "engines": {
+      "llama.cpp": {"model": "~/models/plamo-3-translate.gguf"},
+      "vLLM": {"url": "http://gpu-box:8000/v1"}
     }
   },
   "phone": {"port": 7421, "tailscale": true},
@@ -144,13 +143,24 @@ Every key is optional. Paths may be absolute or start with `~`.
 | `wiki` | Your wiki: Markdown pages the agents write, such as an Obsidian vault or a Git repository. | `wiki` in the home |
 | `raw` | Where agents keep the sources they read (`raw_keep`) in Cox's own chats, or when told to keep them for every project. A project's chats keep theirs in the project's `raw/`. | `raw` in the home |
 | `translation.language` | Your language. Text in English is translated into it, and other text into English. Without it, translation is off. | none |
-| `translation.agent` | The name of an agent to translate with. Cox does not read a `translation` that has both `agent` and `server`. | the agent a new chat starts |
-| `translation.server` | A server to translate with, in place of an agent: one that answers `/v1/chat/completions` as OpenAI's API does, such as `llama-server`, LM Studio or Ollama. It needs `url` or `start`. | none |
-| `translation.server.url` | The server's address, from `http://` or `https://`, with or without a final `/v1`. With `start`, `{port}` in it stands for the port Cox chose. | `http://127.0.0.1:{port}` with `start`, none without |
-| `translation.server.start` | The command that starts the server, as a list of words. `{port}` in a word stands for a free port that Cox chooses on `127.0.0.1`, and a word that starts with `~/` is a path from your home directory. `coxd` runs the command when it first has text to translate, waits until the server answers `/v1/models`, and stops the server when `coxd` ends. Without `start`, Cox only sends requests to `url`, and you run the server. | none |
-| `translation.server.idle` | With `start`, how many seconds the server stays without text to translate before `coxd` stops it. | `300` |
-| `translation.server.model` | The model's name, sent as `model` in each request. | none: the request names no model |
-| `translation.server.style` | `"plamo"` for a PLaMo Translate model: Cox sends the text alone, with the target language's code as `chat_template_kwargs.target_lang`. Without it, Cox tells the model how to translate in a system message. | none |
+| `translation.off` | `true` turns translation off and keeps the rest of the object. The switch of the **Translation** pane of the settings card writes it. | `false` |
+| `translation.agent` | The name of an agent to translate with. Cox does not read a `translation` that has both `agent` and `engine`, or both `agent` and `server`. | the agent a new chat starts |
+| `translation.engine` | The inference engine to translate with, in place of an agent: `llama.cpp`, `MLX`, `Ollama` or `LM Studio`, or the name of one of `engines`. See [Translating with an engine](#translating-with-an-engine). With it, `server` is not used. | none |
+| `translation.engines` | What you chose of each engine, by its name. An engine Cox knows needs no entry. Any other name is an engine of your own, which needs `url` or `start`. | none |
+| `translation.engines.<name>.model` | The model: a file's path for `llama.cpp`, and for the others the id the engine knows it by. | the first model found whose name tells that it translates, or else the first found |
+| `translation.engines.<name>.dialect` | How the model is asked. `"plamo"` is for a PLaMo Translate model: Cox sends the text alone, with the target language's code as `chat_template_kwargs.target_lang`. `"chat"` tells the model how to translate in a system message. | `"plamo"` for a model whose name has `plamo` and `translate`, `"chat"` for any other |
+| `translation.engines.<name>.binary` | For `llama.cpp` and `MLX`, the program Cox starts: an absolute path, or one from `~/`. | the first `llama-server`, or `mlx_lm.server`, found |
+| `translation.engines.<name>.args` | For `llama.cpp` and `MLX`, words added to the command Cox starts the engine with, as a list. | none |
+| `translation.engines.<name>.url` | For `Ollama`, `LM Studio` and an engine of your own that runs already, its address, from `http://` or `https://`, with or without a final `/v1`. With `start`, `{port}` in it stands for the port Cox chose. | `http://127.0.0.1:11434` for `Ollama`, `http://127.0.0.1:1234` for `LM Studio`, `http://127.0.0.1:{port}` with `start` |
+| `translation.engines.<name>.start` | For an engine of your own, the command that starts it, as a list of words. `{port}` in a word stands for a free port that Cox chooses on `127.0.0.1`, `{model}` for the model, and a word that starts with `~/` is a path from your home directory. | none |
+| `translation.engines.<name>.models` | With `start`, the folder Cox looks for `.gguf` models in. | none |
+| `translation.engines.<name>.idle` | For an engine Cox starts, how many seconds it stays without text to translate before `coxd` stops it. | `300` |
+| `translation.server` | Still read, for a `settings.json` written before `engine`: a server to translate with, one that answers `/v1/chat/completions` as OpenAI's API does. It needs `url` or `start`. The **Translation** pane lists it as the engine `Server`, and moves it to `engines` once you change it there, or choose an agent. | none |
+| `translation.server.url` | Still read. The server's address, from `http://` or `https://`, with or without a final `/v1`. With `start`, `{port}` in it stands for the port Cox chose. | `http://127.0.0.1:{port}` with `start`, none without |
+| `translation.server.start` | Still read. The command that starts the server, as a list of words. `{port}` in a word stands for a free port that Cox chooses on `127.0.0.1`, and a word that starts with `~/` is a path from your home directory. Without `start`, Cox only sends requests to `url`, and you run the server. | none |
+| `translation.server.idle` | Still read. With `start`, how many seconds the server stays without text to translate before `coxd` stops it. | `300` |
+| `translation.server.model` | Still read. The model's name, sent as `model` in each request. | none: the request names no model |
+| `translation.server.style` | Still read. `"plamo"` for a PLaMo Translate model, as `dialect` says it of an engine. | none |
 | `phone` | `true` turns on the page for the phone: `coxd` serves it on `127.0.0.1`, and an installed Cox runs `tailscale serve` to hand it to your tailnet. An object, such as `{"port": 7421}`, turns it on too. Cox serves no page when `settings.json` cannot be read, or when `phone` is anything else. | `false` |
 | `phone.on` | `false` turns the page off and keeps the rest of the object. The **Phone** switch of the settings card writes it. | `true` |
 | `phone.port` | The port of the page for the phone. The relay, which passes the pages served on the Mac's own address on to the phone, listens on the next port, and the sketches' mocks are served on the one after, with the HTML files an agent serves to the phone when you ask it to. | `7421` |
@@ -180,6 +190,39 @@ runs `tailscale serve --https=<port> off` for each port of the tailnet
 that it had handed to the page or to the relay. It leaves what
 `tailscale serve` hands to anything else. An installed Cox that starts
 with the page off does the same for what an earlier `coxd` left.
+
+### Translating with an engine
+
+Cox can translate with an inference engine you already run models with,
+in place of an agent. Cox keeps no models and downloads none: the
+**Translation** pane of the settings card lists the engines, with the
+programs and the models it finds of each on this machine, and `Use`
+writes the one you choose as `translation.engine`. A click on a model,
+or on a program, writes it to that engine's entry of
+`translation.engines`. With nothing chosen, the engine translates with
+the first model found whose name tells that it translates, or else with
+the first found.
+
+| Engine | How it runs | Models Cox finds |
+| --- | --- | --- |
+| `llama.cpp` | `coxd` starts `llama-server -m <model> --host 127.0.0.1 --port <port> --jinja`, then `args`, when it first has text to translate, and stops it after `idle` seconds without text. For a PLaMo Translate model it adds `--no-prefill-assistant`. | `.gguf` files in `~/models`, in llama.cpp's cache, in Hugging Face's cache and in LM Studio's models |
+| `MLX` | `coxd` starts `mlx_lm.server --model <model> --host 127.0.0.1 --port <port>`, then `args`, the same way. | the MLX repositories in Hugging Face's cache |
+| `Ollama` | You run it. Cox sends requests to `url`. | what it lists at `/api/tags` |
+| `LM Studio` | You run it. Cox sends requests to `url`. | what it lists at `/v1/models`, and what it downloaded into `~/.lmstudio/models` |
+| one of your own with `url` | You run it. It answers `/v1/chat/completions` as OpenAI's API does. | what it lists at `/v1/models` |
+| one of your own with `start` | `coxd` starts the command, as it does `llama-server`. | `.gguf` files in `models` |
+
+Cox looks for `llama-server` and `mlx_lm.server` where it looks for
+[the tools it runs](#the-tools-cox-runs). `Add engine…` on the pane adds
+one of your own, and `Remove` takes it out.
+
+Cox tells from a model's name how to ask it: a model whose name has
+`plamo` and `translate` is a PLaMo Translate model, and any other is
+told how to translate in a system message. `dialect` says it for a
+model whose name does not.
+
+`settings.json` holds no API key, so an engine that asks for one is not
+reached yet.
 
 ### The tools Cox runs
 
@@ -3687,6 +3730,7 @@ named as one of its own plugins, such as `plugins/wiki`.
 | `COX_APALACHE_JAR` | The `apalache.jar` that TLC is taken from, in place of the one Quint fetched into `~/.quint`, and of the one chosen on the **Tools** pane of the settings card. See [A model searched in every state](#a-model-searched-in-every-state). |
 | `JAVA_HOME` | The JDK whose `bin/java` runs TLC, in place of the `java` chosen on the **Tools** pane of the settings card. |
 | `QUINT_HOME` | Where Quint keeps the Apalache it fetches, which Cox looks for `apalache.jar` in, in place of `~/.quint`. |
+| `HF_HOME` | Where Hugging Face's tools keep what they download, which Cox looks for models to [translate with](#translating-with-an-engine) in, in place of `~/.cache/huggingface`. |
 | `OTEL_METRIC_EXPORT_INTERVAL` | How often `coxd` and the window send their [telemetry](#telemetry), in milliseconds, when it is on. `60000` by default. |
 | `COX_SERVER_<NAME>_VERSION`, `COX_SERVER_<NAME>_SOURCE` | The version, and the source, of the language server `<name>` that Cox gets. See [Where Cox gets a server](#where-cox-gets-a-server). |
 | `ANDROID_HOME`, `ANDROID_SDK_ROOT` | The Android SDK whose emulator and `adb` Cox runs. The **Android** pane of the settings card chooses the same, as `android.sdk` in `settings.json`, and the variable wins. |
