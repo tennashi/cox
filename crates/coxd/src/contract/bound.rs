@@ -222,11 +222,12 @@ pub(crate) fn bound(
 }
 
 impl Bound {
-    /// Its file as a check of a trace of the folder `within` names it:
-    /// from that folder when the contract is of it too, so that a check
-    /// in CI and one in Cox write the same, else from the project's.
-    pub fn file_from(&self, within: &Path) -> String {
-        if self.home.within == within {
+    /// Its file as a check of a trace whose files are named from `top`
+    /// names it: from that folder when the contract's are too, so that a
+    /// check in CI and one in Cox write the same, else from the
+    /// project's.
+    pub fn file_from(&self, top: &Path) -> String {
+        if self.home.top() == top {
             self.home.local()
         } else {
             self.file.clone()

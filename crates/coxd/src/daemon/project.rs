@@ -12,8 +12,23 @@ use cox_core::store::ProjectId;
 
 use super::Daemon;
 use super::wire::FromDaemon;
+use crate::ael::placement::{self, Placement};
 use crate::chat::conversation::{Entry, Proposed, State};
 use crate::storage;
+
+/// Gives the project in `folder` its choice of where its AEL is kept,
+/// when it has none and its folder is there (see [`Placement::settle`]).
+pub(super) fn settle_ael(folder: &Path) {
+    if !folder.is_dir() {
+        return;
+    }
+    if let Err(error) = Placement::settle(folder) {
+        tracing::error!(
+            "where {} keeps its AEL is not settled: {error}",
+            folder.display()
+        );
+    }
+}
 
 impl Daemon {
     /// Renames the project kept as `project` `name`, and its folder with
@@ -102,10 +117,24 @@ impl Daemon {
     }
 
     /// Moves the directory `from` of the project in `project` to `to`,
-    /// with what Cox keeps of the stage there; answers whether it moved.
+    /// with what Cox keeps of the stage there and the specification the
+    /// project keeps of it; answers whether it moved.
     fn move_directory(&self, project: &Path, from: &Path, to: &Path) -> bool {
+        fn name(folder: &Path) -> Option<&str> {
+            folder.file_name()?.to_str()
+        }
+        let (Some(was), Some(now)) = (name(from), name(to)) else {
+            return false;
+        };
+        if let Err(why) = placement::directory_renamed(project, was, now) {
+            tracing::error!("{} is not renamed: {why}", from.display());
+            return false;
+        }
         if let Err(error) = std::fs::rename(from, to) {
             tracing::error!("{} is not renamed: {error}", from.display());
+            if let Err(why) = placement::directory_renamed(project, now, was) {
+                tracing::error!("its specification is not named back: {why}");
+            }
             return false;
         }
         let moved = cox_core::moved::Moved { from, to };
@@ -168,6 +197,20 @@ impl Daemon {
             return;
         }
         project.about = about;
+        self.tell_listing();
+    }
+
+    /// Keeps `ael` as where the project at `index` keeps the AEL of its
+    /// repositories, for what reads one from now on. No file moves.
+    pub(super) fn keep_ael(&mut self, index: usize, ael: Placement) {
+        let folder = &self.projects[index].folder;
+        if let Err(error) = ael.keep(folder) {
+            tracing::error!(
+                "where {} keeps its AEL is not kept: {error}",
+                folder.display()
+            );
+            return;
+        }
         self.tell_listing();
     }
 

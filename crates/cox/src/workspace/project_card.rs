@@ -31,9 +31,9 @@ use std::sync::Arc;
 
 use cox_core::store::ProjectId;
 use gpui::{
-    App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Image,
-    KeyBinding, MouseButton, ScrollHandle, SharedString, Subscription, Window, actions, div, img,
-    prelude::*, px, rgb,
+    App, ClickEvent, Context, Div, Entity, EventEmitter, FocusHandle, Focusable, FontWeight, Image,
+    KeyBinding, MouseButton, ScrollHandle, SharedString, Stateful, Subscription, Window, actions,
+    div, img, prelude::*, px, rgb,
 };
 
 use crate::ui::button::{INPUT_HEIGHT, Kind, button};
@@ -41,10 +41,12 @@ use crate::ui::card;
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::input::{LineInput, Submitted};
+use crate::ui::switch::switch;
 use crate::ui::tip;
 use crate::vim::Move;
 use crate::vim::hints::Hinted as _;
 use coxd::paths::shortened;
+use coxd::placement::Placement;
 use coxd::theme::{ACCENT, ASKING, BORDER, DIM, FAILED, FAINT, FOREGROUND, HOVER, RAISED};
 use coxd::worktrees::{self, Worktree};
 
@@ -93,6 +95,10 @@ pub struct SetAbout(pub String);
 /// The human closed the card.
 pub struct Dismissed;
 
+/// The human chose where the project keeps the AEL of its repositories.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct KeepAel(pub Placement);
+
 /// What the human asks of the project's icon (see
 /// [`coxd::project_icon`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,6 +128,8 @@ pub struct Standing {
     pub drawing: Drawing,
     /// What it is, as each chat's agent is told, if the human set it.
     pub about: Option<String>,
+    /// Where it keeps the AEL of its repositories.
+    pub ael: Placement,
     /// Its chats not done, by the numbers they are kept by, which Cox
     /// leaves the worktrees made for be.
     pub busy: Vec<i64>,
@@ -732,6 +740,7 @@ impl ProjectCard {
                 self.about.read(cx).text()
             )))
             .chain(std::iter::once(self.described_icon()))
+            .chain(std::iter::once(described_ael(self.standing.ael)))
             .chain(self.directories.iter().flat_map(|directory| {
                 std::iter::once(format!(
                     "Directory {}{}",
@@ -862,6 +871,18 @@ impl ProjectCard {
              project's folder."
                 .to_owned(),
             FAINT,
+        )
+    }
+
+    /// The switch of where the project keeps the AEL of its repositories,
+    /// which a click turns at once.
+    fn render_ael(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let kept = self.standing.ael;
+        ael_part(
+            kept,
+            Some("Switching moves no file."),
+            switch("project-ael-switch", kept == Placement::Repository)
+                .on_hint_click(cx.listener(move |_, _, _, cx| cx.emit(KeepAel(other(kept))))),
         )
     }
 
@@ -1280,6 +1301,7 @@ impl EventEmitter<Rename> for ProjectCard {}
 impl EventEmitter<SetAbout> for ProjectCard {}
 impl EventEmitter<Dismissed> for ProjectCard {}
 impl EventEmitter<ToIcon> for ProjectCard {}
+impl EventEmitter<KeepAel> for ProjectCard {}
 
 /// What the card says of the project whose folder, `folder`, is not
 /// there.
@@ -1347,9 +1369,78 @@ impl Render for ProjectCard {
                     .child(self.render_name(keyboard.as_ref(), cx))
                     .child(self.render_about(keyboard.as_ref(), cx))
                     .child(self.render_icon(cx))
+                    .child(self.render_ael(cx))
                     .child(self.render_directories(keyboard.as_ref(), cx)),
             )
     }
+}
+
+/// The other place than `kept`, which the switch turns to.
+fn other(kept: Placement) -> Placement {
+    match kept {
+        Placement::Project => Placement::Repository,
+        Placement::Repository => Placement::Project,
+    }
+}
+
+/// The line `cox --inspect state` says of where a project keeps the AEL
+/// of its repositories.
+fn described_ael(kept: Placement) -> String {
+    format!(
+        "AEL kept in {}",
+        match kept {
+            Placement::Project => "the project's folder",
+            Placement::Repository => "the repository",
+        }
+    )
+}
+
+/// The part of a card that says where the project keeps the AEL of its
+/// repositories, `kept`, with the `switch` that turns it and, after what
+/// it says of the place, `more`. What it says of the other place is laid
+/// out with it, unseen, so that the part is as tall whichever is kept,
+/// and the switch stays under the pointer that turns it.
+fn ael_part(kept: Placement, more: Option<&'static str>, switch: Stateful<Div>) -> Div {
+    let said = |of: Placement| {
+        let said = match of {
+            Placement::Project => {
+                "The map's specification and its contracts are in the project's folder, in \
+                 ael/, one for each repository and all its worktrees. Git sees nothing of them."
+            }
+            Placement::Repository => "They are in each checkout, in .ael and .cox, on its branch.",
+        };
+        let said = more.map_or_else(|| said.to_owned(), |more| format!("{said} {more}"));
+        div().when(of != kept, Styled::invisible).child(said)
+    };
+    div()
+        .mb_3()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(label("AEL"))
+        .child(
+            div().flex().items_center().gap_2().child(switch).child(
+                div()
+                    .text_size(px(13.))
+                    .text_color(rgb(FOREGROUND))
+                    .child("Keep it in the repository"),
+            ),
+        )
+        .child(
+            div()
+                .relative()
+                .text_size(px(12.))
+                .text_color(rgb(FAINT))
+                // The longer of the two is the one that takes the room.
+                .child(said(Placement::Project))
+                .child(
+                    said(Placement::Repository)
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0(),
+                ),
+        )
 }
 
 /// The heading of a part of the card, as `NAME`.
@@ -1377,6 +1468,7 @@ mod tests {
             icon: None,
             drawing: Drawing::Unable,
             about: None,
+            ael: coxd::placement::Placement::Project,
             busy: Vec::new(),
         }
     }

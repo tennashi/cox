@@ -7,10 +7,13 @@ use serde_json::json;
 
 use super::*;
 
+/// A folder that is no repository's, for a chat to work in.
+const NOWHERE: &str = "/work/shop";
+
 /// The text of the prompt `draft_map` with `arguments`, with the
-/// human's workflow in `workflow`.
+/// human's workflow in `workflow`, for a chat in [`NOWHERE`].
 fn draft_map_says(workflow: Option<&Path>, arguments: &serde_json::Value) -> String {
-    let got = asked_in(workflow, arguments).unwrap();
+    let got = asked_in(workflow, arguments, Path::new(NOWHERE)).unwrap();
     got["messages"][0]["content"]["text"]
         .as_str()
         .unwrap()
@@ -57,7 +60,7 @@ fn the_draft_prompt_is_filled_with_its_argument_or_its_default_and_no_format_fol
     );
     assert_eq!(draft_map_says(None, &json!({ "around": " " })), defaulted);
     assert_eq!(
-        asked_in(None, &json!({ "around": 3 })).unwrap_err(),
+        asked_in(None, &json!({ "around": 3 }), Path::new(NOWHERE)).unwrap_err(),
         "around is to be a string"
     );
     assert_eq!(
@@ -79,10 +82,14 @@ fn the_draft_prompt_is_the_humans_once_they_keep_one() {
         "Draft the system for {around}.\n",
     )
     .unwrap();
+    let kept = draft_map_says(Some(workflow.path()), &arguments);
+    let (text, placed) = kept.split_once("\n\n").unwrap();
+    assert_eq!(text, "Draft the system for buyers.");
     assert_eq!(
-        draft_map_says(Some(workflow.path()), &arguments),
-        "Draft the system for buyers."
+        placed,
+        crate::named::Project::of(Path::new(NOWHERE)).ael_told()
     );
+    assert!(placed.contains("`/work/shop/`"), "{placed}");
 
     std::fs::remove_file(workflow.path().join("map/draft.md")).unwrap();
     assert_eq!(draft_map_says(Some(workflow.path()), &arguments), own);
@@ -158,7 +165,7 @@ async fn draft_map_refuses_a_specification_somebody_wrote_or_git_tracks_and_a_fo
         "{refused}"
     );
     std::fs::remove_dir_all(folder.path().join(".ael")).unwrap();
-    crate::ael::draft::drafted(folder.path(), &json!({}), true).unwrap();
+    crate::ael::draft::drafted(&Workspace::beside(folder.path()), &json!({}), true).unwrap();
     assert!(system.is_file());
     let told = draft_map(&json!({}), folder.path()).await.unwrap();
     assert!(told.contains("- `cmd/server`"), "a draft is no refusal");
@@ -175,4 +182,85 @@ async fn draft_map_refuses_a_specification_somebody_wrote_or_git_tracks_and_a_fo
             .unwrap_err()
             .contains("is in no Git repository")
     );
+}
+
+#[test]
+fn draft_map_writes_where_the_project_keeps_the_specification_and_nothing_in_a_checkout() {
+    use crate::testing::{run_git, untouched};
+    let kept = crate::testing::TempDir::new();
+    crate::ael::tests::programs(kept.path());
+    let project = crate::testing::TempDir::new();
+    let root = project.path();
+    crate::placement::Placement::Project.keep(root).unwrap();
+    let checkout = root.join("directories/scan");
+    std::fs::create_dir_all(checkout.join("cmd/server")).unwrap();
+    run_git(&checkout, &["init", "--quiet"]).unwrap();
+    std::fs::write(checkout.join("go.mod"), "module example.com/scan\n").unwrap();
+    let entry = checkout.join("cmd/server/main.go");
+    std::fs::write(entry, "package main\n\nfunc main() {}\n").unwrap();
+    run_git(&checkout, &["add", "-A"]).unwrap();
+    run_git(&checkout, &["commit", "--quiet", "-m", "first"]).unwrap();
+    let worktree = root.join("worktrees/scan/fix-retry");
+    std::fs::create_dir_all(worktree.parent().unwrap()).unwrap();
+    let add = ["worktree", "add", "--quiet", worktree.to_str().unwrap()];
+    run_git(&checkout, &add).unwrap();
+    let spec = root.join("ael/scan");
+    let placed = format!("`.ael/` and `.cox/` are in `{}/`", spec.display());
+
+    for cwd in [&checkout, &worktree] {
+        let asked = untouched(cwd, || drafted(cwd, None, false)).unwrap();
+        assert!(
+            asked.contains("- `cmd/server`: a program `server`"),
+            "{asked}"
+        );
+        assert!(asked.contains(&placed), "{asked}");
+        assert!(!spec.exists(), "asking writes nothing");
+
+        let told = untouched(cwd, || drafted(cwd, Some(&json!({})), true)).unwrap();
+        assert!(told.starts_with("Wrote the map of `scan`"), "{told}");
+        assert!(
+            told.contains("pin/needs-update"),
+            "what the check found: {told}"
+        );
+        assert!(told.contains(&placed), "{told}");
+        assert!(spec.join(".ael/system.k").is_file());
+        assert!(spec.join(".cox/c4.k").is_file());
+        assert!(!cwd.join(".ael").exists() && !cwd.join(".cox").exists());
+        std::fs::remove_dir_all(&spec).unwrap();
+    }
+    let runs = std::fs::read_to_string(kept.path().join("log")).unwrap();
+    assert!(runs.contains("ael --no-daemon --root "), "{runs}");
+    assert!(!runs.contains(&root.display().to_string()), "{runs}");
+
+    // A specification the checkout has, committed, is neither read nor
+    // written: it refuses nothing.
+    std::fs::create_dir(checkout.join(".ael")).unwrap();
+    std::fs::write(checkout.join(".ael/system.k"), "import ael\n").unwrap();
+    run_git(&checkout, &["add", "-A"]).unwrap();
+    run_git(&checkout, &["commit", "--quiet", "-m", "its own"]).unwrap();
+    untouched(&checkout, || drafted(&checkout, Some(&json!({})), true)).unwrap();
+    assert!(spec.join(".ael/system.k").is_file());
+    assert_eq!(
+        std::fs::read_to_string(checkout.join(".ael/system.k")).unwrap(),
+        "import ael\n"
+    );
+
+    // One somebody wrote where the project keeps it is not written over.
+    std::fs::write(spec.join(".ael/system.k"), "import ael\n").unwrap();
+    let refused = drafted(&worktree, Some(&json!({})), true).unwrap_err();
+    assert!(
+        refused.starts_with("`.ael/system.k` is no draft of `draft_map`'s"),
+        "{refused}"
+    );
+    assert!(refused.contains(&placed), "where that file is: {refused}");
+    assert!(refused.ends_with(&Project::of(&worktree).ael_told()));
+    std::fs::remove_dir_all(spec.join(".cox")).unwrap();
+    std::fs::remove_file(spec.join(".ael/system.k")).unwrap();
+    std::fs::remove_file(spec.join(".ael/containers.k")).unwrap();
+    let refused = drafted(&worktree, None, false).unwrap_err();
+    assert!(
+        refused.contains(&format!("is in `{}`", spec.display())),
+        "{refused}"
+    );
+    crate::ael::tools::on_this_thread(None);
 }

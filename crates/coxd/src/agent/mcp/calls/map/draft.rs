@@ -9,6 +9,8 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::{TO_SETTLE, drift, unused};
+use crate::ael::Workspace;
+use crate::named::Project;
 use crate::workflow;
 
 /// The tool that drafts the map of a repository, and the prompt of the
@@ -75,29 +77,31 @@ pub(in crate::agent::mcp::calls) fn prompt() -> Value {
 
 /// The prompt `draft_map`, as `prompts/get` answers it, with its
 /// `arguments` filled in.
-pub(in crate::agent::mcp::calls) fn asked(arguments: &Value) -> Result<Value, String> {
-    asked_in(Some(crate::settings::workflow().as_path()), arguments)
+pub(in crate::agent::mcp::calls) fn asked(arguments: &Value, cwd: &Path) -> Result<Value, String> {
+    asked_in(Some(crate::settings::workflow().as_path()), arguments, cwd)
 }
 
 /// As [`asked`], with the human's workflow in `workflow`.
 pub(in crate::agent::mcp::calls) fn asked_in(
     workflow: Option<&Path>,
     arguments: &Value,
+    cwd: &Path,
 ) -> Result<Value, String> {
     let around = super::super::argument(arguments, "around", TO_SETTLE)?;
     let text = workflow::MAP_DRAFT.say_in(workflow, &[("around", around)]);
+    let text = format!("{}\n\n{}", text.trim_end(), super::ael_told(cwd));
     Ok(json!({
         "description": "Draft the C4 map from the repository's facts",
         "messages": [{
             "role": "user",
-            "content": { "type": "text", "text": text.trim_end() },
+            "content": { "type": "text", "text": text },
         }],
     }))
 }
 
 /// The repository the folder `cwd` is in: the nearest folder at or
 /// above it with `.git`.
-fn repository(cwd: &Path) -> Result<&Path, String> {
+pub(super) fn repository(cwd: &Path) -> Result<&Path, String> {
     let found = cwd.ancestors().find(|folder| folder.join(".git").exists());
     found.ok_or_else(|| {
         format!(
@@ -108,15 +112,15 @@ fn repository(cwd: &Path) -> Result<&Path, String> {
     })
 }
 
-/// What `ael check` finds of the specification just written in `root`,
-/// and what Cox leaves out of its map, in the words `show_map` tells
-/// them in.
-fn checked(root: &Path) -> String {
-    let read = crate::ael::read(root);
+/// What `ael check` finds of the specification just written, `of`, and
+/// what Cox leaves out of its map, in the words `show_map` tells them
+/// in.
+fn checked(of: &Workspace) -> String {
+    let read = of.read();
     match &read.bundle {
         Ok(bundle) => {
-            let files = crate::ael::map::files_of(root);
-            let map = crate::ael::map::generated(bundle, &files, "");
+            let files = crate::ael::map::files_of(of.code());
+            let map = crate::ael::map::generated(bundle, &files, &crate::ael::Shown::default());
             let found = drift(&map, true, crate::ael::AEL, &BTreeSet::new());
             format!("{found}{}", unused(&bundle.problems))
         }
@@ -132,21 +136,29 @@ fn checked(root: &Path) -> String {
 /// What `draft_map` answers for the repository in `root`: without a
 /// `meaning`, its facts and the form of the meaning; with one, what was
 /// written and what the check found, with `defaults` for the names the
-/// meaning lacks.
+/// meaning lacks. Each answer, a refusal too, ends with where the
+/// specification is (see [`Project::ael_told`]), which is not the
+/// checkout of a chat whose project keeps it.
 fn drafted(root: &Path, meaning: Option<&Value>, defaults: bool) -> Result<String, String> {
     use crate::ael::draft;
-    if let Some(why) = draft::refused(root) {
-        return Err(why);
-    }
-    let Some(meaning) = meaning else {
-        return Ok(draft::asked(root));
+    let project = Project::of(root);
+    let of = project.own_ael();
+    let told = || {
+        if let Some(why) = draft::refused(&of) {
+            return Err(why);
+        }
+        let Some(meaning) = meaning else {
+            return Ok(draft::asked(&of));
+        };
+        let drafted = draft::drafted(&of, meaning, defaults)?;
+        Ok(format!(
+            "{}{}",
+            draft::told::written(&drafted),
+            checked(&of)
+        ))
     };
-    let drafted = draft::drafted(root, meaning, defaults)?;
-    Ok(format!(
-        "{}{}",
-        draft::told::written(&drafted),
-        checked(root)
-    ))
+    let placed = |told: String| format!("{told}\n\n{}", project.ael_told());
+    told().map(placed).map_err(placed)
 }
 
 /// Drafts the map of the repository the chat's folder `cwd` is in, as
@@ -190,10 +202,10 @@ pub fn draft_map_in_shell(arguments: &[String]) -> Result<String, String> {
     };
     match arguments[..] {
         ["facts", root] => drafted(&whole(root)?, None, false),
-        ["facts", root, "--json"] => {
-            serde_json::to_string_pretty(&crate::ael::draft::measured(&whole(root)?))
-                .map_err(|error| error.to_string())
-        }
+        ["facts", root, "--json"] => serde_json::to_string_pretty(&crate::ael::draft::measured(
+            &Project::of(&whole(root)?).own_ael(),
+        ))
+        .map_err(|error| error.to_string()),
         ["write", root, meaning] | ["write", root, meaning, "--defaults"] => {
             let text = std::fs::read_to_string(meaning)
                 .map_err(|error| format!("{meaning} was not read: {error}"))?;

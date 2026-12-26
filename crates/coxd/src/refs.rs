@@ -133,7 +133,7 @@ impl Atlas {
     /// working there does.
     pub fn of(folder: &Path, map: Option<&str>, repository: Option<&str>, root: &Path) -> Self {
         let maps = crate::map::list(folder);
-        let project = crate::worktrees::project_of(folder).map_or(folder, |(project, _)| project);
+        let (project, _) = crate::named::project_of(folder);
         let named = match map {
             None => maps.first(),
             Some(map) => maps.iter().find(|named| named.name == map).or_else(|| {
@@ -146,8 +146,12 @@ impl Atlas {
             if let Some(declared) = declared.iter().find(|declared| declared.named == *named) {
                 // What `.ael/` says has no vocabulary whose text the
                 // writers of its states are kept by.
-                let read = crate::ael::read(&declared.within);
-                let map = crate::ael::map::generated(read.bundle.as_ref().ok()?, &[], "");
+                let read = declared.ael.read();
+                let map = crate::ael::map::generated(
+                    read.bundle.as_ref().ok()?,
+                    &[],
+                    &crate::ael::Shown::default(),
+                );
                 return Some(((named.name.clone(), Legend::of_generated(&map)), None));
             }
             let text = std::fs::read_to_string(project.join(&named.file)).ok()?;

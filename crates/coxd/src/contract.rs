@@ -588,7 +588,7 @@ pub fn listed(folder: &Path, seen: Option<&str>) -> Contracts {
     let project = Project::of(folder);
     let mut sum = Sha256::new();
     for place in &project.places {
-        stamp_all(&mut sum, &place.within);
+        stamp_all(&mut sum, place);
     }
     crate::trace::stamp_all(&project, &mut sum);
     let tag = tagged(sum);
@@ -724,7 +724,7 @@ pub(crate) fn told_in(
     let file = project.shown(&named.path);
     let evidence_file = named.evidence().map(|file| project.shown(&file));
     let mut sum = Sha256::new();
-    stamp_home(&mut sum, &named.home);
+    stamp_home(&mut sum, &named.home, &project.places[named.place]);
     if named.before.is_some() {
         // The commands that move it name the traces that go with it.
         crate::trace::stamp_all(&project, &mut sum);
@@ -1139,22 +1139,25 @@ fn named(project: &Project) -> Vec<File> {
 /// of `kept`, those in the repository's `contracts`, which is the one
 /// its name is asked of.
 fn declared_in(place: &Kept, index: usize, kept: &BTreeSet<String>) -> Vec<File> {
-    if !crate::ael::is_backed(&place.within) {
+    if !place.ael.is_backed() {
         return Vec::new();
     }
-    let file = |stem: &str, at: &str, declared| File {
+    let file = |stem: &str, folder: &str, declared| File {
         name: place.name(stem),
         home: Home {
             within: place.within.clone(),
             stem: stem.to_owned(),
-            at: Some(at.to_owned()),
+            by: shelf::By::Ael {
+                spec: place.ael.spec().to_owned(),
+                folder: folder.to_owned(),
+            },
         },
-        path: place.within.join(crate::ael::AEL),
+        path: place.ael.spec().join(crate::ael::AEL),
         before: None,
         place: index,
         declared: Some(declared),
     };
-    let read = crate::ael::read(&place.within);
+    let read = place.ael.read();
     if let Err(problems) = &read.bundle {
         return vec![file(
             crate::ael::MAP,
@@ -1187,26 +1190,27 @@ fn stem_before(file: &str) -> Option<&str> {
     file.strip_suffix(".json").filter(|stem| !stem.is_empty())
 }
 
-/// Adds the files of the contracts of `within`, the folder that holds
-/// `contracts`, as they are now to `sum`, but for their runs.
-pub(crate) fn stamp_all(sum: &mut Sha256, within: &Path) {
+/// Adds the files of the contracts of `place` as they are now to `sum`,
+/// but for their runs.
+pub(crate) fn stamp_all(sum: &mut Sha256, place: &Kept) {
+    let within = &place.within;
     stamp(sum, &within.join(CONTRACTS), |_| true);
     for stem in shelf::homes(within) {
         stamp(sum, &within.join(CONTRACTS).join(stem), |_| true);
     }
-    if crate::ael::is_backed(within) {
-        sum.update(crate::ael::stamp(within));
-        for (_, folder) in crate::ael::homes(within) {
-            stamp(sum, &within.join(folder), |_| true);
+    if place.ael.is_backed() {
+        sum.update(place.ael.stamp());
+        for (_, folder) in place.ael.homes() {
+            stamp(sum, &place.ael.spec().join(folder), |_| true);
         }
     }
 }
 
-/// Adds the files of the contract of `home` to `sum`, and the one beside
-/// it that is not read.
-fn stamp_home(sum: &mut Sha256, home: &Home) {
-    if home.at.is_some() {
-        sum.update(crate::ael::stamp(&home.within));
+/// Adds the files of the contract of `home`, one of `place`, to `sum`,
+/// and the one beside it that is not read.
+fn stamp_home(sum: &mut Sha256, home: &Home, place: &Kept) {
+    if matches!(home.by, shelf::By::Ael { .. }) {
+        sum.update(place.ael.stamp());
     }
     stamp(sum, &home.folder(), |_| true);
     stamp(sum, &home.within.join(CONTRACTS), |file| {

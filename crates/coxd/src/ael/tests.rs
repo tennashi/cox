@@ -11,10 +11,12 @@ use cox_editor::map::vocabulary::{Effect, Outer, Side};
 use serde_json::{Value, json};
 
 use super::contract::Written;
+use super::placement::Placement;
 use super::read::{self, Bundle};
 use super::tools::{self, Tools};
+use super::workspace::{Shown, Workspace};
 use crate::refs::{Atlas, Ref};
-use crate::testing::{TempDir, run_git};
+use crate::testing::{TempDir, run_git, untouched};
 
 const INSPECTED: &str = include_str!("testdata/inspect.json");
 const CHECKED: &str = include_str!("testdata/check.json");
@@ -47,6 +49,13 @@ fn inspected_with(change: impl Fn(&str, &mut Value)) -> String {
         }
     }
     inspected.to_string()
+}
+
+/// What the paths of the repository `shop`, which keeps its own
+/// specification, start with from its project's folder.
+fn in_the_shop() -> Shown {
+    let checkout = Workspace::beside(Path::new("/project/directories/shop"));
+    checkout.shown(Path::new("/project")).unwrap()
 }
 
 fn written(bundle: &Bundle) -> Written {
@@ -106,7 +115,7 @@ esac
 /// Programs in `root` that answer as `ael` and `kcl` did of the shop,
 /// writing each run in a log there, which this thread reads with from
 /// now on.
-pub(super) fn programs(root: &Path) {
+pub(crate) fn programs(root: &Path) {
     let tools = Tools {
         ael: root.join("bin/ael"),
         kcl: Some(root.join("bin/kcl")),
@@ -144,17 +153,36 @@ pub(super) fn programs(root: &Path) {
 
 /// A project with the shop as its repository `shop`, and programs that
 /// answer as `ael` and `kcl` did of it, writing each run in a log.
-pub(super) struct Shop {
+pub(crate) struct Shop {
     folder: TempDir,
 }
 
 impl Shop {
     pub(super) fn new() -> Self {
+        Self::kept(Placement::Repository)
+    }
+
+    /// The shop whose project keeps its specification: `.ael/` and the
+    /// folder of its contract are in the project's folder, and the
+    /// repository has its code alone.
+    pub(crate) fn apart() -> Self {
+        Self::kept(Placement::Project)
+    }
+
+    fn kept(placement: Placement) -> Self {
         let folder = TempDir::new();
         programs(folder.path());
         let shop = Self { folder };
         let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ael/testdata");
         copy(&testdata.join("shop"), &shop.repository());
+        if placement == Placement::Project {
+            placement.keep(shop.root()).unwrap();
+            let spec = shop.root().join("ael/shop");
+            std::fs::create_dir_all(&spec).unwrap();
+            for part in [".ael", "specs"] {
+                std::fs::rename(shop.repository().join(part), spec.join(part)).unwrap();
+            }
+        }
         run_git(&shop.repository(), &["init", "-q"]).unwrap();
         run_git(&shop.repository(), &["add", "-A"]).unwrap();
         run_git(&shop.repository(), &["commit", "-qm", "the shop"]).unwrap();
@@ -172,17 +200,51 @@ impl Shop {
         shop
     }
 
-    pub(super) fn root(&self) -> &Path {
+    pub(crate) fn root(&self) -> &Path {
         self.folder.path()
     }
 
-    pub(super) fn repository(&self) -> PathBuf {
+    pub(crate) fn repository(&self) -> PathBuf {
         self.root().join("directories/shop")
+    }
+
+    /// The specification of the shop, as the project finds it.
+    pub(super) fn ael(&self) -> Workspace {
+        let project = crate::named::Project::of(self.root());
+        let of_shop = |place: &&crate::named::Kept| place.repository.as_deref() == Some("shop");
+        project.places.iter().find(of_shop).unwrap().ael.clone()
     }
 
     /// What a program answers from now on.
     fn answers(&self, file: &str, text: &str) {
         std::fs::write(self.root().join("bin").join(file), text).unwrap();
+    }
+
+    /// Writes `file` of the specification's folder.
+    fn specify(&self, file: &str, text: &str) {
+        let file = self.ael().spec().join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+
+    /// A worktree of the shop that Cox made, on a branch of its name.
+    pub(crate) fn worktree(&self, name: &str) -> PathBuf {
+        let worktree = self.root().join("worktrees/shop").join(name);
+        std::fs::create_dir_all(worktree.parent().unwrap()).unwrap();
+        let at = worktree.to_str().unwrap();
+        let add = ["worktree", "add", "-q", "-b", name, at];
+        run_git(&self.repository(), &add).unwrap();
+        worktree
+    }
+
+    /// The folders `ael` was run on so far, in order.
+    fn roots(&self) -> Vec<PathBuf> {
+        let runs = self.runs();
+        let of_ael = runs.iter().filter_map(|run| {
+            let rest = run.strip_prefix("ael --no-daemon --root ")?;
+            Some(PathBuf::from(rest.split(' ').next()?))
+        });
+        of_ael.collect()
     }
 
     pub(super) fn write(&self, file: &str, text: &str) {
@@ -202,6 +264,8 @@ impl Shop {
         crate::map::Maps::new(kept.join("cache"), kept.join("writers"), None, Vec::new())
     }
 }
+
+mod apart;
 
 #[test]
 fn the_entities_and_what_cox_inserts_are_read_together() {
@@ -326,7 +390,7 @@ fn what_is_said_twice_and_evidence_of_nothing_a_boundary_has_are_problems() {
 
 #[test]
 fn the_top_is_the_c4_context_with_who_starts_left_and_what_is_reached_right() {
-    let map = super::map::generated(&bundle(), &[], "");
+    let map = super::map::generated(&bundle(), &[], &Shown::default());
     assert_eq!(map.top.center, "shop");
     assert_eq!(map.top.left, ["staff", "handy"]);
     assert_eq!(map.top.right, ["printers"]);
@@ -350,7 +414,7 @@ fn the_top_is_the_c4_context_with_who_starts_left_and_what_is_reached_right() {
 
 #[test]
 fn each_component_with_components_inside_is_a_level_placed_as_its_lines_flow() {
-    let map = super::map::generated(&bundle(), &[], "");
+    let map = super::map::generated(&bundle(), &[], &Shown::default());
     assert_eq!(map.levels.keys().collect::<Vec<_>>(), ["core", "shop"]);
     let shop = &map.levels["shop"];
     assert_eq!(shop.area, Some([0, 0, 700, 220]));
@@ -418,7 +482,7 @@ fn a_component_that_crosses_an_interface_whose_boundary_is_between_others_has_it
     let bundle = bundle_with(|inserted| {
         inserted["boundaries"][0]["from_comp"]["id"] = json!("staff");
     });
-    let map = super::map::generated(&bundle, &[], "");
+    let map = super::map::generated(&bundle, &[], &Shown::default());
     let lines: Vec<(&str, &str, bool)> = (map.levels["shop"].lines.iter())
         .map(|line| (line.from.as_str(), line.to.as_str(), line.both))
         .collect();
@@ -428,7 +492,7 @@ fn a_component_that_crosses_an_interface_whose_boundary_is_between_others_has_it
 
 #[test]
 fn the_people_stand_left_of_the_systems_in_the_rows_of_those_they_use() {
-    let map = super::map::generated(&bundle(), &[], "");
+    let map = super::map::generated(&bundle(), &[], &Shown::default());
     assert_eq!(map.top.left, ["staff", "handy"]);
     let rows = |map: &Generated| -> Vec<(String, usize)> {
         let rows = map.top.rows.iter();
@@ -447,7 +511,7 @@ fn the_people_stand_left_of_the_systems_in_the_rows_of_those_they_use() {
             role.unwrap()["role"] = json!("person");
         }
     };
-    let map = super::map::generated(&bundle_with(person("printers")), &[], "");
+    let map = super::map::generated(&bundle_with(person("printers")), &[], &Shown::default());
     // Who starts no line is no driver, and the drivers come first.
     assert_eq!(map.top.drivers, ["staff"]);
     assert_eq!(map.top.left, ["staff", "printers", "handy"]);
@@ -464,7 +528,7 @@ fn the_people_stand_left_of_the_systems_in_the_rows_of_those_they_use() {
     assert_eq!(shop.outer["staff"], Outer(Side::Left, 190));
     assert_eq!(shop.outer["handy"], Outer(Side::Left, 190));
     // With people alone, or systems alone, there is one column, as ever.
-    let map = super::map::generated(&bundle_with(person("handy")), &[], "");
+    let map = super::map::generated(&bundle_with(person("handy")), &[], &Shown::default());
     assert_eq!(map.top.left, ["handy", "staff"]);
     assert!(map.top.rows.is_empty());
     let shop = &map.levels["shop"];
@@ -474,7 +538,7 @@ fn the_people_stand_left_of_the_systems_in_the_rows_of_those_they_use() {
 
 #[test]
 fn a_node_is_drawn_as_its_role_says_in_the_place_of_what_it_is_inside_of() {
-    let map = super::map::generated(&bundle(), &[], "");
+    let map = super::map::generated(&bundle(), &[], &Shown::default());
     let node = |id: &str| &map.nodes[id];
     assert_eq!(node("staff").kind, NodeKind::Person);
     assert_eq!(node("staff").icon.as_deref(), Some("person"));
@@ -524,7 +588,7 @@ fn a_file_is_of_the_component_whose_glob_says_the_most_of_its_path() {
         "specs/quint/order/verify.qnt",
     ];
     let files: Vec<String> = files.iter().map(|file| (*file).to_owned()).collect();
-    let map = super::map::generated(&bundle(), &files, "directories/shop/");
+    let map = super::map::generated(&bundle(), &files, &in_the_shop());
     let owner = |file: &str| map.files.get(file).map(String::as_str);
     assert_eq!(
         owner("directories/shop/apps/core/src/orders/rules.ts"),
@@ -560,7 +624,7 @@ fn a_file_the_module_leaves_out_is_of_no_component() {
     let owned = |ignore: &[&str]| {
         let mut bundle = bundle();
         bundle.ignore = ignore.iter().map(|glob| (*glob).to_owned()).collect();
-        let map = super::map::generated(&bundle, &files, "directories/shop/");
+        let map = super::map::generated(&bundle, &files, &in_the_shop());
         let from = "directories/shop/apps/core/src/";
         let owned = map.files.keys().map(|file| file[from.len()..].to_owned());
         owned.collect::<Vec<String>>()
@@ -603,7 +667,7 @@ fn a_level_holds_the_components_inside_it_and_nothing_else() {
     ];
     let files: Vec<String> = files.iter().map(|file| (*file).to_owned()).collect();
     let bundle = bundle();
-    let map = super::map::generated(&bundle, &files, "");
+    let map = super::map::generated(&bundle, &files, &Shown::default());
     // The core owns a file itself, and the shop's containers are in its
     // level as the core's parts are in the core's.
     assert_eq!(map.files["apps/core/src/entry.ts"], "core");
@@ -630,7 +694,7 @@ fn a_level_holds_the_components_inside_it_and_nothing_else() {
         _ => {}
     });
     let bundle = Bundle::of(&inspected, CHECKED, Some(COLLECTED)).unwrap();
-    let map = super::map::generated(&bundle, &files, "");
+    let map = super::map::generated(&bundle, &files, &Shown::default());
     assert_eq!(map.files["apps/printer/src/driver.ts"], "printer_driver");
     assert_eq!(map.files["apps/core/src/entry.ts"], "printers");
     assert_eq!(map.levels.keys().collect::<Vec<_>>(), ["core", "shop"]);
@@ -647,7 +711,7 @@ fn the_states_are_told_with_who_writes_them_and_what_the_check_found_as_drift() 
         { "severity": "warning", "rule": "pin/needs-update", "message": "run `ael pin`" },
     ] });
     let bundle = Bundle::of(INSPECTED, &checked.to_string(), Some(COLLECTED)).unwrap();
-    let map = super::map::generated(&bundle, &[], "directories/shop/");
+    let map = super::map::generated(&bundle, &[], &in_the_shop());
     assert_eq!(map.states.len(), 1);
     assert_eq!(map.states[0].id, "orders::accepted");
     assert_eq!(map.states[0].name, "Accepted orders");
@@ -672,14 +736,18 @@ fn a_map_is_the_same_each_time_it_is_drawn() {
     let (one, other) = (bundle(), bundle());
     let files = vec!["apps/core/src/entry.ts".to_owned()];
     let draw = |bundle: &Bundle| {
-        serde_json::to_string(&super::map::generated(bundle, &files, "")).unwrap()
+        serde_json::to_string(&super::map::generated(bundle, &files, &Shown::default())).unwrap()
     };
     assert_eq!(draw(&one), draw(&other));
 }
 
 #[test]
 fn a_repository_with_no_roles_is_drawn_from_its_components_alone() {
-    let map = super::map::generated(&Bundle::of(INSPECTED, CHECKED, None).unwrap(), &[], "");
+    let map = super::map::generated(
+        &Bundle::of(INSPECTED, CHECKED, None).unwrap(),
+        &[],
+        &Shown::default(),
+    );
     assert_eq!(map.top.center, "shop");
     // Every external is a system with no role to say who is a person;
     // with no boundary, the lines are those `uses` says. The one nobody
@@ -931,9 +999,9 @@ fn a_contract_whose_file_is_in_no_folder_is_not_written() {
 fn a_repository_is_read_once_for_each_state_of_its_ael_folder() {
     let shop = Shop::new();
     let repository = shop.repository();
-    assert!(read::is_backed(&repository));
-    assert!(!read::is_backed(shop.root()));
-    let first = read::read(&repository);
+    assert!(shop.ael().is_backed());
+    assert!(!Workspace::beside(shop.root()).is_backed());
+    let first = shop.ael().read();
     assert_eq!(first.bundle.as_ref().unwrap(), &bundle());
     let runs = shop.runs();
     assert_eq!(runs.len(), 3, "{runs:#?}");
@@ -957,15 +1025,15 @@ fn a_repository_is_read_once_for_each_state_of_its_ael_folder() {
     );
     // A page that asks again and again runs nothing.
     for _ in 0..5 {
-        assert_eq!(read::read(&repository).stamp, first.stamp);
+        assert_eq!(shop.ael().read().stamp, first.stamp);
     }
     assert_eq!(shop.runs().len(), 3);
     // Code is no part of `.ael/`.
     shop.write("apps/core/src/entry.ts", "export const entry = 'core 2';\n");
-    read::read(&repository);
+    shop.ael().read();
     assert_eq!(shop.runs().len(), 3);
     shop.write(".ael/cox/order.k", "import ext.cox\n# Nothing more.\n");
-    let again = read::read(&repository);
+    let again = shop.ael().read();
     assert_ne!(again.stamp, first.stamp);
     assert_eq!(shop.runs().len(), 6);
 }
@@ -974,7 +1042,7 @@ fn a_repository_is_read_once_for_each_state_of_its_ael_folder() {
 fn reading_leaves_nothing_in_the_ael_folder_but_what_ael_generates() {
     let shop = Shop::new();
     let ael = shop.repository().join(".ael");
-    read::read(&shop.repository()).bundle.as_ref().unwrap();
+    shop.ael().read().bundle.as_ref().unwrap();
     let mut left: Vec<String> = std::fs::read_dir(&ael)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -1010,14 +1078,14 @@ fn a_program_that_answers_nothing_is_the_reason_nothing_is_read() {
         &shop.root().join("bin/kcl"),
         "#!/bin/sh\necho 'error[E2F04]: CannotFindModule' >&2\nexit 1\n",
     );
-    let read = read::read(&shop.repository());
+    let read = shop.ael().read();
     let why = read.bundle.as_ref().unwrap_err();
     assert!(
         why[0].starts_with("`kcl run` answered nothing: error[E2F04]"),
         "{why:?}"
     );
     // It stands until `.ael/` changes: the page does not run it again.
-    read::read(&shop.repository());
+    shop.ael().read();
     assert_eq!(shop.runs().len(), 2);
     let told = shop.maps().told(shop.root(), Some("shop/ael"), false);
     assert_eq!(told.state, crate::map::State::Invalid);
@@ -1234,7 +1302,7 @@ fn a_repository_without_ael_has_its_contracts_and_maps_as_before() {
     let project = crate::named::Project::of(folder.path());
     assert_eq!(crate::contract::names(&project), [] as [&str; 0]);
     assert_eq!(crate::map::list(folder.path()).len(), 0);
-    assert_eq!(super::homes(folder.path()), []);
+    assert_eq!(Workspace::beside(folder.path()).homes(), []);
     let home = crate::shelf::Home::kept(folder.path(), "order");
     assert_eq!(home.folder(), folder.path().join("contracts/order"));
     assert_eq!(
@@ -1244,7 +1312,10 @@ fn a_repository_without_ael_has_its_contracts_and_maps_as_before() {
     assert_eq!(home.local(), "contracts/order/contract.json");
     assert_eq!(home.model(), folder.path().join("contracts/order/model"));
     let declared = crate::shelf::Home {
-        at: Some("specs/quint/order".to_owned()),
+        by: crate::shelf::By::Ael {
+            spec: folder.path().to_owned(),
+            folder: "specs/quint/order".to_owned(),
+        },
         ..home
     };
     assert_eq!(declared.folder(), folder.path().join("specs/quint/order"));
@@ -1273,7 +1344,7 @@ fn the_real_programs_read_the_shop() {
         kcl: Some(named("COX_KCL_BIN")),
         kcl_home: Some(shop.root().join("kcl-home")),
     };
-    let read = read::read_with(&shop.repository(), &tools).unwrap();
+    let read = read::read_with(&shop.ael(), &tools).unwrap();
     assert_eq!(read, bundle());
     assert_eq!(
         run_git(&shop.repository(), &["status", "--porcelain"]).unwrap(),
@@ -1352,7 +1423,7 @@ fn a_repository_that_inserts_nothing_is_read_without_kcl() {
     std::fs::remove_dir_all(shop.repository().join(".ael/ext")).unwrap();
     std::fs::remove_dir_all(shop.repository().join(".ael/cox")).unwrap();
     std::fs::remove_file(shop.root().join("bin/kcl")).unwrap();
-    let read = read::read(&shop.repository());
+    let read = shop.ael().read();
     assert_eq!(read.bundle.as_ref().unwrap().components.len(), 8);
     assert_eq!(shop.runs().len(), 2);
     let told = shop.maps().told(shop.root(), Some("shop/ael"), false);
@@ -1464,7 +1535,7 @@ fn what_cox_inserts_is_read_from_the_cox_folder_whatever_the_ael_folder_holds() 
     let repository = shop.repository();
     // The schemas of `.ael/ext/` are still there, and not read.
     assert!(repository.join(".ael/ext/cox.k").is_file());
-    let first = read::read(&repository);
+    let first = shop.ael().read();
     assert_eq!(first.bundle.as_ref().unwrap(), &bundle());
     let runs = shop.runs();
     assert_eq!(runs.len(), 4, "{runs:#?}");
@@ -1492,9 +1563,8 @@ fn what_cox_inserts_is_read_from_the_cox_folder_whatever_the_ael_folder_holds() 
 #[test]
 fn the_cox_folder_is_read_again_once_it_changed_and_its_package_is_fetched_once() {
     let shop = Shop::packaged();
-    let repository = shop.repository();
-    let first = read::read(&repository);
-    assert_eq!(read::read(&repository).stamp, first.stamp);
+    let first = shop.ael().read();
+    assert_eq!(shop.ael().read().stamp, first.stamp);
     assert_eq!(shop.runs().len(), 4);
     let fetches = || {
         let runs = shop.runs();
@@ -1504,7 +1574,7 @@ fn the_cox_folder_is_read_again_once_it_changed_and_its_package_is_fetched_once(
     };
     // A file of `.cox/` is read again with the package where it was.
     shop.write(".cox/more/held.k", "import cox\n# Nothing more.\n");
-    let second = read::read(&repository);
+    let second = shop.ael().read();
     assert_ne!(second.stamp, first.stamp);
     assert_eq!(second.bundle.as_ref().unwrap(), &bundle());
     let runs = shop.runs();
@@ -1513,13 +1583,13 @@ fn the_cox_folder_is_read_again_once_it_changed_and_its_package_is_fetched_once(
     assert_eq!(fetches(), 1);
     // Another lock may be of another package: it is fetched anew.
     shop.write(".cox/kcl.mod.lock", "[dependencies]\n");
-    let third = read::read(&repository);
+    let third = shop.ael().read();
     assert_ne!(third.stamp, second.stamp);
     assert_eq!(fetches(), 2);
     // And so once the package is gone from where it was kept.
     std::fs::remove_dir_all(shop.root().join("kcl-home/packages")).unwrap();
     shop.write(".cox/order.k", "import cox\n");
-    read::read(&repository).bundle.as_ref().unwrap();
+    shop.ael().read().bundle.as_ref().unwrap();
     assert_eq!(fetches(), 3);
 }
 
@@ -1531,7 +1601,7 @@ fn a_package_that_is_not_fetched_is_the_reason_nothing_is_read() {
         "#!/bin/sh\necho \"cloning 'https://github.com/tennashi/cox' with tag 'nope'\"\n\
          echo 'error downloading: invalid ref: \"nope\"' >&2\nexit 1\n",
     );
-    let read = read::read(&shop.repository());
+    let read = shop.ael().read();
     let why = read.bundle.as_ref().unwrap_err();
     assert!(
         why[0].starts_with("`kcl mod metadata --update` answered nothing: error downloading"),
@@ -1673,14 +1743,14 @@ fn the_real_programs_read_the_package_from_a_tag_of_a_git_repository() {
         kcl: Some(named("COX_KCL_BIN")),
         kcl_home: Some(shop.root().join("kcl-home")),
     };
-    assert_eq!(read::read_with(&repository, &tools).unwrap(), bundle());
+    assert_eq!(read::read_with(&shop.ael(), &tools).unwrap(), bundle());
     assert_eq!(
         run_git(&repository, &["status", "--porcelain"]).unwrap(),
         ""
     );
     // Once fetched, the package is read with nothing to fetch it from.
     std::fs::remove_dir_all(&upstream).unwrap();
-    assert_eq!(read::read_with(&repository, &tools).unwrap(), bundle());
+    assert_eq!(read::read_with(&shop.ael(), &tools).unwrap(), bundle());
     let check = std::process::Command::new(&tools.ael)
         .args(["--no-daemon", "check", "--json"])
         .current_dir(&repository)
@@ -1698,13 +1768,13 @@ fn a_system_that_owns_what_its_containers_share_shows_no_folder_on_its_card() {
     let mut bundle = bundle();
     let shop = bundle.components.get_mut("shop").unwrap();
     shop.owns = vec!["packages/**".to_owned(), "apps/core/**".to_owned()];
-    let map = super::map::generated(&bundle, &[], "");
+    let map = super::map::generated(&bundle, &[], &Shown::default());
     assert_eq!(map.nodes["shop"].code, None);
     assert_eq!(map.nodes["shop"].owns, ["packages", "apps/core"]);
     // The core is told from the one of the system's folders it is in.
     let core = bundle.components.get_mut("core").unwrap();
     core.runtime = None;
-    let map = super::map::generated(&bundle, &[], "");
+    let map = super::map::generated(&bundle, &[], &Shown::default());
     assert_eq!(map.nodes["core"].code.as_deref(), Some("src"));
 }
 

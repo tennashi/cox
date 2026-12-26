@@ -16,13 +16,14 @@ mod write;
 mod tests;
 
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Value, json};
 
 use self::facts::Facts;
 use self::meaning::Meaning;
 use self::plan::{Plan, Refused};
-use super::{AEL, COX};
+use super::{AEL, COX, Workspace};
 
 /// A map as it was drafted and written.
 #[derive(Debug)]
@@ -32,12 +33,21 @@ pub(crate) struct Drafted {
     pub files: Vec<String>,
 }
 
-/// Why a map of the repository in `root` is not drafted: Git does not
+/// Why a map of the repository of `of` is not drafted: Git does not
 /// say which of its files it tracks; it tracks a file of `.ael/` or of
 /// `.cox/`, a specification somebody committed or staged; or one of the
 /// two folders is there and is no earlier draft's (see
 /// [`write::foreign`]). A draft Git does not track yet is drafted again.
-pub(crate) fn refused(root: &Path) -> Option<String> {
+///
+/// Of a specification the project keeps, the last alone: Git keeps none
+/// of that folder, and an `.ael/` the checkout has is neither read nor
+/// written.
+pub(crate) fn refused(of: &Workspace) -> Option<String> {
+    if of.is_apart() {
+        let within = format!("`{}`, where the project keeps it", of.spec().display());
+        return write::foreign(of.spec(), &within);
+    }
+    let root = of.code();
     let asked = ["ls-files", "-z", "--cached", "--", AEL, COX];
     let tracked = match cox_git::git::bytes(root, &asked) {
         Ok(tracked) => tracked,
@@ -50,7 +60,7 @@ pub(crate) fn refused(root: &Path) -> Option<String> {
     };
     let first = tracked.split(|byte| *byte == 0).next().unwrap_or_default();
     if first.is_empty() {
-        return write::foreign(root);
+        return write::foreign(root, "the repository");
     }
     Some(format!(
         "Git tracks files of `{AEL}/` or `{COX}/` in the repository, as `{}`, and `draft_map` \
@@ -81,7 +91,7 @@ pub(crate) fn planned(
     Plan::of(facts, &meaning, defaults, &read)
 }
 
-/// Drafts the map of the repository in `root` as `meaning` says, and
+/// Drafts the map of the repository of `of` as `meaning` says, and
 /// writes its `.ael/` and `.cox/`.
 ///
 /// # Errors
@@ -89,24 +99,30 @@ pub(crate) fn planned(
 /// What the agent is told is wrong: why the repository is refused or
 /// what is wrong with the meaning, with nothing written then, or why
 /// the files were not all written.
-pub(crate) fn drafted(root: &Path, meaning: &Value, defaults: bool) -> Result<Drafted, String> {
-    if let Some(why) = refused(root) {
+pub(crate) fn drafted(of: &Workspace, meaning: &Value, defaults: bool) -> Result<Drafted, String> {
+    // The chats of a repository's worktrees draft into the one folder
+    // their project keeps, and a draft is staged under names of its own.
+    static DRAFTING: Mutex<()> = Mutex::new(());
+    let _one = DRAFTING.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(why) = refused(of) {
         return Err(why);
     }
+    let root = of.code();
     let facts = Facts::of(root);
     let plan =
         planned(&facts, root, meaning, defaults).map_err(|refused| told::problems(&refused))?;
     let files = write::files(&facts, &plan);
-    write::write(root, &files).map_err(|error| format!("the map was not written: {error}"))?;
+    write::write(of.spec(), &files).map_err(|error| format!("the map was not written: {error}"))?;
     Ok(Drafted {
         plan,
         files: files.into_keys().collect(),
     })
 }
 
-/// The facts of the repository in `root` and the plan the rules alone
+/// The facts of the repository of `of` and the plan the rules alone
 /// make of them, as JSON, for measuring.
-pub(crate) fn measured(root: &Path) -> Value {
+pub(crate) fn measured(of: &Workspace) -> Value {
+    let root = of.code();
     let facts = Facts::of(root);
     let plan = planned(&facts, root, &json!({}), true);
     let plan = plan.map_err(|refused| json!({ "problems": refused.told() }));
@@ -114,8 +130,9 @@ pub(crate) fn measured(root: &Path) -> Value {
 }
 
 /// What the tool answers without a meaning: the facts of the repository
-/// in `root`, with what the rules alone make of them.
-pub(crate) fn asked(root: &Path) -> String {
+/// of `of`, with what the rules alone make of them.
+pub(crate) fn asked(of: &Workspace) -> String {
+    let root = of.code();
     let facts = Facts::of(root);
     let plan = planned(&facts, root, &json!({}), true);
     told::facts(&facts, &plan)

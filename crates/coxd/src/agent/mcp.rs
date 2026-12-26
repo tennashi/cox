@@ -1215,7 +1215,7 @@ impl Serves for Served {
     }
 
     fn prompt(&self, params: &Value) -> Answered {
-        calls::prompt(params)
+        calls::prompt(params, &self.cwd)
     }
 }
 

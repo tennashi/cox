@@ -153,16 +153,16 @@ pub(super) fn prompts() -> Value {
 }
 
 /// The prompt `params`, those of `prompts/get`, name, with its arguments
-/// filled in.
-pub(super) fn prompt(params: &Value) -> Answered {
+/// filled in, for a chat that works in `cwd`.
+pub(super) fn prompt(params: &Value, cwd: &Path) -> Answered {
     let name = params
         .get("name")
         .and_then(Value::as_str)
         .unwrap_or_default();
     let arguments = params.get("arguments").unwrap_or(&Value::Null);
     match name {
-        map::MAKE_MAP => map::make_map(arguments),
-        map::draft::DRAFT_MAP => map::draft::asked(arguments),
+        map::MAKE_MAP => map::make_map(arguments, cwd),
+        map::draft::DRAFT_MAP => map::draft::asked(arguments, cwd),
         contract::MAKE_CONTRACT => contract::make_contract(arguments),
         _ => Err(format!("no prompt {name}")),
     }

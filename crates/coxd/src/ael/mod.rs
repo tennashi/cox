@@ -15,30 +15,18 @@ pub(crate) mod draft;
 mod face;
 mod layout;
 pub(crate) mod map;
+pub mod placement;
 pub(crate) mod read;
+mod stand;
 pub(crate) mod tools;
 pub(crate) mod types;
+mod workspace;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
-use std::path::Path;
-
-pub(crate) use self::read::{AEL, COX, GENERATED, is_backed, read, stamp};
+pub(crate) use self::read::{AEL, COX, GENERATED};
+pub(crate) use self::workspace::{Shown, Workspace};
 
 /// The name of the map of an AEL repository, in the repository.
 pub(crate) const MAP: &str = "ael";
-
-/// The contracts the AEL repository `repository` declares, each by its
-/// name and its folder from the repository's; none of a repository that
-/// is not AEL's, or does not read.
-pub(crate) fn homes(repository: &Path) -> Vec<(String, String)> {
-    if !is_backed(repository) {
-        return Vec::new();
-    }
-    let read = read(repository);
-    let written = read.contracts().iter().filter_map(|one| one.as_ref().ok());
-    written
-        .map(|written| (written.id.clone(), written.folder.clone()))
-        .collect()
-}

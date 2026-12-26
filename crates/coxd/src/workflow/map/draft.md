@@ -43,4 +43,4 @@ Work in these steps, and tell me briefly what you found and decided at each.
 
 7. Call `draft_map` with the whole meaning. It answers what is wrong with it, or writes the files and answers what the check found. Fix what it tells and call it again, until it writes and finds nothing wrong. Then call `show_map` with the map `ael`, with `at` the system's id, and with each container that has parts, and read what it shows against the steps above.
 
-8. Tell me: each default you changed and why, each thing the map says on your word alone, as a system that calls in, and what you were unsure of. See with `git status` that Git would keep `.ael/` and `.cox/`. Where a rule of `.gitignore` leaves one out, tell me, and do not change `.gitignore`.
+8. Tell me: each default you changed and why, each thing the map says on your word alone, as a system that calls in, and what you were unsure of.

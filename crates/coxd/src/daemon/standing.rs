@@ -384,6 +384,7 @@ pub(super) fn talks(message: &ToDaemon, thread: u64) -> bool {
         | ToDaemon::Mcp(_)
         | ToDaemon::RenameProject { .. }
         | ToDaemon::SetAbout { .. }
+        | ToDaemon::KeepAel { .. }
         | ToDaemon::CompareWith { .. }
         | ToDaemon::ArchiveProject { .. }
         | ToDaemon::DeleteProject { .. }
@@ -577,6 +578,7 @@ pub(super) fn directly<'a>(
         | ToDaemon::Mcp(_)
         | ToDaemon::RenameProject { .. }
         | ToDaemon::SetAbout { .. }
+        | ToDaemon::KeepAel { .. }
         | ToDaemon::CompareWith { .. }
         | ToDaemon::ArchiveProject { .. }
         | ToDaemon::DeleteProject { .. }
@@ -1971,6 +1973,7 @@ pub(super) fn takes(message: &ToDaemon, standing: u64) -> bool {
         | ToDaemon::Mcp(_)
         | ToDaemon::RenameProject { .. }
         | ToDaemon::SetAbout { .. }
+        | ToDaemon::KeepAel { .. }
         | ToDaemon::CompareWith { .. }
         | ToDaemon::ArchiveProject { .. }
         | ToDaemon::DeleteProject { .. }

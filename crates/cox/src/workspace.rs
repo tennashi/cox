@@ -73,6 +73,7 @@ use coxd::daemon::wire::{
     Background, ChatRow, FromDaemon, Listing, OnStepLine, ProjectPull, ProjectRow, PullRow,
     ToDaemon,
 };
+use coxd::placement::Placement;
 
 mod at_work;
 mod list_rows;
@@ -96,7 +97,7 @@ use crate::ui::input::{LineInput, Submitted};
 pub use at_work::arc_file;
 pub use project_card::Gives;
 use project_card::{
-    Drawing, Make, NewProjectCard, ProjectCard, Rename, SetAbout, Standing, ToIcon,
+    Drawing, KeepAel, Make, NewProjectCard, ProjectCard, Rename, SetAbout, Standing, ToIcon,
 };
 
 actions!(
@@ -203,6 +204,8 @@ pub struct Project {
     deleted: bool,
     /// What it is, as each chat's agent is told, if the human set it.
     about: Option<String>,
+    /// Where it keeps the AEL of its repositories.
+    ael: Placement,
 }
 
 impl Project {
@@ -462,7 +465,7 @@ enum OpenCard {
     /// The card where the human edits a project, and what hears it.
     Edit {
         card: Entity<ProjectCard>,
-        _heard: [Subscription; 4],
+        _heard: [Subscription; 5],
     },
     /// The card where the human makes a project, and what hears it: the
     /// project is not there until they ask for it there.
@@ -674,6 +677,7 @@ impl Workspace {
             projects: vec![Project {
                 id: None,
                 name: COX.into(),
+                ael: Placement::of(&home),
                 folder: home,
                 last: None,
                 icon: None,
@@ -1072,6 +1076,7 @@ impl Workspace {
                 archived: row.archived,
                 deleted: row.deleted,
                 about: row.about,
+                ael: row.ael,
             })
             .collect();
     }
@@ -1677,6 +1682,7 @@ impl Workspace {
             missing: project.missing,
             icon: project.icon.clone(),
             about: project.about.clone(),
+            ael: project.ael,
             drawing: match project.id {
                 _ if self.agents.is_none() => Drawing::Unable,
                 Some(id) if self.drawing.contains(&id) => Drawing::Now,
@@ -1721,6 +1727,9 @@ impl Workspace {
                 about: about.clone(),
             });
         });
+        let kept = cx.subscribe(&card, move |workspace, _, &KeepAel(ael), _| {
+            workspace.tell(ToDaemon::KeepAel { project: id, ael });
+        });
         let dismissed = cx.subscribe_in(
             &card,
             window,
@@ -1749,7 +1758,7 @@ impl Workspace {
         window.focus(&card.focus_handle(cx));
         self.project_card = Some(OpenCard::Edit {
             card,
-            _heard: [renamed, told, dismissed, iconed],
+            _heard: [renamed, told, kept, dismissed, iconed],
         });
         cx.notify();
     }

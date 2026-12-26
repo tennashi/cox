@@ -10,6 +10,7 @@
 use std::path::PathBuf;
 
 use coxd::daemon::wire::Draft;
+use coxd::placement::Placement;
 use coxd::theme::{BORDER, FAILED, FAINT, FOREGROUND, INPUT_RADIUS, OVERLAY};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, MouseButton, ScrollHandle,
@@ -17,13 +18,14 @@ use gpui::{
 };
 
 use super::{
-    CloseProjectCard, Dismissed, KEY_CONTEXT, NextInput, PreviousInput, WIDTH, directory,
-    has_keyboard, header, input_box, label,
+    CloseProjectCard, Dismissed, KEY_CONTEXT, NextInput, PreviousInput, WIDTH, ael_part,
+    described_ael, directory, has_keyboard, header, input_box, label, other,
 };
 use crate::ui::button::{INPUT_HEIGHT, Kind, button};
 use crate::ui::card;
 use crate::ui::depth::Stand as _;
 use crate::ui::input::{LineInput, Submitted};
+use crate::ui::switch::switch;
 use crate::vim::Move;
 use crate::vim::hints::Hinted as _;
 
@@ -42,6 +44,8 @@ pub struct NewProjectCard {
     about: Entity<LineInput>,
     /// The input of its first directory's name, or a Git repository's URL.
     directory: Entity<LineInput>,
+    /// Where it is to keep the AEL of its repositories.
+    ael: Placement,
     scroll: ScrollHandle,
     /// What hears Enter in each input, and what is typed in two of them.
     _heard: [Subscription; 5],
@@ -84,6 +88,7 @@ impl NewProjectCard {
             name,
             about,
             directory,
+            ael: Placement::default(),
             scroll: ScrollHandle::new(),
             _heard: [named, told, given, name_typed, directory_typed],
         }
@@ -153,6 +158,7 @@ impl NewProjectCard {
             name: typed(&self.name),
             about: typed(&self.about),
             directory: typed(&self.directory),
+            ael: self.ael,
         })
     }
 
@@ -192,6 +198,7 @@ impl NewProjectCard {
                 self.directory.read(cx).text(),
                 why(self.why_no_directory(cx))
             ),
+            described_ael(self.ael),
         ]
     }
 
@@ -281,6 +288,21 @@ impl NewProjectCard {
             .child(div().text_size(px(12.)).text_color(rgb(color)).child(said))
     }
 
+    /// The switch of where the project is to keep the AEL of its
+    /// repositories.
+    fn render_ael(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        ael_part(
+            self.ael,
+            None,
+            switch("new-project-ael-switch", self.ael == Placement::Repository).on_hint_click(
+                cx.listener(|card, _, _, cx| {
+                    card.ael = other(card.ael);
+                    cx.notify();
+                }),
+            ),
+        )
+    }
+
     /// The foot of the card: what closing it does, and the button that
     /// makes the project.
     fn render_foot(cx: &mut Context<Self>) -> impl IntoElement + use<> {
@@ -364,7 +386,8 @@ impl Render for NewProjectCard {
                     .gap_2()
                     .child(self.render_name(keyboard.as_ref(), cx))
                     .child(self.render_about(keyboard.as_ref(), cx))
-                    .child(self.render_directory(keyboard.as_ref(), cx)),
+                    .child(self.render_directory(keyboard.as_ref(), cx))
+                    .child(self.render_ael(cx)),
             )
             .child(Self::render_foot(cx))
     }

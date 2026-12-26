@@ -1,6 +1,7 @@
 //! The daemon's tests: what it does with what the window, the phones and
 //! its chats' agents say, with agents that are played.
 
+use crate::ael::placement::Placement;
 use crate::chat::handover::Brief;
 use std::time::Duration;
 
@@ -854,6 +855,7 @@ fn a_project_is_made_as_its_draft_says_or_not_at_all() {
             name: Some(name.to_owned()),
             about: Some(" Sells teas. ".to_owned()),
             directory: Some("app".to_owned()),
+            ael: Placement::Repository,
         };
 
         // A name a folder there has, or that is no folder's, makes none.
@@ -877,6 +879,8 @@ fn a_project_is_made_as_its_draft_says_or_not_at_all() {
         assert!(folders.iter().all(|folder| folder.is_dir()));
         assert_eq!(kept[1].about.as_deref(), Some("Sells teas."));
         assert_eq!(kept[2].about, None);
+        assert_eq!(Placement::of(&folders[0]), Placement::Repository);
+        assert_eq!(Placement::of(&folders[1]), Placement::Project);
         // The window's card is told to make the first directory, of the
         // project that was given one alone.
         let mut directories = Vec::new();
@@ -886,6 +890,51 @@ fn a_project_is_made_as_its_draft_says_or_not_at_all() {
             }
         }
         assert_eq!(directories, [(kept[1].id, "app".to_owned())]);
+    });
+}
+
+#[test]
+fn a_project_keeps_its_ael_where_the_human_chose_and_says_so_in_its_row() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        // A project that had its specification in a checkout before it
+        // had a choice goes on reading it there.
+        let folder = home.join("shop");
+        std::fs::create_dir_all(folder.join("directories/app/.ael")).unwrap();
+        std::fs::write(folder.join("directories/app/.ael/kcl.mod"), "").unwrap();
+        let (store, _) = one_chat(&folder);
+        let (mut daemon, mut told) = daemon_of_silent(&store, &home);
+        let project = store.projects().unwrap()[0].id;
+        assert_eq!(Placement::of(&folder), Placement::Repository);
+
+        let mut rows = |daemon: &mut Daemon| {
+            daemon.settle();
+            let mut said = None;
+            while let Ok(message) = told.try_recv() {
+                if let FromDaemon::Listing(now) = message {
+                    said = now
+                        .projects
+                        .iter()
+                        .find(|row| row.id == Some(project))
+                        .map(|row| row.ael);
+                }
+            }
+            said
+        };
+        daemon.act(ToDaemon::KeepAel {
+            project,
+            ael: Placement::Project,
+        });
+        assert_eq!(rows(&mut daemon), Some(Placement::Project));
+        assert_eq!(Placement::of(&folder), Placement::Project);
+        assert!(folder.join("directories/app/.ael").is_dir());
+
+        daemon.act(ToDaemon::KeepAel {
+            project,
+            ael: Placement::Repository,
+        });
+        assert_eq!(rows(&mut daemon), Some(Placement::Repository));
     });
 }
 

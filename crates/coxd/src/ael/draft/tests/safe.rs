@@ -8,6 +8,7 @@ use std::path::Path;
 use serde_json::json;
 
 use super::{Repo, ids, lines, owns, role, services, workspace};
+use crate::ael::Workspace;
 use crate::ael::draft::meaning::Role;
 use crate::ael::draft::write::MARK;
 use crate::ael::draft::{drafted, refused, told};
@@ -497,10 +498,10 @@ fn a_file_whose_name_is_not_utf_8_is_no_fact_and_stops_no_draft() {
     assert_eq!(facts.sources, ["src/main.rs"]);
     assert_eq!(facts.files, ["Cargo.toml", "src/main.rs"]);
 
-    let first = drafted(folder.path(), &json!({}), true).unwrap();
+    let first = drafted(&Workspace::beside(folder.path()), &json!({}), true).unwrap();
     let stray = folder.path().join(".ael").join(unread).with_extension("k");
     std::fs::write(&stray, format!("{MARK}\n")).unwrap();
-    let again = drafted(folder.path(), &json!({}), true).unwrap();
+    let again = drafted(&Workspace::beside(folder.path()), &json!({}), true).unwrap();
     assert_eq!(again.files, first.files);
     assert!(!stray.exists());
 }
@@ -579,7 +580,7 @@ fn a_specification_somebody_wrote_is_not_written_over_though_git_does_not_track_
         std::fs::write(at, own).unwrap();
     }
     let before = kept(&folder.path().join(".ael"));
-    let told = drafted(folder.path(), &json!({}), true).unwrap_err();
+    let told = drafted(&Workspace::beside(folder.path()), &json!({}), true).unwrap_err();
     assert!(
         told.starts_with(
             "`.ael/extra.k` is no draft of `draft_map`'s, which starts each file it writes \
@@ -587,7 +588,7 @@ fn a_specification_somebody_wrote_is_not_written_over_though_git_does_not_track_
         ) && told.contains("`make_map`"),
         "{told}"
     );
-    assert_eq!(refused(folder.path()), Some(told));
+    assert_eq!(refused(&Workspace::beside(folder.path())), Some(told));
     assert_eq!(kept(&folder.path().join(".ael")), before);
     assert!(!folder.path().join(".cox").exists());
 
@@ -595,7 +596,7 @@ fn a_specification_somebody_wrote_is_not_written_over_though_git_does_not_track_
     let folder = super::module().on_disk();
     std::fs::create_dir(folder.path().join(".cox")).unwrap();
     std::fs::write(folder.path().join(".cox/kcl.mod"), "[package]\n").unwrap();
-    let told = drafted(folder.path(), &json!({}), true).unwrap_err();
+    let told = drafted(&Workspace::beside(folder.path()), &json!({}), true).unwrap_err();
     assert!(
         told.starts_with("`.cox/` is in the repository and holds no file `draft_map` wrote"),
         "{told}"
@@ -610,7 +611,7 @@ fn a_specification_somebody_wrote_is_not_written_over_though_git_does_not_track_
 #[test]
 fn every_file_of_a_draft_that_holds_components_or_roles_starts_with_its_mark() {
     let folder = super::module().on_disk();
-    drafted(folder.path(), &json!({}), true).unwrap();
+    drafted(&Workspace::beside(folder.path()), &json!({}), true).unwrap();
     for (name, text) in kept(&folder.path().join(".ael"))
         .into_iter()
         .chain(kept(&folder.path().join(".cox")))
@@ -619,7 +620,7 @@ fn every_file_of_a_draft_that_holds_components_or_roles_starts_with_its_mark() {
             assert!(text.starts_with(&format!("{MARK}\nimport ")), "{name}");
         }
     }
-    assert_eq!(refused(folder.path()), None);
+    assert_eq!(refused(&Workspace::beside(folder.path())), None);
 }
 
 #[test]
@@ -628,7 +629,7 @@ fn a_specification_git_tracks_in_either_folder_is_refused() {
     std::fs::create_dir(folder.path().join(".cox")).unwrap();
     std::fs::write(folder.path().join(".cox/c4.k"), "import cox\n").unwrap();
     run_git(folder.path(), &["add", ".cox"]).unwrap();
-    let told = drafted(folder.path(), &json!({}), true).unwrap_err();
+    let told = drafted(&Workspace::beside(folder.path()), &json!({}), true).unwrap_err();
     assert!(
         told.starts_with(
             "Git tracks files of `.ael/` or `.cox/` in the repository, as `.cox/c4.k`"
@@ -652,7 +653,7 @@ fn nothing_is_written_where_git_does_not_answer() {
         std::fs::write(at, text).unwrap();
     }
     std::fs::write(folder.path().join(".git"), "no repository\n").unwrap();
-    let told = drafted(folder.path(), &json!({}), true).unwrap_err();
+    let told = drafted(&Workspace::beside(folder.path()), &json!({}), true).unwrap_err();
     assert!(
         told.starts_with(
             "Git does not say which files of the repository it tracks, and `draft_map` writes \
@@ -674,7 +675,7 @@ fn a_draft_follows_no_symbolic_link_out_of_the_repository() {
 
     let folder = super::module().on_disk();
     symlink(elsewhere.path(), folder.path().join(".cox")).unwrap();
-    let told = drafted(folder.path(), &json!({}), true).unwrap_err();
+    let told = drafted(&Workspace::beside(folder.path()), &json!({}), true).unwrap_err();
     assert!(
         told.starts_with("`.cox` is a symbolic link, and `draft_map` writes and removes files"),
         "{told}"
@@ -683,9 +684,9 @@ fn a_draft_follows_no_symbolic_link_out_of_the_repository() {
 
     // The folder of the parts of an earlier draft, and a file of one.
     let folder = super::module().on_disk();
-    drafted(folder.path(), &json!({}), true).unwrap();
+    drafted(&Workspace::beside(folder.path()), &json!({}), true).unwrap();
     symlink(elsewhere.path(), folder.path().join(".ael/parts")).unwrap();
-    let told = drafted(folder.path(), &json!({}), true).unwrap_err();
+    let told = drafted(&Workspace::beside(folder.path()), &json!({}), true).unwrap_err();
     assert!(
         told.starts_with("`.ael/parts` is a symbolic link"),
         "{told}"
@@ -697,7 +698,7 @@ fn a_draft_follows_no_symbolic_link_out_of_the_repository() {
         folder.path().join(".cox/c4.k"),
     )
     .unwrap();
-    let told = drafted(folder.path(), &json!({}), true).unwrap_err();
+    let told = drafted(&Workspace::beside(folder.path()), &json!({}), true).unwrap_err();
     assert!(told.starts_with("`.cox/c4.k` is a symbolic link"), "{told}");
     assert_eq!(kept(elsewhere.path()), untouched);
 }
@@ -712,12 +713,12 @@ fn a_draft_with_no_container_removes_the_containers_an_earlier_one_wrote() {
         ],
     );
     let folder = repo.on_disk();
-    drafted(folder.path(), &json!({}), true).unwrap();
+    drafted(&Workspace::beside(folder.path()), &json!({}), true).unwrap();
     assert!(folder.path().join(".ael/containers.k").is_file());
     let left = json!({
         "roles": [{ "key": ".", "role": "left_out", "why": "a sample that ships nowhere" }],
     });
-    let again = drafted(folder.path(), &left, true).unwrap();
+    let again = drafted(&Workspace::beside(folder.path()), &left, true).unwrap();
     assert!(!again.files.contains(&".ael/containers.k".to_owned()));
     assert!(!folder.path().join(".ael/containers.k").exists());
     assert!(folder.path().join(".ael/system.k").is_file());

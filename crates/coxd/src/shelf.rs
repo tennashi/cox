@@ -36,14 +36,33 @@ pub(crate) const MODEL: &str = "model";
 /// The folder of one contract.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Home {
-    /// The folder [`CONTRACTS`] is in, which the contract's paths are
-    /// from.
+    /// The folder the contract's paths of code are from.
     pub within: PathBuf,
-    /// The contract's name in it.
+    /// The contract's name in its place.
     pub stem: String,
-    /// Its folder, from `within`, of a contract `.ael/` declares; none
-    /// for the folder of its name in [`CONTRACTS`].
-    pub at: Option<String>,
+    pub by: By,
+}
+
+/// What says a contract, which is where its own files are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum By {
+    /// `contracts/<stem>/contract.json` in [`Home::within`], in the
+    /// folder of its name in [`CONTRACTS`].
+    File,
+    /// The `.ael/` in `spec`, in `folder` from `spec`: the folder its
+    /// Quint file is in.
+    Ael { spec: PathBuf, folder: String },
+}
+
+impl By {
+    /// The folder a contract's own files are named from, of one whose
+    /// code is in `within`.
+    fn top<'a>(&'a self, within: &'a Path) -> &'a Path {
+        match self {
+            Self::File => within,
+            Self::Ael { spec, .. } => spec,
+        }
+    }
 }
 
 impl Home {
@@ -53,26 +72,27 @@ impl Home {
         Self {
             within: within.to_owned(),
             stem: stem.to_owned(),
-            at: None,
+            by: By::File,
         }
     }
 
-    /// The folder from [`Self::within`].
-    fn below(&self) -> String {
-        match &self.at {
-            Some(at) => at.clone(),
-            None => format!("{CONTRACTS}/{}", self.stem),
-        }
+    /// The folder the contract's own files are named from: the one that
+    /// holds [`CONTRACTS`], or the specification that declares it.
+    pub fn top(&self) -> &Path {
+        self.by.top(&self.within)
     }
 
     pub fn folder(&self) -> PathBuf {
-        self.within.join(self.below())
+        match &self.by {
+            By::File => self.within.join(CONTRACTS).join(&self.stem),
+            By::Ael { spec, folder } => spec.join(folder),
+        }
     }
 
     /// What says the contract: its `contract.json`, or the `.ael/` that
     /// declares it.
     pub fn contract(&self) -> PathBuf {
-        self.within.join(self.local())
+        self.top().join(self.local())
     }
 
     pub fn evidence(&self) -> PathBuf {
@@ -87,11 +107,11 @@ impl Home {
         self.folder().join(MODEL)
     }
 
-    /// What says the contract, from `within`.
+    /// What says the contract, from [`Self::top`].
     pub fn local(&self) -> String {
-        match &self.at {
-            Some(_) => crate::ael::AEL.to_owned(),
-            None => format!("{CONTRACTS}/{}/{CONTRACT}", self.stem),
+        match &self.by {
+            By::Ael { .. } => crate::ael::AEL.to_owned(),
+            By::File => format!("{CONTRACTS}/{}/{CONTRACT}", self.stem),
         }
     }
 }
@@ -121,46 +141,53 @@ pub(crate) enum Holds {
 /// A folder traces are in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Shelf {
-    /// The folder that holds [`TRACES`] and [`CONTRACTS`], which the
-    /// paths a trace says are from.
+    /// The folder the paths of code a trace says are from, which holds
+    /// [`TRACES`] and [`CONTRACTS`].
     pub within: PathBuf,
     pub repository: Option<String>,
     pub holds: Holds,
-    /// The folder of its contract, from `within`, of a contract `.ael/`
-    /// declares (see [`Home::at`]).
-    pub at: Option<String>,
+    /// What says its contract; [`By::File`] of the single traces'.
+    pub by: By,
 }
 
 impl Shelf {
     /// The shelves of `place`, there or not: its single traces', then
     /// those of each of its contracts, those `.ael/` declares last.
     pub fn of(place: &Kept) -> Vec<Self> {
-        let shelf = |(holds, at)| Self {
+        let shelf = |(holds, by)| Self {
             within: place.within.clone(),
             repository: place.repository.clone(),
             holds,
-            at,
+            by,
         };
-        let kept = homes(&place.within).into_iter().map(|name| (name, None));
-        let declared = crate::ael::homes(&place.within).into_iter();
-        let declared = declared.map(|(name, at)| (name, Some(at)));
-        let of_contracts = kept.chain(declared).flat_map(|(name, at)| {
+        let kept = homes(&place.within);
+        let kept = kept.into_iter().map(|name| (name, By::File));
+        let declared = place.ael.homes().into_iter().map(|(name, folder)| {
+            let spec = place.ael.spec().to_owned();
+            (name, By::Ael { spec, folder })
+        });
+        let of_contracts = kept.chain(declared).flat_map(|(name, by)| {
             [
-                (Holds::Runs(name.clone()), at.clone()),
-                (Holds::Model(name), at),
+                (Holds::Runs(name.clone()), by.clone()),
+                (Holds::Model(name), by),
             ]
         });
-        std::iter::once((Holds::Single, None))
+        std::iter::once((Holds::Single, By::File))
             .chain(of_contracts)
             .map(shelf)
             .collect()
     }
 
-    /// The folder from [`Self::within`].
+    /// The folder its files are named from (see [`Home::top`]).
+    pub fn top(&self) -> &Path {
+        self.by.top(&self.within)
+    }
+
+    /// The folder from [`Self::top`].
     pub fn local(&self) -> String {
-        let of = |contract: &str, folder: &str| match &self.at {
-            Some(at) => format!("{at}/{folder}"),
-            None => format!("{CONTRACTS}/{contract}/{folder}"),
+        let of = |contract: &str, folder: &str| match &self.by {
+            By::Ael { folder: at, .. } => format!("{at}/{folder}"),
+            By::File => format!("{CONTRACTS}/{contract}/{folder}"),
         };
         match &self.holds {
             Holds::Single => TRACES.to_owned(),
@@ -170,7 +197,7 @@ impl Shelf {
     }
 
     pub fn folder(&self) -> PathBuf {
-        self.within.join(self.local())
+        self.top().join(self.local())
     }
 
     /// The contract, by its name in its place, whose runs alone are here.
@@ -195,7 +222,7 @@ impl Shelf {
         self.contract().map(|contract| Home {
             within: self.within.clone(),
             stem: contract.to_owned(),
-            at: self.at.clone(),
+            by: self.by.clone(),
         })
     }
 

@@ -498,11 +498,11 @@ impl Maps {
     /// of the code checked out that is not made yet, and again one that
     /// failed, when `again`. The project's maps are those of [`list`]: of
     /// a worktree Cox makes, there or taken away, those of its project
-    /// (see [`project_of`]).
+    /// (see [`crate::named::project_of`]).
     #[must_use]
     pub fn told(&self, folder: &Path, name: Option<&str>, again: bool) -> Told {
         crate::storage::keep_on_this_thread(self.0.data.clone());
-        let (root, directory) = project_of(folder);
+        let (root, directory) = crate::named::project_of(folder);
         let repositories = crate::repositories::of(root);
         let declared = declared(folder);
         let mut maps = listed(root, &repositories);
@@ -591,7 +591,7 @@ impl Maps {
     /// repository none of whose components owns a file has no index
     /// made.
     fn told_declared(&self, mut told: Told, declared: &Declared, again: bool) -> Told {
-        let read = crate::ael::read(&declared.within);
+        let read = declared.ael.read();
         let bundle = match &read.bundle {
             Ok(bundle) => bundle,
             Err(problems) => {
@@ -600,8 +600,8 @@ impl Maps {
                 return told;
             }
         };
-        let files = crate::ael::map::files_of(&declared.within);
-        let map = crate::ael::map::generated(bundle, &files, &declared.named.files_from);
+        let files = crate::ael::map::files_of(declared.ael.code());
+        let map = crate::ael::map::generated(bundle, &files, &declared.shown);
         told.problems.clone_from(&bundle.problems);
         let mut indexes = Vec::new();
         if !map.files.is_empty() {
@@ -1055,10 +1055,10 @@ impl Maps {
 /// The maps of the project in `folder`: those of its folder, then those
 /// its repositories keep, each named after its repository, as `cox/use`
 /// (see [`maps::list`]); of a worktree Cox makes, those of its project
-/// (see [`project_of`]).
+/// (see [`crate::named::project_of`]).
 #[must_use]
 pub fn list(folder: &Path) -> Vec<Named> {
-    let (root, _) = project_of(folder);
+    let (root, _) = crate::named::project_of(folder);
     let mut maps = listed(root, &crate::repositories::of(root));
     maps.extend(declared(folder).into_iter().map(|declared| declared.named));
     maps
@@ -1073,6 +1073,10 @@ pub(crate) struct Declared {
     pub named: Named,
     /// The repository's folder.
     pub within: PathBuf,
+    /// Its specification.
+    pub ael: crate::ael::Workspace,
+    /// What the paths its reading tells start with.
+    pub shown: crate::ael::Shown,
 }
 
 /// The maps the AEL repositories of the project `folder` is of declare,
@@ -1084,36 +1088,23 @@ pub(crate) struct Declared {
 pub(crate) fn declared(folder: &Path) -> Vec<Declared> {
     let project = crate::named::Project::of(folder);
     let declared = project.places.iter().filter_map(|place| {
-        if !crate::ael::is_backed(&place.within) {
+        if !place.ael.is_backed() {
             return None;
         }
-        let within = place.within.strip_prefix(&project.root).ok()?.to_str()?;
-        let files_from = match within {
-            "" => String::new(),
-            within => format!("{within}/"),
-        };
+        let shown = place.ael.shown(&project.root)?;
         Some(Declared {
             named: Named {
                 name: place.name(crate::ael::MAP),
-                file: format!("{files_from}{}", crate::ael::AEL),
-                files_from,
+                file: shown.file(crate::ael::AEL),
+                files_from: shown.code().to_owned(),
                 says: "What `.ael/` tells, as a C4 map".to_owned(),
             },
+            shown,
             within: place.within.clone(),
+            ael: place.ael.clone(),
         })
     });
     declared.collect()
-}
-
-/// The folder whose maps are those of `folder`, and the directory of the
-/// project it checks out: of a worktree Cox makes, there or taken away,
-/// its project's folder, whose maps the human keeps apart from any
-/// worktree, and the directory, whose maps a chat there may name
-/// without it, as `use` for `app/use`; or else `folder` itself.
-fn project_of(folder: &Path) -> (&Path, Option<&str>) {
-    crate::worktrees::project_of(folder).map_or((folder, None), |(project, directory)| {
-        (project, Some(directory))
-    })
 }
 
 /// The maps of the project in `root`, whose repositories are

@@ -230,7 +230,8 @@ async fn shown_in(
                      `cox.QuintContract` in `.cox/`, with the `cox.QuintCheck` of each of its \
                      invariants, as the schemas of the package `cox` say them (in `.ael/cox/`, \
                      by `.ael/ext/cox.k`, when it has no `.cox/kcl.mod`). Fix it there: \
-                     a `contract.json` written for it would be read in its place."
+                     a `contract.json` written for it would be read in its place. {}",
+                    super::map::ael_told(cwd)
                 );
             } else {
                 let _ = write!(text, "\n\n{FORMAT}");

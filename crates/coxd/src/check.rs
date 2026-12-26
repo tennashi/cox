@@ -613,7 +613,7 @@ fn found(
 ) -> Result<Found, Refused> {
     let (observed, taken) = seen(project, folder, asked)?;
     let first = observed.first();
-    let carrier = project.shown(&first.shelf.within.join(first.carrier()));
+    let carrier = project.shown(&first.shelf.top().join(first.carrier()));
     let unbound = |problems: Vec<String>, asked: Vec<String>| Refused::Unbound {
         file: carrier.clone(),
         problems,
@@ -806,7 +806,7 @@ fn contracts(project: &Project, observed: &Observations) -> Result<Contracts, Re
     }
     let first = observed.first();
     Err(Refused::Unbound {
-        file: project.shown(&first.shelf.within.join(first.carrier())),
+        file: project.shown(&first.shelf.top().join(first.carrier())),
         problems: again,
         asked: Vec::new(),
     })
@@ -951,7 +951,7 @@ impl Contracts {
         let first = observed.first();
         let against = |seen: &Observed, of: usize| Against {
             name: seen.binding.contract.clone(),
-            file: self.all[of].file_from(&first.shelf.within),
+            file: self.all[of].file_from(first.shelf.top()),
             sha256: self.all[of].sha256.clone(),
         };
         let trace = first.files.clone();
@@ -1179,7 +1179,7 @@ impl Found {
         }
         let observed = self.observed.first();
         for hashed in &observed.files {
-            let file = observed.shelf.within.join(&hashed.file);
+            let file = observed.shelf.top().join(&hashed.file);
             let now = std::fs::read(&file).ok().map(|bytes| sha256(&bytes));
             if now.as_deref() != Some(hashed.sha256.as_str()) {
                 return Err(Refused::Changed {

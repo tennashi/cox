@@ -72,7 +72,7 @@ use crate::contract::{EVIDENCE_BEFORE, OfPattern, Patternless, Unbound};
 use crate::named::{Project, stamp, stats, tagged};
 use crate::pattern;
 use crate::refs;
-use crate::shelf::{Holds, Home, Shelf, TRACES};
+use crate::shelf::{By, Holds, Home, Shelf, TRACES};
 
 /// What a lens's file ends in.
 const LENS: &str = ".lens.json";
@@ -505,10 +505,7 @@ pub(crate) fn found_of(project: &Project, home: &Home) -> (Vec<OfTrace>, Vec<Met
     let mut evidence = Vec::new();
     let mut met = Vec::new();
     let own = crate::contract::hash_of(project, home);
-    let of_another = |shelf: &Shelf| {
-        let contract = shelf.contract();
-        contract.is_some_and(|contract| contract != home.stem || shelf.within != home.within)
-    };
+    let of_another = |shelf: &Shelf| shelf.home().is_some_and(|own| own != *home);
     for named in named(project)
         .iter()
         .filter(|named| !of_another(&named.shelf))
@@ -688,7 +685,7 @@ fn stamped(project: &Project, counts: impl Fn(&Shelf, &str) -> bool) -> Sha256 {
         for shelf in Shelf::of(place) {
             stamp(&mut sum, &shelf.folder(), |file| counts(&shelf, file));
         }
-        crate::contract::stamp_all(&mut sum, &place.within);
+        crate::contract::stamp_all(&mut sum, place);
     }
     sum
 }
@@ -1097,7 +1094,7 @@ fn shelf_for<'n>(project: &Project, name: &'n str) -> (Shelf, &'n str) {
                 within: project.root.clone(),
                 repository: None,
                 holds: Holds::Single,
-                at: None,
+                by: By::File,
             }),
             name,
         ),

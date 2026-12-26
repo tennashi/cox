@@ -7,6 +7,7 @@ use std::fmt::Write as _;
 use serde_json::json;
 
 use super::{Repo, ids, lines, role};
+use crate::ael::Workspace;
 use crate::ael::draft::facts::{DeploymentKind, Facts, StoreSource};
 use crate::ael::draft::meaning::Role;
 use crate::testing::run_git;
@@ -444,7 +445,8 @@ fn a_worktree_is_drafted_under_the_name_of_its_repositorys_own_folder() {
     run_git(&own, &["worktree", "add", "--quiet", at]).unwrap();
     assert_eq!(Facts::of(&own).name, "shop");
     assert_eq!(Facts::of(&worktree).name, "shop");
-    let drafted = crate::ael::draft::drafted(&worktree, &json!({}), true).unwrap();
+    let drafted =
+        crate::ael::draft::drafted(&Workspace::beside(&worktree), &json!({}), true).unwrap();
     assert_eq!(drafted.plan.system.id, "shop");
     let module = std::fs::read_to_string(worktree.join(".ael/kcl.mod")).unwrap();
     assert!(module.contains("name = \"shop\""), "{module}");
@@ -455,7 +457,7 @@ fn a_folder_whose_name_makes_no_id_is_drafted_as_the_system() {
     let folder = crate::testing::TempDir::new();
     let own = folder.path().join("受注");
     super::module().put(&own);
-    let drafted = crate::ael::draft::drafted(&own, &json!({}), true).unwrap();
+    let drafted = crate::ael::draft::drafted(&Workspace::beside(&own), &json!({}), true).unwrap();
     assert_eq!(drafted.plan.system.id, "system");
     let system = std::fs::read_to_string(own.join(".ael/system.k")).unwrap();
     assert!(system.contains("ael.Component(\"system\") {"), "{system}");
