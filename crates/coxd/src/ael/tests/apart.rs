@@ -319,3 +319,92 @@ fn a_project_that_keeps_its_ael_elsewhere_from_now_on_is_told_anew_and_no_file_m
         .collect();
     assert_eq!(own, before.1);
 }
+
+/// The real `ael` and `kcl`, named in `COX_AEL_BIN` and `COX_KCL_BIN`,
+/// with what `kcl` fetches kept in the shop's folder.
+fn real_programs(shop: &Shop) -> Tools {
+    let named = |variable: &str| PathBuf::from(std::env::var_os(variable).unwrap());
+    Tools {
+        ael: named("COX_AEL_BIN"),
+        kcl: Some(named("COX_KCL_BIN")),
+        kcl_home: Some(shop.root().join("kcl-home")),
+    }
+}
+
+fn rules(bundle: &Bundle) -> Vec<&str> {
+    let rules = bundle.diagnostics.iter();
+    rules.map(|found| found.rule.as_str()).collect()
+}
+
+/// Reads the shop whose project keeps its specification with the real
+/// `ael` and `kcl`, which see no Git repository of the specification
+/// and still check it against the code: run it when either is given a
+/// new version.
+#[test]
+#[ignore = "runs the real ael and kcl"]
+fn the_real_programs_read_a_specification_the_project_keeps() {
+    let shop = Shop::apart();
+    let tools = real_programs(&shop);
+    let (ael, repository) = (shop.ael(), shop.repository());
+    let read = || untouched(&repository, || read::read_with(&ael, &tools).unwrap());
+
+    let first = read();
+    assert_eq!(first, bundle());
+    assert!(!rules(&first).contains(&"spec/readonly"), "{first:?}");
+
+    // The code is checked as it is in the checkout now, committed or not.
+    shop.write("tools/label.ts", "export const label = 'tea';\n");
+    let unowned = read();
+    let of_the_file = |found: &read::Diagnostic| {
+        found.rule == "bind/unowned-file" && found.message.contains("tools/label.ts")
+    };
+    assert!(
+        unowned.diagnostics.iter().any(of_the_file),
+        "{:?}",
+        unowned.diagnostics
+    );
+
+    std::fs::remove_file(ael.spec().join("specs/quint/order/verify.qnt")).unwrap();
+    let unverified = read();
+    assert!(
+        rules(&unverified).contains(&"bind/missing-verifier"),
+        "{:?}",
+        unverified.diagnostics
+    );
+    assert!(!rules(&unverified).contains(&"spec/readonly"));
+}
+
+/// Reads what Cox inserts from a `.cox/` the project keeps, a package
+/// that depends on Cox's own, fetched from a tag of a Git repository
+/// made here: run it when the package or either program changes.
+#[test]
+#[ignore = "runs the real ael and kcl"]
+fn the_real_programs_read_the_package_a_project_keeps() {
+    let shop = Shop::apart();
+    let (ael, repository) = (shop.ael(), shop.repository());
+    let spec = ael.spec().to_owned();
+    let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ael/testdata");
+    copy(&testdata.join("cox"), &spec.join(".cox"));
+    std::fs::remove_dir_all(spec.join(".ael/ext")).unwrap();
+    std::fs::remove_dir_all(spec.join(".ael/cox")).unwrap();
+    let upstream = shop.root().join("upstream");
+    let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kcl/cox");
+    copy(&package, &upstream.join("kcl/cox"));
+    run_git(&upstream, &["init", "-q"]).unwrap();
+    run_git(&upstream, &["add", "-A"]).unwrap();
+    run_git(&upstream, &["commit", "-qm", "the package"]).unwrap();
+    run_git(&upstream, &["tag", "-am", "0.2.0", "kcl-cox-v0.2.0"]).unwrap();
+    let module = std::fs::read_to_string(spec.join(".cox/kcl.mod")).unwrap();
+    let from = format!("file://{}", upstream.display());
+    shop.specify(
+        ".cox/kcl.mod",
+        &module.replace("https://github.com/tennashi/cox", &from),
+    );
+    std::fs::remove_file(spec.join(".cox/kcl.mod.lock")).unwrap();
+    let tools = real_programs(&shop);
+
+    let read = untouched(&repository, || read::read_with(&ael, &tools).unwrap());
+    assert_eq!(read, bundle());
+    // `kcl` wrote its lock where it ran, which is gone with the folder.
+    assert!(!spec.join(".cox/kcl.mod.lock").exists());
+}
