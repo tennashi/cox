@@ -11,11 +11,12 @@ use cox_editor::map::vocabulary::{Effect, Outer, Side};
 use serde_json::{Value, json};
 
 use super::contract::Written;
+use super::placement::Placement;
 use super::read::{self, Bundle};
 use super::tools::{self, Tools};
 use super::workspace::{Shown, Workspace};
 use crate::refs::{Atlas, Ref};
-use crate::testing::{TempDir, run_git};
+use crate::testing::{TempDir, run_git, untouched};
 
 const INSPECTED: &str = include_str!("testdata/inspect.json");
 const CHECKED: &str = include_str!("testdata/check.json");
@@ -152,17 +153,36 @@ pub(super) fn programs(root: &Path) {
 
 /// A project with the shop as its repository `shop`, and programs that
 /// answer as `ael` and `kcl` did of it, writing each run in a log.
-pub(super) struct Shop {
+pub(crate) struct Shop {
     folder: TempDir,
 }
 
 impl Shop {
     pub(super) fn new() -> Self {
+        Self::kept(Placement::Repository)
+    }
+
+    /// The shop whose project keeps its specification: `.ael/` and the
+    /// folder of its contract are in the project's folder, and the
+    /// repository has its code alone.
+    pub(crate) fn apart() -> Self {
+        Self::kept(Placement::Project)
+    }
+
+    fn kept(placement: Placement) -> Self {
         let folder = TempDir::new();
         programs(folder.path());
         let shop = Self { folder };
         let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/ael/testdata");
         copy(&testdata.join("shop"), &shop.repository());
+        if placement == Placement::Project {
+            placement.keep(shop.root()).unwrap();
+            let spec = shop.root().join("ael/shop");
+            std::fs::create_dir_all(&spec).unwrap();
+            for part in [".ael", "specs"] {
+                std::fs::rename(shop.repository().join(part), spec.join(part)).unwrap();
+            }
+        }
         run_git(&shop.repository(), &["init", "-q"]).unwrap();
         run_git(&shop.repository(), &["add", "-A"]).unwrap();
         run_git(&shop.repository(), &["commit", "-qm", "the shop"]).unwrap();
@@ -180,11 +200,11 @@ impl Shop {
         shop
     }
 
-    pub(super) fn root(&self) -> &Path {
+    pub(crate) fn root(&self) -> &Path {
         self.folder.path()
     }
 
-    pub(super) fn repository(&self) -> PathBuf {
+    pub(crate) fn repository(&self) -> PathBuf {
         self.root().join("directories/shop")
     }
 
@@ -198,6 +218,33 @@ impl Shop {
     /// What a program answers from now on.
     fn answers(&self, file: &str, text: &str) {
         std::fs::write(self.root().join("bin").join(file), text).unwrap();
+    }
+
+    /// Writes `file` of the specification's folder.
+    fn specify(&self, file: &str, text: &str) {
+        let file = self.ael().spec().join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    }
+
+    /// A worktree of the shop that Cox made, on a branch of its name.
+    pub(crate) fn worktree(&self, name: &str) -> PathBuf {
+        let worktree = self.root().join("worktrees/shop").join(name);
+        std::fs::create_dir_all(worktree.parent().unwrap()).unwrap();
+        let at = worktree.to_str().unwrap();
+        let add = ["worktree", "add", "-q", "-b", name, at];
+        run_git(&self.repository(), &add).unwrap();
+        worktree
+    }
+
+    /// The folders `ael` was run on so far, in order.
+    fn roots(&self) -> Vec<PathBuf> {
+        let runs = self.runs();
+        let of_ael = runs.iter().filter_map(|run| {
+            let rest = run.strip_prefix("ael --no-daemon --root ")?;
+            Some(PathBuf::from(rest.split(' ').next()?))
+        });
+        of_ael.collect()
     }
 
     pub(super) fn write(&self, file: &str, text: &str) {
@@ -217,6 +264,8 @@ impl Shop {
         crate::map::Maps::new(kept.join("cache"), kept.join("writers"), None, Vec::new())
     }
 }
+
+mod apart;
 
 #[test]
 fn the_entities_and_what_cox_inserts_are_read_together() {

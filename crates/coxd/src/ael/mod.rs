@@ -17,12 +17,13 @@ mod layout;
 pub(crate) mod map;
 pub mod placement;
 pub(crate) mod read;
+mod stand;
 pub(crate) mod tools;
 pub(crate) mod types;
 mod workspace;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) use self::read::{AEL, COX, GENERATED};
 pub(crate) use self::workspace::{Shown, Workspace};

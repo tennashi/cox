@@ -21,10 +21,8 @@
 //! [`resolved`]).
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::os::unix::fs::DirBuilderExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
@@ -33,6 +31,7 @@ use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
 use super::contract::{self, Declared};
+use super::stand::{Root, Temporary};
 use super::tools::Tools;
 use super::workspace::Workspace;
 use crate::contract::model::{
@@ -826,7 +825,9 @@ impl Workspace {
 ///
 /// Why a program did not run, or what it answered does not read.
 pub(crate) fn read_with(of: &Workspace, tools: &Tools) -> Result<Bundle, Vec<String>> {
-    let repository = of.code();
+    let root = Root::of(of)
+        .map_err(|error| vec![format!("no folder for `ael` to read was made: {error}")])?;
+    let repository = root.path();
     // `ael` generates what the module of `.ael/` depends on, so it runs
     // before `kcl`.
     let inspected = ael(repository, tools, &["inspect", "--all", "--json"])?;
@@ -945,46 +946,33 @@ fn wrote(
     Ok(out.to_owned())
 }
 
-/// A folder `kcl` runs in, among the system's temporary files, taken
-/// away with all in it when it is dropped.
-struct Mirror(PathBuf);
-
-/// How many of them this process made.
-static MADE: AtomicU64 = AtomicU64::new(0);
+/// A folder `kcl` runs in.
+struct Mirror(Temporary);
 
 impl Mirror {
     /// One that holds a link to each thing `folder` holds but its module
     /// and its lock, which `kcl` writes, and the module `module` and
     /// the collector `collect` if they are given.
     fn of(folder: &Path, module: Option<&str>, collect: Option<&str>) -> std::io::Result<Self> {
-        let made = loop {
-            let nth = MADE.fetch_add(1, Ordering::Relaxed);
-            let folder = std::env::temp_dir().join(format!("cox-ael-{}-{nth}", std::process::id()));
-            // One that is there was left by a process that had this id.
-            match std::fs::DirBuilder::new().mode(0o700).create(&folder) {
-                Ok(()) => break Self(folder),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(error),
-            }
-        };
+        let made = Temporary::new()?;
         for entry in std::fs::read_dir(folder)? {
             let entry = entry?;
             let name = entry.file_name();
             if name != MODULE && name != LOCK && name != COLLECTOR {
-                std::os::unix::fs::symlink(entry.path(), made.0.join(&name))?;
+                std::os::unix::fs::symlink(entry.path(), made.path().join(&name))?;
             }
         }
         for (name, text) in [(MODULE, module), (COLLECTOR, collect)] {
             if let Some(text) = text {
-                std::fs::write(made.0.join(name), text)?;
+                std::fs::write(made.path().join(name), text)?;
             }
         }
-        Ok(made)
+        Ok(Self(made))
     }
 
     /// Copies `name` of `folder` into it, if `folder` has it.
     fn copies(&self, folder: &Path, name: &str) -> std::io::Result<()> {
-        match std::fs::copy(folder.join(name), self.0.join(name)) {
+        match std::fs::copy(folder.join(name), self.0.path().join(name)) {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
         }
@@ -994,12 +982,6 @@ impl Mirror {
 /// `made`, or why `kcl` has no folder to run in.
 fn mirrored<T>(made: std::io::Result<T>) -> Result<T, Vec<String>> {
     made.map_err(|error| vec![format!("no folder for `kcl` to run in was made: {error}")])
-}
-
-impl Drop for Mirror {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
 }
 
 /// The folder of [`AEL`] that holds the schemas, which the other files
@@ -1063,7 +1045,7 @@ fn resolved(
     }
     let mut command = Command::new(kcl);
     command.args(["mod", "metadata", "--update"]);
-    command.current_dir(&mirror.0);
+    command.current_dir(mirror.0.path());
     at_home(&mut command, tools);
     let answered = wrote(&mut command, said, object)?;
     let answered: Metadata = serde_json::from_str(&answered)
@@ -1079,7 +1061,7 @@ fn resolved(
     }
     // Kept whole or not at all: another reading may keep the same.
     let whole = serde_json::to_vec(&packages).unwrap_or_default();
-    let partly = kept.join(mirror.0.file_name().unwrap_or_default());
+    let partly = kept.join(mirror.0.path().file_name().unwrap_or_default());
     let keep = std::fs::create_dir_all(&kept)
         .and_then(|()| std::fs::write(&partly, whole))
         .and_then(|()| std::fs::rename(&partly, &file));
@@ -1120,7 +1102,7 @@ fn collected(
     };
     let mirror = mirrored(mirror)?;
     command.args(["--format", "json", "--disable_none"]);
-    command.current_dir(&mirror.0);
+    command.current_dir(mirror.0.path());
     at_home(&mut command, tools);
     wrote(&mut command, "kcl run", object)
 }

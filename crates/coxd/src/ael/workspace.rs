@@ -52,6 +52,11 @@ impl Workspace {
         })
     }
 
+    /// Whether the specification is kept outside the checkout.
+    pub fn is_apart(&self) -> bool {
+        self.spec != self.code
+    }
+
     /// The folder that holds `.ael/`, `.cox/` and the contracts' folders.
     pub fn spec(&self) -> &Path {
         &self.spec

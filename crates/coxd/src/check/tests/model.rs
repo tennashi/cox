@@ -2194,3 +2194,30 @@ fn quint_breaks_in_each_world_what_the_contracts_rules_do() {
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+#[test]
+fn the_runs_of_a_model_the_project_keeps_the_specification_of_are_kept_beside_it() {
+    let shop = crate::ael::tests::Shop::apart();
+    for checkout in [shop.repository(), shop.worktree("feature")] {
+        let modelled = crate::testing::untouched(&checkout, || {
+            let named = crate::named::Project::of(&checkout);
+            let own = crate::contract::of_model(&named, "order", Some("shop")).unwrap();
+            let vals = vals_by(&own, &finds(&["noDuplicateOrderHolds"])).unwrap();
+            Modelled::of(&own.name)
+                .with_vals(&named, &own, vals)
+                .unwrap()
+        });
+        assert!(modelled.breaks());
+        let vals = "ael/shop/specs/quint/order/model/vals.jsonl";
+        assert!(
+            modelled.wrote.iter().any(|wrote| wrote.file == vals),
+            "{:?}",
+            modelled.wrote
+        );
+        for wrote in &modelled.wrote {
+            let kept = "ael/shop/specs/quint/order/model/";
+            assert!(wrote.file.starts_with(kept), "{}", wrote.file);
+            assert!(shop.root().join(&wrote.file).is_file(), "{}", wrote.file);
+        }
+    }
+}

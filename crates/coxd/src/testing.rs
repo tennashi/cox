@@ -107,6 +107,39 @@ pub fn run_git(folder: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
+/// What `work` answers, once it is seen that it left the checkout
+/// `checkout` as Git sees it: the same files changed, new and ignored,
+/// none taken for changed until it is read again, and its index not
+/// written.
+///
+/// # Panics
+///
+/// If the checkout is not as it was, which fails the test.
+pub fn untouched<T>(checkout: &Path, work: impl FnOnce() -> T) -> T {
+    let status = [
+        "status",
+        "--porcelain",
+        "--untracked-files=all",
+        "--ignored",
+    ];
+    let index = || {
+        let index = run_git(checkout, &["rev-parse", "--absolute-git-dir"]).unwrap();
+        let index = Path::new(index.trim()).join("index");
+        std::fs::metadata(index)
+            .and_then(|stat| stat.modified())
+            .ok()
+    };
+    // Git writes the index as it looks, the first time after a change.
+    let before = run_git(checkout, &status).unwrap();
+    let before = (before, run_git(checkout, &["diff-files"]).unwrap(), index());
+    let done = work();
+    let written = index();
+    let changed = run_git(checkout, &["diff-files"]).unwrap();
+    let after = (run_git(checkout, &status).unwrap(), changed, written);
+    assert_eq!(after, before, "{} is not as it was", checkout.display());
+    done
+}
+
 /// Makes `file` an empty program: a file that may be run, as what is
 /// found on a `PATH`.
 ///
