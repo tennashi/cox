@@ -147,6 +147,7 @@ fn each_item_of_the_list_shows_its_pane_and_hides_the_others(cx: &mut TestAppCon
         ("settings-nav-tools", "Tools", "tools-rescan"),
         ("settings-nav-keys", "Keys & search", "vim-switch"),
         ("settings-nav-phone", "Phone", "phone-switch"),
+        ("settings-nav-android", "Android", "android-sdk-rescan"),
     ];
     // What a frame drew stays among the bounds a test reads, so a pane
     // is told hidden while it was never shown yet: the list is gone down
@@ -1090,4 +1091,220 @@ fn the_one_an_environment_variable_names_runs_whatever_is_clicked(cx: &mut TestA
     click(cx, &workspace, "tools-candidate-1");
     shown(cx);
     assert_eq!(kept(), json!({}));
+}
+
+/// What the Android pane says of itself.
+fn android_said(cx: &mut VisualTestContext, settings: &Entity<SettingsView>) -> Vec<String> {
+    let said = described(cx, settings);
+    let of_android = said.into_iter().filter(|line| line.starts_with("Android"));
+    of_android.collect()
+}
+
+/// A machine of the test's own, for Android's folders to be looked for
+/// on from now on: its folder, with nothing of Android in it yet, the
+/// human's home in `home` of it, what `variables` its environment sets
+/// beside, and `brewed` of it as where Homebrew puts an SDK.
+fn android_machine(variables: &[(&str, &Path)]) -> PathBuf {
+    let machine = scratch::made("settings-android-machine");
+    let home = machine.join("home");
+    let mut variables: HashMap<String, OsString> = variables
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), value.into()))
+        .collect();
+    variables.insert("HOME".to_owned(), home.clone().into());
+    variables.insert("XDG_RUNTIME_DIR".to_owned(), home.into());
+    cox::stage::sdk::look_on_this_thread(Some(cox::stage::sdk::Around {
+        variables,
+        homebrew: vec![machine.join("brewed")],
+    }));
+    machine
+}
+
+/// Where Android Studio puts the SDK on the machine `machine`.
+fn studio_sdk(machine: &Path) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        machine.join("home/Library/Android/sdk")
+    } else {
+        machine.join("home/Android/Sdk")
+    }
+}
+
+/// Writes the program `name` of `version` in the SDK in `root`, as
+/// `emulator/emulator`, and gives where it is.
+fn sdk_program(root: &Path, name: &str, version: &str) -> PathBuf {
+    let file = root.join(name);
+    program(&file, version);
+    std::fs::write(
+        file.with_file_name("source.properties"),
+        format!("Pkg.Revision={version}\n"),
+    )
+    .unwrap();
+    file
+}
+
+#[gpui::test]
+fn the_android_pane_lists_the_sdks_and_the_devices_and_uses_the_one_clicked(
+    cx: &mut TestAppContext,
+) {
+    let machine = android_machine(&[]);
+    let (studio, brewed) = (studio_sdk(&machine), machine.join("brewed"));
+    let emulator = sdk_program(&studio, "emulator/emulator", "36.2.12");
+    let adb = sdk_program(&studio, "platform-tools/adb", "36.0.0");
+    std::fs::create_dir_all(brewed.join("cmdline-tools")).unwrap();
+    let (devices, work) = (machine.join("home/.android/avd"), machine.join("work"));
+    let pixel = "avd.ini.displayname=Pixel 9\nhw.device.name=pixel_9\n\
+                 image.sysdir.1=system-images/android-35/google_apis/arm64-v8a/\n";
+    cox_android::avd::write(&devices, "Pixel_9", pixel).unwrap();
+    cox_android::avd::write(&devices, "Tablet", "").unwrap();
+    cox_android::avd::write(&work, "Work", "hw.device.name=pixel_8\n").unwrap();
+    let running = cox_android::running::Running {
+        pid: i32::try_from(std::process::id()).unwrap(),
+        device: "Pixel_9".to_owned(),
+        port: 8554,
+        token: None,
+        serial: Some(5554),
+    };
+    let home = machine.join("home");
+    let folders = cox_android::running::folders_from(|_| Some(home.clone().into()));
+    let _written = cox_android::running::write(&folders[0], &running).unwrap();
+    let [at_studio, at_brewed, at_devices, at_work] =
+        [&studio, &brewed, &devices, &work].map(|folder| shortened(folder));
+
+    let chosen = |folder: &Path| folder.to_str().unwrap().to_owned();
+    let (workspace, cx) = open_window(cx, &json!({"android": {"avd": chosen(&work)}}));
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-android");
+
+    // Every SDK and devices' folder there is, the one in use marked, the
+    // programs Cox runs, and the devices of the folder in use.
+    assert_eq!(
+        android_said(cx, &settings),
+        [
+            "Android SDKs: 2 found".to_owned(),
+            format!(
+                "Android SDK candidate 0: Default emulator 36.2.12 · adb 36.0.0 {at_studio} \
+                 (in use)"
+            ),
+            format!("Android SDK candidate 1: Homebrew [no emulator] {at_brewed}"),
+            format!("Android emulator: {}", shortened(&emulator)),
+            format!("Android adb: {}", shortened(&adb)),
+            "Android AVD folders: 2 found".to_owned(),
+            format!("Android AVD folder candidate 0: Chosen 1 AVD {at_work} (in use)"),
+            format!("Android AVD folder candidate 1: Default 2 AVDs {at_devices}"),
+            "Android AVD \"Work\": pixel_8, Stopped".to_owned(),
+        ]
+    );
+    assert!(!drawn(cx, "settings-nav-android-dot"));
+    for control in ["android-sdk-choose", "android-avd-rescan", "android-avd-0"] {
+        assert!(drawn(cx, control), "{control}");
+    }
+    let started = cox::stage::sdk::emulator();
+    assert_eq!(started.program, Some(emulator.clone()));
+    assert_eq!(started.avds, Some(work.clone()), "the emulator is told");
+
+    // A click on an SDK keeps it and marks it, though it has no program:
+    // those Cox runs are still the default's.
+    click(cx, &workspace, "android-sdk-candidate-1");
+    assert_eq!(kept()["android"]["sdk"], json!(chosen(&brewed)));
+    let said = android_said(cx, &settings);
+    assert_eq!(
+        said[1..5],
+        [
+            format!("Android SDK candidate 0: Chosen [no emulator] {at_brewed} (in use)"),
+            format!("Android SDK candidate 1: Default emulator 36.2.12 · adb 36.0.0 {at_studio}"),
+            format!("Android emulator: {}", shortened(&emulator)),
+            format!("Android adb: {}", shortened(&adb)),
+        ]
+    );
+
+    // A click on the default's takes the choice away.
+    click(cx, &workspace, "android-sdk-candidate-1");
+    assert_eq!(kept(), json!({"android": {"avd": chosen(&work)}}));
+    let said = android_said(cx, &settings);
+    assert!(said[1].ends_with("(in use)") && said[1].contains("Default"));
+    assert_eq!(cox::stage::sdk::adb(), Some(adb));
+    click(cx, &workspace, "android-avd-candidate-1");
+    assert_eq!(kept(), json!({}));
+    let said = android_said(cx, &settings);
+    assert_eq!(
+        said[5..],
+        [
+            "Android AVD folders: 2 found".to_owned(),
+            format!("Android AVD folder candidate 0: Default 2 AVDs {at_devices} (in use)"),
+            format!("Android AVD folder candidate 1: Chosen 1 AVD {at_work}"),
+            "Android AVD \"Pixel 9\": Android API 35 · pixel_9, Running · emulator-5554".to_owned(),
+            "Android AVD \"Tablet\": Stopped".to_owned(),
+        ]
+    );
+    assert_eq!(cox::stage::sdk::emulator().avds, None);
+
+    // The folder chosen before stays listed, to go back to.
+    click(cx, &workspace, "android-avd-candidate-1");
+    assert_eq!(kept(), json!({"android": {"avd": chosen(&work)}}));
+    assert_eq!(cox::stage::sdk::avd_home(), Some(work));
+
+    click(cx, &workspace, "android-sdk-rescan");
+    let said = android_said(cx, &settings);
+    assert_eq!(said[0], "Android SDKs: 2 found · just now");
+    assert_eq!(
+        line(&said, "Android AVD folders"),
+        "Android AVD folders: 2 found"
+    );
+}
+
+#[gpui::test]
+fn the_sdk_an_environment_variable_names_is_used_whatever_is_clicked(cx: &mut TestAppContext) {
+    let named = scratch::made("settings-android-named");
+    let machine = android_machine(&[("ANDROID_HOME", &named)]);
+    let emulator = sdk_program(&named, "emulator/emulator", "35.1.4");
+    sdk_program(&studio_sdk(&machine), "emulator/emulator", "36.2.12");
+    let (workspace, cx) = open_window(cx, &json!({}));
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-android");
+
+    let shown = |cx: &mut VisualTestContext| {
+        let said = android_said(cx, &settings);
+        assert_eq!(
+            said[..4],
+            [
+                "Android SDKs: 2 found".to_owned(),
+                format!(
+                    "Android SDK candidate 0: ANDROID_HOME emulator 35.1.4 {} (in use)",
+                    shortened(&named)
+                ),
+                format!(
+                    "Android SDK candidate 1: Default emulator 36.2.12 {}",
+                    shortened(&studio_sdk(&machine))
+                ),
+                format!("Android emulator: {}", shortened(&emulator)),
+            ]
+        );
+    };
+    shown(cx);
+    click(cx, &workspace, "android-sdk-candidate-1");
+    shown(cx);
+    assert_eq!(kept(), json!({}));
+}
+
+#[gpui::test]
+fn a_machine_with_no_sdk_says_so_and_marks_the_pane(cx: &mut TestAppContext) {
+    let machine = android_machine(&[]);
+    let (workspace, cx) = open_window(cx, &json!({}));
+    let settings = open_settings(cx, &workspace);
+    assert!(drawn(cx, "settings-nav-android-dot"));
+    click(cx, &workspace, "settings-nav-android");
+    assert_eq!(
+        android_said(cx, &settings),
+        [
+            "Android SDKs: 0 found".to_owned(),
+            "Android emulator: Not found".to_owned(),
+            "Android adb: Not found".to_owned(),
+            "Android AVD folders: 1 found".to_owned(),
+            format!(
+                "Android AVD folder candidate 0: Default 0 AVDs {} (in use)",
+                shortened(&machine.join("home/.android/avd"))
+            ),
+        ]
+    );
+    assert!(drawn(cx, "android-no-avds"));
 }

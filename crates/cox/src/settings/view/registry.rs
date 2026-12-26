@@ -29,8 +29,8 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, Focusable as _, FontWeight, Rgba, SharedString,
-    Stateful, Subscription, Window, div, prelude::*, px, rgb, rgba,
+    AnyElement, App, ClickEvent, Context, Div, Entity, Focusable as _, FontWeight, Rgba,
+    SharedString, Stateful, Subscription, Window, div, prelude::*, px, rgb, rgba,
 };
 
 use super::form::{self, Tone};
@@ -638,17 +638,7 @@ impl Registry {
         let binary = self.binary(key);
         let heading = words.heading(heading);
         let fixed = binary.is_some_and(|binary| binary.named().is_some());
-        let found = binary.map(|binary| {
-            let just_now = self.rescanned.as_deref() == Some(key);
-            div()
-                .text_size(px(11.))
-                .text_color(rgb(DISABLED))
-                .child(format!(
-                    "{} found{}",
-                    found(binary),
-                    if just_now { " · just now" } else { "" }
-                ))
-        });
+        let just_now = self.rescanned.as_deref() == Some(key);
         let rescanned = key.to_owned();
         let rescan = small(self.id("rescan"), "Rescan", Kind::Plain).on_hint_click(cx.listener(
             move |owner, _, _, cx| {
@@ -656,23 +646,9 @@ impl Registry {
                 owner.look(cx);
             },
         ));
-        let head = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(heading)
-            .child(div().flex_1())
-            .children(found)
-            .child(rescan);
+        let head = found_head(heading, binary.map(found), just_now).child(rescan);
         let rows = binary.map_or_default(rows);
-        let mut list = div()
-            .flex()
-            .flex_col()
-            .rounded(px(10.))
-            .border_1()
-            .border_color(rgb(BORDER))
-            .bg(rgb(PANE))
-            .overflow_hidden();
+        let mut list = candidates();
         for (at, row) in rows.iter().enumerate() {
             list = list.child(self.candidate(key, at, row, fixed, words, cx));
         }
@@ -698,79 +674,27 @@ impl Registry {
         words: &mut Part,
         cx: &mut Context<S>,
     ) -> Stateful<Div> {
-        let selector = self.id(&format!("candidate-{at}"));
-        let radio = div()
-            .flex_shrink_0()
-            .mt(px(5.))
-            .size(px(14.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .border_1()
-            .border_color(rgb(if row.runs { ACCENT } else { BORDER_STRONG }))
-            .when(row.runs, |radio| {
-                radio.child(div().size(px(6.)).rounded_full().bg(rgb(ACCENT)))
-            });
         let said = match &row.said {
             Said::At(path) => words.code(path, if row.runs { CODE } else { FAINT }),
             Said::Words(said) => words.note(said, FAINT),
         };
+        let shown = Shown {
+            source: row.source.clone(),
+            version: row.version.clone(),
+            tag: None,
+            runs: row.runs,
+        };
         let (key, choice) = (key.to_owned(), row.choice.clone());
-        div()
-            .id(selector.clone())
-            .debug_selector(move || selector.to_string())
-            .pl_3()
-            .pr(px(10.))
-            .py_2()
-            .flex()
-            .items_start()
-            .gap(px(10.))
-            .when(at > 0, |row| row.border_t_1().border_color(rgb(BORDER)))
-            .map(|line| {
-                if row.runs {
-                    line.bg(rgba(ACCENT_TINT))
-                } else if fixed {
-                    line.opacity(0.5)
-                } else {
-                    line.cursor_pointer()
-                        .hover(|style| style.bg(rgb(HOVER)))
-                        .on_hint_click(cx.listener(move |owner, _, _, cx| {
-                            owner.choose(&key, choice.clone(), cx);
-                        }))
-                }
-            })
-            .child(radio)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .min_h(px(SMALL))
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(row.source.clone()),
-                            )
-                            .children(row.version.clone().map(|version| {
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(rgb(FAINT))
-                                    .child(version)
-                            }))
-                            .when(row.runs, |line| {
-                                line.child(tagged("in use", ACCENT, rgba(ACCENT_TINT_EDGE)))
-                            }),
-                    )
-                    .child(said),
-            )
+        candidate(
+            self.id(&format!("candidate-{at}")),
+            at,
+            &shown,
+            said,
+            fixed,
+            cx.listener(move |owner, _, _, cx| {
+                owner.choose(&key, choice.clone(), cx);
+            }),
+        )
     }
 
     /// The row that says no program was found of the item of `key`, with
@@ -780,19 +704,9 @@ impl Registry {
         let said = if failed {
             form::pill(Tone::Failed, "Download failed")
         } else {
-            div()
-                .text_size(px(12.5))
-                .text_color(rgb(FAINT))
-                .child("Not found")
+            not_found()
         };
-        div()
-            .min_h(px(40.))
-            .pl_3()
-            .pr(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .child(said)
+        none_found(said)
             .child(div().flex_1())
             .children(self.installing(key, Kind::Primary, cx))
     }
@@ -1113,6 +1027,155 @@ pub fn off_window<S: 'static, T: Send + 'static>(
         this.update(cx, |owner, cx| take(owner, found, cx)).ok();
     })
     .detach();
+}
+
+/// What a row of a list of candidates says of one, over where it is.
+pub struct Shown {
+    /// Where it is from, as `Homebrew`, or the runner that fetches it.
+    pub source: String,
+    /// What it is, after its source, as its version.
+    pub version: Option<String>,
+    /// What it lacks, in a word, beside them.
+    pub tag: Option<&'static str>,
+    /// Whether it is the one in use.
+    pub runs: bool,
+}
+
+/// The head of a list of candidates: `heading`, then at its right how
+/// many were found, when they were looked for, `just_now` as the human
+/// asked for it. The buttons of the list go after.
+pub fn found_head(heading: Div, found: Option<usize>, just_now: bool) -> Div {
+    let found = found.map(|found| {
+        div()
+            .text_size(px(11.))
+            .text_color(rgb(DISABLED))
+            .child(format!(
+                "{found} found{}",
+                if just_now { " · just now" } else { "" }
+            ))
+    });
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(heading)
+        .child(div().flex_1())
+        .children(found)
+}
+
+/// The frame of a list of candidates, which takes a row each.
+pub fn candidates() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .rounded(px(10.))
+        .border_1()
+        .border_color(rgb(BORDER))
+        .bg(rgb(PANE))
+        .overflow_hidden()
+}
+
+/// The row of a candidate, the one at `at` of its list, which a test
+/// finds by `selector`: its radio, what `shown` says of it, and under it
+/// `said`, as where it is. The one in use is lit. A click on another
+/// calls `click`, unless `fixed` says that no click changes which is in
+/// use, which dims it.
+pub fn candidate(
+    selector: SharedString,
+    at: usize,
+    shown: &Shown,
+    said: Div,
+    fixed: bool,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let runs = shown.runs;
+    let radio = div()
+        .flex_shrink_0()
+        .mt(px(5.))
+        .size(px(14.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_1()
+        .border_color(rgb(if runs { ACCENT } else { BORDER_STRONG }))
+        .when(runs, |radio| {
+            radio.child(div().size(px(6.)).rounded_full().bg(rgb(ACCENT)))
+        });
+    div()
+        .id(selector.clone())
+        .debug_selector(move || selector.to_string())
+        .pl_3()
+        .pr(px(10.))
+        .py_2()
+        .flex()
+        .items_start()
+        .gap(px(10.))
+        .when(at > 0, |row| row.border_t_1().border_color(rgb(BORDER)))
+        .map(|line| {
+            if runs {
+                line.bg(rgba(ACCENT_TINT))
+            } else if fixed {
+                line.opacity(0.5)
+            } else {
+                line.cursor_pointer()
+                    .hover(|style| style.bg(rgb(HOVER)))
+                    .on_hint_click(click)
+            }
+        })
+        .child(radio)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .min_h(px(SMALL))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(shown.source.clone()),
+                        )
+                        .children(shown.version.clone().map(|version| {
+                            div()
+                                .text_size(px(12.))
+                                .text_color(rgb(FAINT))
+                                .child(version)
+                        }))
+                        .children(shown.tag.map(|tag| tagged(tag, FAINT, rgb(BORDER))))
+                        .when(runs, |line| {
+                            line.child(tagged("in use", ACCENT, rgba(ACCENT_TINT_EDGE)))
+                        }),
+                )
+                .child(said),
+        )
+}
+
+/// The row a list of candidates has in place of them when none was
+/// found, which says `said`.
+pub fn none_found(said: impl IntoElement) -> Div {
+    div()
+        .min_h(px(40.))
+        .pl_3()
+        .pr(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .child(said)
+}
+
+/// That nothing was found, as [`none_found`] says it.
+pub fn not_found() -> Div {
+    div()
+        .text_size(px(12.5))
+        .text_color(rgb(FAINT))
+        .child("Not found")
 }
 
 /// A part of the detail, under the one before it.
