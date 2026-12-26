@@ -25,6 +25,7 @@ tree-sitter = "0.27.1"
 tree-sitter-bash = "0.25.1"
 cox-git.workspace = true
 cox-mac.workspace = true
+cox-phone-page.workspace = true
 # Which files changed, of those a trigger's `changed` names: see
 # `src/trigger.rs`.
 globset = "0.4.20"

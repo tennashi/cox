@@ -6,7 +6,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
-const { loadAgain, keepDraft, takeDraft } = require("../../src/daemon/phone/fresh.js");
+const { loadAgain, keepDraft, takeDraft } = require("../page/fresh.js");
 
 // What lasts as a tab's sessionStorage does, across loads of the page.
 function session() {

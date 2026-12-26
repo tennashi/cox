@@ -10,7 +10,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { test } = require("node:test");
 
-const PHONE = path.join(__dirname, "../../src/daemon/phone");
+const PHONE = path.join(__dirname, "../page");
 
 test("no two of the page's scripts declare the same top-level name", () => {
   const page = fs.readFileSync(path.join(PHONE, "index.html"), "utf8");

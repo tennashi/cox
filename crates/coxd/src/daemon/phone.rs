@@ -23,7 +23,7 @@
 //! secret is not the cookie's, and coxd makes it again once the link
 //! paired a phone (see [`Phones`]).
 //!
-//! The page is the files in `phone/`, built into Cox. It follows the
+//! The page is the files of [`cox_phone_page`], built into Cox. It follows the
 //! chats on `/events`, a stream of server-sent events, each a
 //! [`FromDaemon`] as JSON: the [`FromDaemon::Listing`] of the projects
 //! and chats, of which it is told what it reads, whenever that changes,
@@ -163,11 +163,11 @@ use bytes::Bytes;
 use cox_core::entry::Attachment;
 use cox_core::store::{ChatId, ProjectId};
 use cox_core::tabs::KeptTab;
+use cox_phone_page::{FILES, VERSIONED, page_tag, tag_of, versioned};
 use http_body::Frame;
 use hyper::body::Incoming;
 use hyper::header::{self, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
-use sha2::{Digest as _, Sha256};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::{JoinHandle, JoinSet};
@@ -255,150 +255,9 @@ fn public(path: &str) -> bool {
     PUBLIC.contains(&path) || home_icon::png(path).is_some()
 }
 
-/// The page's files, built into Cox: its path, its type, and what it
-/// holds.
-const FILES: &[(&str, &str, &str)] = &[
-    (
-        "/",
-        "text/html; charset=utf-8",
-        include_str!("phone/index.html"),
-    ),
-    (
-        "/app.js",
-        "text/javascript; charset=utf-8",
-        include_str!("phone/app.js"),
-    ),
-    (
-        "/app.css",
-        "text/css; charset=utf-8",
-        include_str!("phone/app.css"),
-    ),
-    (
-        "/habits.js",
-        "text/javascript; charset=utf-8",
-        include_str!("phone/habits.js"),
-    ),
-    (
-        "/bubbles.js",
-        "text/javascript; charset=utf-8",
-        include_str!("phone/bubbles.js"),
-    ),
-    (
-        "/queue.js",
-        "text/javascript; charset=utf-8",
-        include_str!("phone/queue.js"),
-    ),
-    (
-        "/pulse.js",
-        "text/javascript; charset=utf-8",
-        include_str!("phone/pulse.js"),
-    ),
-    (
-        "/fresh.js",
-        "text/javascript; charset=utf-8",
-        include_str!("phone/fresh.js"),
-    ),
-    (
-        "/habits.css",
-        "text/css; charset=utf-8",
-        include_str!("phone/habits.css"),
-    ),
-    (
-        "/sw.js",
-        "text/javascript; charset=utf-8",
-        include_str!("phone/sw.js"),
-    ),
-    (
-        "/manifest.webmanifest",
-        "application/manifest+json",
-        include_str!("phone/manifest.webmanifest"),
-    ),
-    (
-        "/icon.svg",
-        "image/svg+xml",
-        include_str!("../../assets/app-icon.svg"),
-    ),
-];
-
-/// The files the page names by the tag of what they hold, as
-/// `/app.js?v=<tag>`: all it asks for by itself as it starts. Not the
-/// page, which names them, nor the service worker, which the browser
-/// asks for by its path alone: a phone asks for those two each time.
-const VERSIONED: &[&str] = &[
-    "/theme.css",
-    "/app.css",
-    "/habits.css",
-    "/habits.js",
-    "/bubbles.js",
-    "/queue.js",
-    "/pulse.js",
-    "/fresh.js",
-    "/app.js",
-    "/icon.svg",
-    "/manifest.webmanifest",
-];
-
 /// How long a phone keeps a file it asked for by the tag the file has: a
 /// year, without asking again, since another file has another tag.
 const KEPT_BY_ITS_TAG: &str = "private, max-age=31536000, immutable";
-
-/// The tag of a file that holds `bytes`: the start of their SHA-256.
-fn tag_of(bytes: &[u8]) -> String {
-    let sum = format!("{:x}", Sha256::digest(bytes));
-    sum[..16].to_owned()
-}
-
-/// The tags of the [`FILES`], which never change while coxd runs.
-fn file_tags() -> &'static [(&'static str, String)] {
-    static TAGS: std::sync::OnceLock<Vec<(&'static str, String)>> = std::sync::OnceLock::new();
-    TAGS.get_or_init(|| {
-        FILES
-            .iter()
-            .map(|(at, _, text)| (*at, tag_of(text.as_bytes())))
-            .collect()
-    })
-}
-
-/// The tag of the page coxd serves: of every one of the [`FILES`], so
-/// that it is another once any of them is. Not of the window's colors,
-/// which a page reads again without being another page.
-fn page_tag() -> &'static str {
-    static TAG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    TAG.get_or_init(|| {
-        let mut files = String::new();
-        for (at, tag) in file_tags() {
-            files.push_str(at);
-            files.push('=');
-            files.push_str(tag);
-            files.push('\n');
-        }
-        tag_of(files.as_bytes())
-    })
-}
-
-/// Where the page's file says the page's own tag, and where it has none.
-const UNTAGGED: &str = r#"<meta name="page-tag" content="">"#;
-
-/// `page`, the page's file, saying its own tag (see [`page_tag`]), and
-/// naming each of the [`VERSIONED`] files by the tag of what it holds
-/// now: the window's colors, which change as the human changes them, by
-/// the tag of what they are now.
-fn versioned(page: &str) -> String {
-    let tagged = format!(r#"<meta name="page-tag" content="{}">"#, page_tag());
-    let mut page = page.replacen(UNTAGGED, &tagged, 1);
-    for at in VERSIONED {
-        let tag = if *at == "/theme.css" {
-            tag_of(theme::css().as_bytes())
-        } else {
-            match file_tags().iter().find(|(file, _)| file == at) {
-                Some((_, tag)) => tag.clone(),
-                None => continue,
-            }
-        };
-        page = page.replace(&format!("\"{at}\""), &format!("\"{at}?v={tag}\""));
-    }
-    page
-}
 
 /// The port the page is served on unless `settings.json` names another:
 /// what `tailscale serve` hands to the tailnet, and nothing the human
@@ -1295,7 +1154,7 @@ impl Page {
         }
         match FILES.iter().find(|(at, _, _)| *at == path) {
             Some((at, kind, text)) if *at == "/" => {
-                let mut page = versioned(text);
+                let mut page = versioned(text, &tag_of(theme::css().as_bytes()));
                 if self.telemetry.on() {
                     page = page.replacen(UNTOLD, TOLD_TO_REPORT, 1);
                 }
@@ -3652,7 +3511,7 @@ mod tests {
                 served.contains("content-type: text/javascript; charset=utf-8"),
                 "{served}"
             );
-            assert!(served.ends_with(include_str!("phone/bubbles.js")));
+            assert!(served.ends_with(cox_phone_page::file("/bubbles.js").unwrap()));
 
             let page = ask(port, &get("/"), "").await;
             let rule = page.find(r#"<script src="/bubbles.js?v="#);
@@ -3680,7 +3539,7 @@ mod tests {
                 served.contains("content-type: text/javascript; charset=utf-8"),
                 "{served}"
             );
-            assert!(served.ends_with(include_str!("phone/queue.js")));
+            assert!(served.ends_with(cox_phone_page::file("/queue.js").unwrap()));
 
             let page = ask(port, &get("/"), "").await;
             let rule = page.find(r#"<script src="/queue.js?v="#);
@@ -3709,7 +3568,7 @@ mod tests {
                 served.contains("content-type: text/javascript; charset=utf-8"),
                 "{served}"
             );
-            assert!(served.ends_with(include_str!("phone/pulse.js")));
+            assert!(served.ends_with(cox_phone_page::file("/pulse.js").unwrap()));
 
             let page = ask(port, &get("/"), "").await;
             let rule = page.find(r#"<script src="/pulse.js?v="#);
@@ -3795,12 +3654,12 @@ mod tests {
                 (
                     "/habits.js",
                     "content-type: text/javascript; charset=utf-8",
-                    include_str!("phone/habits.js"),
+                    cox_phone_page::file("/habits.js").unwrap(),
                 ),
                 (
                     "/habits.css",
                     "content-type: text/css; charset=utf-8",
-                    include_str!("phone/habits.css"),
+                    cox_phone_page::file("/habits.css").unwrap(),
                 ),
             ] {
                 let unpaired = ask(port, &get(path, ""), "").await;
@@ -5778,7 +5637,7 @@ mod tests {
     /// from its end.
     #[test]
     fn the_page_keeps_the_controls_of_a_conversation_in_its_head() {
-        let page = include_str!("phone/index.html");
+        let page = cox_phone_page::file("/").unwrap();
         let at = |part: &str| {
             page.find(part)
                 .unwrap_or_else(|| panic!("the page lacks {part}"))
@@ -6092,7 +5951,7 @@ mod tests {
             let tag = &tag[..tag.find('"').unwrap()];
             assert!(!tag.is_empty(), "{page}");
             let served = ask(port, &get("/fresh.js", ""), "").await;
-            assert!(served.ends_with(include_str!("phone/fresh.js")));
+            assert!(served.ends_with(cox_phone_page::file("/fresh.js").unwrap()));
             let reads = page.find(r#"<script src="/fresh.js?v="#);
             let app = page.find(r#"<script src="/app.js?v="#);
             assert!(reads.is_some() && reads < app, "{page}");
@@ -6195,11 +6054,17 @@ mod tests {
                 .find(|(file, _)| *file == "canvas.js")
                 .unwrap();
             let look = theme::css().into_bytes();
-            let page = versioned(FILES[0].2).into_bytes();
+            let page = versioned(FILES[0].2, &cox_phone_page::tag_of(&look)).into_bytes();
             let files: [(&str, &[u8]); 5] = [
                 ("/", &page),
-                ("/app.js", include_bytes!("phone/app.js")),
-                ("/app.css", include_bytes!("phone/app.css")),
+                (
+                    "/app.js",
+                    cox_phone_page::file("/app.js").unwrap().as_bytes(),
+                ),
+                (
+                    "/app.css",
+                    cox_phone_page::file("/app.css").unwrap().as_bytes(),
+                ),
                 ("/theme.css", &look),
                 ("/map/canvas.js", canvas),
             ];
@@ -6308,8 +6173,15 @@ mod tests {
 
             // The page and the service worker are asked for each time,
             // whatever tag they are asked by.
-            for (at, _) in file_tags().iter().filter(|(at, _)| !VERSIONED.contains(at)) {
-                let tag = &file_tags().iter().find(|(file, _)| file == at).unwrap().1;
+            for (at, _) in cox_phone_page::file_tags()
+                .iter()
+                .filter(|(at, _)| !VERSIONED.contains(at))
+            {
+                let tag = &cox_phone_page::file_tags()
+                    .iter()
+                    .find(|(file, _)| file == at)
+                    .unwrap()
+                    .1;
                 let (head, _) = ask_bytes(port, &get(&format!("{at}?v={tag}"), "")).await;
                 assert!(head.starts_with("HTTP/1.1 200"), "{at}: {head}");
                 assert!(head.contains("cache-control: no-cache"), "{at}: {head}");

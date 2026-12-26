@@ -1701,6 +1701,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cox-phone-page"
+version = "0.2.0"
+dependencies = [
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "coxd"
 version = "0.2.0"
 dependencies = [
@@ -1716,6 +1723,7 @@ dependencies = [
  "cox-editor",
  "cox-git",
  "cox-mac",
+ "cox-phone-page",
  "coxd",
  "dom_query",
  "dom_smoothie",

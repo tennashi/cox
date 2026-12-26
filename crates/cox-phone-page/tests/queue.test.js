@@ -7,7 +7,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
-const { queueOf, queueWords, asksNow, standsWords, askOf, gathers } = require("../../src/daemon/phone/queue.js");
+const { queueOf, queueWords, asksNow, standsWords, askOf, gathers } = require("../page/queue.js");
 
 const asking = { kept: 9, project: "shop", report: { name: "Login", stands: { asks: "to allow a tool call" } }, ask: 7 };
 const ended = { kept: 12, report: { name: "Cart total check", stands: "ended", said: "Adds up." } };

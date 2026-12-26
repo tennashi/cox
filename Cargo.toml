@@ -32,6 +32,7 @@ cox-core = { path = "crates/cox-core" }
 cox-editor = { path = "crates/cox-editor" }
 cox-git = { path = "crates/cox-git" }
 cox-mac = { path = "crates/cox-mac" }
+cox-phone-page = { path = "crates/cox-phone-page" }
 coxd = { path = "crates/coxd" }
 # Exactly this release: gpui's xattr 0.2 does not build with later ones on
 # Linux. Update it once gpui moves off that xattr.

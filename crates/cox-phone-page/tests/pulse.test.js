@@ -8,7 +8,7 @@
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
-const { bandOf, stretchOf, partsOf, chatsIn, wakesIn, partWokeIn, foldedIn, keepFolded } = require("../../src/daemon/phone/pulse.js");
+const { bandOf, stretchOf, partsOf, chatsIn, wakesIn, partWokeIn, foldedIn, keepFolded } = require("../page/pulse.js");
 
 const MINUTE = 60e3;
 // The ruler shows six hours, now at three quarters of them.

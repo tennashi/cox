@@ -8,7 +8,7 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { test } = require("node:test");
 
-const { rowsOf, entriesOf, summaryOf, detailsOf, timedOf } = require("../../src/daemon/phone/bubbles.js");
+const { rowsOf, entriesOf, summaryOf, detailsOf, timedOf } = require("../page/bubbles.js");
 
 const QUIET = "NOTHING TO TELL";
 const cases = JSON.parse(readFileSync(join(__dirname, "bubbles.json"), "utf8"));
