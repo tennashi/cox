@@ -34,6 +34,7 @@ impl Acting {
             ToolRequest::ShowMarkdown { .. }
             | ToolRequest::ShowFile { .. }
             | ToolRequest::ShowChanges { .. }
+            | ToolRequest::ShowPage { .. }
             | ToolRequest::ShowMap { .. }
             | ToolRequest::ShowTrace { .. }
             | ToolRequest::ShowContract { .. }
@@ -114,7 +115,7 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_shows_the_human_files_maps_changes_and_a_command_that_asks_them() {
+    fn an_agent_shows_the_human_files_pages_maps_changes_and_a_command_that_asks_them() {
         let asked = [
             command(true),
             ToolRequest::ShowFile {
@@ -128,6 +129,9 @@ mod tests {
             },
             ToolRequest::ShowChanges {
                 folder: PathBuf::from("/"),
+            },
+            ToolRequest::ShowPage {
+                url: "file:///mock/index.html".to_owned(),
             },
             ToolRequest::ShowMap {
                 map: None,

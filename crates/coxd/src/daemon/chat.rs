@@ -2352,6 +2352,7 @@ impl Chat {
             ci: Vec::new(),
             back: None,
             unreachable: None,
+            stays: None,
         }
     }
 }

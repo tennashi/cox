@@ -108,6 +108,7 @@ impl Stage {
             ToolRequest::ShowChanges { folder } => {
                 stage.show_changes(folder, window, cx);
             }
+            ToolRequest::ShowPage { url } => stage.show_page(&url, window, cx),
             ToolRequest::ShowMap { map, at } => {
                 stage.show_map_at(map.as_deref(), &at, window, cx);
             }

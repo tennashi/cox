@@ -18,6 +18,7 @@ use crate::testing::TempDir;
 mod habits;
 mod making;
 mod serving;
+mod showing;
 mod subagent_agent;
 mod talk;
 mod window_let_go;

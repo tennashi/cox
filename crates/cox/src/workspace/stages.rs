@@ -407,6 +407,7 @@ impl Workspace {
             StageAsk::ShowMarkdown { path, text } => ToolRequest::ShowMarkdown { path, text },
             StageAsk::ShowFile { path, text, lines } => ToolRequest::ShowFile { path, text, lines },
             StageAsk::ShowChanges { folder } => ToolRequest::ShowChanges { folder },
+            StageAsk::ShowPage { url } => ToolRequest::ShowPage { url },
             StageAsk::ShowMap { map, at } => ToolRequest::ShowMap { map, at },
             StageAsk::ShowTrace { trace, step } => ToolRequest::ShowTrace { trace, step },
             StageAsk::ShowContract { contract, at } => ToolRequest::ShowContract { contract, at },

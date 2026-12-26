@@ -758,6 +758,7 @@ impl Daemon {
             parent: Some(parent),
             whose: Whose::opened(Some(parent)),
             kept_report: None,
+            shows: false,
             setup: Some(setup),
             folder: None,
             pulls: super::pulls::Pulls::default(),
