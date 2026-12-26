@@ -171,6 +171,17 @@ impl Part {
             .child(self.0.plain(text, "\n"))
     }
 
+    /// Where something is that a click does not open, as a model's file,
+    /// in `color`: a path as [`Self::code`] writes one, and no link.
+    pub fn path(&mut self, text: &str, color: u32) -> Div {
+        let text = crate::ui::markdown::Text::literal(text);
+        div()
+            .font_family(CODE_FONT)
+            .text_size(px(11.5))
+            .text_color(rgb(color))
+            .child(self.0.text(&text, "\n"))
+    }
+
     /// A line under an input or a row, as how to use it or what came of
     /// it, in `color`.
     pub fn note(&mut self, text: &str, color: u32) -> Div {

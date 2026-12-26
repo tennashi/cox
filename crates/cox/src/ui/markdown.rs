@@ -137,6 +137,15 @@ impl Text {
         plain
     }
 
+    /// The text as it is, with nothing in it linked: as a path that a
+    /// click opens nothing of.
+    #[must_use]
+    pub fn literal(text: &str) -> Self {
+        let mut literal = Self::default();
+        literal.push(text, &Style::default());
+        literal
+    }
+
     /// The text as [`Text::plain`] has it, but for what it puts between
     /// backticks, which is code, without them, as Cox's notes write a
     /// command: "Goal met: `cargo test` passed." A backtick with no other

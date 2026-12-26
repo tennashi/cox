@@ -289,7 +289,7 @@ pub struct SettingsView {
     focus: FocusHandle,
     /// How far down the pane shown is scrolled.
     scroll: ScrollHandle,
-    _subscriptions: [Subscription; 11],
+    _subscriptions: [Subscription; 12],
 }
 
 impl SettingsView {
@@ -310,6 +310,7 @@ impl SettingsView {
         let tools = cx.new(|cx| ToolsSection::new(words.clone(), cx));
         let android = cx.new(|cx| AndroidSection::new(words.clone(), cx));
         let machines = cx.new(|cx| MachinesSection::new(words.clone(), cx));
+        let translation = cx.new(|cx| TranslationSection::new(words.clone(), cx));
         let subscriptions = [
             cx.subscribe_in(&input, window, |view, _, Submitted, _, cx| {
                 view.submit(cx);
@@ -329,6 +330,8 @@ impl SettingsView {
             cx.observe(&servers, |_, _, cx| cx.notify()),
             cx.observe(&tools, |_, _, cx| cx.notify()),
             cx.observe(&machines, |_, _, cx| cx.notify()),
+            // And says whether what translates is ready.
+            cx.observe(&translation, |_, _, cx| cx.notify()),
         ];
         let folder = |key, label, fallback, cx: &mut Context<Self>| {
             let words = words.clone();
@@ -353,7 +356,7 @@ impl SettingsView {
             mcp,
             servers,
             tools,
-            translation: cx.new(|cx| TranslationSection::new(words.clone(), cx)),
+            translation,
             keys: cx.new(|_| KeysSection::new(words.clone())),
             search: cx.new(|cx| SearchSection::new(words.clone(), cx)),
             phone,
@@ -455,7 +458,7 @@ impl SettingsView {
         lines.extend(self.mcp.read(cx).described(cx));
         lines.extend(self.servers.read(cx).described(cx));
         lines.extend(self.tools.read(cx).described(cx));
-        lines.push(self.translation.read(cx).described(cx));
+        lines.extend(self.translation.read(cx).described(cx));
         lines.push(self.keys.read(cx).described());
         lines.push(self.search.read(cx).described(cx));
         lines.push(self.phone.read(cx).described());
@@ -477,7 +480,7 @@ impl SettingsView {
         self.mcp.update(cx, McpSection::save_all);
         self.servers.update(cx, ServersSection::save_all);
         self.tools.update(cx, ToolsSection::save_all);
-        self.translation.update(cx, TranslationSection::keep_typed);
+        self.translation.update(cx, TranslationSection::save_all);
         self.search.update(cx, SearchSection::keep_typed);
         self.phone.update(cx, PhoneSection::keep_typed);
         self.machines.update(cx, MachinesSection::save_all);
@@ -640,6 +643,7 @@ impl SettingsView {
     fn render_nav(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let phone_on = self.phone.read(cx).on();
         let no_emulator = self.android.read(cx).lacks_emulator();
+        let no_translator = self.translation.read(cx).asks(cx);
         let mut nav = div()
             .id("settings-nav")
             .debug_selector(|| "settings-nav".to_owned())
@@ -670,6 +674,7 @@ impl SettingsView {
                 let stands = match pane {
                     Pane::Phone => Some(if phone_on { Tone::Well } else { Tone::Off }),
                     Pane::Android if no_emulator => Some(Tone::Asks),
+                    Pane::Translation if no_translator => Some(Tone::Asks),
                     _ => None,
                 };
                 let stands = stands.map(|tone| {
@@ -799,12 +804,11 @@ impl Render for SettingsView {
                 self.machines
                     .update(cx, |machines, cx| machines.list(window, cx)),
             ),
-            Pane::General
-            | Pane::Mcp
-            | Pane::Translation
-            | Pane::Keys
-            | Pane::Phone
-            | Pane::Android => None,
+            Pane::Translation => Some(
+                self.translation
+                    .update(cx, |translation, cx| translation.list(window, cx)),
+            ),
+            Pane::General | Pane::Mcp | Pane::Keys | Pane::Phone | Pane::Android => None,
         };
         let title = list.is_none().then(|| words.title(self.pane.title()));
         let content = self.render_pane(&mut words, window, cx);
