@@ -9,13 +9,18 @@
 //! again does not, as nothing is sent to it, nor does CI that ends on a
 //! pull request it opened: its project holds that (see
 //! [`super::pulls`]).
+//!
+//! Cox does not mark done by itself a chat that has something for the
+//! human to look at (see [`Shows`]): marked done, its tabs on the stage
+//! close and what it serves stops, before the human saw them.
 
 use std::rc::Rc;
 use std::time::Instant;
 
 use cox_core::store::{ChatId, Resolved, ResolvedBy};
 
-use super::{Daemon, Slot, State, at_work, working};
+use super::{Daemon, NO_STAGE, Slot, State, at_work, working};
+use crate::agent::mcp::ToolRequest;
 use crate::chat::conversation::Conversation;
 
 /// How a chat's turn bears on whether it is done, as its conversation
@@ -39,6 +44,56 @@ impl Turned {
             }),
             _ => None,
         }
+    }
+}
+
+/// What a chat an agent opened has for the human to look at, for which
+/// Cox does not mark it done by itself once its report is heard: the
+/// human marks it done, or the agent that opened it does with
+/// `resolve_chat`, once the human has seen it. What its agent opens on
+/// the stage to work on, as a page it drives to check its work, is not
+/// for the human, and holds nothing open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Shows {
+    /// A page its agent showed the human on the stage, with `show_page`,
+    /// since the chat was last marked done.
+    page: bool,
+    /// A page it serves to the human's phone, with `serve_page`.
+    served: bool,
+    /// A chat its agent opened has something, which marking this one
+    /// done would take away with it.
+    below: bool,
+}
+
+impl Shows {
+    /// Whether there is anything.
+    pub(super) const fn any(self) -> bool {
+        self.page || self.served || self.below
+    }
+
+    /// What the agent that opened the chat kept as `number` is told of
+    /// why the chat stays open, and how it is marked done, if it has
+    /// anything.
+    pub(super) fn stays(self, number: i64) -> Option<String> {
+        let mut has = Vec::new();
+        if self.page {
+            has.push("the page it showed the human on the stage");
+        }
+        if self.served {
+            has.push("what it serves to the human's phone");
+        }
+        if self.below {
+            has.push("what a subagent it opened has for the human");
+        }
+        if has.is_empty() {
+            return None;
+        }
+        Some(format!(
+            "Its chat stays open, with {}, for the human to look at: Cox does not mark it done \
+             by itself. Once the human has seen it, mark it done with resolve_chat, giving \
+             {number}, which closes its tabs on the stage and stops what it serves.",
+            has.join(" and ")
+        ))
     }
 }
 
@@ -107,6 +162,44 @@ const fn by_word(by: ResolvedBy) -> &'static str {
 }
 
 impl Daemon {
+    /// What the chat of `slot` has for the human to look at now.
+    pub(super) fn shows(&self, slot: &Slot) -> Shows {
+        let served = self
+            .mocks()
+            .is_some_and(|mocks| !mocks.served.of(slot.key).is_empty());
+        let below = self.chats.iter().chain(&self.archived).any(|child| {
+            child.parent == Some(slot.key) && child.resolved.is_none() && self.shows(child).any()
+        });
+        Shows {
+            page: slot.shows,
+            served,
+            below,
+        }
+    }
+
+    /// Shows the human the page at `url` on the stage of the chat `key`,
+    /// as its agent asked, and keeps that the chat shows it, so that it
+    /// stays for them (see [`Shows`]).
+    ///
+    /// # Errors
+    ///
+    /// When no window is there to show it on.
+    pub(super) fn show_page(&mut self, key: u64, url: String) -> Result<(), String> {
+        if self.window.is_none() {
+            return Err(NO_STAGE.to_owned());
+        }
+        let store = Rc::clone(&self.store);
+        let slot = self.slot_mut(key).ok_or("the chat has closed")?;
+        if !std::mem::replace(&mut slot.shows, true)
+            && let Some(kept) = slot.kept
+            && let Err(error) = store.keep_shows_page(kept)
+        {
+            tracing::error!("that the chat shows the human a page is not kept: {error:#}");
+        }
+        self.ask_stage(key, ToolRequest::ShowPage { url });
+        Ok(())
+    }
+
     /// Marks the chat `key` done, by `by`, unless it is: its agent stops,
     /// and closes once its turn is not running (see
     /// [`Self::rest_resolved`]). The chats its agent opened that are
@@ -126,6 +219,8 @@ impl Daemon {
         }
         let resolved = Resolved::now(by);
         slot.resolved = Some(resolved);
+        // Its tabs close with it, and the store forgets the page with it.
+        slot.shows = false;
         tracing::info!(
             chat = slot.kept.map(ChatId::number),
             key,

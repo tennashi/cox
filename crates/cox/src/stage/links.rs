@@ -215,6 +215,31 @@ impl Stage {
         }
     }
 
+    /// Shows the human the page at `url`, as the agent of the chat acting
+    /// asked: on the tab of that chat that shows it already, loaded
+    /// again, as its files may have changed, or a new one of the chat's.
+    pub(super) fn show_page(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let owner = self.owner();
+        let showing = self.tabs.iter().position(|tab| {
+            tab.owner == owner
+                && tab
+                    .content
+                    .page()
+                    .is_some_and(|page| page.read(cx).navigation().url == url)
+        });
+        match showing {
+            Some(index) => {
+                if let Some(page) = self.tabs[index].content.page() {
+                    page.read(cx).load_again();
+                }
+                self.show(index, window, cx);
+            }
+            None => {
+                self.open_tab(url, true, window, cx);
+            }
+        }
+    }
+
     /// Opens the file `link` links to, from `from`, with the keyboard in
     /// its tab.
     fn open_file(

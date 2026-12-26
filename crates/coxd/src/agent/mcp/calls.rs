@@ -53,6 +53,7 @@ const PROPOSE_ABOUT: &str = "propose_about";
 const PROPOSE_ICON: &str = "propose_icon";
 const PROPOSE_PROJECT: &str = "propose_project";
 const MAKE_WORKTREE: &str = "make_worktree";
+const SHOW_PAGE: &str = "show_page";
 const SERVE_PAGE: &str = "serve_page";
 const STOP_SERVING: &str = "stop_serving";
 const WIKI_SEARCH: &str = "wiki_search";
@@ -373,7 +374,12 @@ fn all_tools() -> Value {
     propose_project_tool(),
     ]);
     if let Some(all) = tools.as_array_mut() {
-        all.extend([make_worktree_tool(), serve_page_tool(), stop_serving_tool()]);
+        all.extend([
+            make_worktree_tool(),
+            show_page_tool(),
+            serve_page_tool(),
+            stop_serving_tool(),
+        ]);
         all.extend(habits::tools());
         all.extend(wiki_tools());
         all.extend(raw_tools());
@@ -725,6 +731,40 @@ async fn make_worktree(
     ))
 }
 
+/// The tool that shows the human a page on the stage, to stay for them,
+/// as the agent learns of it.
+fn show_page_tool() -> Value {
+    json!(
+    {
+        "name": SHOW_PAGE,
+        "description": "Shows the human a page on a tab of the stage beside the conversation, \
+            for them to look at and try: a mock, a preview, or what you built, once it is \
+            ready for them. The tab is this chat's, and stays for the human after your turn \
+            ends: Cox does not mark this chat done by itself from then on, as it does a \
+            subagent's whose report was heard, so the human, or the agent that opened this \
+            chat, with resolve_chat, marks it done once they have seen the page, which \
+            closes the tab. Say in your reply that the page waits for them, by the title of \
+            its tab. A page shown already is loaded again, on its tab. The pages you open \
+            with your browser tools to check your own work are not shown this way: they \
+            close once this chat is marked done, which Cox does by itself. For a picture \
+            or a recording of what you made, use show_media instead; for the human's \
+            phone, serve_page.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "page": {
+                    "type": "string",
+                    "description": "The page: an HTML file, or a folder with an \
+                        `index.html`, as a path, absolute or from the working directory, \
+                        or an address, `file://`, `http://` or `https://`, as that of a \
+                        server you run.",
+                },
+            },
+            "required": ["page"],
+        },
+    })
+}
+
 /// The tool that serves an HTML page of the Mac's files to the human's
 /// phone, as the agent learns of it.
 fn serve_page_tool() -> Value {
@@ -738,7 +778,8 @@ fn serve_page_tool() -> Value {
             address the phone opens; a page open on the stage opens from its row in the \
             phone's Stage list too. Only the human's paired phone reaches it, in their \
             tailnet. It is served until you stop it with stop_serving, this chat is marked \
-            done, or Cox's daemon stops. Only files are \
+            done, or Cox's daemon stops; while it is served, Cox does not mark this chat \
+            done by itself, as it does a subagent's whose report was heard. Only files are \
             served: no page at an `http://` or `https://` address, which the phone opens \
             itself. What is hidden by a name that starts with a dot, and what a link leads \
             to out of the folder, is not served.",
@@ -811,6 +852,63 @@ fn file_said(said: &str, cwd: &Path) -> Result<PathBuf, String> {
                  phone can open the address itself."
         )
     })
+}
+
+/// The address of the page `said` names for the stage to show: an
+/// `http://`, `https://` or `file://` address as it is, or that of the
+/// HTML file at a path from `cwd`, or of the `index.html` of the folder
+/// there.
+fn page_said(said: &str, cwd: &Path) -> Result<String, String> {
+    if let Some(address) = url::Url::parse(said).ok().filter(|_| said.contains("://")) {
+        return match address.scheme() {
+            "http" | "https" | "file" => Ok(address.into()),
+            scheme => Err(format!(
+                "{said} is no page the stage shows the human this way: give a file, or an \
+                 address of `file://`, `http://` or `https://`, not of `{scheme}://`"
+            )),
+        };
+    }
+    let path = cwd.join(said);
+    let page = if path.is_dir() {
+        path.join("index.html")
+    } else {
+        path
+    };
+    let page = fs::canonicalize(&page)
+        .map_err(|error| format!("cannot read {}: {error}", page.display()))?;
+    url::Url::from_file_path(&page)
+        .map(Into::into)
+        .map_err(|()| format!("{} has no address", page.display()))
+}
+
+/// Asks the daemon to show the human the page `arguments` name on the
+/// stage, and tells the agent that it stays for them.
+async fn show_page(
+    arguments: &Value,
+    cwd: &Path,
+    chats: &UnboundedSender<ChatRequest>,
+) -> Result<String, String> {
+    let page = arguments
+        .get("page")
+        .and_then(Value::as_str)
+        .ok_or("no page: give the page to show as `page`")?;
+    let url = page_said(page, cwd)?;
+    let (answer, shown) = oneshot::channel();
+    chats
+        .send(ChatRequest::ShowPage {
+            url: url.clone(),
+            answer,
+        })
+        .map_err(|_| "the chat has closed".to_owned())?;
+    shown
+        .await
+        .map_err(|_| "the chat closed before the page was shown".to_owned())??;
+    Ok(format!(
+        "{url} is on a tab of the stage, for the human to look at. The tab stays for them: Cox \
+         does not mark this chat done by itself from now on. The human marks it done once \
+         they have seen the page, or the agent that opened this chat does, with resolve_chat, \
+         which closes the tab. Tell the human the title of the tab."
+    ))
 }
 
 /// Asks the daemon to serve the page `arguments` name to the human's
@@ -1284,7 +1382,9 @@ fn resolve_chat_tool() -> Value {
             agent_report does not, nor does CI that ends on a pull request it opened, as its \
             project holds those. Use it for a chat whose work is over, once you read \
             with read_chat that it is, and for a subagent of yours that Cox left open, as its \
-            report says, once you have what you need of it; the chats told you as your \
+            report says, once you have what you need of it, or, for one left open with a \
+            page for the human to look at, once the human has seen it, as its tabs on the \
+            stage close and what it serves to the phone stops; the chats told you as your \
             session starts leave out those marked done already. It marks neither this chat, nor one at work, nor one \
             that waits for the human to answer it.",
         "inputSchema": {
@@ -1455,6 +1555,7 @@ pub(super) async fn call(
         PROPOSE_PROJECT => propose_project(arguments, chats).await,
         SHOW_MEDIA => show_media(arguments, cwd, chats).await,
         MAKE_WORKTREE => make_worktree(arguments, chats).await,
+        SHOW_PAGE => show_page(arguments, cwd, chats).await,
         SERVE_PAGE => serve_page(arguments, cwd, chats).await,
         STOP_SERVING => stop_serving(arguments, cwd, chats).await,
         WIKI_SEARCH => wiki_search(arguments, chats).await,
@@ -2742,6 +2843,7 @@ mod tests {
             "propose_icon",
             "propose_project",
             "make_worktree",
+            "show_page",
             "serve_page",
             "stop_serving",
             "keep_habit",
@@ -3158,6 +3260,69 @@ mod tests {
         // No number asks nothing.
         let none = read(json!({ "chat": "Cart" })).await;
         assert_eq!(none["isError"], true);
+    }
+
+    #[tokio::test]
+    async fn shows_the_human_a_page_of_a_file_a_folder_or_an_address() {
+        let work = crate::testing::TempDir::new();
+        std::fs::create_dir(work.join("mock")).unwrap();
+        std::fs::write(work.join("mock/index.html"), "<p>mock</p>").unwrap();
+        let work = work.canonicalize().unwrap();
+        let (sent, _requests) = unbounded_channel();
+        let (chats, mut asked) = unbounded_channel();
+        let show = |arguments: Value| {
+            let params = json!({ "name": SHOW_PAGE, "arguments": arguments });
+            let (sent, chats, work) = (sent.clone(), chats.clone(), work.clone());
+            async move {
+                call(&params, &work, None, false, &sent, &chats)
+                    .await
+                    .unwrap()
+            }
+        };
+
+        // What names no page is refused before the daemon is asked.
+        for refused in [
+            json!({}),
+            json!({ "page": "none.html" }),
+            json!({ "page": "cox://map" }),
+        ] {
+            assert_eq!(show(refused.clone()).await["isError"], true, "{refused}");
+        }
+        assert!(asked.try_recv().is_err(), "the daemon is not asked");
+
+        let window = tokio::spawn(async move {
+            let mut urls = Vec::new();
+            for _ in 0..3 {
+                let Some(ChatRequest::ShowPage { url, answer }) = asked.recv().await else {
+                    panic!("asked to show no page");
+                };
+                answer.send(Ok(())).unwrap();
+                urls.push(url);
+            }
+            let Some(ChatRequest::ShowPage { answer, .. }) = asked.recv().await else {
+                panic!("asked to show no page");
+            };
+            answer.send(Err("no stage".to_owned())).unwrap();
+            urls
+        });
+        let shown = show(json!({ "page": "mock" })).await;
+        assert_eq!(shown["isError"], false);
+        let told = shown["content"][0]["text"].as_str().unwrap();
+        assert!(
+            told.contains("does not mark this chat done by itself"),
+            "{told}"
+        );
+        show(json!({ "page": "mock/index.html" })).await;
+        show(json!({ "page": "http://localhost:5173/shop" })).await;
+        let unseen = show(json!({ "page": "mock" })).await;
+        assert_eq!(unseen["isError"], true);
+        assert_eq!(unseen["content"][0]["text"], "no stage");
+
+        let file = url::Url::from_file_path(work.join("mock/index.html")).unwrap();
+        assert_eq!(
+            window.await.unwrap(),
+            [file.as_str(), file.as_str(), "http://localhost:5173/shop"]
+        );
     }
 
     #[tokio::test]

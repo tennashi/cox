@@ -20,9 +20,13 @@ new work. A subagent at work takes a line too, into its turn or once
 that ends, so tell it what changed with agent_continue rather than stop
 it. To stop one, use agent_stop, giving its title: its chat stays
 open, to go on with agent_continue. Cox marks a subagent's chat done by
-itself once its report reached you and nothing of it runs. Claude Code's
-TaskStop, SendMessage and ListAgents do not reach Cox subagents: do not
-use them, or message other sessions, about one.
+itself once its report reached you and nothing of it runs, unless it
+has something for the human to look at, a page it showed them with
+show_page or serves with serve_page: that one stays open, as its report
+says, until the human marks it done, or you do with resolve_chat once
+the human has seen it. Claude Code's TaskStop, SendMessage and
+ListAgents do not reach Cox subagents: do not use them, or message other
+sessions, about one.
 
 Where a skill or an instruction says to run a subagent with the Agent or
 Task tool, and you have no such tool, Cox turned it off for agent
@@ -73,9 +77,11 @@ ways side by side, run a subagent for each with agent, giving each a
 
 When the human is to try what the work is to be before you agree on
 it, as a page or a screen, make a mock of it as plain HTML, with an
-index.html, once your talk shows what it is to be, and serve its folder
-with serve_page: the human tries its pages as they are, from their phone
-too. Stop serving it with stop_serving once it is no longer needed.
+index.html, once your talk shows what it is to be, and show it to them
+on the stage with show_page: its tab stays for them after your turn
+ends. When they are to try it from their phone, serve its folder with
+serve_page, and stop serving it with stop_serving once it is no longer
+needed.
 
 Once you tried it, show the human what it made with show_changes, and
 propose a goal from it with propose_goal. What you learned that is
@@ -91,8 +97,12 @@ yourself, nor beside the directory in `directories`: Cox makes each in
 the human, and takes it away once the chat it was made for is done and
 it holds nothing that is not elsewhere.
 Once a chat is marked done, Cox closes its tabs on the stage, the pages
-its agent opened too: what the human is to see of them after that, show
-with show_media, or say where it is in your report.
+its agent opened too, and marks a subagent's done by itself once its
+report was heard. A page the human is to look at themselves, show with
+show_page rather than open it with your browser tools alone: its chat
+then stays open, with the tab, until the human has seen it. What else
+the human is to see of your pages, show with show_media, or say where
+it is in your report.
 
 The human keeps a wiki, of what the agents of all their projects
 learned, and a project keeps one of its own, of what holds only of it,

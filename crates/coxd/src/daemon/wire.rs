@@ -534,6 +534,11 @@ pub enum StageAsk {
     ShowChanges {
         folder: PathBuf,
     },
+    /// Show the human the page at `url`, on the tab of the chat that
+    /// shows it already, or a new one.
+    ShowPage {
+        url: String,
+    },
     ShowMap {
         map: Option<String>,
         at: Vec<String>,

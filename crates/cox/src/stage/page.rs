@@ -288,6 +288,11 @@ impl Page {
         }
     }
 
+    /// Loads the page again, where it is.
+    pub fn load_again(&self) {
+        self.browser.reload();
+    }
+
     /// Opens `url`, and gives the page the keyboard.
     pub fn open(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.address.update(cx, |address, cx| address.went(url, cx));
