@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { EVERYTHING, byDriver, contractBadge, contractsOf, driverLines, keepsWhole, listOf, sameLine, sliceAt, tally } from "../../../plugins/map/pick.js";
+import { EVERYTHING, byDriver, contractBadge, contractsOf, driverLines, keepsDrawn, keepsWhole, listOf, sameLine, sliceAt, tally } from "../../../plugins/map/pick.js";
 
 const DRIVERS = ["staff", "customer"];
 const from = (driver, whole = false) => ({ driver, drivers: DRIVERS, whole });
@@ -11,6 +11,14 @@ test("a contract or a trace over the map has all of it drawn, from the hash alon
   assert.equal(keepsWhole({ view: "trace", name: "a-run", at: "3" }), true);
   assert.equal(keepsWhole({ view: "list", name: null, at: null }), false);
   assert.equal(keepsWhole(null), false);
+});
+
+test("a map drawn stays while coxd gives no answer; one not drawn yet, and what coxd did answer, show as told", () => {
+  const unanswered = { state: "unanswered", problems: ["coxd did not answer in time"] };
+  assert.equal(keepsDrawn(unanswered, true), true);
+  assert.equal(keepsDrawn(unanswered, false), false);
+  assert.equal(keepsDrawn({ state: "invalid", problems: ["maps/use.json: no top"] }, true), false);
+  assert.equal(keepsDrawn({ state: "ready", tag: "a363cd811a2303ac" }, true), false);
 });
 
 test("a hash of the map names whose slice is drawn first, and with nothing after it the drivers alone", () => {

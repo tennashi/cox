@@ -68,7 +68,7 @@ import * as drawer from "./drawer.js";
 import { chosenFunction, jump, ownerOf, setTypes } from "./detail.js";
 import { hide as hideDrift, setDrift, show as showDrift } from "./drift.js";
 import * as over from "./over.js";
-import { sliceAt } from "./pick.js";
+import { keepsDrawn, sliceAt } from "./pick.js";
 import { parsed as parsedOver } from "./place.js";
 import "./split.js";
 import { hide as hideStates, setStates, show as showStates } from "./states.js";
@@ -272,6 +272,11 @@ async function detail(id) {
 // How many times the page asked for the map: only the last ask's answer
 // is drawn.
 let asks = 0;
+// The map the hash named when the answer the page shows was asked for.
+let toldFor = null;
+// Why coxd gave no answer when last asked of the map drawn, which stays
+// as it was drawn; null once it answered.
+let unanswered = null;
 
 /// Reads the map, and draws it when it changed.
 async function load(again = false) {
@@ -289,13 +294,19 @@ async function load(again = false) {
   // Overtaken by a later ask, or of a map the page has left meanwhile,
   // the answer is no longer the page's.
   if (ask !== asks || mapAsked() !== map) return;
-  if (text === lastText) return;
+  if (text === lastText) return answered();
   let json;
   try {
     json = JSON.parse(text);
   } catch (error) {
     json = { state: "unanswered", problems: [String(error)] };
   }
+  if (keepsDrawn(json, Boolean(told?.map) && toldFor === map)) {
+    unanswered = json.problems ?? [];
+    bars();
+    return;
+  }
+  answered();
   if (json.tag && !json.map) {
     // Of a map the page has no more, as one it left meanwhile: asked
     // again, without a tag, it is told whole.
@@ -307,8 +318,16 @@ async function load(again = false) {
     json.map = told.map;
   }
   lastText = text;
+  toldFor = map;
   tag = json.map ? (json.tag ?? null) : null;
   shown(json);
+}
+
+// coxd answered: the line that says it does not goes.
+function answered() {
+  if (!unanswered) return;
+  unanswered = null;
+  bars();
 }
 
 // Opens the map where `at` says: the last id's way down, opening it if it
@@ -436,6 +455,13 @@ function noteLines() {
     .join("");
 }
 
+// That the map is as it was drawn last, while coxd does not answer.
+function unansweredLine() {
+  if (!unanswered) return "";
+  const why = unanswered.map((problem) => esc(problem)).join("; ");
+  return `<div class="line missing"><span class="dot"></span><span class="text">Cox does not answer${why ? ` (${why})` : ""}: the map is as it was drawn last, and is asked for again.</span></div>`;
+}
+
 // Where there is no map to draw, why.
 function why() {
   const problems = (told.problems ?? []).map((p) => `<li>${esc(p)}</li>`).join("");
@@ -451,7 +477,7 @@ const relative = (file) => (file && told.root && file.startsWith(`${told.root}/`
 
 // Draws the bars over the drawing.
 function bars() {
-  const lines = told.map ? noteLines() : "";
+  const lines = told.map ? noteLines() + unansweredLine() : "";
   note.innerHTML = lines;
   note.hidden = !lines;
   drivers();
