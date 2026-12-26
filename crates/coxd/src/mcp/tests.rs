@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use super::listing::{Kind, Listing};
 use super::*;
 use crate::testing::mcp::{Like, Provider, Registers, Renews};
 use crate::testing::{TempDir, waits};
@@ -346,6 +347,55 @@ fn a_program_is_handed_as_the_file_found_on_the_path_with_what_it_runs_with() {
             },
         ]
     );
+}
+
+/// The program an agent is handed for the server listed as `name`,
+/// where `path` is searched.
+fn handed_program(mcp: &Mcp, name: &str, path: &OsStr) -> Option<PathBuf> {
+    let offers = mcp.offers(Seat::Project);
+    let offer = offers.iter().find(|offer| offer.name.as_str() == name)?;
+    Some(offer.for_agent(None, path)?.command)
+}
+
+#[test]
+fn the_program_the_human_chose_runs_while_it_is_there_and_the_first_found_when_not() {
+    let (first, second, elsewhere) = (TempDir::new(), TempDir::new(), TempDir::new());
+    for folder in [&first, &second, &elsewhere] {
+        crate::testing::program(&folder.join("npx"));
+    }
+    crate::testing::program(&elsewhere.join("uvx"));
+    let path = std::env::join_paths([first.to_path_buf(), second.to_path_buf()]).unwrap();
+    let _data = data(&json!({
+        "first": { "command": "npx" },
+        "second": { "command": "npx", "binary": second.join("npx") },
+        "elsewhere": { "command": "npx", "binary": elsewhere.join("npx") },
+        "gone": { "command": "npx", "binary": elsewhere.join("no-such-program") },
+        "another": { "command": "npx", "binary": elsewhere.join("uvx") },
+        "playwright": { "binary": second.join("npx") },
+    }));
+    let mcp = Mcp::start(path.clone()).unwrap();
+    let handed = |name: &str| handed_program(&mcp, name, &path);
+
+    assert_eq!(handed("first"), Some(first.join("npx")));
+    assert_eq!(handed("second"), Some(second.join("npx")));
+    assert_eq!(handed("elsewhere"), Some(elsewhere.join("npx")));
+    assert_eq!(handed("gone"), Some(first.join("npx")));
+    assert_eq!(
+        handed("another"),
+        Some(first.join("npx")),
+        "of another name"
+    );
+    assert_eq!(handed("playwright"), Some(second.join("npx")));
+
+    // What the settings screen lights is what the agent is handed.
+    let around = around(&path);
+    for (name, entry) in Listing::read().unwrap().entries() {
+        let Ok(Kind::Stdio(stdio)) = entry.map(|entry| entry.kind) else {
+            panic!("{name} is no program");
+        };
+        let lit = binary(&stdio, &around);
+        assert_eq!(lit.running().map(|lit| lit.path.clone()), handed(&name));
+    }
 }
 
 #[test]

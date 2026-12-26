@@ -196,7 +196,23 @@ impl Listing {
         // An entry Cox cannot read is changed all the same, a key at a
         // time, so that it can be mended here.
         let read = before.is_none_or(|before| Entry::parse(name, before).is_ok());
+        let chooses = matches!(change, Change::Binary(Some(_)));
+        let renames = matches!(change, Change::Set(Key::Command, _));
         change.apply(&mut entry)?;
+        // A choice is of the program `command` names, whoever names it,
+        // the entry or the catalog: it goes with that program, and none
+        // is taken of another.
+        if (chooses || renames)
+            && let Ok(after) = Entry::parse(name, &Value::Object(entry.clone()))
+            && !matches!(&after.kind, Kind::Stdio(stdio) if stdio.binary.is_some())
+        {
+            if chooses {
+                return Err(Unchanged::Flawed(Flaw::new(
+                    "That is not the program its `command` names.",
+                )));
+            }
+            entry.remove("binary");
+        }
         let entry = Value::Object(entry);
         match Entry::parse(name, &entry) {
             Err(flaw) if read => Err(Unchanged::Flawed(flaw)),
@@ -640,6 +656,12 @@ pub struct Stdio {
     pub args: Vec<String>,
     /// The variables set for it.
     pub env: BTreeMap<String, String>,
+    /// The program the human chose to run as `command`, of those this
+    /// machine has, as `"binary"` says: its whole path. `None` runs the
+    /// first found, as before there was a choice. A choice is of the
+    /// program `command` names: a `"binary"` of another name, as one
+    /// left from a `command` since changed by hand, is no choice here.
+    pub binary: Option<PathBuf>,
 }
 
 impl Stdio {
@@ -676,10 +698,22 @@ impl Stdio {
                 })
                 .ok_or_else(|| Flaw::new("Its `env` is not an object of texts."))?,
         };
+        let binary = match entry.get("binary") {
+            None => None,
+            Some(binary) => Some(
+                binary
+                    .as_str()
+                    .map(PathBuf::from)
+                    .filter(|binary| binary.is_absolute())
+                    .ok_or_else(|| Flaw::new("Its `binary` is not a path that starts at `/`."))?,
+            ),
+        };
+        let binary = binary.filter(|binary| binary.file_name() == Path::new(command).file_name());
         Ok(Self {
             command: command.to_owned(),
             args,
             env,
+            binary,
         })
     }
 }
@@ -872,6 +906,9 @@ pub enum Change {
     /// What the human typed of `Key`; nothing takes the key out, back
     /// to what the catalog, or Cox, says.
     Set(Key, String),
+    /// The program that runs as its `command`, by its whole path, or,
+    /// with `None`, the first found again.
+    Binary(Option<PathBuf>),
     /// Lists a server of the human's own, reached as `what` says: an
     /// address, or a program and what it is run with, on one line.
     Add { what: String },
@@ -900,6 +937,12 @@ impl Change {
             },
             Self::Allow(patterns) => set_or_remove(entry, "allow", &patterns, patterns.is_empty()),
             Self::Set(key, typed) => key.set(entry, &typed)?,
+            Self::Binary(Some(binary)) => {
+                entry.insert("binary".to_owned(), json!(binary));
+            }
+            Self::Binary(None) => {
+                entry.remove("binary");
+            }
             Self::Add { what } => {
                 let what = what.trim();
                 if what.starts_with("http://") || what.starts_with("https://") {
@@ -1271,6 +1314,7 @@ mod tests {
                 command: "npx".to_owned(),
                 args: vec!["-y".to_owned(), "server-github".to_owned()],
                 env: BTreeMap::from([("GITHUB_TOKEN".to_owned(), "t".to_owned())]),
+                binary: None,
             })
         );
         assert!(entry.chats.has(Seat::Standing));
@@ -1644,6 +1688,7 @@ mod tests {
                     "@modelcontextprotocol/server-github".to_owned()
                 ],
                 env: BTreeMap::from([("GITHUB_TOKEN".to_owned(), "t".to_owned())]),
+                binary: None,
             })
         );
 
@@ -1937,5 +1982,76 @@ mod tests {
 
         fs::write(&file, "[]").unwrap();
         assert!(Listing::read_from(&file).is_err());
+    }
+
+    #[test]
+    fn the_program_chosen_is_one_key_of_the_entry_and_a_whole_path() {
+        let mut listing =
+            listing(&json!({ "mcpServers": { "mine": { "command": "npx", "args": ["x"] } } }));
+        let chosen = PathBuf::from("/opt/homebrew/bin/npx");
+
+        listing
+            .change("mine", Change::Binary(Some(chosen.clone())))
+            .unwrap();
+        listing
+            .change("playwright", Change::Binary(Some(chosen.clone())))
+            .unwrap();
+
+        assert_eq!(
+            Value::Object(listing.servers.clone()),
+            json!({
+                "mine": { "command": "npx", "args": ["x"], "binary": "/opt/homebrew/bin/npx" },
+                "playwright": { "off": true, "binary": "/opt/homebrew/bin/npx" },
+            })
+        );
+        for name in ["mine", "playwright"] {
+            let entry = Entry::parse(name, &listing.servers[name]);
+            let Ok(Kind::Stdio(stdio)) = entry.map(|entry| entry.kind) else {
+                panic!("{name} is no program");
+            };
+            assert_eq!(stdio.binary.as_ref(), Some(&chosen));
+        }
+
+        listing.change("mine", Change::Binary(None)).unwrap();
+        assert_eq!(
+            listing.servers["mine"],
+            json!({ "command": "npx", "args": ["x"] })
+        );
+        let relative = Entry::parse("mine", &json!({ "command": "npx", "binary": "bin/npx" }));
+        assert!(relative.unwrap_err().to_string().contains("`binary`"));
+    }
+
+    #[test]
+    fn the_program_chosen_goes_once_the_command_names_another() {
+        let chosen = "/opt/homebrew/bin/npx";
+        let mut listing = listing(&json!({ "mcpServers": {
+            "mine": { "command": "npx", "binary": chosen },
+            "playwright": { "binary": chosen },
+        } }));
+        let command = |typed: &str| Change::Set(Key::Command, typed.to_owned());
+
+        // The same program, said by its path, is the one chosen of.
+        listing.change("mine", command("/usr/bin/npx")).unwrap();
+        assert_eq!(listing.servers["mine"]["binary"], chosen);
+        listing.change("mine", command("uvx")).unwrap();
+        assert_eq!(listing.servers["mine"], json!({ "command": "uvx" }));
+
+        // What the catalog names is what an entry that names none runs.
+        listing.change("playwright", command("uvx")).unwrap();
+        assert_eq!(listing.servers["playwright"], json!({ "command": "uvx" }));
+        let uvx = Change::Binary(Some(PathBuf::from("/opt/homebrew/bin/uvx")));
+        listing.change("playwright", uvx.clone()).unwrap();
+        listing.change("playwright", command("")).unwrap();
+        assert_eq!(listing.servers["playwright"], json!({}));
+
+        // No program of another name is chosen, and one written by hand
+        // is no choice.
+        let other = listing.change("playwright", uvx).unwrap_err();
+        assert!(matches!(other, Unchanged::Flawed(_)), "{other:?}");
+        let stale = Entry::parse("mine", &json!({ "command": "uvx", "binary": chosen }));
+        let Ok(Kind::Stdio(stdio)) = stale.map(|entry| entry.kind) else {
+            panic!("it is a program");
+        };
+        assert_eq!(stdio.binary, None);
     }
 }

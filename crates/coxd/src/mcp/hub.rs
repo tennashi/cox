@@ -281,7 +281,7 @@ impl Hub {
                 Listed::Remote(held, _) => held.server.row(),
                 Listed::Stdio(stdio, _) => Row {
                     name: name.clone(),
-                    standing: match super::program(&stdio.command, &self.path) {
+                    standing: match super::program(stdio, &super::around(&self.path)) {
                         Some(_) => Standing::Runs,
                         None => Standing::Flawed(super::no_program(&stdio.command)),
                     },

@@ -46,6 +46,9 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::watch;
 
 use crate::agent::setup::{McpTool, Seat};
+use crate::binaries::{Binary, Choice, Managed, Prefers};
+use crate::tools::Around;
+use listing::Stdio;
 
 mod catalog;
 mod flight;
@@ -216,9 +219,10 @@ pub enum Handed {
 impl Offer {
     /// The server as ACP names it to the agent: the bridge run from
     /// `exe`, the `cox` that runs, for a relayed one; the human's
-    /// program, found on `path`, a value of `PATH`, for one run as it
-    /// is. `None`, with a warning, when there is no `exe` for the
-    /// bridge, or no such program on `path`.
+    /// program, as [`binary`] says which runs where `path`, a value of
+    /// `PATH`, is searched, for one run as it is. `None`, with a
+    /// warning, when there is no `exe` for the bridge, or no such
+    /// program.
     #[must_use]
     pub fn for_agent(&self, exe: Option<&Path>, path: &OsStr) -> Option<McpServer> {
         match &self.how {
@@ -237,7 +241,7 @@ impl Offer {
                 ))
             }
             Handed::Run(stdio) => {
-                let Some(command) = program(&stdio.command, path) else {
+                let Some(command) = program(stdio, &around(path)) else {
                     tracing::warn!(
                         server = %self.name,
                         "the agent is not handed the server: {}",
@@ -407,17 +411,44 @@ pub fn reads_as_redirected(redirected: &str) -> Result<(), String> {
     oauth::Callback::parse(redirected).map(|_| ())
 }
 
-/// The program the human wrote as `command`, as an absolute path, which
-/// ACP asks for: `command` itself when it is a path, which the listing
-/// lets be one from `/` only, or else the first program so named in the
-/// directories of `path`. Either way one that can be run.
-fn program(command: &str, path: &OsStr) -> Option<PathBuf> {
-    let written = Path::new(command);
-    if command.contains('/') {
-        let runs = written.is_absolute() && crate::agent::tools::runs(written);
-        return runs.then(|| written.to_owned());
+/// This machine, searched by `path`, a value of `PATH`, in place of
+/// its own.
+fn around(path: &OsStr) -> Around {
+    Around {
+        path: Some(path.to_owned()),
+        ..Around::here()
     }
-    crate::agent::tools::find(command, path)
+}
+
+/// The programs `stdio` may be run as on the machine `around` says, and
+/// which runs: the one rule for what an agent is handed and what the
+/// settings screen lights. They are every program named as its `command`
+/// on the `PATH` and in the folders programs are usually in, or the one
+/// at `command` when it is a path, which the listing lets be one from
+/// `/` only. The one the human chose runs while it is there, found or
+/// not; else the first, which is what ran before there was a choice.
+/// What they chose is a program of that name, which the listing sees
+/// to: one of another name would be run with what is not its own.
+#[must_use]
+pub fn binary(stdio: &Stdio, around: &Around) -> Binary {
+    let command = Path::new(&stdio.command);
+    let named = if stdio.command.contains('/') {
+        vec![command.to_owned()]
+    } else {
+        let folders = around.searched();
+        folders.iter().map(|folder| folder.join(command)).collect()
+    };
+    let chosen = stdio.binary.clone();
+    let found = crate::binaries::each_once(named.into_iter().chain(chosen.clone()));
+    let choice = chosen.map(Choice::At);
+    Binary::of(found, Managed::None, choice.as_ref(), Prefers::Path)
+}
+
+/// The program [`binary`] says runs, as an absolute path, which ACP asks
+/// for.
+fn program(stdio: &Stdio, around: &Around) -> Option<PathBuf> {
+    let binary = binary(stdio, around);
+    binary.running().map(|runs| runs.path.clone())
 }
 
 /// What a row says of a server whose `command` names no program that can
