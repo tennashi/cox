@@ -362,6 +362,13 @@ pub enum Standing {
         /// Why, when the last try failed, or its tokens stopped working.
         why: Option<String>,
     },
+    /// It needs a client of the human's own before it can be connected:
+    /// its entry names none, and the server registers none.
+    NeedsClient {
+        /// What the server said in refusing to register one, if it was
+        /// asked.
+        refused: Option<String>,
+    },
     /// An authorization is in flight: the human's browser is to open
     /// `authorize`, and the provider sends it back to `redirect`.
     Awaiting {

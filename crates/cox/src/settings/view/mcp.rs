@@ -453,6 +453,7 @@ fn stands(standing: &Standing) -> Stands {
         Standing::Runs => None,
         Standing::Open => Some("No token"),
         Standing::Unconnected { .. } => Some("Not connected"),
+        Standing::NeedsClient { .. } => Some("Needs client ID"),
         Standing::Awaiting { .. } => Some("Waiting"),
         Standing::Exchanging => Some("Connecting"),
         Standing::Connected { .. } => Some("Connected"),
@@ -467,13 +468,14 @@ fn stands(standing: &Standing) -> Stands {
                 &[Offer::Connect],
                 None,
             ),
-            Standing::Unconnected { why: None } => (
+            Standing::Unconnected { why: None } | Standing::NeedsClient { refused: None } => (
                 "Not connected: the agents are told to ask you to connect it.".to_owned(),
                 ASKING,
                 &[Offer::Connect],
                 None,
             ),
-            Standing::Unconnected { why: Some(why) } => (
+            Standing::Unconnected { why: Some(why) }
+            | Standing::NeedsClient { refused: Some(why) } => (
                 format!("Not connected: {why}"),
                 FAILED,
                 &[Offer::Connect],

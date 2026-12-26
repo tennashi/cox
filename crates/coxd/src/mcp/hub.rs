@@ -24,8 +24,8 @@ use tokio::task::JoinSet;
 use super::flight::{self, Aborted, Flight, Listeners, Took};
 use super::grant::{Grant, Server};
 use super::http::Web;
-use super::listing::{Allowed, Flaw, Kind, Listing, Name, Redirect, Seats, Stdio};
-use super::oauth::{self, Callback, Pkce, Refused, Who};
+use super::listing::{Allowed, Client, Flaw, Kind, Listing, Name, Redirect, Remote, Seats, Stdio};
+use super::oauth::{self, Callback, Pkce, Proof, Refused, Who};
 use super::{Ask, Handed, Offer, Row, Standing, relay};
 use crate::storage::{Kept, Stamp};
 
@@ -369,36 +369,44 @@ impl Hub {
             return;
         };
         let attempt = server.begin();
-        let Some((id, secret)) = server.client() else {
-            server.settle(Some(
-                "It has no `oauth.client_id`, and Cox cannot register itself with a server yet."
-                    .to_owned(),
-            ));
-            return;
-        };
         let (web, asked) = (self.web.clone(), self.asked.clone());
         let listeners = Rc::clone(&self.listeners);
         tokio::task::spawn_local(async move {
             let entry = server.entry();
             let found = {
-                let (url, challenge) = (entry.url.clone(), server.challenged());
-                let has_secret = secret.is_some();
-                tokio::task::spawn_blocking(move || {
-                    oauth::discover(&web, &url, challenge.as_ref(), has_secret)
-                })
-                .await
+                let (web, url, challenge) = (web.clone(), entry.url.clone(), server.challenged());
+                tokio::task::spawn_blocking(move || oauth::discover(&web, &url, challenge.as_ref()))
+                    .await
             };
             if !server.is(attempt) {
                 return;
             }
-            let prepared = found
-                .map_err(anyhow::Error::from)
-                .flatten()
-                .and_then(|endpoints| Ok((endpoints, Pkce::new()?, oauth::random(16)?)));
-            let (endpoints, pkce, state) = match prepared {
+            let found = match found.map_err(anyhow::Error::from).flatten() {
+                Ok(found) => found,
+                Err(error) => return server.settle(Some(format!("{error:#}."))),
+            };
+            let proof = match &entry.client {
+                Client::Given { secret, .. } => found.proof(secret.is_some()),
+                Client::Registers => match registered(&server, &web, &found, &entry).await {
+                    Ok(proof) => proof,
+                    Err(Unregistered::Refused(refused)) => {
+                        return server.needs_client(refused);
+                    }
+                    Err(Unregistered::ForNow(why)) => {
+                        let why = format!("Cox could not register itself as a client: {why}");
+                        return server.settle(Some(why));
+                    }
+                },
+            };
+            let (true, Some((id, _))) = (server.is(attempt), server.client()) else {
+                return;
+            };
+            let prepared = Pkce::new().and_then(|pkce| Ok((pkce, oauth::random(16)?)));
+            let (pkce, state) = match prepared {
                 Ok(prepared) => prepared,
                 Err(error) => return server.settle(Some(format!("{error:#}."))),
             };
+            let endpoints = found.proven(proof);
             let redirect = &entry.redirect;
             let scopes = entry.scopes.as_ref().unwrap_or(&endpoints.scopes);
             let authorize =
@@ -490,6 +498,10 @@ impl Hub {
                 Ok(Ok(tokens)) => server
                     .connected(Grant::of(&server.entry(), &id, &endpoints, tokens))
                     .map_err(|error| format!("Its tokens cannot be kept: {error}.")),
+                Ok(Err(Refused::NoClient(why))) => {
+                    server.forget_client();
+                    Err(format!("No tokens were given: {why}."))
+                }
                 Ok(Err(Refused::ForGood(why) | Refused::ForNow(why))) => {
                     Err(format!("No tokens were given: {why}."))
                 }
@@ -501,6 +513,64 @@ impl Hub {
         });
         Took::Code
     }
+}
+
+/// Why Cox asks as no client it registered itself as.
+enum Unregistered {
+    /// The server registers none: what it said, if it was asked.
+    Refused(Option<String>),
+    /// It could not be asked, or what it gave could not be kept.
+    ForNow(String),
+}
+
+/// How the client Cox registered itself as with `server` proves itself:
+/// the one kept, if it was registered for the redirect of `entry` and
+/// not elsewhere than `found` says, or else one registered now, and kept
+/// before it is used, so that it is the one asked as next time. The one
+/// kept is looked at first: a server that registers no more still knows
+/// the clients it registered. One registered now is kept even when the
+/// human asked for something else meanwhile, unless what they asked
+/// kept one of its own, which a flight may be asking as: then that one
+/// stays.
+async fn registered(
+    server: &Server,
+    web: &Web,
+    found: &oauth::Discovered,
+    entry: &Remote,
+) -> Result<Proof, Unregistered> {
+    let redirect = entry.redirect.url().clone();
+    if let Some(proof) = server.registered_at(found.registers.as_ref(), &redirect) {
+        return Ok(proof);
+    }
+    let Some(at) = found.registers.clone() else {
+        return Err(Unregistered::Refused(None));
+    };
+    let asked = {
+        let (web, found, at, redirect) = (web.clone(), found.clone(), at.clone(), redirect.clone());
+        let scopes = entry.scopes.clone();
+        tokio::task::spawn_blocking(move || {
+            oauth::register(&web, &found, &at, &redirect, scopes.as_deref())
+        })
+        .await
+    };
+    let registered = match asked {
+        Ok(Ok(registered)) => registered,
+        Ok(Err(oauth::Unregistered::Refused(why))) => {
+            return Err(Unregistered::Refused(Some(format!("{why}."))));
+        }
+        Ok(Err(oauth::Unregistered::ForNow(why))) => {
+            return Err(Unregistered::ForNow(format!("{why}.")));
+        }
+        Err(error) => return Err(Unregistered::ForNow(format!("{error}."))),
+    };
+    if let Some(proof) = server.registered_at(Some(&at), &redirect) {
+        return Ok(proof);
+    }
+    let proof = registered.proof;
+    server
+        .register(&at, &redirect, registered)
+        .map_err(|error| Unregistered::ForNow(format!("Its client cannot be kept: {error}.")))?;
+    Ok(proof)
 }
 
 /// Relays each agent that connects to `listener` to `server`, until

@@ -52,6 +52,29 @@ pub struct Like {
     /// Where its metadata says tokens are given, in place of its own
     /// `/token`.
     pub gives_tokens_at: Option<&'static str>,
+    /// Whether a client may register itself.
+    pub registers: Registers,
+}
+
+/// Whether a provider lets a client register itself (RFC 7591), and as
+/// what.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Registers {
+    /// Its metadata names no place to register: the human registers a
+    /// client by hand, as with Slack.
+    #[default]
+    Nowhere,
+    /// A public client, proven by PKCE alone.
+    Public,
+    /// Only a client with a secret, sent with the form.
+    WithSecret,
+    /// Its metadata names a place, which says no.
+    Refusing,
+    /// Its metadata names a place, which is busy for now, with a 429.
+    Busy,
+    /// A client with a secret, whose answer does not say how the secret
+    /// is sent, where the metadata takes a public client too.
+    SecretUnsaid,
 }
 
 /// How a provider's token endpoint says no.
@@ -86,6 +109,15 @@ struct State {
     /// The client it knows.
     id: String,
     secret: String,
+    /// The clients that registered themselves, by their ids.
+    registered: HashMap<String, Client>,
+    /// How many clients it registered, which numbers them.
+    registrations: usize,
+    /// How many registrations were asked for, whatever they were
+    /// answered.
+    registrations_asked: usize,
+    /// How long the next registration takes to be answered.
+    registration_takes: Duration,
     /// The codes given and not yet exchanged.
     codes: HashMap<String, Consented>,
     /// The access tokens that still work.
@@ -111,8 +143,18 @@ struct State {
     opened: usize,
 }
 
+/// A client that registered itself.
+struct Client {
+    /// Its secret, unless it is public.
+    secret: Option<String>,
+    /// Where it said it is sent back.
+    redirects: Vec<String>,
+}
+
 /// What a code was given for, which its exchange must match.
 struct Consented {
+    /// The client the human consented to.
+    client: String,
     challenge: String,
     redirect: String,
 }
@@ -139,6 +181,10 @@ impl Provider {
             origin: origin.clone(),
             id: id.to_owned(),
             secret: secret.to_owned(),
+            registered: HashMap::new(),
+            registrations: 0,
+            registrations_asked: 0,
+            registration_takes: Duration::ZERO,
             codes: HashMap::new(),
             access: HashSet::new(),
             refresh: HashSet::new(),
@@ -191,6 +237,7 @@ impl Provider {
         state.codes.insert(
             code.clone(),
             Consented {
+                client: asked["client_id"].clone(),
                 challenge: asked["code_challenge"].clone(),
                 redirect: asked["redirect_uri"].clone(),
             },
@@ -227,7 +274,13 @@ impl Provider {
         let state = self.state();
         assert_eq!(authorize.path(), "/authorize");
         assert_eq!(asked["response_type"], "code");
-        assert_eq!(asked["client_id"], state.id);
+        match state.registered.get(&asked["client_id"]) {
+            Some(client) => assert!(
+                client.redirects.contains(&asked["redirect_uri"]),
+                "the client registered no such redirect"
+            ),
+            None => assert_eq!(asked["client_id"], state.id),
+        }
         assert_eq!(asked["code_challenge_method"], "S256");
         assert_eq!(asked["resource"], format!("{}/mcp", state.origin));
         assert_ne!(asked["state"], "");
@@ -290,6 +343,36 @@ impl Provider {
         self.state().renewals
     }
 
+    /// How many clients registered themselves.
+    #[must_use]
+    pub fn registrations(&self) -> usize {
+        self.state().registrations
+    }
+
+    /// How many registrations were asked for, answered yet or not.
+    #[must_use]
+    pub fn registrations_asked(&self) -> usize {
+        self.state().registrations_asked
+    }
+
+    /// Has the next registration take `takes` to be answered; those
+    /// after it are answered at once.
+    pub fn register_next_in(&self, takes: Duration) {
+        self.state().registration_takes = takes;
+    }
+
+    /// Registers clients as `registers` says from now on, in its
+    /// metadata too.
+    pub fn register_as(&self, registers: Registers) {
+        self.state().like.registers = registers;
+    }
+
+    /// Forgets every client that registered itself, as a provider that
+    /// lost them: each is refused as no client from now on.
+    pub fn forget_clients(&self) {
+        self.state().registered.clear();
+    }
+
     /// How many sessions were opened.
     #[must_use]
     pub fn sessions(&self) -> usize {
@@ -344,10 +427,19 @@ async fn answer(state: &Mutex<State>, request: Request<Incoming>) -> Answered {
         };
         tokio::time::sleep(takes).await;
     }
+    if parts.uri.path() == "/register" {
+        let takes = {
+            let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.registrations_asked += 1;
+            std::mem::take(&mut state.registration_takes)
+        };
+        tokio::time::sleep(takes).await;
+    }
     let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
     let (status, said) = match (&parts.method, parts.uri.path()) {
         (&Method::GET, path) if path.starts_with("/.well-known/") => state.metadata(path),
         (&Method::POST, "/token") => state.token(&parts.headers, &body),
+        (&Method::POST, "/register") => state.register(&parts.headers, &body),
         (&Method::POST, "/mcp") => return state.mcp(&parts.headers, &body),
         (&Method::DELETE, "/mcp") => {
             if let Some(session) = text(&parts.headers, "mcp-session-id") {
@@ -524,15 +616,23 @@ impl State {
             }))
         } else if path == "/.well-known/oauth-authorization-server" {
             let (authorize, token) = (self.like.authorizes_at, self.like.gives_tokens_at);
-            Some(json!({
+            let takes: &[&str] = match self.like.registers {
+                Registers::Public | Registers::SecretUnsaid => &["none", "client_secret_post"],
+                _ => &["client_secret_post"],
+            };
+            let mut metadata = json!({
                 "issuer": origin,
                 "authorization_endpoint": authorize
                     .map_or_else(|| format!("{origin}/authorize"), str::to_owned),
                 "token_endpoint": token.map_or_else(|| format!("{origin}/token"), str::to_owned),
                 "grant_types_supported": ["authorization_code", "refresh_token"],
-                "token_endpoint_auth_methods_supported": ["client_secret_post"],
+                "token_endpoint_auth_methods_supported": takes,
                 "code_challenge_methods_supported": ["S256"],
-            }))
+            });
+            if self.like.registers != Registers::Nowhere {
+                metadata["registration_endpoint"] = json!(format!("{origin}/register"));
+            }
+            Some(metadata)
         } else {
             None
         };
@@ -540,6 +640,61 @@ impl State {
             || (StatusCode::NOT_FOUND, json!({ "error": "not_found" })),
             |metadata| (StatusCode::OK, metadata),
         )
+    }
+
+    /// The registration endpoint's answer to `asked`, a client's
+    /// metadata, sent with `headers`.
+    fn register(&mut self, headers: &HeaderMap, asked: &[u8]) -> Answer {
+        let json = headers
+            .get(header::CONTENT_TYPE)
+            .is_some_and(|kind| kind.as_bytes().starts_with(b"application/json"));
+        let asked = serde_json::from_slice::<Value>(asked).unwrap_or(Value::Null);
+        let redirects: Vec<String> = asked["redirect_uris"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|redirect| redirect.as_str().map(str::to_owned))
+            .collect();
+        if !json || redirects.is_empty() {
+            let error = json!({ "error": "invalid_client_metadata" });
+            return (StatusCode::BAD_REQUEST, error);
+        }
+        let method = match (
+            self.like.registers,
+            asked["token_endpoint_auth_method"].as_str(),
+        ) {
+            (Registers::Public, Some("none")) => "none",
+            (Registers::Public | Registers::WithSecret, Some("client_secret_post")) => {
+                "client_secret_post"
+            }
+            (Registers::SecretUnsaid, Some(_)) => "unsaid",
+            (Registers::Nowhere, _) => return (StatusCode::NOT_FOUND, json!({})),
+            (Registers::Busy, _) => {
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    json!({ "error": "slow_down" }),
+                );
+            }
+            _ => {
+                let error = json!({
+                    "error": "access_denied",
+                    "error_description": "Only clients we know may register.",
+                });
+                return (StatusCode::FORBIDDEN, error);
+            }
+        };
+        self.registrations += 1;
+        let id = format!("registered-{}", self.registrations);
+        let secret = (method != "none").then(|| format!("secret-of-{id}"));
+        let mut answered = json!({ "client_id": id, "redirect_uris": redirects });
+        if method != "unsaid" {
+            answered["token_endpoint_auth_method"] = json!(method);
+        }
+        if let Some(secret) = &secret {
+            answered["client_secret"] = json!(secret);
+        }
+        self.registered.insert(id, Client { secret, redirects });
+        (StatusCode::CREATED, answered)
     }
 
     /// The token endpoint's answer to `form`, sent with `headers`.
@@ -553,7 +708,11 @@ impl State {
         }) {
             return self.refused(StatusCode::BAD_REQUEST, "invalid_request");
         }
-        if of("client_id") != Some(&self.id) || of("client_secret") != Some(&self.secret) {
+        let known = match of("client_id").and_then(|id| self.registered.get(id)) {
+            Some(client) => of("client_secret") == client.secret.as_deref(),
+            None => of("client_id") == Some(&self.id) && of("client_secret") == Some(&self.secret),
+        };
+        if !known {
             return self.refused(StatusCode::UNAUTHORIZED, "invalid_client");
         }
         if of("resource") != Some(&format!("{}/mcp", self.origin)) {
@@ -567,6 +726,7 @@ impl State {
                     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
                         .encode(sha2::Sha256::digest(verifier.as_bytes()));
                     challenge == consented.challenge
+                        && of("client_id") == Some(&consented.client)
                         && of("redirect_uri") == Some(&consented.redirect)
                 });
                 if !proven {

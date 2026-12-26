@@ -16,7 +16,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use super::flight::Flight;
 use super::http::Web;
 use super::listing::{Client, Name, Remote, Secret};
-use super::oauth::{self, Challenge, Endpoints, Proof, Refused, Tokens, Who};
+use super::oauth::{self, Challenge, Endpoints, Proof, Refused, Registered, Tokens, Who};
 use crate::storage::Kept;
 
 /// How long before an access token ends it is renewed, in seconds, so
@@ -51,6 +51,33 @@ pub struct Grant {
 struct GivenFor {
     url: String,
     client_id: String,
+}
+
+/// The client Cox registered itself as with a server's authorization
+/// server (RFC 7591), kept as `state/mcp/<name>.client.json`, the
+/// human's alone, beside the tokens and apart from them: it outlives
+/// them, so that connecting again registers nothing anew. coxd's hub is
+/// its only writer. `mcp.json` never holds it: a client the human wrote
+/// there is used in its place.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Registration {
+    /// What it was registered for. One read beside an entry of another
+    /// server is not that entry's.
+    registered_for: RegisteredFor,
+    id: String,
+    /// Its secret, when the server gave one.
+    secret: Option<Secret>,
+    /// How it proves itself at the token endpoint.
+    proof: Proof,
+}
+
+/// What a client was registered for: the server's URL, where it was
+/// registered, and where it said the browser is sent back.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct RegisteredFor {
+    url: String,
+    at: String,
+    redirect: String,
 }
 
 impl Grant {
@@ -108,6 +135,10 @@ fn now() -> u64 {
 ///               └──────────── disconnect, renewal refused for good ────┘
 /// ```
 ///
+/// A connect of a server whose entry names no client, and which
+/// registers none, ends in `NeedsClient`, which stands as `Unconnected`
+/// does to an agent.
+///
 /// A flight started from `Connected` holds the grant it was started
 /// with, which goes on serving, and being renewed, while the human
 /// consents; the new grant replaces it when it comes. A flight that ends
@@ -117,6 +148,10 @@ pub enum Standing {
     Open,
     /// No grant, and one is needed; why, when a try failed.
     Unconnected { why: Option<String> },
+    /// No grant, and no client to ask for one as: the human is to write
+    /// one into the entry. What the server said in refusing to register
+    /// one, if it was asked.
+    NeedsClient { refused: Option<String> },
     /// An authorization is in flight, beside the grant kept before it, if
     /// one was. Dropping the flight stops its listener and its timeout.
     Awaiting(Box<Flight>, Option<Grant>),
@@ -141,6 +176,7 @@ impl Standing {
             | Self::Exchanging(Some(grant)) => Some(grant),
             Self::Open
             | Self::Unconnected { .. }
+            | Self::NeedsClient { .. }
             | Self::Awaiting(_, None)
             | Self::Exchanging(None) => None,
         }
@@ -154,6 +190,7 @@ impl Standing {
             | Self::Exchanging(Some(grant)) => Some(grant),
             Self::Open
             | Self::Unconnected { .. }
+            | Self::NeedsClient { .. }
             | Self::Awaiting(_, None)
             | Self::Exchanging(None) => None,
         }
@@ -208,6 +245,9 @@ pub struct Server {
     /// What `mcp.json` says of it now: what the human changes of it but
     /// its address and its client changes it in place.
     entry: RefCell<Remote>,
+    /// The client Cox registered itself as, when the entry names none
+    /// and one was registered for this server.
+    registration: RefCell<Option<Registration>>,
     standing: RefCell<Standing>,
     generation: Cell<u64>,
     /// Counts what the human asked of the authorization: what a step
@@ -236,10 +276,19 @@ pub struct Server {
 
 impl Server {
     /// The server of `entry`, standing as its kept grant says, if it was
-    /// given for the URL and the client `entry` names. `told` is called
+    /// given for the URL and the client `entry` names, or, when it names
+    /// none, the client kept as registered for that URL. `told` is called
     /// each time its row changes.
     pub fn read(name: Name, entry: Remote, told: Box<dyn Fn()>) -> Self {
-        let standing = match kept(&name, &entry) {
+        let registration = match &entry.client {
+            Client::Given { .. } => None,
+            Client::Registers => registered(&name, &entry),
+        };
+        let id = match &registration {
+            Some(registration) => Some(registration.id.as_str()),
+            None => client_id(&entry),
+        };
+        let standing = match kept(&name, &entry, id) {
             Some(grant) => Standing::Connected {
                 grant,
                 failed: None,
@@ -249,6 +298,7 @@ impl Server {
         Self {
             name,
             entry: RefCell::new(entry),
+            registration: RefCell::new(registration),
             standing: RefCell::new(standing),
             generation: Cell::new(0),
             attempt: Cell::new(0),
@@ -429,7 +479,12 @@ impl Server {
                 self.drop_grant(format!("Its tokens stopped working: {why}."));
                 Renewal::Done
             }
-            Ok(_) | Err(Refused::ForGood(_)) => Renewal::Done,
+            Err(Refused::NoClient(why)) if still => {
+                self.forget_client();
+                self.drop_grant(format!("Its tokens stopped working: {why}."));
+                Renewal::Done
+            }
+            Ok(_) | Err(Refused::ForGood(_) | Refused::NoClient(_)) => Renewal::Done,
             Err(Refused::ForNow(why)) => {
                 tracing::warn!(server = %self.name, "its token was not renewed: {why}");
                 Renewal::ForNow(format!(
@@ -464,13 +519,89 @@ impl Server {
         )
     }
 
-    /// The client the human registered, its id and its secret, if the
-    /// entry gives one.
+    /// The client Cox asks as, its id and its secret: the one the entry
+    /// gives, which the human registered, or else the one Cox registered
+    /// itself as, if it did.
     pub fn client(&self) -> Option<(String, Option<Secret>)> {
         match &self.entry.borrow().client {
             Client::Given { id, secret } => Some((id.clone(), secret.clone())),
-            Client::Registers => None,
+            Client::Registers => {
+                let registration = self.registration.borrow();
+                let registration = registration.as_ref()?;
+                Some((registration.id.clone(), registration.secret.clone()))
+            }
         }
+    }
+
+    /// How the client Cox registered itself as proves itself, if one is
+    /// kept that was registered to be sent back to `redirect`, and at
+    /// `at` where the server names a place to register now: one
+    /// registered elsewhere, or for another redirect, is not asked as
+    /// again.
+    pub fn registered_at(&self, at: Option<&url::Url>, redirect: &url::Url) -> Option<Proof> {
+        let registration = self.registration.borrow();
+        let registration = registration.as_ref()?;
+        let registered_for = &registration.registered_for;
+        let there = at.is_none_or(|at| registered_for.at == at.as_str());
+        (there && registered_for.redirect == redirect.as_str()).then_some(registration.proof)
+    }
+
+    /// Keeps `registered`, the client Cox was just registered as at `at`
+    /// to be sent back to `redirect`, in place of the one kept before.
+    /// Tokens given to that one are no tokens of this: they are
+    /// forgotten.
+    ///
+    /// # Errors
+    ///
+    /// When its file cannot be written: nothing changes.
+    pub fn register(
+        &self,
+        at: &url::Url,
+        redirect: &url::Url,
+        registered: Registered,
+    ) -> io::Result<()> {
+        let registration = Registration {
+            registered_for: RegisteredFor {
+                url: self.entry.borrow().url.to_string(),
+                at: at.to_string(),
+                redirect: redirect.to_string(),
+            },
+            id: registered.id,
+            secret: registered.secret,
+            proof: registered.proof,
+        };
+        keep_client(&self.name, &registration)?;
+        *self.registration.borrow_mut() = Some(registration);
+        if self.standing.borrow().grant().is_some() {
+            self.drop_grant("It was given to a client Cox is no more.".to_owned());
+        }
+        tracing::info!(server = %self.name, "Cox registered itself as a client of it");
+        Ok(())
+    }
+
+    /// Forgets the client Cox registered itself as, and its file, as the
+    /// provider knows it no more: the next connect registers anew.
+    pub fn forget_client(&self) {
+        if self.registration.take().is_some() {
+            remove(client_file(&self.name));
+        }
+    }
+
+    /// Ends an authorization that found no client to ask as: the entry
+    /// names none, and the server registered none, saying `refused` if
+    /// it was asked. The server stands `NeedsClient`, or `Connected`
+    /// again on the grant that served beside it, saying so.
+    pub fn needs_client(&self, refused: Option<String>) {
+        let grant = self.standing.borrow().grant().cloned();
+        self.stand(match grant {
+            Some(grant) => {
+                let refused =
+                    refused.unwrap_or_else(|| "the provider registers no client.".to_owned());
+                let failed = Some(format!("It needs a client ID to connect again: {refused}"));
+                Standing::Connected { grant, failed }
+            }
+            None => Standing::NeedsClient { refused },
+        });
     }
 
     /// The server asked for a token where none was kept: it stands
@@ -569,10 +700,11 @@ impl Server {
         });
     }
 
-    /// Forgets the grant and its file; stands `Unconnected`.
+    /// Forgets the grant and its file; stands `Unconnected`. The client
+    /// Cox registered itself as stays, to connect again as.
     pub fn disconnect(&self) {
         self.begin();
-        remove(&self.name);
+        remove(file(&self.name));
         self.stand(Standing::Unconnected { why: None });
     }
 
@@ -580,14 +712,15 @@ impl Server {
     /// saying `why`: an authorization in flight goes on without it.
     fn drop_grant(&self, why: String) {
         tracing::warn!(server = %self.name, "{why}");
-        remove(&self.name);
+        remove(file(&self.name));
         let was = self.standing.replace(Standing::Open);
         self.stand(match was {
             Standing::Awaiting(flight, _) => Standing::Awaiting(flight, None),
             Standing::Exchanging(_) => Standing::Exchanging(None),
-            Standing::Open | Standing::Unconnected { .. } | Standing::Connected { .. } => {
-                Standing::Unconnected { why: Some(why) }
-            }
+            Standing::Open
+            | Standing::Unconnected { .. }
+            | Standing::NeedsClient { .. }
+            | Standing::Connected { .. } => Standing::Unconnected { why: Some(why) },
         });
     }
 
@@ -625,7 +758,10 @@ impl Server {
     /// Whether the human is to connect it before a message passes: what
     /// makes a relay answer in its place.
     pub fn needs_connecting(&self) -> bool {
-        matches!(&*self.standing.borrow(), Standing::Unconnected { .. })
+        matches!(
+            &*self.standing.borrow(),
+            Standing::Unconnected { .. } | Standing::NeedsClient { .. }
+        )
     }
 
     /// Whether a message can be sent it now: with its token, or with
@@ -647,6 +783,9 @@ impl Server {
         let standing = match &*self.standing.borrow() {
             Standing::Open => super::Standing::Open,
             Standing::Unconnected { why } => super::Standing::Unconnected { why: why.clone() },
+            Standing::NeedsClient { refused } => super::Standing::NeedsClient {
+                refused: refused.clone(),
+            },
             Standing::Awaiting(flight, _) => super::Standing::Awaiting {
                 authorize: flight.authorize.to_string(),
                 redirect: flight.redirect.to_string(),
@@ -688,16 +827,48 @@ fn file(name: &Name) -> Option<PathBuf> {
     Some(crate::storage::path(Kept::McpGrants)?.join(format!("{name}.json")))
 }
 
-/// The grant kept for the server named `name`, if it was given for what
-/// `entry` says. One given for another URL or client is left be, never
-/// sent: it serves again once the entry names what it was given for.
-fn kept(name: &Name, entry: &Remote) -> Option<Grant> {
+/// Where the client Cox registered itself as with the server named
+/// `name` is kept. No server is named with a `.`, so no server's tokens
+/// are kept there.
+fn client_file(name: &Name) -> Option<PathBuf> {
+    Some(crate::storage::path(Kept::McpGrants)?.join(format!("{name}.client.json")))
+}
+
+/// The client kept as registered for the server named `name`, if it was
+/// registered for the URL `entry` says.
+fn registered(name: &Name, entry: &Remote) -> Option<Registration> {
+    let file = client_file(name)?;
+    let bytes = fs::read(&file).ok()?;
+    let registration = serde_json::from_slice::<Registration>(&bytes)
+        .inspect_err(|error| tracing::warn!("{} is no client: {error}", file.display()))
+        .ok()?;
+    if registration.registered_for.url == entry.url.as_str() {
+        return Some(registration);
+    }
+    tracing::info!(server = %name, "its kept client was registered for another server");
+    None
+}
+
+/// Keeps `registration` for the server named `name`, for the human
+/// alone.
+fn keep_client(name: &Name, registration: &Registration) -> io::Result<()> {
+    let file =
+        client_file(name).ok_or_else(|| io::Error::other("there is no place to keep a client"))?;
+    let json = serde_json::to_vec_pretty(registration).map_err(io::Error::other)?;
+    crate::storage::keep_secret(&file, &json)
+}
+
+/// The grant kept for the server named `name`, if it was given for the
+/// URL `entry` says and the client `id`. One given for another URL or
+/// client is left be, never sent: it serves again once the entry names
+/// what it was given for.
+fn kept(name: &Name, entry: &Remote, id: Option<&str>) -> Option<Grant> {
     let file = file(name)?;
     let bytes = fs::read(&file).ok()?;
     let grant = serde_json::from_slice::<Grant>(&bytes)
         .inspect_err(|error| tracing::warn!("{} is no grant: {error}", file.display()))
         .ok()?;
-    let given_for = client_id(entry).map(|id| GivenFor {
+    let given_for = id.map(|id| GivenFor {
         url: entry.url.to_string(),
         client_id: id.to_owned(),
     });
@@ -708,7 +879,7 @@ fn kept(name: &Name, entry: &Remote) -> Option<Grant> {
     None
 }
 
-/// The id of the client `entry` names, if it names one.
+/// The id of the client `entry` names, if the human wrote one there.
 fn client_id(entry: &Remote) -> Option<&str> {
     match &entry.client {
         Client::Given { id, .. } => Some(id),
@@ -723,9 +894,9 @@ fn keep(name: &Name, grant: &Grant) -> io::Result<()> {
     crate::storage::keep_secret(&file, &json)
 }
 
-/// Takes away the grant kept for the server named `name`, if one is.
-fn remove(name: &Name) {
-    let Some(file) = file(name) else {
+/// Takes away `file`, a server's grant or its client, if it is there.
+fn remove(file: Option<PathBuf>) {
+    let Some(file) = file else {
         return;
     };
     match fs::remove_file(&file) {
@@ -735,8 +906,8 @@ fn remove(name: &Name) {
     }
 }
 
-/// Takes away the grants kept for servers `mcp.json` lists no more, by
-/// whether `listed` says a name is still listed.
+/// Takes away the grants and the clients kept for servers `mcp.json`
+/// lists no more, by whether `listed` says a name is still listed.
 pub fn sweep(listed: impl Fn(&str) -> bool) {
     let Some(folder) = crate::storage::path(Kept::McpGrants) else {
         return;
@@ -746,11 +917,12 @@ pub fn sweep(listed: impl Fn(&str) -> bool) {
     };
     for entry in entries.filter_map(Result::ok) {
         let path = entry.path();
-        let name = path.file_stem().and_then(|name| name.to_str());
-        let grant = path
-            .extension()
-            .is_some_and(|extension| extension == "json");
-        if grant && name.is_some_and(|name| !listed(name)) {
+        let name = path.file_name().and_then(|name| name.to_str());
+        let of = name
+            .and_then(|name| name.split_once('.'))
+            .filter(|(_, kind)| matches!(*kind, "json" | "client.json"))
+            .map(|(server, _)| server);
+        if of.is_some_and(|server| !listed(server)) {
             tracing::info!("{} is of a server listed no more", path.display());
             let _ = fs::remove_file(&path);
         }

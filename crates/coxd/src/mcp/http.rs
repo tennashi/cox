@@ -117,6 +117,28 @@ impl Web {
             .with_context(|| format!("reading what {} answered", origin(url)))?;
         Ok((status, body))
     }
+
+    /// POSTs `body` to `url` as JSON, as a client is registered (RFC
+    /// 7591), and answers the status and the body, whatever they are.
+    ///
+    /// # Errors
+    ///
+    /// When the server cannot be reached, or does not answer whole.
+    pub fn post_json(&self, url: &url::Url, body: &Value) -> anyhow::Result<(u16, String)> {
+        let mut answer = self
+            .quick
+            .post(url.as_str())
+            .header("Accept", "application/json")
+            .header("Content-Type", "application/json")
+            .send(body.to_string())
+            .with_context(|| format!("asking {}", origin(url)))?;
+        let status = answer.status().as_u16();
+        let body = answer
+            .body_mut()
+            .read_to_string()
+            .with_context(|| format!("reading what {} answered", origin(url)))?;
+        Ok((status, body))
+    }
 }
 
 /// `url` as it is said in what a human or an agent reads, and in the

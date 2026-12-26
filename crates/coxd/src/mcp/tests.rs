@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::testing::mcp::{Like, Provider, Renews};
+use crate::testing::mcp::{Like, Provider, Registers, Renews};
 use crate::testing::{TempDir, waits};
 
 /// A redirect that is not this Mac's, so the human pastes.
@@ -1287,23 +1287,328 @@ fn a_batch_that_cannot_pass_is_answered_request_by_request() {
     );
 }
 
-#[test]
-fn a_server_with_no_client_says_it_needs_one_when_connected() {
-    let provider = Provider::start(Like::default(), "id", "secret");
-    let _data = data(&json!({ "fake": { "url": provider.url } }));
+/// A provider that registers clients as `registers` says, a data folder
+/// that lists it as `fake` with no client, where the human pastes, and
+/// the hub started on it.
+fn registering(registers: Registers, like: Like) -> (Provider, TempDir, Mcp) {
+    let provider = Provider::start(Like { registers, ..like }, "id", "secret");
+    let entry = json!({ "url": provider.url, "oauth": { "redirect": ELSEWHERE } });
+    let data = data(&json!({ "fake": entry }));
     let mcp = Mcp::start(OsString::new()).unwrap();
+    (provider, data, mcp)
+}
+
+/// Where the client Cox registered itself as with `fake` is kept in
+/// `data`.
+fn client(data: &Path) -> PathBuf {
+    data.join("state/mcp/fake.client.json")
+}
+
+/// Asks to connect `fake`, and answers what it stands as once it stands
+/// `NeedsClient`.
+fn needs_client(mcp: &Mcp) -> Option<String> {
+    mcp.ask(Ask::Connect {
+        server: "fake".to_owned(),
+    });
+    let needs = stood(mcp, "it says what it needs", |standing| {
+        matches!(standing, Standing::NeedsClient { .. })
+    });
+    let Standing::NeedsClient { refused } = needs else {
+        unreachable!("it needs a client");
+    };
+    refused
+}
+
+#[test]
+fn a_server_with_no_client_is_connected_as_one_cox_registers_itself_as() {
+    for registers in [Registers::Public, Registers::WithSecret] {
+        let (provider, data, mcp) = registering(registers, Like::default());
+
+        connect(&mcp, &provider);
+
+        assert_eq!(provider.registrations(), 1, "{registers:?}");
+        assert_eq!(mode(&client(&data)), 0o600);
+        assert_eq!(Agent::greeted(&mcp).echoed("hello"), "hello");
+        let listed = fs::read_to_string(data.join("mcp.json")).unwrap();
+        assert!(!listed.contains("registered-1"), "{listed}");
+    }
+}
+
+#[test]
+fn a_registered_client_is_the_one_asked_as_from_then_on() {
+    let (provider, data, mcp) = registering(Registers::WithSecret, Like::default());
+    connect(&mcp, &provider);
+    let kept = fs::read(client(&data)).unwrap();
+
+    // A renewal proves itself as the client that was registered.
+    let mut agent = Agent::greeted(&mcp);
+    provider.expire_access();
+    assert_eq!(agent.echoed("renewed"), "renewed");
+    assert_eq!(provider.renewals(), 1);
+
+    // Disconnecting forgets the tokens and keeps the client, which the
+    // next connect asks as, from a coxd started anew too.
+    mcp.ask(Ask::Disconnect {
+        server: "fake".to_owned(),
+    });
+    waits::until("the tokens are forgotten", || !grant(&data).exists());
+    assert_eq!(fs::read(client(&data)).unwrap(), kept);
+    drop((agent, mcp));
+    let mcp = Mcp::start(OsString::new()).unwrap();
+    connect(&mcp, &provider);
+    assert_eq!(provider.registrations(), 1);
+    assert_eq!(fs::read(client(&data)).unwrap(), kept);
+
+    // Its tokens are read back as that client's.
+    drop(mcp);
+    let mcp = Mcp::start(OsString::new()).unwrap();
+    assert!(
+        matches!(standing(&mcp, "fake"), Some(Standing::Connected { .. })),
+        "{:?}",
+        standing(&mcp, "fake")
+    );
+}
+
+#[test]
+fn a_client_is_registered_anew_once_its_redirect_changes_or_the_provider_forgot_it() {
+    let (provider, data, mcp) = registering(Registers::Public, Like::default());
+    connect(&mcp, &provider);
+
+    // Sent back elsewhere, the client that was registered is not the
+    // one a provider lets through.
+    let moved =
+        json!({ "url": provider.url, "oauth": { "redirect": "https://example.com/other" } });
+    list(&data, &json!({ "fake": moved }));
+    connect(&mcp, &provider);
+    assert_eq!(provider.registrations(), 2);
+
+    // A provider that lost its clients refuses the renewal: the client
+    // is forgotten with its tokens, and the next connect registers.
+    let mut agent = Agent::greeted(&mcp);
+    provider.forget_clients();
+    provider.expire_access();
+    let refused = agent.echo("forgotten");
+    assert!(refused["error"].is_object(), "{refused}");
+    stood(&mcp, "it is to be connected again", |standing| {
+        matches!(standing, Standing::Unconnected { why: Some(_) })
+    });
+    assert!(!client(&data).exists());
+    connect(&mcp, &provider);
+    assert_eq!(provider.registrations(), 3);
+}
+
+#[test]
+fn a_server_that_registers_no_client_says_it_needs_a_client_id() {
+    let (provider, data, mcp) = registering(Registers::Nowhere, Like::default());
+    assert_eq!(needs_client(&mcp), None);
+    assert_eq!(provider.registrations(), 0);
+    assert!(!client(&data).exists());
+    drop(mcp);
+
+    let (provider, data, mcp) = registering(Registers::Refusing, Like::default());
+    let refused = needs_client(&mcp).expect("it says what the provider said");
+    assert!(refused.contains("Only clients we know"), "{refused}");
+    assert_eq!(provider.registrations(), 0);
+    assert!(!client(&data).exists());
+}
+
+#[test]
+fn a_provider_busy_for_now_is_not_said_to_need_a_client_id() {
+    let (provider, data, mcp) = registering(Registers::Busy, Like::default());
 
     mcp.ask(Ask::Connect {
         server: "fake".to_owned(),
     });
 
-    let refused = stood(&mcp, "it says what it needs", |standing| {
-        matches!(standing, Standing::Unconnected { .. })
+    let failed = stood(&mcp, "it says the try failed", |standing| {
+        matches!(standing, Standing::Unconnected { why: Some(_) })
     });
-    let Standing::Unconnected { why: Some(why) } = refused else {
-        panic!("it says nothing: {refused:?}");
+    let Standing::Unconnected { why: Some(why) } = failed else {
+        unreachable!("it says why");
     };
-    assert!(why.contains("client_id"), "{why}");
+    assert!(why.contains("slow_down"), "{why}");
+    assert_eq!(provider.registrations(), 0);
+    assert!(!client(&data).exists());
+}
+
+#[test]
+fn a_secret_given_with_no_word_of_how_it_is_sent_proves_the_client() {
+    let (provider, _data, mcp) = registering(Registers::SecretUnsaid, Like::default());
+
+    connect(&mcp, &provider);
+
+    assert_eq!(Agent::greeted(&mcp).echoed("hello"), "hello");
+}
+
+#[test]
+fn the_client_kept_is_asked_as_where_the_provider_registers_no_more() {
+    let (provider, data, mcp) = registering(Registers::Public, Like::default());
+    connect(&mcp, &provider);
+    let kept = fs::read(client(&data)).unwrap();
+    let before = fs::read(grant(&data)).unwrap();
+    provider.register_as(Registers::Nowhere);
+
+    let authorize = authorize(&mcp);
+
+    assert!(authorize.contains("client_id=registered-1"), "{authorize}");
+    mcp.ask(Ask::Finish {
+        server: "fake".to_owned(),
+        redirected: provider.consent(&authorize),
+    });
+    waits::until("new tokens are kept", || {
+        fs::read(grant(&data)).is_ok_and(|tokens| tokens != before)
+    });
+    assert_eq!(provider.registrations(), 1);
+    assert_eq!(fs::read(client(&data)).unwrap(), kept);
+}
+
+/// Waits until `fake` stands connected, saying that its last try gave
+/// no tokens for a reason that holds `word`, and answers the reason.
+fn connected_still(mcp: &Mcp, word: &str) -> String {
+    let failed = |standing: &Standing| match standing {
+        Standing::Connected { failed, .. } => failed.clone().filter(|why| why.contains(word)),
+        _ => None,
+    };
+    stood(mcp, "it says why the try failed", |standing| {
+        failed(standing).is_some()
+    });
+    failed(&standing(mcp, "fake").unwrap()).unwrap()
+}
+
+#[test]
+fn a_try_that_registers_no_client_leaves_a_connected_server_connected() {
+    let (provider, data, mcp) = registering(Registers::Public, Like::default());
+    connect(&mcp, &provider);
+    let mut agent = Agent::greeted(&mcp);
+    // Sent back elsewhere, the client kept is not asked as, and the
+    // provider is asked for another.
+    let moved =
+        json!({ "url": provider.url, "oauth": { "redirect": "https://example.com/other" } });
+    list(&data, &json!({ "fake": moved }));
+    let connect = || {
+        mcp.ask(Ask::Connect {
+            server: "fake".to_owned(),
+        });
+    };
+
+    provider.register_as(Registers::Refusing);
+    connect();
+    connected_still(&mcp, "Only clients we know");
+
+    provider.register_as(Registers::Busy);
+    connect();
+    connected_still(&mcp, "slow_down");
+
+    provider.register_as(Registers::Nowhere);
+    connect();
+    connected_still(&mcp, "client ID");
+
+    assert!(grant(&data).exists());
+    assert_eq!(agent.echoed("served still"), "served still");
+    assert_eq!(provider.registrations(), 1);
+}
+
+#[test]
+fn a_registration_that_comes_late_leaves_the_client_a_newer_try_took() {
+    let (provider, data, mcp) = registering(Registers::Public, Like::default());
+    provider.register_next_in(Duration::from_millis(300));
+    mcp.ask(Ask::Connect {
+        server: "fake".to_owned(),
+    });
+    waits::until("the first try asks to be registered", || {
+        provider.registrations_asked() == 1
+    });
+
+    // The human asks again, and that try is registered first.
+    let authorize = authorize(&mcp);
+    assert!(authorize.contains("client_id=registered-1"), "{authorize}");
+    waits::until("the first try is registered too", || {
+        provider.registrations() == 2
+    });
+    let redirected = provider.consent(&authorize);
+    mcp.ask(Ask::Finish {
+        server: "fake".to_owned(),
+        redirected,
+    });
+
+    stood(&mcp, "it is connected", |standing| {
+        matches!(standing, Standing::Connected { .. })
+    });
+    let id = |file: PathBuf, key: &str| {
+        let kept: Value = serde_json::from_slice(&fs::read(file).unwrap()).unwrap();
+        kept.pointer(key).cloned()
+    };
+    assert_eq!(id(client(&data), "/id"), Some(json!("registered-1")));
+    assert_eq!(
+        id(grant(&data), "/given_for/client_id"),
+        Some(json!("registered-1"))
+    );
+    assert_eq!(Agent::greeted(&mcp).echoed("hello"), "hello");
+}
+
+#[test]
+fn a_client_the_human_wrote_is_never_registered_over() {
+    let provider = Provider::start(
+        Like {
+            registers: Registers::Public,
+            ..Like::default()
+        },
+        "id",
+        "secret",
+    );
+    let data = data(&json!({ "fake": remote(&provider, ELSEWHERE) }));
+    let mcp = Mcp::start(OsString::new()).unwrap();
+
+    connect(&mcp, &provider);
+
+    assert_eq!(provider.registrations(), 0);
+    assert!(!client(&data).exists());
+    let kept: Value = serde_json::from_slice(&fs::read(grant(&data)).unwrap()).unwrap();
+    assert_eq!(kept["given_for"]["client_id"], "id");
+}
+
+#[test]
+fn tokens_kept_before_cox_registered_itself_anywhere_are_read_as_they_were() {
+    let provider = Provider::start(Like::default(), "id", "secret");
+    let data = data(&json!({ "fake": remote(&provider, ELSEWHERE) }));
+    let kept = json!({
+        "given_for": { "url": provider.url, "client_id": "id" },
+        "access": "access-of-before",
+        "refresh": "refresh-of-before",
+        "expires": 4_102_444_800_u64,
+        "scopes": ["echo:read"],
+        "token": format!("{}token", provider.url.join("/").unwrap()),
+        "proof": "post",
+        "resource": provider.url,
+    });
+    fs::create_dir_all(data.join("state/mcp")).unwrap();
+    fs::write(grant(&data), kept.to_string()).unwrap();
+
+    let mcp = Mcp::start(OsString::new()).unwrap();
+
+    assert_eq!(
+        standing(&mcp, "fake"),
+        Some(Standing::Connected {
+            expires: Some(4_102_444_800),
+            scopes: vec!["echo:read".to_owned()],
+            failed: None,
+        })
+    );
+    let after: Value = serde_json::from_slice(&fs::read(grant(&data)).unwrap()).unwrap();
+    assert_eq!(after, kept);
+}
+
+#[test]
+fn a_server_listed_no_more_leaves_neither_its_tokens_nor_its_client() {
+    let (provider, data, mcp) = registering(Registers::Public, Like::default());
+    connect(&mcp, &provider);
+    assert!(grant(&data).exists() && client(&data).exists());
+
+    list(&data, &json!({}));
+
+    waits::until("both are swept", || {
+        !grant(&data).exists() && !client(&data).exists()
+    });
 }
 
 #[test]
