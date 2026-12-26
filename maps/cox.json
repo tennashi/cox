@@ -149,16 +149,6 @@
    ],
    "lines": "hand"
   },
-  "waiting": {
-   "name": "Waiting window",
-   "place": "helpers",
-   "icon": "clock",
-   "code": "cox --waiting-for-coxd",
-   "claims": [
-    "cox/waiting"
-   ],
-   "lines": "hand"
-  },
   "helpers": {
    "name": "Browser helpers",
    "place": "helpers",
@@ -251,6 +241,7 @@
    "claims": [
     "cox/app",
     "cox/restart",
+    "cox/refused",
     "cox/responsible",
     "cox/login_item",
     "cox/notices",
@@ -1177,10 +1168,6 @@
      60,
      280
     ],
-    "waiting": [
-     380,
-     280
-    ],
     "helpers": [
      700,
      280
@@ -1249,11 +1236,6 @@
       "box": "window",
       "implements": "Render"
      },
-     "both": true
-    },
-    {
-     "from": "window",
-     "to": "waiting",
      "both": true
     },
     {
@@ -1512,11 +1494,6 @@
     {
      "from": "inspectclient",
      "to": "inspector",
-     "both": true
-    },
-    {
-     "from": "startup",
-     "to": "waiting",
      "both": true
     },
     {

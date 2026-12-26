@@ -133,7 +133,6 @@ fn main() -> ExitCode {
         Mode::ReadPage(url) => coxd::raw::page::run(&url),
         // In the folder it is started in, with no window and no coxd.
         Mode::Check(args) => coxd::check::cli::Program::COX.run(&args),
-        Mode::Waiting { behind } => cox::waiting::run(behind),
         Mode::Usage => told(app::USAGE),
         Mode::Version => told(app::VERSION),
         Mode::BuildVersion => {

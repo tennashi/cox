@@ -108,10 +108,6 @@ pub enum Mode {
     /// as `cox --check <contract> ...`: what follows `--check`
     /// (see [`coxd::check::cli`]).
     Check(Vec<String>),
-    /// The window that shows that a window stops coxd, or did not open,
-    /// as `cox [--behind] --waiting-for-coxd`, which that window starts
-    /// (see [`crate::waiting`]).
-    Waiting { behind: bool },
     /// The usage, as `cox --help`.
     Usage,
     /// The version of Cox, as `cox --version` or `cox -V`.
@@ -191,11 +187,6 @@ impl Mode {
         match settings.command.first().map(String::as_str) {
             Some("--help" | "-h") => return Self::Usage,
             Some("--version" | "-V") => return Self::Version,
-            Some(crate::waiting::OPTION) => {
-                return Self::Waiting {
-                    behind: settings.behind,
-                };
-            }
             Some(crate::restart::BUILD_VERSION) => return Self::BuildVersion,
             _ => {}
         }
@@ -331,27 +322,22 @@ pub fn run(settings: Settings) -> ExitCode {
     let data = settings.data;
     let behind = settings.behind;
     let inspectable = settings.inspectable;
-    let mut waiting = crate::waiting::Shown::new(behind);
     let coxd::daemon::client::Connected {
         link,
         from_daemon,
         coxd,
         ..
-    } = match reach_coxd(&hello, data.as_deref(), &mut waiting) {
+    } = match reach_coxd(&hello, data.as_deref()) {
         Ok(connected) => connected,
         Err(error) => {
             tracing::error!("{error:#}");
             eprintln!("cox: {error:#}");
             if error.is::<coxd::daemon::client::Refused>() {
-                waiting.refused(&format!("{error:#}"));
-            } else {
-                waiting.failed(&format!("{error:#}"));
+                crate::refused::show(format!("{error:#}"), behind);
             }
             return ExitCode::from(1);
         }
     };
-    // The waiting window, if it opened, closes.
-    drop(waiting);
     // CEF after coxd is started, which would hold what CEF opens
     // otherwise.
     let cef = cox_browser::start(profile, coxd::logs::chromium());
@@ -402,14 +388,12 @@ pub fn run(settings: Settings) -> ExitCode {
 }
 
 /// Reaches coxd, which keeps its data in `data` when given, saying
-/// `hello`, and starting it when none runs, the human seeing on
-/// `waiting` that one is stopped for it (see
-/// [`coxd::daemon::client::connect`]). The
-/// telemetry measures how long the window took to come to it.
+/// `hello`, and starting it when none runs (see
+/// [`coxd::daemon::client::connect`]). The telemetry measures how long
+/// the window took to come to it.
 fn reach_coxd(
     hello: &coxd::daemon::wire::Hello,
     data: Option<&Path>,
-    waiting: &mut crate::waiting::Shown,
 ) -> anyhow::Result<coxd::daemon::client::Connected> {
     let asked = Instant::now();
     let socket = coxd::storage::path(coxd::storage::Kept::Daemon)
@@ -418,7 +402,6 @@ fn reach_coxd(
         &socket,
         hello,
         &|| start_daemon(data),
-        waiting,
         // The window shows nothing once coxd is gone.
         cox_core::quit::ask,
     )?;

@@ -48,6 +48,7 @@ pub mod inspect;
 #[cfg(target_os = "macos")]
 pub mod login_item;
 pub mod notices;
+mod refused;
 #[cfg(target_os = "macos")]
 pub mod responsible;
 pub mod restart;
@@ -56,6 +57,5 @@ pub mod stage;
 pub mod telemetry;
 pub mod ui;
 pub mod vim;
-pub mod waiting;
 pub mod widths;
 pub mod workspace;
