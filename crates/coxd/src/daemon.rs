@@ -248,6 +248,10 @@ enum Phone {
     },
 }
 
+/// An entry of a conversation with when it was first said, in
+/// milliseconds since the epoch, if that is known.
+type Timed = (Entry, Option<i64>);
+
 /// What the daemon's chats' tasks heard, marked with the chat's key and
 /// the generation of its agent.
 pub enum Internal {
@@ -404,13 +408,14 @@ pub enum Internal {
     /// The entries of the conversation of the chat `key` from `from` up to
     /// `to`, or as many of them as it holds, for the phone, which is told
     /// the last of a long conversation first and asks for those before
-    /// them as the human reads on, told on `answer`, or nothing of a chat
-    /// there is none of.
+    /// them as the human reads on, each with when it was first said, if
+    /// that is known, told on `answer`, or nothing of a chat there is none
+    /// of.
     Entries {
         key: u64,
         from: usize,
         to: usize,
-        answer: oneshot::Sender<Option<Vec<Entry>>>,
+        answer: oneshot::Sender<Option<Vec<Timed>>>,
     },
     /// The wakes of the standing thread from `from` until before `to`,
     /// in milliseconds since the epoch, for the ruler of a phone's page,
@@ -1855,14 +1860,20 @@ impl Daemon {
         let spent = slot.spent.clone();
         let project = self.projects[slot.project].name.clone();
         let since = Instant::now();
-        let entries = self.store.entries(kept).unwrap_or_else(|error| {
+        let read = self.store.entries_at(kept).map(Conversation::closed_at);
+        let conversation = read.unwrap_or_else(|error| {
             tracing::error!("the chat cannot be read: {error:#}");
-            vec![Entry::Note(format!("Cox cannot read this chat: {error:#}"))]
+            Conversation::closed(vec![Entry::Note(format!(
+                "Cox cannot read this chat: {error:#}"
+            ))])
         });
         self.telemetry
             .seconds(Histogram::ChatReadDuration, since, &[&project]);
-        self.telemetry
-            .amount(Histogram::ChatReadEntries, entries.len(), &[&project]);
+        self.telemetry.amount(
+            Histogram::ChatReadEntries,
+            conversation.entries().len(),
+            &[&project],
+        );
         let session = self
             .store
             .session(kept)
@@ -1895,7 +1906,7 @@ impl Daemon {
             tracing::error!("the chat's plan cannot be read: {error:#}");
             None
         });
-        let conversation = Conversation::closed(entries)
+        let conversation = conversation
             .with_baseline(baseline)
             .with_goal(goal)
             .with_settings(settings)
@@ -3721,11 +3732,12 @@ impl Daemon {
                 answer,
             } => {
                 let entries = self.chat(key).map(|chat| {
-                    let entries = chat.conversation().entries();
-                    entries
-                        .get(from..to.min(entries.len()))
-                        .unwrap_or_default()
-                        .to_vec()
+                    let conversation = chat.conversation();
+                    let entries = conversation.entries();
+                    let asked = from..to.min(entries.len());
+                    let times = conversation.times().get(asked.clone()).unwrap_or_default();
+                    let entries = entries.get(asked).unwrap_or_default();
+                    entries.iter().cloned().zip(times.iter().copied()).collect()
                 });
                 answer.send(entries).ok();
             }

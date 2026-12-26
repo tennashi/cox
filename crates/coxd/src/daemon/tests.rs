@@ -4677,6 +4677,34 @@ fn a_chat_coxd_went_under_goes_on_by_itself_once_as_coxd_starts_again() {
 }
 
 #[test]
+fn a_chat_read_back_as_coxd_starts_again_tells_when_each_entry_was_said() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let store = Rc::new(Store::in_memory().unwrap());
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+        let (kept, _) = half_way(&mut daemon, &mut heard, &agents, "s-1").await;
+        let key = keyed(&daemon, kept.number());
+        let said = daemon.chat(key).unwrap().conversation().times().to_vec();
+        assert!(!said.is_empty() && said.iter().all(Option::is_some));
+        let rows: Vec<Option<i64>> = store
+            .entries_at(kept)
+            .unwrap()
+            .into_iter()
+            .map(|(at, _)| Some(at))
+            .collect();
+        assert_eq!(rows, said, "kept as of when the conversation said them");
+        drop(daemon);
+
+        let (mut daemon, _heard) = resumed_again(&home, &agents, &store).await;
+        let key = keyed(&daemon, kept.number());
+        let again = daemon.chat(key).unwrap().conversation().times().to_vec();
+        assert_eq!(again[..said.len()], said);
+    });
+}
+
+#[test]
 fn a_chat_coxd_went_under_as_it_went_on_by_itself_waits_for_the_human() {
     on_daemon(async {
         let home = TempDir::new();

@@ -2311,7 +2311,8 @@ impl Chat {
                 self.meter.note(Measured::NotKept("spent"));
             }
             for &index in &changed {
-                if let Err(error) = record.entry(index, &self.conversation.entries()[index]) {
+                let at = self.conversation.times()[index];
+                if let Err(error) = record.entry(index, &self.conversation.entries()[index], at) {
                     tracing::error!("the chat is not kept as it goes: {error:#}");
                     self.meter.note(Measured::NotKept("entry"));
                     break;
@@ -2331,6 +2332,7 @@ impl Chat {
         let patch = self.conversation.patch(&changed);
         let rest = Patch {
             entries: Vec::new(),
+            times: Vec::new(),
             ..patch.clone()
         };
         if changed.is_empty() && self.told.as_ref() == Some(&rest) {
@@ -2348,6 +2350,7 @@ impl Chat {
         let whole = self.conversation.whole();
         self.told = Some(Patch {
             entries: Vec::new(),
+            times: Vec::new(),
             ..whole.clone()
         });
         whole

@@ -1434,7 +1434,8 @@ impl Page {
     /// `request` names, `?kept=<number>`, as JSON, the last [`TAIL`] of them
     /// at most, as the phone reads back through a long one: where they
     /// start, `from`, and each with its place, as [`for_the_phone`] tells
-    /// them.
+    /// them, and, as `times`, when each was first said, with its place, of
+    /// those that is known of.
     async fn entries(&self, request: &Request<Incoming>) -> Response<Body> {
         if !self.paired(request) {
             return answer(StatusCode::UNAUTHORIZED, TEXT, "Not paired");
@@ -1463,16 +1464,21 @@ impl Page {
         let Ok(Some(entries)) = self.telemetry.waited("entries", entries).await else {
             return answer(StatusCode::NOT_FOUND, TEXT, "No such chat");
         };
+        let times: Vec<(usize, i64)> = entries
+            .iter()
+            .zip(from..)
+            .filter_map(|((_, said), at)| Some((at, (*said)?)))
+            .collect();
         let told = entries
             .into_iter()
             .zip(from..)
-            .map(|(entry, at)| Ok(serde_json::json!([at, told_entry(entry)?])))
+            .map(|((entry, _), at)| Ok(serde_json::json!([at, told_entry(entry)?])))
             .collect::<serde_json::Result<Vec<_>>>();
         match told {
             Ok(told) => answer(
                 StatusCode::OK,
                 "application/json",
-                serde_json::json!({ "from": from, "entries": told }).to_string(),
+                serde_json::json!({ "from": from, "entries": told, "times": times }).to_string(),
             ),
             Err(error) => answer(
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -2972,7 +2978,8 @@ fn first_told(json: &str, held: Option<&str>) -> (&'static str, String) {
 /// The conversation the phone `opens`, of which it is told the whole
 /// first, it is told the last of, as [`opened`] says, and where they
 /// start, as `from`: `opens` is the first place of it the page holds
-/// already, from which it is told it all, or `usize::MAX`.
+/// already, from which it is told it all, or `usize::MAX`. It is told
+/// when those entries were said, and of no other.
 fn for_the_phone(told: FromDaemon, opens: Option<usize>) -> serde_json::Result<serde_json::Value> {
     let FromDaemon::Patch { key, mut patch } = told else {
         return serde_json::to_value(&told);
@@ -2983,6 +2990,10 @@ fn for_the_phone(told: FromDaemon, opens: Option<usize>) -> serde_json::Result<s
         entries = last;
         from
     });
+    if from.is_some() {
+        let told: BTreeSet<usize> = entries.iter().map(|(at, _)| *at).collect();
+        patch.times.retain(|(at, _)| told.contains(at));
+    }
     let mut value = serde_json::to_value(FromDaemon::Patch { key, patch })?;
     let entries = entries
         .into_iter()
@@ -4175,6 +4186,7 @@ mod tests {
                 keeps: true,
                 steers: false,
                 unread: Vec::new(),
+                times: Vec::new(),
             },
         };
         let local = tokio::task::LocalSet::new();
@@ -4370,6 +4382,7 @@ mod tests {
             keeps: true,
             steers: false,
             unread: Vec::new(),
+            times: Vec::new(),
         };
         let told = for_the_phone(FromDaemon::Patch { key: 7, patch }, None).unwrap();
         let told = &told["Patch"];
@@ -4483,8 +4496,13 @@ mod tests {
             ),
         ];
         entries.extend((6..len).map(|at| (at, Entry::Reply(format!("{at}")))));
-        let patch = |entries| Patch {
+        // Each entry was said a second after the one before it.
+        let patch = |entries: Vec<(usize, Entry)>| Patch {
             len,
+            times: entries
+                .iter()
+                .map(|(at, _)| (*at, 1_000 * i64::try_from(*at).unwrap()))
+                .collect(),
             entries,
             state: State::Idle,
             title: None,
@@ -4496,14 +4514,16 @@ mod tests {
             steers: false,
             unread: Vec::new(),
         };
-        let places = |told: &serde_json::Value| -> Vec<u64> {
-            told["Patch"]["patch"]["entries"]
+        let places_of = |told: &serde_json::Value, of: &str| -> Vec<u64> {
+            told["Patch"]["patch"][of]
                 .as_array()
                 .unwrap()
                 .iter()
                 .map(|entry| entry[0].as_u64().unwrap())
                 .collect()
         };
+        let places = |told: &serde_json::Value| places_of(told, "entries");
+        let timed = |told: &serde_json::Value| places_of(told, "times");
 
         let opened = for_the_phone(
             FromDaemon::Patch {
@@ -4518,6 +4538,11 @@ mod tests {
         let told = places(&opened);
         assert_eq!(told[..4], [1, 3, 4, 5], "{told:?}");
         assert_eq!(told[4..], (10..len as u64).collect::<Vec<_>>()[..]);
+        assert_eq!(timed(&opened), told, "the times of what it is told, alone");
+        assert_eq!(
+            opened["Patch"]["patch"]["times"][0],
+            serde_json::json!([1, 1_000])
+        );
 
         // A page that read back to 6 is told all from there as it follows
         // the chat again, and what it reads before.
@@ -4557,6 +4582,7 @@ mod tests {
         .unwrap();
         assert!(after["Patch"]["patch"].get("from").is_none());
         assert_eq!(places(&after).len(), len);
+        assert_eq!(timed(&after).len(), len);
     }
 
     #[test]
@@ -4590,6 +4616,7 @@ mod tests {
                     keeps: true,
                     steers: false,
                     unread: Vec::new(),
+                    times: Vec::new(),
                 },
             },
             Some(usize::MAX),
@@ -4637,6 +4664,7 @@ mod tests {
                     keeps: true,
                     steers: false,
                     unread: Vec::new(),
+                    times: Vec::new(),
                 },
             },
             Some(usize::MAX),
@@ -4701,8 +4729,12 @@ mod tests {
                 content: vec![Content::Text("fn a() {}".into())],
                 result: None,
             };
+            // The call was said by a daemon that told no time of it.
             answer
-                .send(Some(vec![Entry::Reply("Done.".into()), call]))
+                .send(Some(vec![
+                    (Entry::Reply("Done.".into()), Some(1_700_000_000_000)),
+                    (call, None),
+                ]))
                 .unwrap();
             let told = asked.await.unwrap();
             assert!(told.starts_with("HTTP/1.1 200"), "{told}");
@@ -4716,6 +4748,7 @@ mod tests {
                         [50, {"reply": "Done."}],
                         [51, {"tool_call": {"id": "1", "title": "Read a.rs", "result": null, "shows": 1}}],
                     ],
+                    "times": [[50, 1_700_000_000_000_i64]],
                 })
             );
         });
