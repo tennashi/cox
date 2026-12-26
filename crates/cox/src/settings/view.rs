@@ -644,6 +644,7 @@ impl SettingsView {
         let phone_on = self.phone.read(cx).on();
         let no_emulator = self.android.read(cx).lacks_emulator();
         let no_translator = self.translation.read(cx).asks(cx);
+        let server_asks = self.mcp.read(cx).asks();
         let mut nav = div()
             .id("settings-nav")
             .debug_selector(|| "settings-nav".to_owned())
@@ -675,6 +676,7 @@ impl SettingsView {
                     Pane::Phone => Some(if phone_on { Tone::Well } else { Tone::Off }),
                     Pane::Android if no_emulator => Some(Tone::Asks),
                     Pane::Translation if no_translator => Some(Tone::Asks),
+                    Pane::Mcp if server_asks => Some(Tone::Asks),
                     _ => None,
                 };
                 let stands = stands.map(|tone| {
@@ -808,7 +810,8 @@ impl Render for SettingsView {
                 self.translation
                     .update(cx, |translation, cx| translation.list(window, cx)),
             ),
-            Pane::General | Pane::Mcp | Pane::Keys | Pane::Phone | Pane::Android => None,
+            Pane::Mcp => Some(self.mcp.update(cx, |mcp, cx| mcp.list(window, cx))),
+            Pane::General | Pane::Keys | Pane::Phone | Pane::Android => None,
         };
         let title = list.is_none().then(|| words.title(self.pane.title()));
         let content = self.render_pane(&mut words, window, cx);

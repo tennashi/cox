@@ -24,11 +24,21 @@ pub(super) struct Preset {
 /// How a server Cox knows is reached.
 #[derive(Debug)]
 pub(super) enum How {
-    /// At this address, authorized with OAuth.
-    Remote(&'static str),
+    /// At this address, authorized with OAuth, as the client it says.
+    Remote(&'static str, Client),
     /// By this program, run by the agents with these arguments: a runner
     /// that fetches the server as it runs.
     Local(&'static str, &'static [&'static str]),
+}
+
+/// Who Cox is to the authorization server of a server it knows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Client {
+    /// The client Cox registers itself as.
+    Registered,
+    /// A client the human makes with the provider, which registers none
+    /// by itself: its id is theirs to write.
+    TheHumans,
 }
 
 const fn remote(
@@ -41,7 +51,22 @@ const fn remote(
         name,
         title,
         sub,
-        how: How::Remote(url),
+        how: How::Remote(url, Client::Registered),
+    }
+}
+
+/// A remote server whose provider has the human make the client.
+const fn remote_by_hand(
+    name: &'static str,
+    title: &'static str,
+    sub: &'static str,
+    url: &'static str,
+) -> Preset {
+    Preset {
+        name,
+        title,
+        sub,
+        how: How::Remote(url, Client::TheHumans),
     }
 }
 
@@ -64,8 +89,8 @@ const fn local(
 pub(super) static CATALOG: &[Preset] = &[
     remote("notion", "Notion", "Docs", "https://mcp.notion.com/mcp"),
     remote("linear", "Linear", "Issues", "https://mcp.linear.app/mcp"),
-    remote("slack", "Slack", "Chat", "https://mcp.slack.com/mcp"),
-    remote(
+    remote_by_hand("slack", "Slack", "Chat", "https://mcp.slack.com/mcp"),
+    remote_by_hand(
         "github",
         "GitHub",
         "Code",

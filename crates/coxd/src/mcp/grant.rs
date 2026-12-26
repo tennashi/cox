@@ -132,8 +132,12 @@ fn now() -> u64 {
 /// Open ─┐  ───────────▶ Awaiting ───────────────▶ Exchanging ─────▶ Connected
 ///       ├▶ Unconnected ◀── cancel, timeout, denied, refused ──┘        │
 ///  401 ─┘       ▲                                                      │
-///               └──────────── disconnect, renewal refused for good ────┘
+///               └──────────── disconnect ──────────────────────────────┤
+///            Expired ◀───────── renewal refused for good ──────────────┘
 /// ```
+///
+/// `Expired` stands as `Unconnected` does, and says that tokens were
+/// kept until they stopped working.
 ///
 /// A connect of a server whose entry names no client, and which
 /// registers none, ends in `NeedsClient`, which stands as `Unconnected`
@@ -148,6 +152,9 @@ pub enum Standing {
     Open,
     /// No grant, and one is needed; why, when a try failed.
     Unconnected { why: Option<String> },
+    /// No grant any more: the tokens kept stopped working, for `why`,
+    /// and the human is to connect again.
+    Expired { why: String },
     /// No grant, and no client to ask for one as: the human is to write
     /// one into the entry. What the server said in refusing to register
     /// one, if it was asked.
@@ -176,6 +183,7 @@ impl Standing {
             | Self::Exchanging(Some(grant)) => Some(grant),
             Self::Open
             | Self::Unconnected { .. }
+            | Self::Expired { .. }
             | Self::NeedsClient { .. }
             | Self::Awaiting(_, None)
             | Self::Exchanging(None) => None,
@@ -190,6 +198,7 @@ impl Standing {
             | Self::Exchanging(Some(grant)) => Some(grant),
             Self::Open
             | Self::Unconnected { .. }
+            | Self::Expired { .. }
             | Self::NeedsClient { .. }
             | Self::Awaiting(_, None)
             | Self::Exchanging(None) => None,
@@ -719,8 +728,9 @@ impl Server {
             Standing::Exchanging(_) => Standing::Exchanging(None),
             Standing::Open
             | Standing::Unconnected { .. }
+            | Standing::Expired { .. }
             | Standing::NeedsClient { .. }
-            | Standing::Connected { .. } => Standing::Unconnected { why: Some(why) },
+            | Standing::Connected { .. } => Standing::Expired { why },
         });
     }
 
@@ -760,7 +770,7 @@ impl Server {
     pub fn needs_connecting(&self) -> bool {
         matches!(
             &*self.standing.borrow(),
-            Standing::Unconnected { .. } | Standing::NeedsClient { .. }
+            Standing::Unconnected { .. } | Standing::Expired { .. } | Standing::NeedsClient { .. }
         )
     }
 
@@ -783,6 +793,7 @@ impl Server {
         let standing = match &*self.standing.borrow() {
             Standing::Open => super::Standing::Open,
             Standing::Unconnected { why } => super::Standing::Unconnected { why: why.clone() },
+            Standing::Expired { why } => super::Standing::Expired { why: why.clone() },
             Standing::NeedsClient { refused } => super::Standing::NeedsClient {
                 refused: refused.clone(),
             },

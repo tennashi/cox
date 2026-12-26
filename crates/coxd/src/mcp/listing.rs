@@ -111,6 +111,14 @@ impl Listing {
         self.servers.contains_key(name)
     }
 
+    /// Whether the entry listed as `name` says it is turned off, read or
+    /// not: an entry Cox cannot read is switched all the same.
+    #[must_use]
+    pub fn turned_off(&self, name: &str) -> bool {
+        let off = self.servers.get(name).and_then(|entry| entry.get("off"));
+        off == Some(&Value::Bool(true))
+    }
+
     /// Every server the settings screen shows: those it lists, then each
     /// server Cox knows that it does not list, as an entry of that name
     /// turned off would read.
@@ -147,7 +155,7 @@ impl Listing {
             says("command"),
             preset.map(|preset| &preset.how),
         ) {
-            (true, _, _) | (false, false, Some(How::Remote(_))) => &Key::REMOTE,
+            (true, _, _) | (false, false, Some(How::Remote(..))) => &Key::REMOTE,
             (false, true, _) | (false, false, Some(How::Local(..))) => &Key::LOCAL,
             (false, false, None) => &[Key::Url, Key::Command],
         };
@@ -223,32 +231,6 @@ impl Listing {
         }
     }
 
-    /// Lists `entry` in the place of the one named `was`, or as a new
-    /// one, changing only the fields an [`Entry`] has: what else the one
-    /// named `was` holds stays.
-    ///
-    /// # Errors
-    ///
-    /// When another server is named so already.
-    pub fn set(&mut self, was: Option<&str>, entry: &Entry) -> anyhow::Result<()> {
-        let name = entry.name.as_str();
-        if was != Some(name) && self.servers.contains_key(name) {
-            bail!("Another server is named {name} already.");
-        }
-        let mut kept = match was.and_then(|was| self.servers.remove(was)) {
-            Some(Value::Object(kept)) => kept,
-            _ => Map::new(),
-        };
-        entry.write(&mut kept);
-        self.servers.insert(name.to_owned(), Value::Object(kept));
-        Ok(())
-    }
-
-    /// Takes the server named `name` out, if it lists one.
-    pub fn remove(&mut self, name: &str) {
-        self.servers.remove(name);
-    }
-
     /// Keeps it as `mcp.json`, for the human alone.
     ///
     /// # Errors
@@ -322,6 +304,10 @@ pub struct Known {
     pub title: &'static str,
     /// What it is for, in a word, as `Docs`.
     pub sub: &'static str,
+    /// Whether its provider has the human make the client Cox asks as,
+    /// and registers none by itself: until the entry names one, the
+    /// server cannot be connected.
+    pub needs_client: bool,
 }
 
 impl Known {
@@ -336,6 +322,7 @@ impl Known {
         Self {
             title: preset.title,
             sub: preset.sub,
+            needs_client: matches!(preset.how, How::Remote(_, catalog::Client::TheHumans)),
         }
     }
 }
@@ -380,7 +367,7 @@ impl Entry {
             (None, Some(command), _) => (Kind::Stdio(Stdio::parse(command, &[], entry)?), written),
             (None, None, Some(preset)) => {
                 let kind = match preset.how {
-                    How::Remote(url) => {
+                    How::Remote(url, _) => {
                         Kind::Remote(Remote::parse(&json!(url), entry.get("oauth"))?)
                     }
                     How::Local(program, args) => {
@@ -403,41 +390,6 @@ impl Entry {
             kind,
             reach,
         })
-    }
-
-    /// Writes what it says into `entry`, an object of `mcp.json`, taking
-    /// out what the other kind of server would say, and what says no
-    /// more than leaving it out does.
-    fn write(&self, entry: &mut Map<String, Value>) {
-        match self.chats.listed() {
-            Some(chats) => entry.insert("chats".to_owned(), json!(chats)),
-            None => entry.remove("chats"),
-        };
-        set_or_remove(entry, "allow", &self.allow.0, self.allow.0.is_empty());
-        match &self.kind {
-            Kind::Remote(remote) => {
-                for stdio in ["command", "args", "env"] {
-                    entry.remove(stdio);
-                }
-                entry.insert("url".to_owned(), json!(remote.url.as_str()));
-                let mut oauth = match entry.remove("oauth") {
-                    Some(Value::Object(oauth)) => oauth,
-                    _ => Map::new(),
-                };
-                remote.write(&mut oauth);
-                if !oauth.is_empty() {
-                    entry.insert("oauth".to_owned(), Value::Object(oauth));
-                }
-            }
-            Kind::Stdio(stdio) => {
-                for remote in ["url", "oauth"] {
-                    entry.remove(remote);
-                }
-                entry.insert("command".to_owned(), json!(stdio.command));
-                set_or_remove(entry, "args", &stdio.args, stdio.args.is_empty());
-                set_or_remove(entry, "env", &stdio.env, stdio.env.is_empty());
-            }
-        }
     }
 }
 
@@ -529,33 +481,6 @@ impl Remote {
             scopes,
             redirect,
         })
-    }
-
-    /// Writes what it says of the authorization into `oauth`, the
-    /// entry's object of that name.
-    fn write(&self, oauth: &mut Map<String, Value>) {
-        match &self.client {
-            Client::Given { id, secret } => {
-                oauth.insert("client_id".to_owned(), json!(id));
-                match secret {
-                    Some(secret) => {
-                        oauth.insert("client_secret".to_owned(), json!(secret.expose()))
-                    }
-                    None => oauth.remove("client_secret"),
-                };
-            }
-            Client::Registers => {
-                oauth.remove("client_id");
-                oauth.remove("client_secret");
-            }
-        }
-        match &self.scopes {
-            Some(scopes) => oauth.insert("scopes".to_owned(), json!(scopes)),
-            None => oauth.remove("scopes"),
-        };
-        let redirect = self.redirect.url().as_str();
-        let default = url::Url::parse(REDIRECT).is_ok_and(|default| default.as_str() == redirect);
-        set_or_remove(oauth, "redirect", &redirect, default);
     }
 }
 
@@ -803,7 +728,7 @@ impl Key {
     /// goes by for every server.
     fn default(self, preset: Option<&Preset>) -> Option<String> {
         match (self, preset.map(|preset| &preset.how)) {
-            (Self::Url, Some(How::Remote(url))) => Some((*url).to_owned()),
+            (Self::Url, Some(How::Remote(url, _))) => Some((*url).to_owned()),
             (Self::Command, Some(How::Local(program, _))) => Some((*program).to_owned()),
             (Self::Args, Some(How::Local(_, args))) => {
                 let args: Vec<String> = args.iter().map(|&arg| arg.to_owned()).collect();
@@ -1442,18 +1367,24 @@ mod tests {
     fn a_server_changed_keeps_what_cox_does_not_know_and_is_kept_for_the_human_alone() {
         let (_folder, file) = listing_file();
         let mut listing = Listing::read_from(&file).unwrap();
-        let changed = Entry::parse(
-            "slack-work",
-            &json!({
-                "url": "https://mcp.slack.com/mcp",
-                "oauth": { "client_id": "3.4", "redirect": "http://localhost:8080/callback" },
-                "chats": ["standing"],
-                "allow": ["slack_read_*"],
-            }),
-        )
-        .unwrap();
+        let standing = Seats {
+            project: false,
+            home: false,
+            standing: true,
+        };
+        let set = |key, typed: &str| Change::Set(key, typed.to_owned());
 
-        listing.set(Some("slack"), &changed).unwrap();
+        listing.change("slack", Change::Chats(standing)).unwrap();
+        listing
+            .change("slack", Change::Allow(vec!["slack_read_*".to_owned()]))
+            .unwrap();
+        listing.change("slack", set(Key::ClientId, "3.4")).unwrap();
+        listing
+            .change(
+                "slack",
+                set(Key::Redirect, "http://localhost:8080/callback"),
+            )
+            .unwrap();
         listing.keep_in(&file).unwrap();
 
         assert_eq!(mode(&file), 0o600);
@@ -1463,10 +1394,11 @@ mod tests {
             json!({
                 "version": 1,
                 "mcpServers": {
-                    "slack-work": {
+                    "slack": {
                         "url": "https://mcp.slack.com/mcp",
                         "oauth": {
                             "client_id": "3.4",
+                            "client_secret": "shh",
                             "redirect": "http://localhost:8080/callback",
                             "audience": "x",
                         },
@@ -1477,41 +1409,24 @@ mod tests {
                 },
             })
         );
-        assert_eq!(
-            Listing::read_from(&file).unwrap().entries(),
-            [("slack-work".to_owned(), Ok(changed))]
-        );
-    }
-
-    #[test]
-    fn a_server_made_a_program_says_nothing_of_the_remote_one_it_was() {
-        let (_folder, file) = listing_file();
-        let mut listing = Listing::read_from(&file).unwrap();
-        let program = Entry::parse("slack", &json!({ "command": "slack-mcp" })).unwrap();
-
-        listing.set(Some("slack"), &program).unwrap();
-
-        assert_eq!(
-            listing.servers["slack"],
-            json!({ "command": "slack-mcp", "note": "mine" })
-        );
     }
 
     #[test]
     fn what_leaving_out_says_is_left_out() {
-        let mut listing = Listing::default();
-        let entry = Entry::parse(
-            "open",
-            &json!({
-                "url": "https://example.com/mcp",
-                "oauth": { "redirect": "http://localhost:8271/callback" },
-                "chats": "all",
-                "allow": [],
-            }),
-        )
-        .unwrap();
+        let mut listing = listing(&json!({ "mcpServers": { "open": {
+            "url": "https://example.com/mcp",
+            "oauth": { "redirect": "http://localhost:8271/callback" },
+            "chats": ["home"],
+            "allow": ["read_*"],
+            "off": true,
+        } } }));
 
-        listing.set(None, &entry).unwrap();
+        listing.change("open", Change::Chats(Seats::ALL)).unwrap();
+        listing.change("open", Change::Allow(Vec::new())).unwrap();
+        listing
+            .change("open", Change::Set(Key::Redirect, String::new()))
+            .unwrap();
+        listing.change("open", Change::Enable(true)).unwrap();
 
         assert_eq!(
             listing.servers["open"],
@@ -1520,25 +1435,11 @@ mod tests {
     }
 
     #[test]
-    fn a_server_cannot_take_the_name_of_another() {
-        let (_folder, file) = listing_file();
-        let mut listing = Listing::read_from(&file).unwrap();
-        let other = Entry::parse("slack", &json!({ "command": "npx" })).unwrap();
-        let github = Entry::parse("github", &json!({ "command": "npx" })).unwrap();
-        listing.set(None, &github).unwrap();
-
-        assert!(listing.set(None, &other).is_err());
-        assert!(listing.set(Some("github"), &other).is_err());
-
-        assert_eq!(listing.entries().len(), 2);
-    }
-
-    #[test]
     fn a_server_removed_is_no_longer_listed() {
         let (_folder, file) = listing_file();
         let mut listing = Listing::read_from(&file).unwrap();
 
-        listing.remove("slack");
+        listing.change("slack", Change::Remove).unwrap();
         listing.keep_in(&file).unwrap();
 
         assert_eq!(Listing::read_from(&file).unwrap().entries(), []);
@@ -1589,11 +1490,12 @@ mod tests {
                 entry.reach,
                 Reach::Catalog(Known {
                     title: preset.title,
-                    sub: preset.sub
+                    sub: preset.sub,
+                    needs_client: ["slack", "github"].contains(&preset.name),
                 })
             );
             match (&preset.how, entry.kind) {
-                (How::Remote(url), Kind::Remote(remote)) => {
+                (How::Remote(url, _), Kind::Remote(remote)) => {
                     assert_eq!(remote.url.scheme(), "https", "{url}");
                     assert_eq!(remote.client, Client::Registers);
                 }

@@ -819,9 +819,9 @@ fn a_renewal_refused_for_good_has_the_human_connect_again() {
         "{refused}"
     );
     let forgotten = stood(&mcp, "it is not connected", |standing| {
-        matches!(standing, Standing::Unconnected { .. })
+        matches!(standing, Standing::Expired { .. })
     });
-    let Standing::Unconnected { why: Some(why) } = forgotten else {
+    let Standing::Expired { why } = forgotten else {
         panic!("it says nothing: {forgotten:?}");
     };
     assert!(why.contains("invalid_grant"), "{why}");
@@ -849,7 +849,7 @@ fn a_token_nothing_renews_has_the_human_connect_again_once_refused() {
 
     assert!(refused["error"].is_object(), "{refused}");
     stood(&mcp, "it is not connected", |standing| {
-        matches!(standing, Standing::Unconnected { why: Some(_) })
+        matches!(standing, Standing::Expired { .. })
     });
     assert!(!grant(&data).exists());
 }
@@ -1440,7 +1440,7 @@ fn a_client_is_registered_anew_once_its_redirect_changes_or_the_provider_forgot_
     let refused = agent.echo("forgotten");
     assert!(refused["error"].is_object(), "{refused}");
     stood(&mcp, "it is to be connected again", |standing| {
-        matches!(standing, Standing::Unconnected { why: Some(_) })
+        matches!(standing, Standing::Expired { .. })
     });
     assert!(!client(&data).exists());
     connect(&mcp, &provider);

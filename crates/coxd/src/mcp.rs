@@ -366,6 +366,12 @@ pub enum Standing {
         /// Why, when the last try failed, or its tokens stopped working.
         why: Option<String>,
     },
+    /// Its tokens stopped working, and nothing renews them: the human is
+    /// to connect it again.
+    Expired {
+        /// Why they stopped working.
+        why: String,
+    },
     /// It needs a client of the human's own before it can be connected:
     /// its entry names none, and the server registers none.
     NeedsClient {
