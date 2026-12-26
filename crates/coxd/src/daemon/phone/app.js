@@ -553,8 +553,31 @@ function connect(again = false) {
   draw();
 }
 
+// The tag of the page's files, as coxd served the page.
+const PAGE = (document.querySelector('meta[name="page-tag"]') || {}).content || "";
+
+// Whether the human is in the middle of what loading the page again
+// would lose, which the line they write is not: pictures handed, a goal
+// being written, or an answer typed to a question.
+function midway() {
+  return handing.attached.length > 0 || handing.taking.length > 0
+    || (!compose.goal.hidden && compose.goalLine.value !== "")
+    || [...document.querySelectorAll(".question input")].some((box) => box.value.trim());
+}
+
+// Loads the page again when coxd serves another, whose tag it `told`,
+// with the line the human writes. Not while they are midway, which is
+// asked before the tag is kept as tried: every stream tells the tag
+// again, so the page is loaded again once they are not.
+function freshen(told) {
+  if (midway() || !loadAgain(() => sessionStorage, PAGE, told)) return;
+  keepDraft(() => sessionStorage, location.hash, compose.line.value);
+  location.reload();
+}
+
 function hear(told) {
   if (told === null || typeof told !== "object") return;
+  if (told.Page) return freshen(told.Page);
   if (told.Listing) {
     listing = told.Listing;
     forgetFolds(new Set(listing.chats.concat(listing.archived).map((row) => row.kept)));
@@ -1672,7 +1695,11 @@ function drawChat() {
   const work = row && !chat.thread ? row : null;
   drawHead(row);
   document.title = row ? row.name : APP;
+  // The line is measured only while it shows: one taken back as the page
+  // was loaded again was not.
+  const shows = compose.form.hidden && row;
   compose.form.hidden = !row;
+  if (shows) grow();
   compose.goalButton.hidden = !work;
   // The home's chats work in no project, which has no map.
   compose.mapButton.hidden = !work || listing.projects[work.project].id === null;
@@ -5315,5 +5342,7 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("focus", readTapped);
 readTapped();
 
+const draft = takeDraft(() => sessionStorage, location.hash);
+if (draft) compose.line.value = draft;
 connect();
 followPushes();
