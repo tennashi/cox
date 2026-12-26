@@ -125,7 +125,7 @@ impl Workspace {
                     .border_t_1()
                     .border_color(rgb(BORDER))
                     .child(body)
-                    .children(self.switching.then(|| self.render_list(window, cx))),
+                    .children(self.is_switching().then(|| self.render_list(window, cx))),
             )
             .children(keys_edge(&self.chat_card, window, cx))
     }
@@ -178,7 +178,7 @@ impl Workspace {
             .collect();
         let asking = others.contains(&Needs::Asks);
         let waiting = others.len();
-        let switching = self.switching;
+        let switching = self.is_switching();
         div()
             .id("chat-switcher")
             .debug_selector(|| "chat-switcher".to_owned())
@@ -201,44 +201,42 @@ impl Workspace {
                         workspace.rename(index, window, cx);
                     }
                     _ => {
-                        workspace.switching = !workspace.switching;
+                        workspace.toggle_list();
                         // The keyboard stays in the chat's input.
                         window.focus(&workspace.focus_handle(cx));
                         cx.notify();
                     }
                 },
             ))
-            .when_some(shown, |button, index| {
+            .when_some(self.shown().map(Chat::key), |button, key| {
                 button.on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |workspace, event: &MouseDownEvent, _, cx| {
-                        workspace.menu = Some((event.position, index));
+                        workspace.menu = Some((event.position, key));
                         cx.notify();
                     }),
                 )
             })
-            .map(
-                |button| match shown.and_then(|index| Some((index, self.chats.get(index)?))) {
-                    Some((index, chat)) => {
-                        let name = self.render_name(index, chat, true, cx);
-                        // A chat an agent opened: the list shows it under
-                        // the chat that opened it, which the head cannot.
-                        let opened =
-                            (self.depth(chat) > 0).then(|| small("↳", "shown-opened".to_owned()));
-                        let branch = self.branch_of(chat, cx);
-                        button
-                            .children(opened)
-                            .children(render_marks(chat, "shown", name, branch))
-                    }
-                    None => button.child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_color(rgb(FAINT))
-                            .child("No chat"),
-                    ),
-                },
-            )
+            .map(|button| match self.shown() {
+                Some(chat) => {
+                    let name = self.render_name(chat, true, cx);
+                    // A chat an agent opened: the list shows it under
+                    // the chat that opened it, which the head cannot.
+                    let opened =
+                        (self.depth(chat) > 0).then(|| small("↳", "shown-opened".to_owned()));
+                    let branch = self.branch_of(chat, cx);
+                    button
+                        .children(opened)
+                        .children(render_marks(chat, "shown", name, branch))
+                }
+                None => button.child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(rgb(FAINT))
+                        .child("No chat"),
+                ),
+            })
             .child(div().flex_1())
             .when(waiting > 0, |button| {
                 button.child(
@@ -409,9 +407,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let chat = &self.chats[index];
+        let key = chat.key;
         let number = index + 1;
         let shown = self.chats.shown_index() == Some(index);
-        let name = self.render_name(index, chat, false, cx);
+        let name = self.render_name(chat, false, cx);
         let below = match fold {
             Some(Fold::Folded { below }) => Some(self.render_rollup(number, below)),
             Some(Fold::Open) | None => None,
@@ -444,7 +443,7 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |workspace, event: &MouseDownEvent, _, cx| {
-                    workspace.menu = Some((event.position, index));
+                    workspace.menu = Some((event.position, key));
                     cx.notify();
                 }),
             )
@@ -661,11 +660,11 @@ impl Workspace {
             )
             .children(dots)
     }
-    /// The name of the chat at `index`, or, at the head of the panel, as
-    /// `head` says, the input that renames it.
-    fn render_name(&self, index: usize, chat: &Chat, head: bool, cx: &mut Context<Self>) -> Div {
+    /// The name of `chat`, or, at the head of the panel, as `head` says,
+    /// the input that renames it.
+    fn render_name(&self, chat: &Chat, head: bool, cx: &mut Context<Self>) -> Div {
         match &self.renaming {
-            Some((renaming, input, _)) if head && *renaming == index => div()
+            Some((renaming, input, _)) if head && *renaming == chat.key => div()
                 .key_context(RENAMING)
                 .debug_selector(|| "renaming".to_owned())
                 .flex_1()
@@ -780,7 +779,8 @@ impl Workspace {
 
     /// The menu of the right button on a chat, if it is open.
     pub(super) fn render_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let (at, index) = self.menu?;
+        let (at, key) = self.menu?;
+        let index = self.index_of(key)?;
         let has_goal = self
             .chats
             .get(index)

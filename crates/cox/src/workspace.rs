@@ -460,6 +460,17 @@ struct Staged {
     tools: Option<UnboundedSender<ToolRequest>>,
 }
 
+/// What the panel of the chat shows, at the window's right.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Panel {
+    /// The chat shown.
+    Chat,
+    /// The list of chats, open at the head of the panel, over the chat.
+    List,
+    /// A dot for each chat, the panel folded to the window's right edge.
+    Folded,
+}
+
 /// The card of a project open over the window: one at a time.
 enum OpenCard {
     /// The card where the human edits a project, and what hears it.
@@ -495,11 +506,8 @@ pub struct Workspace {
     /// What is folded and opened in the list of chats, "Resolved" at its
     /// end among it.
     folds: list_rows::Folds,
-    /// Whether the list of chats is open, at the head of the panel.
-    switching: bool,
-    /// Whether the panel of the chat is folded to the window's right
-    /// edge.
-    folded: bool,
+    /// What the panel of the chat shows.
+    panel: Panel,
     /// The project chosen on the rail, whose chats the list shows: the
     /// project of the chat shown, or one with none shown.
     chosen: usize,
@@ -513,8 +521,8 @@ pub struct Workspace {
     /// The pull requests the projects hold, as coxd last listed them.
     pulls: Vec<ProjectPull>,
     /// The menu of the right button, where it opened in the window, for
-    /// the chat at an index in the list.
-    menu: Option<(Point<Pixels>, usize)>,
+    /// the chat in the list that goes by a key.
+    menu: Option<(Point<Pixels>, u64)>,
     /// The menu of the right button on the rail, where it opened in the
     /// window, for the project at an index among the projects.
     project_menu: Option<(Point<Pixels>, usize)>,
@@ -532,8 +540,8 @@ pub struct Workspace {
     /// Why the agent drew no icon for a project, the last time it was
     /// asked, until it is asked again.
     not_drawn: HashMap<ProjectId, String>,
-    /// The chat at an index in the list being renamed, in an input.
-    renaming: Option<(usize, Entity<LineInput>, Subscription)>,
+    /// The chat in the list being renamed, by its key, in an input.
+    renaming: Option<(u64, Entity<LineInput>, Subscription)>,
     /// Whether `--home` gave the home, where Cox's own chats work, for this
     /// run, ahead of what the settings keep.
     home_given: bool,
@@ -690,8 +698,7 @@ impl Workspace {
             archived: Vec::new(),
             archived_open: false,
             folds: list_rows::Folds::read(coxd::storage::path(coxd::storage::Kept::ListFolds)),
-            switching: false,
-            folded: false,
+            panel: Panel::Chat,
             chosen: 0,
             badged: 0,
             github: None,
@@ -948,15 +955,6 @@ impl Workspace {
             .filter(|(_, index)| self.projects.get(*index).is_some_and(|p| p.id.is_some()));
         let shown = self.chats.shown_index();
         let shown_key = self.shown().map(Chat::key);
-        let menu = self
-            .menu
-            .and_then(|(at, index)| Some((at, self.chats.get(index)?.key)));
-        let renaming = self
-            .renaming
-            .take()
-            .and_then(|(index, input, subscription)| {
-                Some((self.chats.get(index)?.key, input, subscription))
-            });
         let mut views: HashMap<u64, Entity<ChatView>> = self
             .chats
             .iter_mut()
@@ -977,10 +975,12 @@ impl Workspace {
             })
             .collect();
         self.forget_folds_of_chats_gone();
-        self.menu = menu.and_then(|(at, key)| Some((at, self.index_of(key)?)));
-        self.renaming = renaming.and_then(|(key, input, subscription)| {
-            Some((self.index_of(key)?, input, subscription))
-        });
+        // A chat out of the list has no menu, nor an input that renames it.
+        self.menu = self.menu.filter(|(_, key)| self.index_of(*key).is_some());
+        self.renaming = self
+            .renaming
+            .take()
+            .filter(|(key, ..)| self.index_of(*key).is_some());
         if self
             .projects
             .get(self.chosen)
@@ -1311,8 +1311,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if self.float.view() != Some(view) {
-            self.folded = false;
-            self.switching = false;
+            self.panel = Panel::Chat;
         }
         view.update(cx, |view, cx| {
             for attachment in handed {
@@ -1325,14 +1324,14 @@ impl Workspace {
     /// Whether the list of chats is open, at the head of the panel.
     #[must_use]
     pub fn is_switching(&self) -> bool {
-        self.switching
+        self.panel == Panel::List
     }
 
     /// Whether the panel of the chat is folded to the window's right
     /// edge.
     #[must_use]
     pub fn is_folded(&self) -> bool {
-        self.folded
+        self.panel == Panel::Folded
     }
 
     /// The chats in the order of the list, each with how many chats it is
@@ -1546,7 +1545,7 @@ impl Workspace {
         self.close_project_card(window, cx);
         self.project_menu = None;
         self.menu = None;
-        self.switching = false;
+        self.close_list();
         if let Some(card) = self.new_project_card() {
             return window.focus(&card.focus_handle(cx));
         }
@@ -1628,7 +1627,7 @@ impl Workspace {
     /// Opens the settings screen over the window, with the keyboard in it.
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
-        self.switching = false;
+        self.close_list();
         let view = if let Some((view, _)) = &self.settings {
             view.clone()
         } else {
@@ -1706,7 +1705,7 @@ impl Workspace {
     pub fn open_project_card(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.project_menu = None;
         self.menu = None;
-        self.switching = false;
+        self.close_list();
         let Some(project) = self.projects.get(index) else {
             return;
         };
@@ -1819,8 +1818,7 @@ impl Workspace {
         if !self.chats.show(index) {
             return;
         }
-        self.switching = false;
-        self.folded = false;
+        self.panel = Panel::Chat;
         let chat = &mut self.chats[index];
         let key = chat.key;
         self.chosen = chat.project;
@@ -1838,11 +1836,26 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Closes the list of chats, if it is open.
+    fn close_list(&mut self) {
+        if self.panel == Panel::List {
+            self.panel = Panel::Chat;
+        }
+    }
+
+    /// Opens the list of chats at the head of the panel, or closes it.
+    fn toggle_list(&mut self) {
+        self.panel = match self.panel {
+            Panel::Chat => Panel::List,
+            Panel::List => Panel::Chat,
+            Panel::Folded => Panel::Folded,
+        };
+    }
+
     /// Folds the panel of the chat to the window's right edge, or unfolds
     /// it, with the keyboard back in the chat's input.
     fn fold(&mut self, folded: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.folded = folded;
-        self.switching = false;
+        self.panel = if folded { Panel::Folded } else { Panel::Chat };
         window.focus(&self.focus_handle(cx));
         cx.notify();
     }
@@ -2028,10 +2041,11 @@ impl Workspace {
         if self.chats.shown_index() != Some(index) {
             self.show(index, window, cx);
         }
-        self.switching = false;
+        self.close_list();
         let Some(chat) = self.chats.get(index) else {
             return;
         };
+        let key = chat.key;
         let name = chat.name.clone();
         let input = cx.new(|cx| {
             let mut input = LineInput::new(cx);
@@ -2045,25 +2059,24 @@ impl Workspace {
         window.focus(&input.focus_handle(cx));
         crate::vim::came(crate::vim::Region::Renaming, window, cx);
         self.menu = None;
-        self.renaming = Some((index, input, submitted));
+        self.renaming = Some((key, input, submitted));
         cx.notify();
     }
 
     /// Closes the input that renames a chat, naming the chat what it holds
     /// when `keep` says to and it holds a name.
     fn end_renaming(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((index, input, _)) = self.renaming.take() else {
+        let Some((key, input, _)) = self.renaming.take() else {
             return;
         };
         let name = input.read(cx).text().trim().to_owned();
         if keep
             && !name.is_empty()
-            && let Some(chat) = self.chats.iter_mut().nth(index)
+            && let Some(chat) = self.chats.iter_mut().find(|chat| chat.key == key)
         {
             // Named at once, as the daemon will.
             chat.name = name.clone().into();
             chat.named = Named::Human;
-            let key = chat.key;
             self.tell(ToDaemon::Rename { key, name });
             self.tell_names();
         }
@@ -2186,7 +2199,7 @@ impl Workspace {
         } else {
             self.chosen = index;
             self.chats.hide();
-            self.switching = false;
+            self.close_list();
             self.stage_chosen();
             self.sight(cx);
             self.tell(ToDaemon::Shown {
@@ -2213,7 +2226,7 @@ impl Focusable for Workspace {
             Some(OpenCard::Make { card, .. }) => return card.focus_handle(cx),
             None => {}
         }
-        if self.folded {
+        if self.is_folded() {
             return self.focus_handle.clone();
         }
         match self.shown().and_then(Chat::view) {
