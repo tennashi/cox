@@ -873,12 +873,11 @@ pub const SERVED: Label = Label {
 };
 
 /// How the window came to the coxd it shows the chats of: it joined the
-/// one that ran, it started one, it had the one that ran stop and
-/// started its own, or it waited for the one that ran to end its work
-/// first.
+/// one that ran, it started one, or it had the one that ran stop and
+/// started its own.
 pub const REACHED: Label = Label {
     key: "reached",
-    values: Values::Listed(&["joined", "started", "replaced", "waited"]),
+    values: Values::Listed(&["joined", "started", "replaced"]),
 };
 
 /// The process of Cox that records an instrument, and sends it as the
@@ -1628,12 +1627,7 @@ mod tests {
     fn the_labels_list_the_ways_a_window_reaches_coxd() {
         use crate::daemon::client::Reached;
         let none = ProjectNames::default();
-        for reached in [
-            Reached::Joined,
-            Reached::Started,
-            Reached::Replaced,
-            Reached::Waited,
-        ] {
+        for reached in [Reached::Joined, Reached::Started, Reached::Replaced] {
             assert_eq!(REACHED.value(reached.word(), &none), reached.word());
         }
     }

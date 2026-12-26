@@ -1,29 +1,24 @@
-//! What the human sees while a window waits for coxd to stop for it (see
-//! [`coxd::daemon::client`]): a small window of its own, saying which
-//! chats coxd is at work on, where they can have coxd stop now, cutting
-//! those chats, or quit.
+//! What the human sees of a window that has not opened yet (see
+//! [`coxd::daemon::client`]): a small window of its own, saying that Cox
+//! stops a coxd of an older build, which does not stop by itself while a
+//! chat of its is at work, or that Cox did not open, and why.
 //!
-//! The window that waits has not started CEF yet, which is to start
+//! The window that starts has not started CEF yet, which is to start
 //! after coxd and before GPUI, so it shows this in a process of its own,
 //! `cox [--behind] --waiting-for-coxd`, which runs GPUI alone. It tells
 //! that process what to show, a [`Told`] a line of JSON on its standard
-//! input, and hears what the human chose, a [`Choice`] a line on its
-//! standard output. Once its standard input closes, as when coxd took
-//! the window, the process ends; once the human closes its window, so
-//! does its standard output, which the window takes as their quitting.
+//! input. Once its standard input closes, as when coxd took the window,
+//! the process ends, as it does once the human closes its window or
+//! quits it.
 
-use std::io::{BufRead as _, BufReader, Write as _};
+use std::io::{BufRead as _, Write as _};
 use std::process::{Child, ChildStdin, Command, ExitCode, Stdio};
-use std::rc::Rc;
-use std::sync::mpsc;
-use std::time::Duration;
 
-use coxd::daemon::client::{Choice, Waiting};
-use coxd::daemon::wire::AtWork;
-use coxd::theme::{ASKING, DIM, FAILED, FOREGROUND, GROUND, RAISED, UI_FONT};
+use coxd::daemon::client::Waiting;
+use coxd::theme::{DIM, FAILED, FOREGROUND, GROUND, UI_FONT};
 use gpui::{
-    App, Application, Bounds, Context, SharedString, Window, WindowBounds, WindowOptions, div,
-    prelude::*, px, rgb, size,
+    App, Application, Bounds, Context, Window, WindowBounds, WindowOptions, div, prelude::*, px,
+    rgb, size,
 };
 use serde::{Deserialize, Serialize};
 
@@ -35,32 +30,13 @@ pub const OPTION: &str = "--waiting-for-coxd";
 /// What the waiting window is told to show.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Told {
-    /// That the window waits for coxd, at work on these chats, or on
-    /// chats it does not name.
-    Waits(Option<Vec<AtWork>>),
-    /// That coxd stops, as the human chose.
+    /// That Cox stops a coxd of an older build, and opens once it has.
     Stopping,
     /// That the window does not open, and why.
     Failed(String),
 }
 
-/// What the human chose, as the waiting window says it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-enum Chose {
-    RestartNow,
-    Quit,
-}
-
-impl From<Chose> for Choice {
-    fn from(chose: Chose) -> Self {
-        match chose {
-            Chose::RestartNow => Self::RestartNow,
-            Chose::Quit => Self::Quit,
-        }
-    }
-}
-
-/// The waiting window, as the window that waits shows it: started once
+/// The waiting window, as the window that starts shows it: started once
 /// there is something to show.
 pub struct Shown {
     behind: bool,
@@ -75,12 +51,11 @@ pub struct Shown {
 struct Process {
     child: Child,
     input: Option<ChildStdin>,
-    chosen: mpsc::Receiver<Choice>,
 }
 
 impl Shown {
     /// No window yet, which opens behind the other apps' windows when
-    /// `behind`, as the window that waits would.
+    /// `behind`, as the window that starts would.
     #[must_use]
     pub fn new(behind: bool) -> Self {
         Self {
@@ -101,7 +76,7 @@ impl Shown {
             match self.start() {
                 Ok(process) => self.process = Some(process),
                 Err(error) => {
-                    tracing::error!("the window that waits for coxd does not open: {error}");
+                    tracing::error!("the waiting window does not open: {error}");
                     self.unshown = true;
                     notify(told);
                 }
@@ -119,11 +94,11 @@ impl Shown {
         };
         line.push(b'\n');
         if let Err(error) = input.write_all(&line) {
-            tracing::warn!("the window that waits for coxd cannot be told: {error}");
+            tracing::warn!("the waiting window cannot be told: {error}");
         }
     }
 
-    /// Starts the window's process, and what hears what the human chose.
+    /// Starts the window's process.
     fn start(&self) -> std::io::Result<Process> {
         let mut command = Command::new(std::env::current_exe()?);
         if self.behind {
@@ -132,33 +107,11 @@ impl Shown {
         let mut child = command
             .arg(OPTION)
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
+            .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()?;
         let input = child.stdin.take();
-        let output = child.stdout.take();
-        let (heard, chosen) = mpsc::channel();
-        if let Some(output) = output {
-            std::thread::Builder::new()
-                .name("waiting window".to_owned())
-                .spawn(move || {
-                    for line in BufReader::new(output).lines() {
-                        let Ok(line) = line else { break };
-                        if let Ok(chose) = serde_json::from_str::<Chose>(&line)
-                            && heard.send(Choice::from(chose)).is_err()
-                        {
-                            return;
-                        }
-                    }
-                    // The human closed the window.
-                    let _ = heard.send(Choice::Quit);
-                })?;
-        }
-        Ok(Process {
-            child,
-            input,
-            chosen,
-        })
+        Ok(Process { child, input })
     }
 
     /// Shows that the window does not open, and why, until the human
@@ -175,33 +128,13 @@ impl Shown {
     /// nothing else of it.
     pub fn refused(mut self, why: &str) {
         self.tell(&Told::Failed(why.to_owned()));
-        if let Some(process) = &self.process {
-            while process
-                .chosen
-                .recv()
-                .is_ok_and(|chosen| chosen != Choice::Quit)
-            {}
+        if let Some(process) = &mut self.process {
+            let _ = process.child.wait();
         }
     }
 }
 
 impl Waiting for Shown {
-    fn waits(&mut self, chats: Option<&[AtWork]>) {
-        self.tell(&Told::Waits(chats.map(<[AtWork]>::to_vec)));
-    }
-
-    fn chosen(&mut self, within: Duration) -> Option<Choice> {
-        let Some(process) = &self.process else {
-            std::thread::sleep(within);
-            return None;
-        };
-        match process.chosen.recv_timeout(within) {
-            Ok(choice) => Some(choice),
-            Err(mpsc::RecvTimeoutError::Timeout) => None,
-            Err(mpsc::RecvTimeoutError::Disconnected) => Some(Choice::Quit),
-        }
-    }
-
     fn stopping(&mut self) {
         self.tell(&Told::Stopping);
     }
@@ -220,11 +153,11 @@ impl Drop for Shown {
 /// Tells the human what the waiting window would show for `told`, where
 /// it could not open: in a notification, on macOS.
 fn notify(told: &Told) {
-    const WAITING: &str = "coxd restarts for this window once none of its chats is at \
-                           work: the window opens then.";
     let said = match told {
         Told::Failed(why) => format!("Cox did not open: {why}"),
-        Told::Waits(_) | Told::Stopping => WAITING.to_owned(),
+        Told::Stopping => "Cox stops coxd, which is of an older build, and opens once it has \
+                           started again."
+            .to_owned(),
     };
     eprintln!("cox: {said}");
     #[cfg(target_os = "macos")]
@@ -269,7 +202,7 @@ pub fn run(behind: bool) -> ExitCode {
             }
             let _ = heard.send(None);
         })
-        .expect("the thread that hears the window that waits starts");
+        .expect("the thread that hears the window that starts starts");
     Application::new().run(move |cx: &mut App| {
         #[cfg(target_os = "macos")]
         if behind {
@@ -283,7 +216,7 @@ pub fn run(behind: bool) -> ExitCode {
                     focus: !behind,
                     ..Default::default()
                 },
-                |_, cx| cx.new(|_| View::new(Rc::new(choose))),
+                |_, cx| cx.new(|_| View::default()),
             )
             .expect("the waiting window opens");
         cx.on_window_closed(|cx| cx.quit()).detach();
@@ -311,142 +244,50 @@ pub fn run(behind: bool) -> ExitCode {
 /// The title of the waiting window as it shows `told`.
 fn view_title(told: &Told) -> &'static str {
     match told {
-        Told::Waits(_) => "Cox waits for coxd",
         Told::Stopping => "Cox stops coxd",
         Told::Failed(_) => "Cox did not open",
     }
 }
 
-/// What the human chose, said to the window that waits on standard
-/// output.
-fn choose(chose: Chose, cx: &mut App) {
-    if let Ok(line) = serde_json::to_string(&chose) {
-        let mut out = std::io::stdout().lock();
-        let _ = writeln!(out, "{line}");
-        let _ = out.flush();
-    }
-    if chose == Chose::Quit {
-        cx.quit();
-    }
-}
-
-/// What says what the human chose in the waiting window.
-type Choose = Rc<dyn Fn(Chose, &mut App)>;
-
 /// The waiting window's view.
+#[derive(Default)]
 struct View {
     told: Option<Told>,
-    /// What says what the human chose.
-    choose: Choose,
-}
-
-impl View {
-    fn new(choose: Choose) -> Self {
-        Self { told: None, choose }
-    }
-}
-
-/// What the button that has coxd stop now says, for `chats` at work, or
-/// chats coxd does not name.
-fn restart_label(chats: Option<&[AtWork]>) -> SharedString {
-    match chats.map(<[AtWork]>::len) {
-        Some(1) => "Restart now (cuts 1 chat)".into(),
-        Some(count) if count > 1 => format!("Restart now (cuts {count} chats)").into(),
-        _ => "Restart now (cuts the chats at work)".into(),
-    }
-}
-
-/// A chat at work as a row says it.
-fn chat_line(chat: &AtWork) -> String {
-    match &chat.project {
-        Some(project) => format!("{project} · {}", chat.chat),
-        None => format!("Cox · {}", chat.chat),
-    }
 }
 
 impl Render for View {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let heading = |text: &str| {
+        let heading = |told: &Told| {
             div()
                 .text_size(px(15.))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
                 .text_color(rgb(FOREGROUND))
-                .child(text.to_owned())
+                .child(view_title(told))
         };
-        let said = |text: String| div().text_size(px(13.)).text_color(rgb(DIM)).child(text);
-        let quit = button("waiting-quit", "Quit", Kind::Quiet)
-            .on_click(cx.listener(|view, _, _, cx| (view.choose)(Chose::Quit, cx)));
         let body = div().flex().flex_col().gap_3().flex_1();
         let (body, buttons) = match &self.told {
-            None => (body.child(heading("Cox waits for coxd")), div()),
-            Some(Told::Waits(chats)) => {
-                let list =
-                    match chats.as_deref() {
-                        Some(chats) if !chats.is_empty() => div()
-                            .flex()
-                            .flex_col()
-                            .gap_1()
-                            .children(chats.iter().map(|chat| {
-                                div()
-                                    .px_2()
-                                    .py_1()
-                                    .rounded(px(6.))
-                                    .bg(rgb(RAISED))
-                                    .text_size(px(13.))
-                                    .text_color(rgb(FOREGROUND))
-                                    .child(chat_line(chat))
-                            })),
-                        Some(_) => div().child(said(
-                            "A chat's agent goes on by itself, as with a command it left running."
-                                .to_owned(),
-                        )),
-                        None => div().child(said(
-                            "coxd is of an older build, which does not say which chats.".to_owned(),
-                        )),
-                    };
-                (
-                    body.child(heading("Cox waits for coxd to restart"))
-                        .child(said(
-                            "coxd, which runs the chats, is to restart for this build of the \
-                             window, once none of its chats is at work. The window opens then."
-                                .to_owned(),
-                        ))
-                        .child(
-                            div()
-                                .text_size(px(12.))
-                                .text_color(rgb(ASKING))
-                                .child("At work"),
-                        )
-                        .child(list),
-                    div().flex().gap_2().justify_end().child(quit).child(
-                        button(
-                            "waiting-restart-now",
-                            restart_label(chats.as_deref()),
-                            Kind::Plain,
-                        )
-                        .text_color(rgb(ASKING))
-                        .on_click(
-                            cx.listener(|view, _, _, cx| (view.choose)(Chose::RestartNow, cx)),
-                        ),
+            None => (body, div()),
+            Some(told @ Told::Stopping) => (
+                body.child(heading(told)).child(
+                    div().text_size(px(13.)).text_color(rgb(DIM)).child(
+                        "coxd, which runs the chats, is of an older build. The chats at work \
+                         are cut, and go on by themselves once coxd has started again. The \
+                         window opens then.",
                     ),
-                )
-            }
-            Some(Told::Stopping) => (
-                body.child(heading("Cox stops coxd")).child(said(
-                    "The chats at work are cut. The window opens once coxd has stopped and \
-                     started again."
-                        .to_owned(),
-                )),
+                ),
                 div(),
             ),
-            Some(Told::Failed(why)) => (
-                body.child(heading("Cox did not open")).child(
+            Some(told @ Told::Failed(why)) => (
+                body.child(heading(told)).child(
                     div()
                         .text_size(px(13.))
                         .text_color(rgb(FAILED))
                         .child(why.clone()),
                 ),
-                div().flex().justify_end().child(quit),
+                div().flex().justify_end().child(
+                    button("waiting-quit", "Quit", Kind::Quiet)
+                        .on_click(cx.listener(|_, _, _, cx| cx.quit())),
+                ),
             ),
         };
         div()
@@ -468,68 +309,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_restart_button_says_how_many_chats_it_cuts() {
-        let chat = AtWork {
-            project: Some("cox".to_owned()),
-            chat: "Fix the build".to_owned(),
-        };
-        assert_eq!(
-            restart_label(Some(std::slice::from_ref(&chat))),
-            "Restart now (cuts 1 chat)"
-        );
-        assert_eq!(
-            restart_label(Some(&[chat.clone(), chat])),
-            "Restart now (cuts 2 chats)"
-        );
-        assert_eq!(restart_label(None), "Restart now (cuts the chats at work)");
-    }
-
-    #[test]
-    fn what_the_waiting_window_is_told_and_chooses_goes_as_a_line() {
-        for told in [
-            Told::Waits(None),
-            Told::Waits(Some(vec![AtWork {
-                project: None,
-                chat: "Plan".to_owned(),
-            }])),
-            Told::Stopping,
-            Told::Failed("coxd did not stop".to_owned()),
-        ] {
+    fn what_the_waiting_window_is_told_goes_as_a_line() {
+        for told in [Told::Stopping, Told::Failed("coxd did not stop".to_owned())] {
             let line = serde_json::to_string(&told).unwrap();
             assert!(!line.contains('\n'));
             assert_eq!(serde_json::from_str::<Told>(&line).unwrap(), told);
         }
-        assert_eq!(
-            serde_json::to_string(&Chose::RestartNow).unwrap(),
-            r#""RestartNow""#
-        );
     }
 
     #[gpui::test]
-    fn the_human_has_coxd_restart_now_from_the_waiting_window(cx: &mut gpui::TestAppContext) {
-        let chose = Rc::new(std::cell::RefCell::new(Vec::new()));
-        let heard = Rc::clone(&chose);
-        let (view, cx) = cx.add_window_view(|_, _| {
-            View::new(Rc::new(move |chosen, _: &mut App| {
-                heard.borrow_mut().push(chosen);
-            }))
-        });
+    fn a_window_that_did_not_open_says_why_and_can_be_quit(cx: &mut gpui::TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| View::default());
         view.update(cx, |view, cx| {
-            view.told = Some(Told::Waits(Some(vec![AtWork {
-                project: None,
-                chat: "Plan".to_owned(),
-            }])));
+            view.told = Some(Told::Stopping);
             cx.notify();
         });
         cx.run_until_parked();
+        assert!(cx.debug_bounds("waiting-quit").is_none());
 
-        for selector in ["waiting-restart-now", "waiting-quit"] {
-            let bounds = cx
-                .debug_bounds(selector)
-                .unwrap_or_else(|| panic!("{selector} is drawn"));
-            cx.simulate_click(bounds.center(), gpui::Modifiers::none());
-        }
-
-        assert_eq!(*chose.borrow(), [Chose::RestartNow, Chose::Quit]);
+        view.update(cx, |view, cx| {
+            view.told = Some(Told::Failed("coxd did not stop".to_owned()));
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("waiting-quit").is_some());
     }
 }

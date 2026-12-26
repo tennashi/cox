@@ -65,9 +65,8 @@ serves nothing to your phone, until you turn those on. See
 [Start at login](#start-at-login) and
 [The page for the phone](#the-page-for-the-phone).
 
-To update Cox, run `brew upgrade --cask cox`, then restart the window.
-`coxd` moves to the new version as it does after building from source,
-below.
+To update Cox, run `brew upgrade --cask cox`, then restart Cox, as after
+building from source, below.
 
 ## Building from source
 
@@ -99,18 +98,12 @@ in. On macOS, `coxd` starts at login only after you
 [turn that on](#start-at-login).
 
 To update Cox, pull the changes and run `cargo xtask install` again, then
-restart the window. `coxd` moves to the new version the next time a
-window opens while no chat is at work. A chat is at work while its
-agent takes a turn, and also after one, while a tool call it reported
-has not ended, or a task it left running in the background runs, as
-Claude Code tells of them. An agent that goes on by itself after its
-turn, as Claude Code does once such a task ends, counts as at work
-between those too, until it has been quiet for two minutes. So does a
-chat that holds a line another chat's agent sent it while it worked.
-Until then,
-a window whose build speaks to `coxd` as the running one does, as after
-a change to the window alone, opens at once beside it, and the chats go
-on.
+restart Cox, with the button that shows at the foot of the rail or, with
+Vim's keys on, with `:restart`. When the new build runs `coxd` as the
+running one does, as after a change to the window alone, Cox restarts
+the window alone, and the chats go on. Otherwise it restarts `coxd` too,
+at once: the chats at work are cut, and go on by themselves as `coxd`
+starts.
 
 ## Getting started
 

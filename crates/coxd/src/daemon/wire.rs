@@ -562,7 +562,7 @@ pub const VERSION: Version = Version {
 /// What a window and coxd say to each other besides the types that go
 /// between them: one more makes [`Version::protocol`] another, as when a
 /// message comes to mean something else.
-pub const REVISION: u32 = 2;
+pub const REVISION: u32 = 3;
 
 /// What it takes to run a build in place of the one that runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -570,8 +570,8 @@ pub enum Restart {
     /// The window starts again, and joins the coxd that runs, whose chats
     /// go on.
     WindowOnly,
-    /// coxd stops too, once no chat is at work, and the window starts one
-    /// of its own build: the build says what coxd would not read.
+    /// coxd stops too, and the window starts one of its own build: the
+    /// build says what coxd would not read.
     WithCoxd,
 }
 
@@ -619,15 +619,15 @@ mod hex {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Asks {
     /// To join it, if it reads the window; else that it stops for one of
-    /// the window's build once no chat is at work.
+    /// the window's build.
     #[default]
     Join,
-    /// That it stops for one of the window's build once no chat is at
-    /// work, as the human restarts Cox and coxd.
+    /// That it stops now for one of the window's build, as the human
+    /// restarts Cox: the turns it cuts go on as the one that starts
+    /// resumes them. A window of a build before this one said
+    /// `RestartNow` for it.
+    #[serde(alias = "RestartNow")]
     Restart,
-    /// That it stops for one of the window's build now, cutting the chats
-    /// at work.
-    RestartNow,
 }
 
 /// What a window says first, as it comes to coxd, of the command line
@@ -646,12 +646,6 @@ pub struct Hello {
     pub version: Option<Version>,
     #[serde(default)]
     pub asks: Asks,
-    /// Whether the window reads which chats are at work, should coxd not
-    /// take it while they are: [`FromDaemon::AtWork`] in place of
-    /// [`FromDaemon::Busy`]. A coxd of a build that did not know to tell
-    /// it answers `Busy` all the same, which a window of any build reads.
-    #[serde(default)]
-    pub reads_at_work: bool,
 }
 
 impl Hello {
@@ -664,36 +658,22 @@ impl Hello {
             command,
             version: Some(VERSION),
             asks,
-            reads_at_work: true,
         }
     }
 
     /// How coxd of `coxd`'s version answers this hello from a window it
-    /// could take, as a chat of its is `at_work` or not: it takes a window
-    /// that speaks as it does, unless the window asks it to stop, and it
-    /// stops for any other once no chat is at work, or at once when the
-    /// window asks so.
+    /// could take: it takes a window that speaks as it does, unless the
+    /// window asks it to stop, and it stops for any other, at once.
     #[must_use]
-    pub fn answer(&self, coxd: Version, at_work: bool) -> FromDaemon {
+    pub fn answer(&self, coxd: Version) -> FromDaemon {
         let alike = self
             .version
             .is_some_and(|version| version.restart(coxd) == Restart::WindowOnly);
         match self.asks {
             Asks::Join if alike => FromDaemon::Joined(coxd),
-            Asks::Join | Asks::Restart if at_work => FromDaemon::Busy,
-            Asks::Join | Asks::Restart | Asks::RestartNow => FromDaemon::Outdated,
+            Asks::Join | Asks::Restart => FromDaemon::Outdated,
         }
     }
-}
-
-/// A chat at work, which keeps coxd from stopping for a window of
-/// another build, as the window waiting tells the human.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct AtWork {
-    /// Its project's name, or none for Cox's own.
-    pub project: Option<String>,
-    /// The chat's name.
-    pub chat: String,
 }
 
 /// What the daemon tells a window.
@@ -704,22 +684,20 @@ pub enum FromDaemon {
     Joined(Version),
     /// What a coxd of a build that did not tell builds apart answers a
     /// window it takes, of any build: a window takes it as
-    /// [`FromDaemon::Busy`], since what follows may not read.
+    /// [`FromDaemon::Busy`], since what follows may not read. coxd of
+    /// this build never answers it.
     Welcome,
     /// Another window is there already, which the daemon goes on with.
     Taken,
     /// The window speaks otherwise than the daemon, as when `cargo xtask
-    /// install` replaced its program, or asks it to stop, and no chat is
-    /// at work, or the window asks it to stop now: the daemon stops, for
-    /// the window to start one of its own build.
+    /// install` replaced its program, or asks it to stop: the daemon
+    /// stops, for the window to start one of its own build.
     Outdated,
-    /// The window speaks otherwise than the daemon, or asks it to stop,
-    /// and the daemon goes on as it is, since a chat is at work: it does
-    /// not take the window, which comes again later.
+    /// What a coxd of a build before this one answers a window it is to
+    /// stop for while a chat of its is at work: it goes on as it is, and
+    /// the window takes it away (see [`super::client`]). coxd of this
+    /// build never answers it.
     Busy,
-    /// [`FromDaemon::Busy`], to a window that reads it, with the chats
-    /// at work that keep coxd from stopping for it.
-    AtWork(Vec<AtWork>),
     /// The daemon does not run, as `why` says for the human, and stops:
     /// to run would harm what is kept, as the chats a newer Cox kept.
     Refused { why: String },
@@ -1036,8 +1014,8 @@ mod tests {
 
     #[test]
     fn coxd_takes_a_window_that_speaks_alike_and_stops_for_another_or_when_asked() {
-        use Asks::{Join, Restart, RestartNow};
-        use FromDaemon::{Busy, Joined, Outdated};
+        use Asks::{Join, Restart};
+        use FromDaemon::{Joined, Outdated};
         let coxd = Version {
             protocol: 7,
             daemon: 1,
@@ -1051,30 +1029,21 @@ mod tests {
             daemon: 1,
         });
         let table = [
-            (Some(coxd), Join, false, Joined(coxd)),
-            (newer, Join, false, Joined(coxd)),
-            (newer, Join, true, Joined(coxd)),
-            (unlike, Join, true, Busy),
-            (unlike, Join, false, Outdated),
-            (None, Join, true, Busy),
-            (None, Join, false, Outdated),
-            (newer, Restart, true, Busy),
-            (newer, Restart, false, Outdated),
-            (unlike, Restart, true, Busy),
-            (newer, RestartNow, true, Outdated),
-            (unlike, RestartNow, true, Outdated),
+            (Some(coxd), Join, Joined(coxd)),
+            (newer, Join, Joined(coxd)),
+            (unlike, Join, Outdated),
+            (None, Join, Outdated),
+            (Some(coxd), Restart, Outdated),
+            (newer, Restart, Outdated),
+            (unlike, Restart, Outdated),
         ];
-        for (version, asks, at_work, answer) in table {
+        for (version, asks, answer) in table {
             let hello = Hello {
                 version,
                 asks,
                 ..Hello::default()
             };
-            assert_eq!(
-                hello.answer(coxd, at_work),
-                answer,
-                "{hello:?} to coxd of {coxd:?}, at work: {at_work}"
-            );
+            assert_eq!(hello.answer(coxd), answer, "{hello:?} to coxd of {coxd:?}");
         }
     }
 
@@ -1181,9 +1150,14 @@ mod tests {
         let hello: Hello = serde_json::from_str(r#"{"home":null,"command":[]}"#).unwrap();
         assert_eq!(hello.version, None);
         assert_eq!(hello.asks, Asks::Join);
-        assert!(
-            !hello.reads_at_work,
-            "a window of a build that does not read which chats are at work hears Busy"
+        let before: Hello = serde_json::from_str(
+            r#"{"home":null,"command":[],"asks":"RestartNow","reads_at_work":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            before.asks,
+            Asks::Restart,
+            "a window of the build before, which read which chats were at work"
         );
         let older: Hello = serde_json::from_str(
             r#"{"home":null,"command":[],"build":{"size":1,"modified":{"secs_since_epoch":0,"nanos_since_epoch":0}},"speaks":7}"#,
@@ -1205,7 +1179,6 @@ mod tests {
         let line = serde_json::to_string(&told).unwrap();
         assert_eq!(serde_json::from_str::<Hello>(&line).unwrap(), told);
         assert_eq!(told.version, Some(VERSION), "{line}");
-        assert!(told.reads_at_work, "{line}");
         assert!(
             line.contains(&format!("{:016x}", VERSION.protocol)),
             "{line}"

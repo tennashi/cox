@@ -1,17 +1,16 @@
 //! Restarting Cox, as the human asks: the window alone, which starts
-//! again and joins the coxd that runs, whose chats go on; or Cox and
-//! coxd, which stops once none of its chats is at work, or at once,
-//! cutting them, for the window to start one of its own build. And
-//! telling the human, once a build is installed over the one the window
-//! runs, which of those runs it: the window alone while the build speaks
-//! as coxd does (see [`Version::restart`]), and whether coxd's own code
-//! changed too, which only a restart with coxd runs.
+//! again and joins the coxd that runs, whose chats go on, when a build
+//! installed over the window's runs coxd's own code; or else Cox and
+//! coxd, which stops at once, for the window to start one of its own
+//! build, which has the chats it cut go on (see `coxd`'s
+//! `daemon::resume`). One table, [`Pending::of`], tells which, and what
+//! the human is told waits for a restart.
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime};
 
-use coxd::daemon::wire::{Asks, Restart, VERSION, Version};
+use coxd::daemon::wire::{Asks, VERSION, Version};
 use gpui::{App, Global};
 
 /// What the command line says to print the version of the build, as
@@ -22,10 +21,13 @@ pub const BUILD_VERSION: &str = "--build-version";
 /// process it names, the window this one restarts, has quit.
 pub const AFTER: &str = "--after";
 
-/// What the command line says to ask coxd to stop for this window once
-/// no chat is at work, or at once.
+/// What the command line says to have coxd stop for this window now.
 pub const RESTART_COXD: &str = "--restart-coxd";
-pub const RESTART_COXD_NOW: &str = "--restart-coxd-now";
+
+/// What a window of the build before this one says for
+/// [`RESTART_COXD`], as it restarts into this build: unread, it would be
+/// taken as the agent's command.
+pub(crate) const RESTART_COXD_BEFORE: &str = "--restart-coxd-now";
 
 /// How long a window waits for the one it restarts to quit.
 const QUITS_WITHIN: Duration = Duration::from_secs(30);
@@ -33,15 +35,14 @@ const QUITS_WITHIN: Duration = Duration::from_secs(30);
 /// How often the window looks whether a build was installed over its own.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
 
-/// How the human restarts Cox.
+/// How Cox restarts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum How {
     /// The window alone: the chats go on in coxd.
     Window,
-    /// Cox and coxd, once no chat is at work.
+    /// Cox and coxd, at once: the chats at work are cut, and go on as
+    /// coxd starts again.
     WithCoxd,
-    /// Cox and coxd now, cutting the chats at work.
-    WithCoxdNow,
 }
 
 impl How {
@@ -50,7 +51,6 @@ impl How {
         match self {
             Self::Window => Asks::Join,
             Self::WithCoxd => Asks::Restart,
-            Self::WithCoxdNow => Asks::RestartNow,
         }
     }
 }
@@ -58,15 +58,14 @@ impl How {
 /// What waits for a restart, as the window tells the human.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pending {
-    /// A build was installed since the window started, which a restart
-    /// of the window alone runs; `coxd` when coxd's code changed too,
-    /// which waits for a restart with coxd.
-    Window { coxd: bool },
-    /// A build was installed whose window coxd would not read: a restart
-    /// runs it with coxd.
+    /// A build was installed since the window started that speaks and
+    /// runs coxd as the running coxd does: the window alone restarts.
+    Window,
+    /// A build was installed whose coxd, or what it says to its window,
+    /// is not the running coxd's.
     WithCoxd,
     /// No build was installed since, but coxd runs code other than the
-    /// window's, which a restart with coxd runs.
+    /// window's.
     Coxd,
 }
 
@@ -76,41 +75,36 @@ impl Pending {
     /// if one was.
     #[must_use]
     pub fn of(window: Version, coxd: Version, installed: Option<Version>) -> Option<Self> {
-        match installed.map(|installed| (installed, installed.restart(coxd))) {
-            Some((_, Restart::WithCoxd)) => Some(Self::WithCoxd),
-            Some((installed, Restart::WindowOnly)) => Some(Self::Window {
-                coxd: installed.daemon != coxd.daemon,
-            }),
+        match installed {
+            Some(installed) if installed == coxd => Some(Self::Window),
+            Some(_) => Some(Self::WithCoxd),
             None => (window.daemon != coxd.daemon).then_some(Self::Coxd),
         }
     }
 
-    /// What the human is told of it.
+    /// How Cox restarts to run it.
     #[must_use]
-    pub fn told(self) -> &'static str {
+    pub fn how(self) -> How {
         match self {
-            Self::Window { coxd: false } => {
-                "A new build is installed: restart the window to run it, the chats go on"
-            }
-            Self::Window { coxd: true } => {
-                "A new build is installed: restart the window to run it, the chats go on. \
-                 coxd update pending: its code changed too, which a restart with coxd runs"
-            }
-            Self::WithCoxd => {
-                "A new build is installed that the running coxd does not read: restart Cox \
-                 and coxd to run it"
-            }
-            Self::Coxd => {
-                "coxd update pending: coxd runs code older than the window's, which a \
-                 restart with coxd runs"
-            }
+            Self::Window => How::Window,
+            Self::WithCoxd | Self::Coxd => How::WithCoxd,
         }
     }
 
-    /// Whether a restart of the window alone runs what waits.
+    /// What the human is told of it: what a click on the button does.
     #[must_use]
-    pub fn window_runs_it(self) -> bool {
-        matches!(self, Self::Window { .. })
+    pub fn told(self) -> &'static str {
+        match self {
+            Self::Window => "Restart the window to run the new build: the chats go on",
+            Self::WithCoxd => {
+                "Restart Cox and coxd to run the new build: chats at work are cut, and go on \
+                 by themselves once coxd is back"
+            }
+            Self::Coxd => {
+                "Restart Cox and coxd, which runs older code than the window: chats at work \
+                 are cut, and go on by themselves once coxd is back"
+            }
+        }
     }
 }
 
@@ -189,6 +183,13 @@ pub fn pending(cx: &App) -> Option<Pending> {
     Pending::of(VERSION, builds.coxd, builds.installed)
 }
 
+/// How Cox restarts now: as what waits needs, and with coxd when nothing
+/// waits, as the human asks for it all the same.
+#[must_use]
+pub fn how(cx: &App) -> How {
+    pending(cx).map_or(How::WithCoxd, Pending::how)
+}
+
 /// The version of the build installed where the window's program is, as
 /// it prints it, unless it does not.
 fn installed_version() -> Option<Version> {
@@ -213,14 +214,15 @@ pub fn print_version() {
     }
 }
 
-/// Starts the window again as `how` says, from the program installed
+/// Starts the window again as [`how`] says, from the program installed
 /// where this one's is, with the command line this one had, its paths
 /// absolute, once this one has quit, which it does.
 ///
 /// # Errors
 ///
 /// When the program cannot be started: the window goes on then.
-pub fn restart(how: How, cx: &mut App) -> anyhow::Result<()> {
+pub fn restart(cx: &mut App) -> anyhow::Result<()> {
+    let how = how(cx);
     let program: PathBuf = std::env::current_exe()?;
     let args = cx.global::<Builds>().args.clone();
     let args = successor_args(args, how, std::process::id());
@@ -250,7 +252,6 @@ fn successor_args(args: impl IntoIterator<Item = String>, how: How, pid: u32) ->
     match how.asks() {
         Asks::Join => {}
         Asks::Restart => successor.push(RESTART_COXD.to_owned()),
-        Asks::RestartNow => successor.push(RESTART_COXD_NOW.to_owned()),
     }
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -258,7 +259,7 @@ fn successor_args(args: impl IntoIterator<Item = String>, how: How, pid: u32) ->
             AFTER => {
                 args.next();
             }
-            RESTART_COXD | RESTART_COXD_NOW => {}
+            RESTART_COXD | RESTART_COXD_BEFORE => {}
             _ => successor.push(arg),
         }
     }
@@ -288,76 +289,64 @@ mod tests {
     };
 
     #[test]
-    fn a_build_installed_that_speaks_as_coxd_runs_with_the_window_alone() {
-        let newer_window = Version { ..COXD };
-        let newer_coxd = Version { daemon: 2, ..COXD };
-        let unlike = Version {
+    fn the_window_alone_restarts_only_for_a_build_that_speaks_and_runs_as_coxd_does() {
+        let window = Version { daemon: 0, ..COXD };
+        let coxd_changed = Version { daemon: 2, ..COXD };
+        let protocol_changed = Version {
             protocol: 8,
-            daemon: 2,
+            ..COXD
         };
-        assert_eq!(Pending::of(COXD, COXD, None), None);
-        assert_eq!(
-            Pending::of(COXD, COXD, Some(newer_window)),
-            Some(Pending::Window { coxd: false })
-        );
-        assert_eq!(
-            Pending::of(COXD, COXD, Some(newer_coxd)),
-            Some(Pending::Window { coxd: true })
-        );
-        assert_eq!(
-            Pending::of(COXD, COXD, Some(unlike)),
-            Some(Pending::WithCoxd)
-        );
-        assert_eq!(
-            Pending::of(newer_coxd, COXD, None),
-            Some(Pending::Coxd),
-            "a window joined a coxd of older code"
-        );
-        assert!(Pending::Window { coxd: true }.window_runs_it());
-        assert!(!Pending::WithCoxd.window_runs_it());
+        let table = [
+            (COXD, None, None),
+            (COXD, Some(COXD), Some((Pending::Window, How::Window))),
+            (window, Some(COXD), Some((Pending::Window, How::Window))),
+            (
+                COXD,
+                Some(coxd_changed),
+                Some((Pending::WithCoxd, How::WithCoxd)),
+            ),
+            (
+                COXD,
+                Some(protocol_changed),
+                Some((Pending::WithCoxd, How::WithCoxd)),
+            ),
+            (window, None, Some((Pending::Coxd, How::WithCoxd))),
+        ];
+        for (window, installed, waits) in table {
+            let pending = Pending::of(window, COXD, installed);
+            assert_eq!(
+                pending.map(|pending| (pending, pending.how())),
+                waits,
+                "a window of {window:?}, {installed:?} installed"
+            );
+        }
     }
 
     #[test]
-    fn the_window_that_restarts_this_one_waits_for_it_and_asks_coxd_as_the_human_did() {
-        let args = || {
+    fn the_window_that_restarts_this_one_waits_for_it_and_has_coxd_stop_when_it_restarts_too() {
+        let args = |restart: &str| {
             [
-                "--after",
-                "41",
-                "--restart-coxd",
-                "--data",
-                "/tmp/d",
-                "--behind",
-                "node",
+                "--after", "41", restart, "--data", "/tmp/d", "--behind", "node",
             ]
             .map(str::to_owned)
         };
-        assert_eq!(
-            successor_args(args(), How::Window, 42),
-            ["--after", "42", "--data", "/tmp/d", "--behind", "node"]
-        );
-        assert_eq!(
-            successor_args(args(), How::WithCoxd, 42),
-            [
-                "--after",
-                "42",
-                "--restart-coxd",
-                "--data",
-                "/tmp/d",
-                "--behind",
-                "node"
-            ]
-        );
-        assert_eq!(
-            successor_args(args(), How::WithCoxdNow, 42),
-            [
-                "--after",
-                "42",
-                "--restart-coxd-now",
-                "--data",
-                "/tmp/d",
-                "--behind",
-                "node"
-            ]
-        );
+        for inherited in [RESTART_COXD, "--restart-coxd-now"] {
+            assert_eq!(
+                successor_args(args(inherited), How::Window, 42),
+                ["--after", "42", "--data", "/tmp/d", "--behind", "node"]
+            );
+            assert_eq!(
+                successor_args(args(inherited), How::WithCoxd, 42),
+                [
+                    "--after",
+                    "42",
+                    "--restart-coxd",
+                    "--data",
+                    "/tmp/d",
+                    "--behind",
+                    "node"
+                ]
+            );
+        }
     }
 }

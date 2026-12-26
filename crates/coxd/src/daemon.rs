@@ -97,9 +97,7 @@ use chat::{Again, Chat, Sent, Task, spawn};
 use making::{AskedBy, Child, Folder, Making, Opens};
 use resolve::Reopens;
 use standing::Standing;
-use wire::{
-    AtWork, ChatRow, FromDaemon, Hello, Listing, Looked, ProjectRow, StageAsk, ToDaemon, Unlooked,
-};
+use wire::{ChatRow, FromDaemon, Hello, Listing, Looked, ProjectRow, StageAsk, ToDaemon, Unlooked};
 
 /// What the project of chats with no folder is called.
 const COX: &str = "Cox";
@@ -3626,7 +3624,7 @@ impl Daemon {
                 window,
                 answer,
             } => {
-                let taken = self.attach(id, hello, window, Instant::now());
+                let taken = self.attach(id, hello, window);
                 answer.send(taken).ok();
             }
             Internal::Detach { id } => {
@@ -4214,31 +4212,14 @@ impl Daemon {
     /// Takes the window of the connection `id`, which says `hello`, to
     /// tell what it does on `window` from now on, unless another window
     /// is there, or the window speaks otherwise than the daemon or asks
-    /// it to stop, as a chat is at work at `now` or not (see
-    /// [`Hello::answer`] and [`Slot::at_work`]). Answers which of those
-    /// it is.
-    fn attach(
-        &mut self,
-        id: u64,
-        hello: Hello,
-        window: UnboundedSender<FromDaemon>,
-        now: Instant,
-    ) -> FromDaemon {
+    /// it to stop (see [`Hello::answer`]). Answers which of those it is.
+    fn attach(&mut self, id: u64, hello: Hello, window: UnboundedSender<FromDaemon>) -> FromDaemon {
         if self.window.is_some() {
             return FromDaemon::Taken;
         }
-        let at_work = self.every().any(|slot| slot.at_work(now));
-        let answer = hello.answer(wire::VERSION, at_work);
-        match answer {
-            FromDaemon::Joined(_) => {}
-            FromDaemon::Busy => {
-                tracing::warn!("a window that coxd is to stop for waits, since a chat is at work");
-                if hello.reads_at_work {
-                    return FromDaemon::AtWork(self.chats_at_work(now));
-                }
-                return answer;
-            }
-            _ => return answer,
+        let answer = hello.answer(wire::VERSION);
+        if !matches!(answer, FromDaemon::Joined(_)) {
+            return answer;
         }
         if hello.version != Some(wire::VERSION) {
             tracing::info!("a window of another build that speaks alike joins");
@@ -4262,22 +4243,6 @@ impl Daemon {
         // What only the window has shows again.
         self.tell_phones(&FromDaemon::Staged {});
         answer
-    }
-
-    /// The chats at work at `now`, as a window waiting for coxd to stop
-    /// tells the human.
-    fn chats_at_work(&self, now: Instant) -> Vec<AtWork> {
-        self.every()
-            .filter(|slot| slot.at_work(now))
-            .map(|slot| AtWork {
-                project: self
-                    .projects
-                    .get(slot.project)
-                    .filter(|project| project.id.is_some())
-                    .map(|project| project.name.clone()),
-                chat: slot.name.clone(),
-            })
-            .collect()
     }
 
     /// Lets the window go: what it was asked to run it does not, and its

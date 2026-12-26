@@ -238,9 +238,8 @@ The chat need not wait for a line:
 The line shows in the chat as Cox's, not as yours. The agent that sent
 it hears one report, of the turn that took the line. A line held is
 dropped, with a note in the chat, when the chat is stopped or its agent
-closes before it went. Lines held are not kept when `coxd` stops; a chat
-that holds one counts as at work, so `coxd` does not move to a new
-version meanwhile. A subagent on another machine is sent the line as
+closes before it went. Lines held are not kept when `coxd` stops, as
+when Cox restarts with it. A subagent on another machine is sent the line as
 before, and the Cox there steers or holds it the same way.
 
 ### Telemetry
@@ -526,7 +525,7 @@ them as the service `cox-window`. `coxd` records every other.
 | `cox.window.page.wheel.wait` | histogram | s | none | How long a page of the stage took to paint after the wheel first turned on it since its last picture. |
 | `cox.window.page.stuck` | counter | {wait} | none | How often that wait was 50 ms or more, which you see as the page stuck. |
 | `cox.window.address.duration` | histogram | s | `address`, `served` | How long the window took to answer a page of the stage that asked for a `cox:` address. `address` is the pattern of the address. `served` is `yes`, or `no` when nothing was there. |
-| `cox.window.started_at` | gauge | s | `reached` | When the window last started, in seconds since 1970, told once it came to `coxd`. `reached` says how it came to it: `joined`, when one ran, `started`, when none did, `replaced`, when the one that ran stopped for the window, which started its own, or `waited`, when the one that ran was at work and the window waited for it first. Each start sets another value, so that how often it changed counts the window's starts. |
+| `cox.window.started_at` | gauge | s | `reached` | When the window last started, in seconds since 1970, told once it came to `coxd`. `reached` says how it came to it: `joined`, when one ran, `started`, when none did, or `replaced`, when the one that ran stopped for the window, which started its own. Each start sets another value, so that how often it changed counts the window's starts. |
 | `cox.window.daemon.wait` | gauge | s | `reached` | How long the window that runs took to come to `coxd` as it started. |
 | `cox.window.telemetry.sends` | counter | {send} | `signal`, `result` | How often the window sent its telemetry, as `cox.daemon.telemetry.sends` tells for `coxd`. `signal` is `metrics` or `logs`. |
 

@@ -40,7 +40,7 @@ actions!(cox, [Quit]);
 
 pub const USAGE: &str = "\
 Usage: cox [--stage <url>] [--home <dir>] [--data <dir>] [--behind] [--inspectable]
-           [--after <pid>] [--restart-coxd | --restart-coxd-now] [<agent command> [args...]]
+           [--after <pid>] [--restart-coxd] [<agent command> [args...]]
        cox [--data <dir>] --daemon
        cox [--data <dir>] --inspect [<tool> [<arguments>...]]
        cox [--data <dir>] --phone-link
@@ -108,9 +108,9 @@ pub enum Mode {
     /// as `cox --check <contract> ...`: what follows `--check`
     /// (see [`coxd::check::cli`]).
     Check(Vec<String>),
-    /// The window that shows a window waiting for coxd, as `cox
-    /// [--behind] --waiting-for-coxd`, which that window starts (see
-    /// [`crate::waiting`]).
+    /// The window that shows that a window stops coxd, or did not open,
+    /// as `cox [--behind] --waiting-for-coxd`, which that window starts
+    /// (see [`crate::waiting`]).
     Waiting { behind: bool },
     /// The usage, as `cox --help`.
     Usage,
@@ -150,7 +150,7 @@ pub struct Settings {
     /// says, which this one waits to have quit before it reaches coxd.
     pub after: Option<u32>,
     /// What the window asks of the coxd it comes to: to stop for it, as
-    /// `--restart-coxd` or `--restart-coxd-now` says, or to join it.
+    /// `--restart-coxd` says, or to join it.
     pub asks: Asks,
 }
 
@@ -274,13 +274,9 @@ impl Settings {
                     args.next();
                     after = args.next().and_then(|pid| pid.parse().ok()).or(after);
                 }
-                Some(crate::restart::RESTART_COXD) => {
+                Some(crate::restart::RESTART_COXD | crate::restart::RESTART_COXD_BEFORE) => {
                     args.next();
                     asks = Asks::Restart;
-                }
-                Some(crate::restart::RESTART_COXD_NOW) => {
-                    args.next();
-                    asks = Asks::RestartNow;
                 }
                 _ => break,
             }
@@ -343,10 +339,6 @@ pub fn run(settings: Settings) -> ExitCode {
         ..
     } = match reach_coxd(&hello, data.as_deref(), &mut waiting) {
         Ok(connected) => connected,
-        Err(error) if error.is::<coxd::daemon::client::Quit>() => {
-            tracing::info!("{error}");
-            return ExitCode::SUCCESS;
-        }
         Err(error) => {
             tracing::error!("{error:#}");
             eprintln!("cox: {error:#}");
@@ -410,8 +402,9 @@ pub fn run(settings: Settings) -> ExitCode {
 }
 
 /// Reaches coxd, which keeps its data in `data` when given, saying
-/// `hello`, and starting it when none runs, the human seeing a wait for
-/// it on `waiting` (see [`coxd::daemon::client::connect`]). The
+/// `hello`, and starting it when none runs, the human seeing on
+/// `waiting` that one is stopped for it (see
+/// [`coxd::daemon::client::connect`]). The
 /// telemetry measures how long the window took to come to it.
 fn reach_coxd(
     hello: &coxd::daemon::wire::Hello,
@@ -861,21 +854,17 @@ mod tests {
 
     #[test]
     fn a_window_that_restarts_another_waits_for_it_and_asks_coxd_as_told() {
-        match parse(&[
-            "--after",
-            "42",
-            "--restart-coxd-now",
-            "--data",
-            "/tmp/d",
-            "node",
-        ]) {
-            Mode::App(settings) => {
-                assert_eq!(settings.after, Some(42));
-                assert_eq!(settings.asks, Asks::RestartNow);
-                assert_eq!(settings.data, Some(PathBuf::from("/tmp/d")));
-                assert_eq!(settings.command, ["node"]);
+        // The second as a window of the build before this one says it.
+        for restart in ["--restart-coxd", "--restart-coxd-now"] {
+            match parse(&["--after", "42", restart, "--data", "/tmp/d", "node"]) {
+                Mode::App(settings) => {
+                    assert_eq!(settings.after, Some(42));
+                    assert_eq!(settings.asks, Asks::Restart);
+                    assert_eq!(settings.data, Some(PathBuf::from("/tmp/d")));
+                    assert_eq!(settings.command, ["node"]);
+                }
+                mode => panic!("the app is not started: {mode:?}"),
             }
-            mode => panic!("the app is not started: {mode:?}"),
         }
         assert_eq!(not_asked().after, None);
         assert_eq!(not_asked().asks, Asks::Join);
