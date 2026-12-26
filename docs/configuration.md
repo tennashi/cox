@@ -1251,8 +1251,8 @@ a good starting point to copy.
 | `subagent/asks.md` | A subagent's report in `subagent/reports.md`, as it waits for you to answer. `{asking}` stands for what it asks, beside what `subagent/ended.md` takes. | [`subagent/asks.md`](../crates/coxd/src/workflow/subagent/asks.md) |
 | `subagent/ci.md` | What follows a subagent's report in `subagent/reports.md`, once CI ended on a pull request it opened with `gh pr create`. `{url}` and `{title}` stand for the pull request, `{outcome}` for `passed` or `failed`, and `{failed}` for the checks that failed, if any. | [`subagent/ci.md`](../crates/coxd/src/workflow/subagent/ci.md) |
 | `ci/ended.md` | What the agent of a chat you opened is told, unasked, once CI ended on a pull request it opened with `gh pr create`: in a line of its own, once its turn is not running, for it to go on, as to merge or fix what failed. `{number}`, `{title}` and `{url}` stand for the pull request, `{outcome}` for `passed` or `failed`, and `{failed}` for the checks that failed, with their links, if any. | [`ci/ended.md`](../crates/coxd/src/workflow/ci/ended.md) |
-| `map/make.md` | What the prompt `make_map`, which an agent's client offers as a slash command, has the agent do to make the C4 map of the repository with you: one system among its people and the systems outside, the containers inside it, which are the programs that run on their own and the stores of its data, and the parts of a large container. The agent writes it as the components of `.ael/` and their roles and places in `.cox/`. `{around}` stands for who uses the system and what is around it, as you gave it. Cox reads the file each time the prompt is asked for, and puts how the files of such a map are written after it. | [`map/make.md`](../crates/coxd/src/workflow/map/make.md) |
-| `map/draft.md` | What the prompt `draft_map` has the agent do to make the C4 map of the repository with you from what Cox reads of it: ask the tool `draft_map` what the build files, the infrastructure code and the imports say is there, settle with you the system, who uses it and what is around it, and answer Cox only what the files cannot say, as one JSON value. Cox writes `.ael/` and `.cox/` itself from that, and checks them. `{around}` stands for who uses the system and what is around it, as you gave it. Cox reads the file each time the prompt is asked for, and puts nothing after it: the tool tells the form of the answer. | [`map/draft.md`](../crates/coxd/src/workflow/map/draft.md) |
+| `map/make.md` | What the prompt `make_map`, which an agent's client offers as a slash command, has the agent do to make the C4 map of the repository with you: one system among its people and the systems outside, the containers inside it, which are the programs that run on their own and the stores of its data, and the parts of a large container. The agent writes it as the components of `.ael/` and their roles and places in `.cox/`, in the checkout or in the project's `ael/<repository>/`, as the project keeps them (see [Maps](#maps)). `{around}` stands for who uses the system and what is around it, as you gave it. Cox reads the file each time the prompt is asked for, and puts how the files of such a map are written after it, then where the project keeps them. | [`map/make.md`](../crates/coxd/src/workflow/map/make.md) |
+| `map/draft.md` | What the prompt `draft_map` has the agent do to make the C4 map of the repository with you from what Cox reads of it: ask the tool `draft_map` what the build files, the infrastructure code and the imports say is there, settle with you the system, who uses it and what is around it, and answer Cox only what the files cannot say, as one JSON value. Cox writes `.ael/` and `.cox/` itself from that, where the project keeps them (see [Maps](#maps)), and checks them. `{around}` stands for who uses the system and what is around it, as you gave it. Cox reads the file each time the prompt is asked for, and puts only where the project keeps them after it: the tool tells the form of the answer. | [`map/draft.md`](../crates/coxd/src/workflow/map/draft.md) |
 | `contract/make.md` | What the prompt `make_contract` has the agent do to make a [contract](#contracts) with you: survey the Map and the boundaries to what is outside, agree with you on what is promised of what is seen there before it reads how the code does it, write a [Quint model](#the-quint-model-of-a-contract) of the code as it is, search it with TLC, and tell you what holds, what breaks and what there is to choose. `{name}` stands for the contract's name and `{about}` for what it is to promise, as you gave them. Cox reads the file each time the prompt is asked for, and puts how a contract of `invariants` and a model is written after it, so that your text needs only the steps. | [`contract/make.md`](../crates/coxd/src/workflow/contract/make.md) |
 | `triggers/*.md` | Triggers that run in every project. See [Triggers](#triggers). | none |
 
@@ -1491,6 +1491,8 @@ more, so move them up out of it.
 | `maps/<name>.json` | The project's maps; a repository of the project keeps its own the same way. See [Maps](#maps). |
 | `contracts/<name>/` | The project's contracts, a folder each: the contract, its runs with what their checks found, and its evidence; a repository of the project keeps its own the same way. See [Contracts](#contracts). |
 | `traces/<name>.json`, `traces/<name>.itf.json` | The traces that are no run of one contract, and `traces/<name>.lens.json`, the lenses ITF traces are drawn through; a repository of the project keeps its own the same way. See [Traces](#traces). |
+| `ael.json` | Where the project keeps the AEL of its repositories: `{"kept": "project"}`, in `ael/` here, or `{"kept": "repository"}`, in each checkout. The switch **Keep it in the repository** on the card that makes a project and on the project's card writes it. See [Maps](#maps). |
+| `ael/<repository>/` | The AEL of the directory `<repository>`, while the project keeps it: its `.ael/`, its `.cox/`, and the folders of the contracts they declare, one for the directory's checkout and all its worktrees. |
 | `plugins/<name>/` | A [plugin](#plugins): a view of the project's own on the stage. |
 | `servers.json` | Language servers for the project. See [Language servers](#language-servers). |
 
@@ -1612,6 +1614,26 @@ has closed: each goes on to the parts inside that the level inside joins
 to the line's other end, or else to the box's edge, as a line from a
 person does where no code ties it to one of the box's types. What
 changed in the code shows on the boxes it falls in.
+
+A repository of the project can have its map drawn from a specification
+instead, as `ael` reads one: the components in `.ael/`, and what Cox
+adds to them, as their roles, their places and the contracts, in
+`.cox/`. Each project chooses where
+that is kept, with the switch **Keep it in the repository** on the card
+that makes a project and on the project's card, which the file
+`ael.json` in the project's folder says. Off, as a new project has it,
+the project keeps it in `ael/<repository>/` in its own folder: one
+specification for the directory's checkout and all its worktrees, on no
+branch, of which Git sees nothing. Cox then runs `ael` on a copy of the
+checkout's files with the specification laid over it, and writes nothing
+in the checkout; an `.ael/` or a `.cox/` the checkout has is not read. On,
+it is in each checkout, at its root, on its branch, where a commit keeps
+it. A project that had one in a checkout before it had the choice reads
+it there still. Switching moves no file: to take a specification from one
+place to the other, move `.ael/`, `.cox/` and the folders of the
+contracts yourself. Renaming a directory on the project's card renames
+its folder in `ael/` with it. A folder that is no project of Cox's, as a
+checkout `cox --check` reads in CI, reads its own `.ael/`.
 
 A line's end at a box can instead be a rule, which picks the types
 inside the box the line goes on to as it opens, as
