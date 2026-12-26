@@ -11,6 +11,7 @@ use cox_core::store::{BookedWake, ChatId, Habit, Named, ProjectId, Resolved, Tur
 use cox_core::tabs::{KeptTabs, Lines, TabId};
 use serde::{Deserialize, Serialize};
 
+use crate::ael::placement::Placement;
 use crate::agent::mcp::{AndroidAct, MacAct, Ran, Seen};
 use crate::agent::setup::Setup;
 use crate::chat::conversation::{Answer, Patch, QuestionAnswer, State};
@@ -39,6 +40,10 @@ pub struct ProjectRow {
     /// the human set it.
     #[serde(default)]
     pub about: Option<String>,
+    /// Where it keeps the AEL of its repositories, as the file in its
+    /// folder says now.
+    #[serde(default)]
+    pub ael: Placement,
     /// The chat of it the window showed last, by its key, as kept past
     /// a restart, once it showed one that is still there.
     #[serde(default)]
@@ -894,6 +899,9 @@ pub struct Draft {
     /// to clone into one, which its card makes once the project is there
     /// (see [`FromDaemon::MakeDirectory`]).
     pub directory: Option<String>,
+    /// Where it keeps the AEL of its repositories.
+    #[serde(default)]
+    pub ael: Placement,
 }
 
 /// What a window tells the daemon: what the human did.
@@ -1015,6 +1023,9 @@ pub enum ToDaemon {
     /// The human set what `project` is, or, blank, that it says nothing
     /// of what it is.
     SetAbout { project: ProjectId, about: String },
+    /// The human chose where `project` keeps the AEL of its
+    /// repositories. No file moves.
+    KeepAel { project: ProjectId, ael: Placement },
     /// The human chose to compare the directory `directory` of the project
     /// in `folder`, '' for the project's folder, with the branch `base`, in
     /// what changed, or, with none, with the one Cox finds.

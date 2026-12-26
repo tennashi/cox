@@ -862,6 +862,61 @@ fn makes_a_project(cx: &mut VisualTestContext, workspace: &Entity<Workspace>) ->
     workspace.read_with(cx, |workspace, _| workspace.new_project_card().is_some())
 }
 
+#[gpui::test]
+async fn a_project_keeps_its_ael_where_its_cards_switch_says(cx: &mut TestAppContext) {
+    use coxd::placement::Placement;
+
+    let home = scratch::folder("new-project-ael-home");
+    let made = home.join("projects").join("untitled-1");
+    let (_agents, workspace, cx) = open_window(cx, home.clone());
+    let new_card = |cx: &mut VisualTestContext| {
+        workspace.read_with(cx, |workspace, cx| {
+            let card = workspace.new_project_card().expect("the card is open");
+            card.read(cx).described(cx).join("\n")
+        })
+    };
+    let card = |cx: &mut VisualTestContext| {
+        settled(cx, &workspace);
+        workspace.read_with(cx, |workspace, cx| {
+            let card = workspace.project_card().expect("the card is open");
+            card.read(cx).described(cx).join("\n")
+        })
+    };
+
+    // A new project keeps it in its own folder unless the switch is on.
+    click(cx, "new-project");
+    let described = new_card(cx);
+    assert!(
+        described.contains("AEL kept in the project's folder"),
+        "{described}"
+    );
+    click(cx, "new-project-ael-switch");
+    let described = new_card(cx);
+    assert!(
+        described.contains("AEL kept in the repository"),
+        "{described}"
+    );
+    click(cx, "new-project-create");
+    say(cx, &workspace, "one").await;
+    assert_eq!(Placement::of(&made), Placement::Repository);
+
+    // The project's card says the same, and its switch is kept at once.
+    right_click(cx, "project-2");
+    click(cx, "edit-project");
+    let described = card(cx);
+    assert!(
+        described.contains("AEL kept in the repository"),
+        "{described}"
+    );
+    click(cx, "project-ael-switch");
+    let described = card(cx);
+    assert!(
+        described.contains("AEL kept in the project's folder"),
+        "{described}"
+    );
+    assert_eq!(Placement::of(&made), Placement::Project);
+}
+
 /// The folders in `projects`, by name, in order.
 fn folders_in(projects: &Path) -> Vec<String> {
     let mut names: Vec<_> = std::fs::read_dir(projects)

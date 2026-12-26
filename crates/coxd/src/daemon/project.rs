@@ -12,9 +12,23 @@ use cox_core::store::ProjectId;
 
 use super::Daemon;
 use super::wire::FromDaemon;
-use crate::ael::placement;
+use crate::ael::placement::{self, Placement};
 use crate::chat::conversation::{Entry, Proposed, State};
 use crate::storage;
+
+/// Gives the project in `folder` its choice of where its AEL is kept,
+/// when it has none and its folder is there (see [`Placement::settle`]).
+pub(super) fn settle_ael(folder: &Path) {
+    if !folder.is_dir() {
+        return;
+    }
+    if let Err(error) = Placement::settle(folder) {
+        tracing::error!(
+            "where {} keeps its AEL is not settled: {error}",
+            folder.display()
+        );
+    }
+}
 
 impl Daemon {
     /// Renames the project kept as `project` `name`, and its folder with
@@ -183,6 +197,20 @@ impl Daemon {
             return;
         }
         project.about = about;
+        self.tell_listing();
+    }
+
+    /// Keeps `ael` as where the project at `index` keeps the AEL of its
+    /// repositories, for what reads one from now on. No file moves.
+    pub(super) fn keep_ael(&mut self, index: usize, ael: Placement) {
+        let folder = &self.projects[index].folder;
+        if let Err(error) = ael.keep(folder) {
+            tracing::error!(
+                "where {} keeps its AEL is not kept: {error}",
+                folder.display()
+            );
+            return;
+        }
         self.tell_listing();
     }
 

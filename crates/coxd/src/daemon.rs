@@ -1332,6 +1332,9 @@ impl Daemon {
                 return;
             }
         };
+        for project in &projects {
+            project::settle_ael(&project.folder);
+        }
         self.projects
             .extend(projects.into_iter().map(|project| Project {
                 id: Some(project.id),
@@ -2220,6 +2223,7 @@ impl Daemon {
             .project(&folder, &name)
             .inspect_err(|error| tracing::error!("the project is not kept: {error:#}"))
             .ok();
+        project::settle_ael(&folder);
         self.projects.push(Project {
             id,
             name,
@@ -2295,6 +2299,7 @@ impl Daemon {
             return;
         };
         let index = self.project(folder);
+        self.keep_ael(index, draft.ael);
         if let Some(about) = &draft.about {
             self.set_about(index, about);
         }
@@ -2726,6 +2731,11 @@ impl Daemon {
             ToDaemon::SetAbout { project, about } => {
                 if let Some(index) = self.index_of(project) {
                     self.set_about(index, &about);
+                }
+            }
+            ToDaemon::KeepAel { project, ael } => {
+                if let Some(index) = self.index_of(project) {
+                    self.keep_ael(index, ael);
                 }
             }
             ToDaemon::CompareWith {
@@ -5729,6 +5739,7 @@ impl Daemon {
                     archived: project.archived,
                     deleted: project.deleted,
                     about: project.about.clone(),
+                    ael: crate::ael::placement::Placement::of(&project.folder),
                     last: project.last.filter(|&key| self.slot(key).is_some()),
                 })
                 .collect(),

@@ -257,6 +257,7 @@ mod tests {
                 archived: false,
                 deleted: false,
                 about: Some("What the project is.".to_owned()),
+                ael: crate::placement::Placement::Repository,
                 last: Some(7),
             }],
             chats: rows,
