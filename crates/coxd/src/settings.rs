@@ -568,16 +568,6 @@ pub(crate) fn url_of(value: Option<&Value>) -> Result<Option<String>, ()> {
 }
 
 impl Translation {
-    /// The translation `value`, as `settings.json` would hold it, as the
-    /// settings screen checks what it is about to keep.
-    ///
-    /// # Errors
-    ///
-    /// What is wrong with `value`, for the human to read.
-    pub fn read(value: &Value) -> Result<Option<Self>, &'static str> {
-        Self::read_for(value, crate::home::home().as_deref())
-    }
-
     /// The translation `value`, as `settings.json` holds it, for a human
     /// whose home directory is `user`; or none where it names no
     /// language, or the human turned it off.

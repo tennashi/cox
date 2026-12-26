@@ -422,7 +422,7 @@ impl AndroidSection {
             let shown = Shown {
                 source: candidate.source.to_string(),
                 version: (!candidate.holds.is_empty()).then(|| candidate.holds.clone()),
-                tag: candidate.lacks,
+                tag: candidate.lacks.map(Into::into),
                 runs: candidate.runs,
             };
             let path = shortened(&candidate.folder);

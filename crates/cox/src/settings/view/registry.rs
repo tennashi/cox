@@ -129,6 +129,10 @@ impl State {
     }
 }
 
+/// What is said beside the name of the item a pane uses of its list, as
+/// what translates.
+pub const IN_USE: &str = "in use";
+
 /// Whether Cox uses an item, as its switch shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Switch {
@@ -197,6 +201,10 @@ pub trait Registered: Sized + 'static {
     fn add(&mut self, _cx: &mut Context<Self>) {}
 }
 
+/// What the groups of a list are called, and which of them an item is
+/// in, by where it is among them.
+type Grouping = (&'static [&'static str], fn(&Item) -> usize);
+
 /// What a pane keeps of its list and its detail.
 pub struct Registry {
     /// What a test finds the pane's controls by, as `agents`.
@@ -207,9 +215,15 @@ pub struct Registry {
     /// What the one group of a plain list is called, when the list is
     /// plain.
     plain: Option<&'static str>,
+    /// What the groups of a plain list are called, and which of them an
+    /// item is in, when the pane groups it itself.
+    grouped: Option<Grouping>,
     /// What the button of a plain list that shows the fields of a new
     /// item says, when the human adds to the list.
     adds: Option<&'static str>,
+    /// How each item stands, by its key, in a word and its tone, where
+    /// the pane says it and not the item's programs.
+    said: HashMap<String, (String, Tone)>,
     filter: Entity<LineInput>,
     /// What the detail shows: the first item, until the human chooses.
     selection: Option<Selection>,
@@ -246,7 +260,9 @@ impl Registry {
             prefix,
             noun,
             plain: None,
+            grouped: None,
             adds: None,
+            said: HashMap::new(),
             filter,
             selection: None,
             back: None,
@@ -267,7 +283,37 @@ impl Registry {
         self
     }
 
-    /// The same, with a button at the right of the heading of a plain
+    /// The same, with a plain list whose items are under the headings
+    /// `groups`, each in the one `of` says, by where it is among them.
+    #[must_use]
+    pub fn grouped(mut self, groups: &'static [&'static str], of: fn(&Item) -> usize) -> Self {
+        self.grouped = Some((groups, of));
+        self
+    }
+
+    /// Whether the list is plain: no filter, no `Custom…`, no switches.
+    fn is_plain(&self) -> bool {
+        self.plain.is_some() || self.grouped.is_some()
+    }
+
+    /// Has the list say `said` of each item, by its key: how it stands,
+    /// in a word and its tone, in place of what its programs tell.
+    pub fn say(&mut self, said: HashMap<String, (String, Tone)>) {
+        self.said = said;
+    }
+
+    /// How the item of `key` stands, in a word and its tone: as the pane
+    /// said (see [`Self::say`]), or else as its programs tell.
+    #[must_use]
+    pub fn stands(&self, key: &str) -> Option<(String, Tone)> {
+        let said = self.said.get(key).cloned();
+        said.or_else(|| {
+            let state = self.state(key)?;
+            Some((state.word().to_owned(), state.tone()))
+        })
+    }
+
+    /// The same, with a button at the right of the last heading of a plain
     /// list, which says `label`, as `Add machine…`, and shows the fields
     /// of a new item in place of the detail, as `Custom…` does.
     #[must_use]
@@ -405,8 +451,7 @@ impl Registry {
     /// while it is empty, or those that say what it holds.
     fn shows(&self, item: &Item, cx: &App) -> bool {
         let filter = self.filter.read(cx).text().trim().to_lowercase();
-        let word = self.state(&item.key);
-        let word = word.as_ref().map_or("", State::word);
+        let word = self.stands(&item.key).map_or_default(|(word, _)| word);
         filter.is_empty()
             || format!("{} {} {word}", item.name, item.sub)
                 .to_lowercase()
@@ -420,6 +465,15 @@ impl Registry {
         let shown = items.iter().filter(|item| self.shows(item, cx));
         if let Some(group) = self.plain {
             return vec![(group, shown.collect())];
+        }
+        if let Some((groups, of)) = self.grouped {
+            let mut grouped: Vec<_> = groups.iter().map(|group| (*group, Vec::new())).collect();
+            for item in shown {
+                if let Some((_, items)) = grouped.get_mut(of(item)) {
+                    items.push(item);
+                }
+            }
+            return grouped;
         }
         let (enabled, available) = shown.partition(|item| item.switch != Switch::Off);
         vec![("ENABLED", enabled), ("AVAILABLE", available)]
@@ -471,7 +525,19 @@ impl Registry {
         window: &Window,
         cx: &mut Context<S>,
     ) -> AnyElement {
-        let head = self.plain.is_none().then(|| self.above(window, cx));
+        self.list_under(None, items, window, cx)
+    }
+
+    /// The list (see [`Self::list`]) under `top`, what the pane sets of
+    /// all its items.
+    pub fn list_under<S: Registered>(
+        &self,
+        top: Option<AnyElement>,
+        items: &[Item],
+        window: &Window,
+        cx: &mut Context<S>,
+    ) -> AnyElement {
+        let head = (!self.is_plain()).then(|| self.above(window, cx));
         let shown = self.selection(items);
         let mut rows = div()
             .id(self.id("items"))
@@ -483,7 +549,9 @@ impl Registry {
             .when(head.is_none(), |rows| rows.pt(px(10.)))
             .flex()
             .flex_col();
-        for (at, (group, items)) in self.groups(items, cx).into_iter().enumerate() {
+        let groups = self.groups(items, cx);
+        let end = groups.len().saturating_sub(1);
+        for (at, (group, items)) in groups.into_iter().enumerate() {
             rows = rows.child(
                 div()
                     .flex_shrink_0()
@@ -503,7 +571,11 @@ impl Registry {
                             .text_color(rgb(FAINT))
                             .child(items.len().to_string()),
                     )
-                    .children(self.adds.map(|label| self.add(label, cx))),
+                    .children(
+                        self.adds
+                            .filter(|_| at == end)
+                            .map(|label| self.add(label, cx)),
+                    ),
             );
             for item in items {
                 let lit = shown == Some(Selection::Item(item.key.clone()));
@@ -520,6 +592,7 @@ impl Registry {
             .flex_col()
             .border_r_1()
             .border_color(rgb(BORDER))
+            .children(top)
             .children(head)
             .child(rows)
             .into_any_element()
@@ -546,8 +619,8 @@ impl Registry {
     fn row<S: Registered>(&self, item: &Item, lit: bool, cx: &mut Context<S>) -> Stateful<Div> {
         let off = item.switch == Switch::Off;
         let selector = self.id(&format!("item-{}", item.key));
-        let state = self.state(&item.key).map(|state| {
-            let color = match state.tone() {
+        let state = self.stands(&item.key).map(|(word, tone)| {
+            let color = match tone {
                 _ if off => DISABLED,
                 Tone::Asks => ASKING,
                 Tone::Failed => FAILED,
@@ -557,7 +630,7 @@ impl Registry {
                 .flex_shrink_0()
                 .text_size(px(11.))
                 .text_color(rgb(color))
-                .child(state.word().to_owned())
+                .child(word)
         });
         let key = item.key.clone();
         div()
@@ -609,11 +682,7 @@ impl Registry {
                     ),
             )
             .children(state)
-            .children(
-                self.plain
-                    .is_none()
-                    .then(|| self.switch(item, "switch", cx)),
-            )
+            .children((!self.is_plain()).then(|| self.switch(item, "switch", cx)))
             .on_hint_click(cx.listener(move |owner, _, window, cx| {
                 owner.show(Selection::Item(key.clone()), window, cx);
             }))
@@ -840,6 +909,22 @@ impl Registry {
         window: &Window,
         cx: &mut Context<S>,
     ) -> Div {
+        self.custom_under(title, None, fields, told, words, window, cx)
+    }
+
+    /// The detail of `Custom` (see [`Self::custom`]), with `kinds`, what
+    /// chooses which fields it has, between its title and them.
+    #[expect(clippy::too_many_arguments, reason = "the detail, and what draws it")]
+    pub fn custom_under<S: Registered>(
+        &self,
+        title: &str,
+        kinds: Option<AnyElement>,
+        fields: &[(&'static str, &'static str, &Entity<LineInput>)],
+        told: Option<&str>,
+        words: &mut Part,
+        window: &Window,
+        cx: &mut Context<S>,
+    ) -> Div {
         let title = words.title(title);
         let rows = fields.iter().map(|&(label, selector, input)| {
             let focused = input.focus_handle(cx).is_focused(window);
@@ -860,6 +945,7 @@ impl Registry {
         );
         section()
             .child(title)
+            .children(kinds)
             .child(rows)
             .children(told)
             .child(div().flex().gap_2().child(add).child(cancel))
@@ -875,11 +961,11 @@ impl Registry {
         let mut lines = Vec::new();
         for (group, items) in self.groups(items, cx) {
             for item in items {
-                let state = self.state(&item.key);
+                let stands = self.stands(&item.key);
                 let mut line = format!(
                     "{noun} {:?} {group}: {}",
                     item.name,
-                    state.as_ref().map_or("not looked for", State::word)
+                    stands.as_ref().map_or("not looked for", |(word, _)| word)
                 );
                 if !item.tags.is_empty() {
                     let _ = write!(line, " [{}]", item.tags.join(", "));
@@ -906,16 +992,18 @@ impl Registry {
             Some(Selection::Item(key)) => {
                 let name = items.iter().find(|item| item.key == key);
                 let name = name.map_or_default(|item| item.name.as_str());
-                let found = self.binary(&key).map_or_else(
-                    || "not looked for".to_owned(),
-                    |binary| format!("{} found", found(binary)),
-                );
+                // An item the pane says the state of may have no programs.
+                let found = match self.binary(&key) {
+                    Some(binary) => format!(", {} found", found(binary)),
+                    None if self.said.contains_key(&key) => String::new(),
+                    None => ", not looked for".to_owned(),
+                };
                 let just_now = if self.rescanned.as_deref() == Some(&key) {
                     " · just now"
                 } else {
                     ""
                 };
-                lines.push(format!("{noun} shown: {name:?}, {found}{just_now}"));
+                lines.push(format!("{noun} shown: {name:?}{found}{just_now}"));
                 let rows = self.binary(&key).map_or_default(rows);
                 for (at, row) in rows.iter().enumerate() {
                     let version = row.version.as_deref().map_or_default(|v| format!(" {v}"));
@@ -1073,8 +1161,8 @@ pub struct Shown {
     pub source: String,
     /// What it is, after its source, as its version.
     pub version: Option<String>,
-    /// What it lacks, in a word, beside them.
-    pub tag: Option<&'static str>,
+    /// What is said of it in a word beside them, as what it lacks.
+    pub tag: Option<SharedString>,
     /// Whether it is the one in use.
     pub runs: bool,
 }
@@ -1186,7 +1274,7 @@ pub fn candidate(
                                 .text_color(rgb(FAINT))
                                 .child(version)
                         }))
-                        .children(shown.tag.map(|tag| tagged(tag, FAINT, rgb(BORDER))))
+                        .children((shown.tag.as_ref()).map(|tag| tagged(tag, FAINT, rgb(BORDER))))
                         .when(runs, |line| {
                             line.child(tagged("in use", ACCENT, rgba(ACCENT_TINT_EDGE)))
                         }),
