@@ -1232,6 +1232,7 @@ body.trying { overflow: hidden; }
 #settings .settings { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border); border-radius: 10px; background: var(--raised); overflow: hidden; }
 #settings .settings > li + li { border-top: 1px solid var(--border); }
 #settings .setting { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 0 14px; border: 0; background: none; color: var(--foreground); font: inherit; font-size: 15px; text-align: left; }
+#settings .setting:disabled { opacity: 0.5; }
 #settings .setting .name { flex: 1; }
 #settings .setting .value { color: var(--dim); font-size: 14px; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #settings .setting .go { color: var(--dim); width: 12px; text-align: center; }

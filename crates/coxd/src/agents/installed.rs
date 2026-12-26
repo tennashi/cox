@@ -672,6 +672,17 @@ mod tests {
             ["First", "registry:fast-agent", "registry:opencode"]
         );
         assert_eq!(ids(agents.all()), all);
+        // Every agent is told with whether it is off, in the same order.
+        let off: Vec<(String, bool)> = agents
+            .with_off()
+            .into_iter()
+            .map(|(known, off)| (known.id, off))
+            .collect();
+        let told: Vec<(String, bool)> = all
+            .iter()
+            .map(|id| (id.clone(), ["Mine", GEMINI].contains(&id.as_str())))
+            .collect();
+        assert_eq!(off, told);
         assert_eq!(agents.of(Some("Mine")).id, "Mine");
         assert_eq!(agents.of(Some(GEMINI)).name, "Gemini CLI");
         assert_eq!(

@@ -3,7 +3,6 @@
 //! [`FromDaemon`]. Both go as JSON, a message a line, once the window
 //! talks to a daemon of its own process (see [`crate::daemon`]).
 
-use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use cox_core::entry::{Attachment, OnStep, WokenBy};
@@ -263,10 +262,11 @@ pub struct Listing {
     pub chats: Vec<ChatRow>,
     /// The chats the human put away. Never the standing thread.
     pub archived: Vec<ChatRow>,
-    /// The names the human knows the agents of the chats by, by their
-    /// ids, for a page that knows no agents, as the phone's.
+    /// Every agent, the one a new chat talks to first, for a page that
+    /// knows no agents, as the phone's, to name a chat's and to list
+    /// what it can switch to.
     #[serde(default)]
-    pub agents: BTreeMap<String, String>,
+    pub agents: Vec<AgentRow>,
     /// Why no chat shows its pull requests, as when `gh` is not logged
     /// in, if that is so.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -485,6 +485,25 @@ pub enum Pill {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         next: Option<i64>,
     },
+}
+
+/// An agent a chat can talk to, for a page that knows no agents, as the
+/// phone's.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentRow {
+    pub id: String,
+    pub name: String,
+    /// How Cox comes by its program, as the window's list says it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// The group it is listed under: `REGISTRY_GROUP` for one of the
+    /// registry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Whether the human turned it off: only a chat that talks to it
+    /// chooses it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub off: bool,
 }
 
 /// A pull request a project holds, whichever of its chats' agents opened

@@ -340,18 +340,26 @@ impl Lists {
             .position(|known| known.listed && known.name == named)
     }
 
-    /// The agents to choose from: every one but those the human turned
-    /// off, of which the first stays, being the one a new chat talks to,
-    /// and so does the one kept as `kept`, the one a chat talks to
-    /// already.
-    fn offered(&self, kept: Option<&str>) -> Vec<Known> {
-        let mut all = self.all().into_iter();
-        let first = all.next();
-        first
+    /// Every agent (see [`Agents::with_off`]).
+    fn with_off(&self) -> Vec<(Known, bool)> {
+        self.all()
             .into_iter()
-            .chain(all.filter(|known| {
-                !self.looked.off.contains(&known.id) || kept == Some(known.id.as_str())
-            }))
+            .enumerate()
+            .map(|(at, known)| {
+                let off = at > 0 && self.looked.off.contains(&known.id);
+                (known, off)
+            })
+            .collect()
+    }
+
+    /// The agents to choose from: every one but those off (see
+    /// [`Agents::with_off`]), of which the one kept as `kept` stays, the
+    /// one a chat talks to already.
+    fn offered(&self, kept: Option<&str>) -> Vec<Known> {
+        self.with_off()
+            .into_iter()
+            .filter(|(known, off)| !off || kept == Some(known.id.as_str()))
+            .map(|(known, _)| known)
             .collect()
     }
 }
@@ -531,9 +539,16 @@ impl Agents {
         self.lock().all()
     }
 
+    /// Every agent (see [`Self::all`]), each with whether it is off: one
+    /// the human turned off, which only a chat that talks to it chooses.
+    /// The first is never off, being the one a new chat talks to.
+    #[must_use]
+    pub fn with_off(&self) -> Vec<(Known, bool)> {
+        self.lock().with_off()
+    }
+
     /// The agents to choose from: every one (see [`Self::all`]) but those
-    /// the human turned off, of which the first stays, being the one a
-    /// new chat talks to.
+    /// off (see [`Self::with_off`]).
     #[must_use]
     pub fn offered(&self) -> Vec<Known> {
         self.lock().offered(None)
