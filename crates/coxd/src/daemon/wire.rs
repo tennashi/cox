@@ -360,7 +360,8 @@ pub struct Queued {
 /// draws them: those that went, read from its conversation by when they
 /// woke, however long it is, and when its schedules wake it next. The
 /// wakes it booked that did not go yet are [`StandingRow::wakes`], told
-/// as they change.
+/// as they change. With them, the stretches of the span in which the
+/// chats worked, which the ruler draws on its lane of the chats.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pulse {
     /// The span asked for, from `from` until before `to`, in
@@ -374,6 +375,58 @@ pub struct Pulse {
     /// the first first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub due: Vec<Due>,
+    /// The stretches of the span in which chats worked, the first first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub busy: Vec<Busy>,
+}
+
+/// A stretch of time through which at least one chat worked, as the
+/// ruler draws it on its lane of the chats: a band as thick as the chats
+/// that worked at once.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Busy {
+    /// When it started, in milliseconds since the epoch: before
+    /// [`Pulse::from`], for one that started before the span.
+    pub from: i64,
+    /// When it ended: nothing while a chat of it works still.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
+    /// How many chats worked at once through it: the first is at `from`,
+    /// and each holds until the next, or until the stretch ends.
+    pub steps: Vec<Step>,
+    /// The chats that worked in it, by when each did, then by chat: one
+    /// that stopped and worked again in it, once for each time.
+    pub chats: Vec<Worked>,
+}
+
+/// How many chats work from `at` on, in milliseconds since the epoch:
+/// never none, and never as many as the step before says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Step {
+    pub at: i64,
+    pub chats: usize,
+}
+
+/// A chat that worked in a stretch, with the chats opened from it,
+/// however deep, counted as it: one no chat opened, or the standing
+/// thread's agent did.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Worked {
+    /// What a phone names it by, as [`ChatRow::kept`] does.
+    pub chat: ChatId,
+    pub title: String,
+    /// Its project's name: none for a chat of Cox's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<String>,
+    /// When it, or a chat opened from it, started to work.
+    pub from: i64,
+    /// When the last of them stopped: nothing while one works still.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
+    /// Whether it works still, and it or a chat opened from it waits on
+    /// the human.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub asks: bool,
 }
 
 /// A wake of the standing thread that went.

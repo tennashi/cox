@@ -526,6 +526,31 @@ button.pill:active { background: var(--hover); }
 #pulse .mark.found i { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 #pulse .mark.due i { width: 5px; height: 5px; border-radius: 50%; border: 1px solid var(--disabled); }
 #pulse .mark.due.booked i, #pulse .mark.works i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid var(--accent); }
+/* An edge is narrower to the finger than a dot, to leave the band it
+   ends, a few pixels wide where a day shows, some of its own width. */
+#pulse .mark.edge { width: 8px; margin-left: -4px; }
+#pulse .mark.edge::after { inset: -4px -1px; }
+#pulse .mark.edge i { width: 2px; height: 12px; border: 0; border-radius: 1px; background: var(--foreground); }
+#pulse .mark.edge.asks i { background: var(--asking); }
+#pulse .mark.edge.quiet i { height: 8px; background: var(--disabled); }
+#pulse .band { position: absolute; top: 0; display: flex; align-items: center; height: 14px; min-width: 4px; pointer-events: none; }
+#pulse .part { position: absolute; top: 0; height: 14px; padding: 0; border: 0; border-radius: 2px; background: none; }
+/* A band of one part keeps the band's least width; a sliver cut off a
+   long band keeps none, or it would take the taps of the part beside. */
+#pulse .part.starts.ends { min-width: 4px; }
+/* The touch area, as a mark's: past the band's ends, not into the part
+   beside. */
+#pulse .part::after { content: ""; position: absolute; inset: -4px 0; }
+#pulse .part.starts::after { left: -3px; }
+#pulse .part.ends::after { right: -3px; }
+/* The part chosen is lit over its band, which, as thick as the lane, would
+   hide a light behind it. */
+#pulse .part.sel { background: color-mix(in srgb, var(--foreground) 30%, transparent); box-shadow: 0 0 0 1px var(--foreground); }
+#pulse .band i { flex: 0 0 0; min-width: 0; background: var(--accent); }
+#pulse .band .level1 { height: 4px; opacity: 0.5; }
+#pulse .band .level2 { height: 8px; opacity: 0.7; }
+#pulse .band .level3 { height: 12px; opacity: 0.9; }
+#pulse .band b { position: absolute; right: 0; top: 1px; width: 2px; height: 12px; border-radius: 1px; background: var(--asking); }
 #pulse .beyond { position: absolute; right: 0; top: 0; padding: 0 5px; font-size: 10px; line-height: 14px; color: var(--dim); background: var(--surface); border-radius: 7px; box-shadow: inset 0 0 0 1px var(--border); }
 /* What the mark tapped says, under the lanes. */
 .pulse-detail { margin-top: 6px; padding: 7px 10px; border-radius: 10px; background: var(--raised); border: 1px solid var(--border); font-size: 12px; }
@@ -535,6 +560,15 @@ button.pill:active { background: var(--hover); }
 .pulse-detail .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--dim); }
 .pulse-detail .came { flex-shrink: 0; margin-left: auto; padding-left: 10px; color: var(--faint); }
 .pulse-detail .came.found { color: var(--accent); }
+.pulse-detail .came.asks, .pulse-detail .lasted.asks { color: var(--asking); }
+.pulse-detail .says .pulse-chip { margin-left: auto; }
+/* Four rows and a half show, so that it is seen that more follow. */
+.pulse-detail .worked { max-height: 126px; margin-top: 5px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.pulse-detail .worked-chat { display: flex; align-items: center; gap: 6px; height: 28px; min-width: 0; white-space: nowrap; color: inherit; text-decoration: none; }
+.pulse-detail .worked-chat:active { background: var(--hover); }
+.pulse-detail .worked-chat .name { flex: 1; color: var(--foreground); }
+.pulse-detail .lasted { flex-shrink: 0; color: var(--faint); font-variant-numeric: tabular-nums; }
+.pulse-detail .woke .came { margin-left: 0; padding-left: 0; }
 .pulse-detail .does { display: flex; align-items: center; gap: 6px; margin-top: 5px; }
 .pulse-detail .line { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pulse-chip { flex-shrink: 0; display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border: 1px solid var(--border); border-radius: 13px; background: none; font: inherit; font-size: 12px; color: var(--dim); }

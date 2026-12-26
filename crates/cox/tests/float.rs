@@ -13,13 +13,13 @@ use std::sync::Arc;
 use cox::chat::hand::hand;
 use cox::chat::region::AddRegionToChat;
 use cox::chat::view::ChatView;
-use cox::float::ruler::{Goes, Kind, Lane, Span};
+use cox::float::ruler::{Chosen, Goes, Kind, Lane, Span};
 use cox::float::{Kept as KeptFloat, Place};
 use cox::ui::clock::clock;
 use cox::workspace::Workspace;
 use cox_core::entry::Attachment;
 use cox_core::settings::{Choice, Setting};
-use cox_core::store::{Habit, Store, Unseen, Wrote};
+use cox_core::store::{Ended, Habit, Store, TurnEnd, Unseen, Wrote};
 use coxd::agent::mcp::ChatRequest;
 use coxd::chat::bubbles::Row;
 use coxd::chat::conversation::{Entry, Report, Reports, Stands, State, Wake, WokenBy};
@@ -583,10 +583,25 @@ fn open_woken(
     Entity<Workspace>,
     &mut VisualTestContext,
 ) {
+    open_woken_with(cx, |_, _| {})
+}
+
+/// As [`open_woken`], on a store `seed` writes to first, given the time
+/// the wakes are counted back from.
+fn open_woken_with(
+    cx: &mut TestAppContext,
+    seed: impl FnOnce(&cox_core::store::Store, i64),
+) -> (
+    cox_core::store::Store,
+    [i64; 2],
+    Entity<Workspace>,
+    &mut VisualTestContext,
+) {
     let path = scratch::made("store-woken").join("chats.sqlite");
     let store = cox_core::store::Store::open(&path).unwrap();
     let thread = store.make_standing("Cox").unwrap().id;
     let now = jiff::Timestamp::now().as_millisecond();
+    seed(&store, now);
     let said = [
         watch_woke(now, 600),
         Entry::Reply("Checked 2 pull requests.\nNOTHING TO TELL".to_owned()),
@@ -724,6 +739,215 @@ async fn the_ruler_marks_the_wakes_of_a_day_by_what_woke_the_thread_and_what_eac
     click(cx, &workspace, "pulse-later");
     click(cx, &workspace, "pulse-span-24h");
     settle_until(cx, |cx| marks(cx) == day).await;
+}
+
+const MINUTE: i64 = 60 * 1000;
+
+/// How tall the ruler is while it lists nothing: its top line, three
+/// lanes of 14 and the hours under them.
+const RULER: f32 = 6. + 22. + 3. + (3. * 14. + 16.) + 4. + 1.;
+
+/// Opens the window as [`open_woken`] does, on a store in which chats
+/// worked, counted back from the time answered last: the first answered
+/// from three hours ago until half an hour ago, through the wake on the
+/// chats of an hour ago; the second with it for its first ten minutes;
+/// and a third for 90 seconds, from twenty minutes ago.
+fn open_worked(
+    cx: &mut TestAppContext,
+) -> (
+    [cox_core::store::ChatId; 2],
+    i64,
+    Entity<Workspace>,
+    &mut VisualTestContext,
+) {
+    let kept = std::rc::Rc::new(std::cell::Cell::new(None));
+    let seeded = kept.clone();
+    let (_store, _booked, workspace, cx) = open_woken_with(cx, move |store, now| {
+        let shop = store.project(&scratch::made("shop-worked"), "shop");
+        let shop = Some(shop.unwrap());
+        let worked = |name: &str, from: i64, until: i64| {
+            let chat = store.add_chat(shop, name).unwrap();
+            let asked = Entry::Human(format!("{name}."));
+            store.keep_entry_at(chat, 0, &asked, from).unwrap();
+            let end = TurnEnd {
+                at: until,
+                how: Ended::Done,
+                why: None,
+            };
+            store.keep_turn_end(chat, &end).unwrap();
+            chat
+        };
+        let cart = worked("Fix the cart", now - 180 * MINUTE, now - 30 * MINUTE);
+        let tests = worked("Run the tests", now - 180 * MINUTE, now - 170 * MINUTE);
+        worked(
+            "Bump serde",
+            now - 20 * MINUTE,
+            now - 20 * MINUTE + 90 * 1000,
+        );
+        seeded.set(Some((cart, tests, now)));
+    });
+    let (cart, tests, now) = kept.get().expect("the store was seeded");
+    ([cart, tests], now, workspace, cx)
+}
+
+/// The parts of the band of the stretch that started at `started`, as
+/// the float's ruler draws them now.
+fn parts(
+    cx: &mut VisualTestContext,
+    workspace: &Entity<Workspace>,
+    started: i64,
+) -> Vec<cox::float::ruler::Part> {
+    workspace.read_with(cx, |workspace, _| {
+        let bands = workspace.float().bands();
+        let band = bands.iter().find(|band| band.busy.from == started);
+        band.expect("the band of the long stretch").parts.clone()
+    })
+}
+
+/// What names `name` among what is drawn, for as long as the test runs.
+fn named(name: String) -> &'static str {
+    name.leak()
+}
+
+#[gpui::test]
+async fn the_lane_of_the_chats_draws_when_chats_worked_as_bands_of_parts_held_by_their_ends(
+    cx: &mut TestAppContext,
+) {
+    let (_chats, now, workspace, cx) = open_worked(cx);
+    let started = now - 180 * MINUTE;
+    settle_until(cx, |cx| marks(cx).len() == 5).await;
+    let band = named(format!("pulse-band-{started}"));
+    let short = named(format!("pulse-band-{}", now - 20 * MINUTE));
+    settle_until(cx, |cx| cx.debug_bounds(band).is_some()).await;
+
+    let ruler = at(cx, &workspace, "pulse");
+    let drawn_band = at(cx, &workspace, band);
+    let woke = at(cx, &workspace, "pulse-mark-6");
+    let found = at(cx, &workspace, "pulse-mark-4");
+    let field = ruler.size.width - px(2. * 12. + 62.);
+    let along =
+        |minutes_ago: f32| ruler.left() + px(12. + 62.) + field * (0.75 - minutes_ago / 1440.);
+    assert_eq!(
+        (drawn_band.top(), drawn_band.size.height),
+        (woke.top(), px(14.))
+    );
+    assert!((drawn_band.left() - along(180.)).abs() < px(1.));
+    assert!((drawn_band.right() - along(30.)).abs() < px(1.));
+    assert!(drawn_band.left() < woke.left() && woke.right() < drawn_band.right());
+    assert!(woke.size.width < px(8.));
+    assert!(found.size.width > woke.size.width);
+    let drawn_short = at(cx, &workspace, short);
+    assert_eq!(drawn_short.size.width, px(4.));
+    assert!((drawn_short.right() - along(18.5)).abs() < px(1.));
+    assert_eq!(ruler.size.height, px(RULER));
+    assert_eq!(drawn(cx, &workspace, "pulse-detail".to_owned()), None);
+
+    let parts = parts(cx, &workspace, started);
+    assert!(parts.len() >= 3, "150 minutes hold two whole hours' starts");
+    let mut left = drawn_band.left();
+    for part in &parts {
+        assert!(part.until - part.from <= 60 * MINUTE);
+        let drawn_part = at(cx, &workspace, named(format!("pulse-busy-{}", part.from)));
+        assert!((drawn_part.left() - left).abs() < px(0.5));
+        left = drawn_part.right();
+    }
+    assert!((left - drawn_band.right()).abs() < px(0.5));
+    assert_eq!(parts[0].from, started);
+}
+
+#[gpui::test]
+async fn a_click_on_a_part_of_a_band_lists_the_chats_and_the_wakes_of_its_time(
+    cx: &mut TestAppContext,
+) {
+    let ([cart, tests], now, workspace, cx) = open_worked(cx);
+    let (started, woken) = (now - 180 * MINUTE, now - 60 * MINUTE);
+    settle_until(cx, |cx| marks(cx).len() == 5).await;
+    let first = named(format!("pulse-busy-{started}"));
+    let row = named(format!("pulse-busy-chat-{}", cart.number()));
+    let show = named(format!("pulse-detail-show-{woken}"));
+    settle_until(cx, |cx| cx.debug_bounds(first).is_some()).await;
+    let tall = px(RULER);
+    let parts = parts(cx, &workspace, started);
+
+    let part = parts
+        .iter()
+        .find(|part| part.from <= woken && woken < part.until);
+    let part = part.expect("the wake went while the chat worked");
+    let drawn_part = at(cx, &workspace, named(format!("pulse-busy-{}", part.from)));
+    let beside = if woken - part.from >= 15 * MINUTE {
+        drawn_part.left() + px(2.)
+    } else {
+        drawn_part.right() - px(2.)
+    };
+    cx.simulate_click(
+        gpui::point(beside, drawn_part.center().y),
+        Modifiers::none(),
+    );
+    let detail = at(cx, &workspace, "pulse-detail");
+    let ruler = at(cx, &workspace, "pulse");
+    assert!(ruler.size.height > tall && ruler.contains(&detail.center()));
+    assert!(detail.contains(&at(cx, &workspace, row).center()));
+    let other = format!("pulse-busy-chat-{}", tests.number());
+    assert_eq!(drawn(cx, &workspace, other.clone()), None);
+    let chosen = Chosen::Band {
+        stretch: started,
+        part: part.from,
+    };
+    let says = |cx: &mut VisualTestContext| {
+        workspace.read_with(cx, |workspace, _| {
+            let float = workspace.float();
+            let chosen = float.ruler().chosen();
+            let bands = float.bands();
+            let part = bands
+                .iter()
+                .find_map(|band| Some((band, band.chosen(chosen)?)));
+            let (band, part) = part.expect("a part is chosen");
+            (chosen, band.says(part, &jiff::Zoned::now()))
+        })
+    };
+    let (now_chosen, said) = says(cx);
+    assert_eq!(now_chosen, Some(chosen));
+    assert_eq!(said.count, "1 chat");
+    let chat = &said.chats[0];
+    assert_eq!(
+        (chat.chat, chat.project.as_deref(), chat.title.as_str()),
+        (cart, Some("shop"), "Fix the cart")
+    );
+    let thread = thread(cx, &workspace);
+    click(cx, &workspace, show);
+    settled(cx, &workspace);
+    thread.read_with(cx, |view, _| assert_eq!(view.marked(), Some(6)));
+    at(cx, &workspace, "pulse-detail");
+
+    workspace.read_with(cx, |workspace, _| {
+        let shown = workspace.shown().and_then(cox::workspace::Chat::kept);
+        assert_ne!(shown, Some(cart));
+    });
+    click(cx, &workspace, row);
+    settled(cx, &workspace);
+    workspace.read_with(cx, |workspace, _| {
+        let shown = workspace.shown().and_then(cox::workspace::Chat::kept);
+        assert_eq!(shown, Some(cart));
+        assert!(workspace.float().is_open(), "the float stays as it was");
+    });
+
+    let listed = |cx: &mut VisualTestContext| at(cx, &workspace, "pulse").size.height > tall;
+    click(cx, &workspace, "pulse-mark-6");
+    assert!(!listed(cx));
+    workspace.read_with(cx, |workspace, _| {
+        let chosen = workspace.float().ruler().chosen();
+        assert_eq!(chosen, Some(Chosen::Mark(Lane::Chats, woken)));
+    });
+    click(cx, &workspace, first);
+    assert!(listed(cx));
+    assert_eq!(says(cx).1.count, "2 chats");
+    assert!(drawn(cx, &workspace, other).is_some());
+    click(cx, &workspace, first);
+    assert!(!listed(cx));
+    click(cx, &workspace, first);
+    assert!(listed(cx));
+    click(cx, &workspace, "pulse-detail-hide");
+    assert_eq!(at(cx, &workspace, "pulse").size.height, tall);
 }
 
 #[gpui::test]

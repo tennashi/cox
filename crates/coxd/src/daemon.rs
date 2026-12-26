@@ -29,6 +29,7 @@
 //!   need the human while they are away from the Mac.
 
 pub mod asked;
+mod busy;
 pub mod chat;
 pub mod client;
 mod disk;
@@ -2906,17 +2907,32 @@ impl Daemon {
     }
 
     /// The wakes of the standing thread from `from` until before `to`,
-    /// for its ruler, at `now` (see [`Standing::pulse`]): none while
-    /// there is no thread.
+    /// for its ruler, at `now` (see [`Standing::pulse`]), and the
+    /// stretches of that span in which the chats worked (see [`busy`]):
+    /// none while there is no thread.
     fn pulse(&self, from: i64, to: i64, now: &jiff::Zoned) -> wire::Pulse {
-        self.standing.as_ref().map_or_else(
-            || wire::Pulse {
+        let Some(standing) = &self.standing else {
+            return wire::Pulse {
                 from,
                 to,
                 ..wire::Pulse::default()
-            },
-            |standing| standing.pulse(&self.store, from, to, now),
-        )
+            };
+        };
+        let mut pulse = standing.pulse(&self.store, from, to, now);
+        let at_work = || {
+            let chats = self.chats.iter().chain(&self.archived);
+            chats.filter(|slot| working(slot.state))
+        };
+        let running: Vec<ChatId> = at_work().filter_map(|slot| slot.kept).collect();
+        let asking: Vec<ChatId> = at_work()
+            .filter(|slot| slot.state == State::Asking)
+            .filter_map(|slot| slot.kept)
+            .collect();
+        match self.store.worked(pulse.from, pulse.to, &running) {
+            Ok(turns) => pulse.busy = busy::stretches(turns, &asking),
+            Err(error) => tracing::error!("when the chats worked cannot be read: {error:#}"),
+        }
+        pulse
     }
 
     /// Tells the window the `part` it asked for, as `id`, of the map of

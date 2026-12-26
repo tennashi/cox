@@ -282,6 +282,11 @@ const FILES: &[(&str, &str, &str)] = &[
         include_str!("phone/queue.js"),
     ),
     (
+        "/pulse.js",
+        "text/javascript; charset=utf-8",
+        include_str!("phone/pulse.js"),
+    ),
+    (
         "/habits.css",
         "text/css; charset=utf-8",
         include_str!("phone/habits.css"),
@@ -314,6 +319,7 @@ const VERSIONED: &[&str] = &[
     "/habits.js",
     "/bubbles.js",
     "/queue.js",
+    "/pulse.js",
     "/app.js",
     "/icon.svg",
     "/manifest.webmanifest",
@@ -3712,6 +3718,35 @@ mod tests {
 
             let page = ask(port, &get("/"), "").await;
             let rule = page.find(r#"<script src="/queue.js?v="#);
+            let app = page.find(r#"<script src="/app.js?v="#);
+            assert!(rule.is_some() && rule < app, "{page}");
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn serves_how_the_ruler_reads_the_stretches_chats_worked_in_before_the_page_that_draws_it()
+     {
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, _heard) = served(Telemetry::off()).await;
+            let get = |path: &str| {
+                format!(
+                    "GET {path} HTTP/1.1\r\nHost: x\r\nCookie: cox_phone=secret\r\nConnection: close\r\n\r\n"
+                )
+            };
+            let served = ask(port, &get("/pulse.js"), "").await;
+            assert!(served.starts_with("HTTP/1.1 200"), "{served}");
+            assert!(
+                served.contains("content-type: text/javascript; charset=utf-8"),
+                "{served}"
+            );
+            assert!(served.ends_with(include_str!("phone/pulse.js")));
+
+            let page = ask(port, &get("/"), "").await;
+            let rule = page.find(r#"<script src="/pulse.js?v="#);
             let app = page.find(r#"<script src="/app.js?v="#);
             assert!(rule.is_some() && rule < app, "{page}");
         });

@@ -717,10 +717,12 @@ fn key_label() -> gpui::Div {
 impl Float {
     /// The float over the stage's card, which has to be `relative`: the
     /// pill while it is put away, the card while it is open, beside the
-    /// chat `shown`.
+    /// chat `shown`. `keys` says what the window has a chat by, if it
+    /// has it.
     pub fn render(
         &self,
         shown: Option<u64>,
+        keys: &dyn Fn(ChatId) -> Option<u64>,
         window: &Window,
         cx: &mut Context<Workspace>,
     ) -> AnyElement {
@@ -743,7 +745,7 @@ impl Float {
             )
             .children(room.into_iter().flat_map(|room| {
                 if self.kept.open {
-                    vec![self.render_card(room, shown, window, cx)]
+                    vec![self.render_card(room, shown, keys, window, cx)]
                 } else {
                     self.render_pill(room, cx)
                 }
@@ -988,12 +990,13 @@ impl Float {
         &self,
         room: Size<Pixels>,
         shown: Option<u64>,
+        keys: &dyn Fn(ChatId) -> Option<u64>,
         window: &Window,
         cx: &mut Context<Workspace>,
     ) -> AnyElement {
         let at = self.kept.place.fitted(room);
         let head = self.render_head(at.size.width, cx);
-        let ruler = self.render_ruler(cx);
+        let ruler = self.render_ruler(keys, cx);
         let wakes = self.render_wakes(cx);
         let habits = self.render_habits(at.size.height, window, cx);
         let queue = self.render_queue(shown, cx);

@@ -10048,6 +10048,90 @@ fn the_ruler_is_told_the_wakes_of_a_span_with_what_each_came_to_and_when_a_sched
 }
 
 #[test]
+fn the_ruler_is_told_the_stretches_of_a_span_in_which_chats_worked() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let (store, [shop_chat, notes_chat]) = shop_and_notes(&home);
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+        // The chats' turns are kept by the clock, whatever time the
+        // thread is woken at here.
+        let clock = || jiff::Timestamp::now().as_millisecond();
+        let tick = || std::thread::sleep(Duration::from_millis(2));
+        let started = clock();
+
+        let shop = keyed(&daemon, shop_chat.number());
+        submit(&mut daemon, shop);
+        pump(&mut daemon, &mut heard).await;
+        tick();
+        last_ends(&agents, "Fixed the cart.");
+        pump(&mut daemon, &mut heard).await;
+        let ended = clock();
+        gathered_enough(&mut daemon, "08:03");
+        pump(&mut daemon, &mut heard).await;
+        thread_ends(&agents, "The cart is fixed, in shop.");
+        pump(&mut daemon, &mut heard).await;
+
+        let busy = daemon.pulse(started, ended + 1, &at("08:03")).busy;
+        let [stretch] = &busy[..] else {
+            panic!("one stretch: {busy:?}");
+        };
+        let until = stretch.until.expect("its turn ended");
+        assert!(started <= stretch.from && stretch.from < until && until <= ended);
+        assert_eq!(
+            stretch.steps,
+            [wire::Step {
+                at: stretch.from,
+                chats: 1
+            }]
+        );
+        assert_eq!(
+            stretch.chats,
+            [wire::Worked {
+                chat: shop_chat,
+                title: "work".to_owned(),
+                project: Some("shop".to_owned()),
+                from: stretch.from,
+                until: Some(until),
+                asks: false,
+            }]
+        );
+        assert_eq!(daemon.pulse(ended + 1, ended + 2, &at("08:03")).busy, []);
+
+        tick();
+        let again = clock();
+        let notes = keyed(&daemon, notes_chat.number());
+        submit(&mut daemon, notes);
+        pump(&mut daemon, &mut heard).await;
+        let (asked, answer) = oneshot::channel();
+        daemon.hear(Internal::Pulse {
+            from: again,
+            to: clock() + 1,
+            answer: asked,
+        });
+        let told = answer.await.unwrap();
+        let [stretch] = &told.busy[..] else {
+            panic!("one stretch: {:?}", told.busy);
+        };
+        assert_eq!(stretch.until, None);
+        assert_eq!(
+            serde_json::to_value(&told).unwrap()["busy"],
+            serde_json::json!([{
+                "from": stretch.from,
+                "steps": [{"at": stretch.from, "chats": 1}],
+                "chats": [{
+                    "chat": notes_chat.number(),
+                    "title": "work",
+                    "project": "notes",
+                    "from": stretch.from,
+                }],
+            }])
+        );
+    });
+}
+
+#[test]
 fn the_standing_thread_rings_the_human_only_as_it_asks_them() {
     on_daemon(async {
         let home = TempDir::new();
