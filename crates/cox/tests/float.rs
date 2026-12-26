@@ -15,6 +15,7 @@ use cox::chat::region::AddRegionToChat;
 use cox::chat::view::ChatView;
 use cox::float::ruler::{Goes, Kind, Lane, Span};
 use cox::float::{Kept as KeptFloat, Place};
+use cox::ui::clock::clock;
 use cox::workspace::Workspace;
 use cox_core::entry::Attachment;
 use cox_core::settings::{Choice, Setting};
@@ -983,6 +984,72 @@ fn rows_before() -> Vec<Row> {
     vec![Row::Said { at: 0..1 }, greeted]
 }
 
+/// When each entry of the conversation `view` shows was said, as the
+/// float says a time, by its place: empty of one no time is known of.
+fn said_at(cx: &mut VisualTestContext, view: &Entity<ChatView>) -> Vec<String> {
+    let now = jiff::Zoned::now();
+    view.read_with(cx, |view, _| {
+        let times = view.conversation().times().iter();
+        times
+            .map(|at| at.and_then(|at| clock(at, &now)).unwrap_or_default())
+            .collect()
+    })
+}
+
+#[gpui::test]
+async fn a_message_says_when_it_was_said_and_one_no_time_is_known_of_says_none(
+    cx: &mut TestAppContext,
+) {
+    let before = cox_core::store::now();
+    let (_agents, workspace, thread, cx) = open_thread(cx).await;
+
+    // The daemon told when the human's line and Cox's reply were said.
+    let times = thread.read_with(cx, |view, _| view.conversation().times().to_vec());
+    assert!(
+        times.iter().all(|at| at.is_some_and(|at| at >= before)),
+        "{times:?}"
+    );
+    let float = at(cx, &workspace, "float");
+    let said = at(cx, &workspace, "said-0");
+    let read = at(cx, &workspace, "read-0");
+    let humans = at(cx, &workspace, "time-0");
+    assert!(
+        said.bottom() <= humans.top() && read.contains(&humans.origin),
+        "{humans:?} with {read:?} under {said:?}"
+    );
+    let bubble = at(cx, &workspace, "bubble-2");
+    let coxs = at(cx, &workspace, "time-2");
+    assert!(bubble.bottom() <= coxs.top(), "{coxs:?} under {bubble:?}");
+    assert!(
+        coxs.left() - float.left() < px(24.),
+        "at the left, as Cox's"
+    );
+    // The work behind the reply says no time of its own.
+    assert_eq!(cx.debug_bounds("time-1"), None);
+
+    // An entry a daemon that tells no times sent shows none, and its
+    // line keeps what else it says.
+    hears(cx, &thread, Entry::Human("and again".to_owned()));
+    hears(cx, &thread, Entry::Reply("Again.".to_owned()));
+    at(cx, &workspace, "said-3");
+    at(cx, &workspace, "read-3");
+    at(cx, &workspace, "bubble-4");
+    assert_eq!(cx.debug_bounds("time-3"), None);
+    assert_eq!(cx.debug_bounds("time-4"), None);
+    assert_eq!(at(cx, &workspace, "time-0"), humans, "the rest stay");
+
+    let told =
+        cx.update(|window, cx| cox::inspect::describe(workspace.read(cx), None, None, window, cx));
+    let said = said_at(cx, &thread);
+    let rows = format!(
+        "  Shown as bubbles, 4 rows:\n    entry 1: the human's, said {}\n    \
+        entries 2–3: Cox's, under \"1 step\", said {}\n    entry 4: the human's\n    \
+        entry 5: Cox's\n",
+        said[0], said[2]
+    );
+    assert!(told.contains(&rows), "{told}");
+}
+
 #[gpui::test]
 async fn the_work_behind_a_reply_is_one_row_and_opens_inside_the_float(cx: &mut TestAppContext) {
     let (_agents, workspace, thread, cx) = open_thread(cx).await;
@@ -1051,10 +1118,14 @@ async fn the_work_behind_a_reply_is_one_row_and_opens_inside_the_float(cx: &mut 
     // The state tells the rows, and that the details of one are open.
     let told =
         cx.update(|window, cx| cox::inspect::describe(workspace.read(cx), None, None, window, cx));
-    let rows = "  Shown as bubbles, 4 rows:\n    entry 1: the human's\n    \
-        entries 2–3: Cox's, under \"1 step\"\n    entry 4: the human's\n    \
-        entries 5–7: Cox's, under \"1 step · 1 thought\", its details open\n";
-    assert!(told.contains(rows), "{told}");
+    let said = said_at(cx, &thread);
+    let rows = format!(
+        "  Shown as bubbles, 4 rows:\n    entry 1: the human's, said {}\n    \
+        entries 2–3: Cox's, under \"1 step\", said {}\n    entry 4: the human's, said {}\n    \
+        entries 5–7: Cox's, under \"1 step · 1 thought\", its details open, said {}\n",
+        said[0], said[2], said[3], said[6]
+    );
+    assert!(told.contains(&rows), "{told}");
 
     // A click on the text of the reply opens them as well.
     cx.simulate_keystrokes("escape");

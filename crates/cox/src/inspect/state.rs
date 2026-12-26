@@ -324,14 +324,15 @@ fn standing(told: &mut String, workspace: &Workspace, window: &Window, cx: &App)
         let _ = writeln!(told, "    {} {}", index + 1, describe_entry(entry));
     }
     unread(told, view.conversation());
-    bubbles(told, view);
+    bubbles(told, view, &now);
 }
 
 /// The rows the float draws the standing thread's conversation as, each
 /// by its entries, numbered as the conversation's are: whose it is, the
 /// words over what Cox shows for the work behind it, which the float
-/// draws nowhere else, and whether its details are open.
-fn bubbles(told: &mut String, view: &ChatView) {
+/// draws nowhere else, whether its details are open, and when it was
+/// said, as the float says it under the row, at `now`.
+fn bubbles(told: &mut String, view: &ChatView, now: &jiff::Zoned) {
     let entries = view.conversation().entries();
     let rows = view.rows();
     let open = view.details();
@@ -365,7 +366,10 @@ fn bubbles(told: &mut String, view: &ChatView) {
             }
             Row::Quiet { .. } => "wakes that found nothing, on the ruler alone".to_owned(),
         };
-        let _ = writeln!(told, "    {of}: {what}");
+        let said = view
+            .said_at(row, now)
+            .map_or_default(|said| format!(", said {said}"));
+        let _ = writeln!(told, "    {of}: {what}{said}");
     }
 }
 

@@ -2644,6 +2644,28 @@ impl Store {
         entries.map(|entry| Ok(kept_entry(&entry?)?)).collect()
     }
 
+    /// What `chat` showed, in order, each with when it was first kept, in
+    /// milliseconds since the epoch: when it was said, which a later write
+    /// of the entry leaves as it is.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read, or holds an entry this Cox cannot.
+    pub fn entries_at(&self, chat: ChatId) -> anyhow::Result<Vec<(i64, Entry)>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT at, entry FROM entries WHERE chat = ?1 ORDER BY number")?;
+        let entries = statement.query_map([chat.0], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        entries
+            .map(|entry| {
+                let (at, entry) = entry?;
+                Ok((at, kept_entry(&entry)?))
+            })
+            .collect()
+    }
+
     /// Keeps `entry` as the `number`th of `chat`, from 0, in place of what
     /// was kept there.
     ///
@@ -2652,6 +2674,24 @@ impl Store {
     /// When the database cannot be written, or `chat` is a copy of one that
     /// runs elsewhere, which only [`Self::keep_synced`] writes.
     pub fn keep_entry(&self, chat: ChatId, number: usize, entry: &Entry) -> anyhow::Result<()> {
+        self.keep_entry_at(chat, number, entry, now())
+    }
+
+    /// Keeps `entry` as [`Self::keep_entry`] does, as first kept at `at`,
+    /// in milliseconds since the epoch, when nothing was kept there yet:
+    /// the time whoever holds the conversation tells of the entry, so that
+    /// what is read back is told the same time.
+    ///
+    /// # Errors
+    ///
+    /// When [`Self::keep_entry`] fails.
+    pub fn keep_entry_at(
+        &self,
+        chat: ChatId,
+        number: usize,
+        entry: &Entry,
+        at: i64,
+    ) -> anyhow::Result<()> {
         if let Entry::ToolCall {
             command: true,
             title,
@@ -2659,7 +2699,7 @@ impl Store {
             ..
         } = entry
         {
-            return self.keep_command(chat, number, entry, title, *result);
+            return self.keep_command(chat, number, entry, title, *result, at);
         }
         // The write is counted with the row it stamps, or not at all.
         let transaction = self.connection.unchecked_transaction()?;
@@ -2667,7 +2707,7 @@ impl Store {
         transaction.prepare_cached(KEEP_ENTRY)?.execute(params![
             chat.0,
             number,
-            now(),
+            at,
             serde_json::to_string(entry)?,
             written(&transaction, chat)?
         ])?;
@@ -2683,6 +2723,8 @@ impl Store {
     /// started and ended, and its step: it starts as the command it runs
     /// is first told, and again while it runs, as it is told anew, as an
     /// agent tells a placeholder first, and the command once it wrote it.
+    /// The entry is first kept at `first`; the command starts and ends as
+    /// it is written, which is each time it is told anew.
     fn keep_command(
         &self,
         chat: ChatId,
@@ -2690,6 +2732,7 @@ impl Store {
         entry: &Entry,
         line: &str,
         result: Option<ToolCallResult>,
+        first: i64,
     ) -> anyhow::Result<()> {
         let transaction = self.connection.unchecked_transaction()?;
         let number = i64::try_from(number)?;
@@ -2723,7 +2766,7 @@ impl Store {
         transaction.prepare_cached(KEEP_ENTRY)?.execute(params![
             chat.0,
             number,
-            at,
+            first,
             serde_json::to_string(entry)?,
             written(&transaction, chat)?
         ])?;
@@ -3784,13 +3827,15 @@ impl Record {
         self.chat
     }
 
-    /// Keeps `entry` as the `number`th of the chat.
+    /// Keeps `entry` as the `number`th of the chat, as first kept at `at`
+    /// (see [`Store::keep_entry_at`]), or now, of one no time is known of.
     ///
     /// # Errors
     ///
     /// When the database cannot be written.
-    pub fn entry(&self, number: usize, entry: &Entry) -> anyhow::Result<()> {
-        self.store.keep_entry(self.chat, number, entry)
+    pub fn entry(&self, number: usize, entry: &Entry, at: Option<i64>) -> anyhow::Result<()> {
+        self.store
+            .keep_entry_at(self.chat, number, entry, at.unwrap_or_else(now))
     }
 
     /// Keeps `session` as the id of the session of the chat's agent.
@@ -5539,6 +5584,50 @@ mod tests {
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
             )
             .unwrap()
+    }
+
+    #[test]
+    fn an_entry_is_read_with_when_it_was_first_kept_however_often_it_is_written() {
+        let store = Store::in_memory().unwrap();
+        let chat = store.add_chat(None, "Chat 1").unwrap();
+        let before = now();
+
+        store
+            .keep_entry_at(chat, 0, &Entry::Human("run it".to_owned()), 1_000)
+            .unwrap();
+        store
+            .keep_entry_at(chat, 1, &command("1", "cargo test", None), 2_000)
+            .unwrap();
+        store
+            .keep_entry(chat, 2, &Entry::Reply("Do".to_owned()))
+            .unwrap();
+        // Each written again, later, as a reply that goes on arriving.
+        store
+            .keep_entry_at(
+                chat,
+                1,
+                &command("1", "cargo test", Some(ToolCallResult::Completed)),
+                5_000,
+            )
+            .unwrap();
+        store
+            .keep_entry_at(chat, 2, &Entry::Reply("Done".to_owned()), 1)
+            .unwrap();
+
+        let kept = store.entries_at(chat).unwrap();
+        assert_eq!(
+            kept.iter()
+                .map(|(_, entry)| entry.clone())
+                .collect::<Vec<_>>(),
+            store.entries(chat).unwrap()
+        );
+        assert_eq!(kept[0].0, 1_000);
+        assert_eq!(kept[1].0, 2_000);
+        assert!(
+            kept[2].0 >= before,
+            "kept with no time, it is kept as of now"
+        );
+        assert_eq!(kept[2].1, Entry::Reply("Done".to_owned()));
     }
 
     #[test]

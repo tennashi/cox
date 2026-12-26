@@ -590,6 +590,8 @@ button.pulse-chip:active { background: var(--hover); }
 /* Whether the agent was given the human's line, under it: and a line it
    was not given yet, its bubble an edge alone, with what takes it back. */
 .receipt { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--faint); }
+/* When what Cox shows was said, under it, as small as a receipt. */
+.said-at { font-size: 11px; color: var(--faint); }
 .msg.said.unread > .bubble { border-style: dashed; background: none; color: var(--dim); }
 .take-back { min-height: 28px; padding: 0 4px; border: 0; background: none; font: inherit; font-weight: 600; color: var(--link); }
 /* Code would melt into the bubble on the bubble's own ground. */

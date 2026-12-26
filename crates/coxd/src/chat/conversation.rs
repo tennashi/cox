@@ -238,6 +238,11 @@ pub struct Patch {
     /// from a daemon of before it held any, none.
     #[serde(default)]
     pub unread: Vec<Unread>,
+    /// When each of the entries that changed was first said, with its
+    /// place, in milliseconds since the epoch, of those a time is known
+    /// of: from a daemon of before it told any, none.
+    #[serde(default)]
+    pub times: Vec<(usize, i64)>,
 }
 
 /// A line the human sent while the agent took none, which waits for the
@@ -302,6 +307,12 @@ struct Unkept {
 #[derive(Debug)]
 pub struct Conversation {
     entries: Vec<Entry>,
+    /// When each entry was first said, in milliseconds since the epoch,
+    /// as long as `entries`: none of one whose time nothing told, as one
+    /// a daemon of before it told any sent.
+    times: Vec<Option<i64>>,
+    /// The last time [`Self::tick`] gave.
+    clock: i64,
     state: State,
     /// The indexes of the entries added or changed since they were last
     /// taken, to keep.
@@ -401,6 +412,8 @@ impl Conversation {
     pub fn new() -> Self {
         Self {
             entries: Vec::new(),
+            times: Vec::new(),
+            clock: 0,
             state: State::Idle,
             changed: BTreeSet::new(),
             title: None,
@@ -451,6 +464,23 @@ impl Conversation {
     /// for the human to read.
     #[must_use]
     pub fn closed(entries: Vec<Entry>) -> Self {
+        let times = vec![None; entries.len()];
+        Self::closed_with(entries, times)
+    }
+
+    /// The conversation of a chat that has closed, which showed `kept`,
+    /// each with when it was first said, as the store keeps them (see
+    /// [`cox_core::store::Store::entries_at`]).
+    #[must_use]
+    pub fn closed_at(kept: Vec<(i64, Entry)>) -> Self {
+        let (times, entries) = kept
+            .into_iter()
+            .map(|(at, entry)| (Some(at), entry))
+            .unzip();
+        Self::closed_with(entries, times)
+    }
+
+    fn closed_with(entries: Vec<Entry>, times: Vec<Option<i64>>) -> Self {
         // Read once, rather than at each plan the agent sends.
         let steps_made = entries
             .iter()
@@ -462,6 +492,8 @@ impl Conversation {
             .unwrap_or(0);
         Self {
             entries,
+            clock: times.iter().flatten().copied().max().unwrap_or(0),
+            times,
             state: State::Closed,
             changed: BTreeSet::new(),
             title: None,
@@ -620,7 +652,8 @@ impl Conversation {
     /// Notes that the turn ended now, as `how` says, for `why`, as the
     /// agent said it, if it did.
     fn turn_over(&mut self, how: TurnOver, why: Option<&str>) {
-        let end = TurnEnd::now(how, why.map(why_of));
+        let mut end = TurnEnd::now(how, why.map(why_of));
+        end.at = self.tick();
         self.last_turn = Some(end.clone());
         self.unkept.turns.push(end);
     }
@@ -668,6 +701,14 @@ impl Conversation {
         &self.entries
     }
 
+    /// When each of [`Self::entries`] was first said, in milliseconds
+    /// since the epoch, by its place: none of one whose time is not known,
+    /// which is shown with none rather than with a guess.
+    #[must_use]
+    pub fn times(&self) -> &[Option<i64>] {
+        &self.times
+    }
+
     #[must_use]
     pub fn state(&self) -> State {
         self.state
@@ -700,6 +741,10 @@ impl Conversation {
             keeps: self.keeps,
             steers: self.steers,
             unread: self.unread.clone(),
+            times: changed
+                .iter()
+                .filter_map(|&index| Some((index, (*self.times.get(index)?)?)))
+                .collect(),
         }
     }
 
@@ -726,13 +771,21 @@ impl Conversation {
             keeps,
             steers,
             unread,
+            times,
         } = patch;
         self.entries.truncate(len);
+        self.times.truncate(len);
         for (index, entry) in entries {
             if index < self.entries.len() {
                 self.entries[index] = entry;
             } else if index == self.entries.len() {
                 self.entries.push(entry);
+                self.times.push(None);
+            }
+        }
+        for (index, at) in times {
+            if let Some(time) = self.times.get_mut(index) {
+                *time = Some(at);
             }
         }
         self.state = state;
@@ -749,6 +802,18 @@ impl Conversation {
     fn push(&mut self, entry: Entry) {
         self.changed.insert(self.entries.len());
         self.entries.push(entry);
+        let at = self.tick();
+        self.times.push(Some(at));
+    }
+
+    /// The time now, in milliseconds since the epoch, past every time
+    /// this gave before: when an entry is said, and when a turn ends. The
+    /// store tells the entries said since a turn ended by their times
+    /// (see [`cox_core::store::Store::cut_off`]), so an entry said in the
+    /// millisecond a turn ended in has to read as after it.
+    fn tick(&mut self) -> i64 {
+        self.clock = cox_core::store::now().max(self.clock + 1);
+        self.clock
     }
 
     /// Adds `note`, a note from Cox beside the turns: what it did around
@@ -2847,6 +2912,75 @@ mod tests {
         daemon.take_back(None);
         window.apply_patch(daemon.patch(&[]));
         assert_eq!(window.unread(), []);
+    }
+
+    #[test]
+    fn a_window_is_told_when_each_entry_was_said() {
+        let before = cox_core::store::now();
+        let mut daemon = Conversation::new();
+        daemon.submit("hello");
+        daemon.apply(AgentEvent::ReplyText("Hi".to_owned()));
+        let said = daemon.times().to_vec();
+        assert_eq!(said.len(), daemon.entries().len());
+        assert!(said.iter().all(|at| at.is_some_and(|at| at >= before)));
+
+        let mut window = Conversation::new();
+        window.apply_patch(daemon.whole());
+        assert_eq!(window.times(), said);
+
+        // A reply that goes on arriving was said when it started; what
+        // comes after it has a time of its own.
+        daemon.take_changed();
+        daemon.apply(AgentEvent::ReplyText(" there.".to_owned()));
+        daemon.apply(AgentEvent::TurnEnded(StopReason::EndTurn));
+        daemon.submit("and again");
+        let changed = daemon.take_changed();
+        window.apply_patch(daemon.patch(&changed));
+        assert_eq!(window.entries(), daemon.entries());
+        assert_eq!(window.times(), daemon.times());
+        assert_eq!(window.times()[..said.len()], said);
+    }
+
+    #[test]
+    fn what_a_daemon_that_tells_no_times_said_has_none() {
+        let mut daemon = Conversation::new();
+        daemon.submit("hello");
+        daemon.apply(AgentEvent::ReplyText("Hi".to_owned()));
+        let mut told = serde_json::to_value(daemon.whole()).unwrap();
+        told.as_object_mut().unwrap().remove("times").unwrap();
+        let old: Patch = serde_json::from_value(told).unwrap();
+
+        let mut window = Conversation::new();
+        window.apply_patch(old.clone());
+        assert_eq!(window.entries(), daemon.entries());
+        assert_eq!(window.times(), vec![None; daemon.entries().len()]);
+
+        // Told the times after all, it holds them; cut short, as long as
+        // its entries; and a time of no entry it holds is left out.
+        window.apply_patch(daemon.whole());
+        assert_eq!(window.times(), daemon.times());
+        window.apply_patch(Patch {
+            len: 1,
+            entries: Vec::new(),
+            times: vec![(5, 1_000)],
+            ..old
+        });
+        assert_eq!(window.entries().len(), 1);
+        assert_eq!(window.times(), &daemon.times()[..1]);
+    }
+
+    #[test]
+    fn a_chat_read_back_holds_when_each_entry_was_kept() {
+        let read = Conversation::closed_at(vec![
+            (1_000, Entry::Human("hello".to_owned())),
+            (2_000, Entry::Reply("Hi".to_owned())),
+        ]);
+        assert_eq!(read.times(), [Some(1_000), Some(2_000)]);
+        assert_eq!(read.whole().times, [(0, 1_000), (1, 2_000)]);
+
+        let untimed = Conversation::closed(vec![Entry::Human("hello".to_owned())]);
+        assert_eq!(untimed.times(), [None]);
+        assert_eq!(untimed.whole().times, []);
     }
 
     #[test]

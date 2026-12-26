@@ -54,7 +54,8 @@
           "queueWords",
           "rowsOf",
           "standsWords",
-          "summaryOf"
+          "summaryOf",
+          "timedOf"
         ]
       }
     },

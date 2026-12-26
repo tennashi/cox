@@ -24,8 +24,10 @@
 //!   edge.
 //! - A [`sheet`] is laid over a part, inside it, as the details of the
 //!   standing thread's float are.
+//! - [`clock`] says a time as the float says its wakes and its messages.
 
 pub mod button;
+pub mod clock;
 pub mod composing;
 pub mod depth;
 pub mod diagram;

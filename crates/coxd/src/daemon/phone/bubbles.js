@@ -178,4 +178,13 @@ function detailsOf(row) {
   return row.row === "cox" && row.work.end > row.work.start ? row.work : null;
 }
 
-if (typeof module !== "undefined") module.exports = { rowsOf, entriesOf, summaryOf, detailsOf };
+// The entry whose time `row` tells, as when it was said: the human's
+// line, or what Cox shows. None of a row that tells no time, as Cox's
+// work that shows nothing yet, and a note, which says its own when it has
+// one.
+function timedOf(row) {
+  if (row.row === "said") return row.at.start;
+  return row.row === "cox" ? row.shows : null;
+}
+
+if (typeof module !== "undefined") module.exports = { rowsOf, entriesOf, summaryOf, detailsOf, timedOf };
