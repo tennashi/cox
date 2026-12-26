@@ -108,6 +108,7 @@ pub mod page;
 pub mod playground;
 pub mod plugins;
 mod pointer;
+pub mod sdk;
 pub mod servers;
 pub mod tab;
 pub mod terminal;

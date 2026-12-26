@@ -131,7 +131,8 @@ Every key is optional. Paths may be absolute or start with `~`.
   "subagents": "chats",
   "subagent_agent": "Claude Agent",
   "standing": {"chats": false},
-  "machines": [{"name": "sub", "ssh": "mac-mini", "permissions": "acceptEdits"}]
+  "machines": [{"name": "sub", "ssh": "mac-mini", "permissions": "acceptEdits"}],
+  "android": {"sdk": "/opt/android-sdk", "avd": "/data/avd"}
 }
 ```
 
@@ -165,6 +166,8 @@ Every key is optional. Paths may be absolute or start with `~`.
 | `standing.chats` | `false` stops the standing thread from being woken on the chats that end a turn or ask you something. A change applies at once, without a restart. See [As chats end or ask](#as-chats-end-or-ask). | `true` |
 | `machines` | The other machines whose Cox may run chats for this one. See [Other machines](#other-machines). | none |
 | `binaries.tools` | Which one of a tool Cox runs, each by the tool's name: `ael`, `kcl`, `quint`, `apalache.jar` or `java`. See [The tools Cox runs](#the-tools-cox-runs). | none: the first found of each |
+| `android.sdk` | The Android SDK whose `emulator/emulator` and `platform-tools/adb` Cox runs. The **Android** pane of the settings card lists the SDKs it finds, and writes the one you click or choose. A change applies to the next device started, without a restart. `ANDROID_HOME` and `ANDROID_SDK_ROOT` win over it, and an SDK that lacks one of the two programs leaves that one to the next SDK in that order. | where Android Studio puts it: `~/Library/Android/sdk` on macOS, `~/Android/Sdk` on Linux |
+| `android.avd` | The folder of the Android virtual devices, which the same pane writes. Cox starts the emulator with it as `ANDROID_AVD_HOME`. `ANDROID_AVD_HOME`, `ANDROID_EMULATOR_HOME` and `ANDROID_USER_HOME` win over it. | `~/.android/avd` |
 
 The settings card (Cmd-, or Ctrl-,) sets `agent`, `home`, `workflow`,
 `wiki`, `translation`, `vim`, `search` and whether `phone` is on for you,
@@ -3683,5 +3686,5 @@ named as one of its own plugins, such as `plugins/wiki`.
 | `QUINT_HOME` | Where Quint keeps the Apalache it fetches, which Cox looks for `apalache.jar` in, in place of `~/.quint`. |
 | `OTEL_METRIC_EXPORT_INTERVAL` | How often `coxd` and the window send their [telemetry](#telemetry), in milliseconds, when it is on. `60000` by default. |
 | `COX_SERVER_<NAME>_VERSION`, `COX_SERVER_<NAME>_SOURCE` | The version, and the source, of the language server `<name>` that Cox gets. See [Where Cox gets a server](#where-cox-gets-a-server). |
-| `ANDROID_HOME`, `ANDROID_SDK_ROOT` | The Android SDK whose emulator Cox runs. |
-| `ANDROID_AVD_HOME`, `ANDROID_EMULATOR_HOME`, `ANDROID_USER_HOME` | Where Cox finds the Android virtual devices. |
+| `ANDROID_HOME`, `ANDROID_SDK_ROOT` | The Android SDK whose emulator and `adb` Cox runs. The **Android** pane of the settings card chooses the same, as `android.sdk` in `settings.json`, and the variable wins. |
+| `ANDROID_AVD_HOME`, `ANDROID_EMULATOR_HOME`, `ANDROID_USER_HOME` | Where Cox finds the Android virtual devices. The **Android** pane of the settings card chooses the same, as `android.avd` in `settings.json`, and the variable wins. |

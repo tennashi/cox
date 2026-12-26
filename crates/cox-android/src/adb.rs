@@ -28,14 +28,15 @@ pub struct Adb {
 }
 
 impl Adb {
-    /// `adb` for `running`.
+    /// `adb` for `running`, run as `program`, the SDK's (see
+    /// [`crate::sdk::adb`]).
     ///
     /// # Errors
     ///
     /// When the SDK has no `adb`, or the emulator's file says no console
     /// port to name it by.
-    pub fn of(running: &Running) -> Result<Self, String> {
-        let program = crate::sdk::adb().ok_or("the Android SDK has no platform-tools/adb")?;
+    pub fn of(running: &Running, program: Option<PathBuf>) -> Result<Self, String> {
+        let program = program.ok_or("the Android SDK has no platform-tools/adb")?;
         let serial = running
             .adb_serial()
             .ok_or_else(|| format!("{} says no port adb knows it by", running.device))?;

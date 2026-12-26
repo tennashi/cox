@@ -29,7 +29,9 @@
 //! [`Standing`]), and what the file of a run keeps of what Cox says, as
 //! `{"log": "info,cox=debug"}` (see [`crate::logs`]), and the registry
 //! Cox lists the agents of, as `{"registry":
-//! "https://mirror.example.com/registry.json"}` (see [`crate::agents`]).
+//! "https://mirror.example.com/registry.json"}` (see [`crate::agents`]),
+//! and where the Android SDK and its virtual devices are, as `{"android":
+//! {"sdk": "/opt/android-sdk", "avd": "/data/avd"}}` (see [`Android`]).
 //!
 //! The window reads the file again as it changes, as when the human
 //! edits it while Cox runs (see `cox::settings::window`).
@@ -859,6 +861,53 @@ pub fn keep_subagent_agent(agent: Option<&str>) -> anyhow::Result<()> {
     )
 }
 
+/// The key of `settings.json` that holds where Android's folders are.
+pub const ANDROID: &str = "android";
+
+/// Where the Android SDK and its virtual devices are, as the human chose
+/// on the settings screen: `settings.json` keeps each as a whole path,
+/// or one from `~`, `sdk` and `avd` of `android`. The environment's
+/// variables that name the same, as `ANDROID_HOME` and
+/// `ANDROID_AVD_HOME`, come before them, and with neither Cox looks
+/// where Android Studio puts each.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Android {
+    /// The SDK's folder, which has `emulator` and `platform-tools`.
+    pub sdk: Option<PathBuf>,
+    /// The folder of the virtual devices.
+    pub avd: Option<PathBuf>,
+}
+
+impl Android {
+    /// The key of the SDK's folder within [`ANDROID`].
+    pub const SDK: &str = "sdk";
+
+    /// The key of the virtual devices' folder within [`ANDROID`].
+    pub const AVD: &str = "avd";
+
+    /// What `kept`, the settings' `android`, names, for a human whose
+    /// home directory is `user`: a folder that is not named by a whole
+    /// path, or one from `~`, is left out.
+    fn of(kept: Option<&Value>, user: Option<&Path>) -> Self {
+        let folder = |key: &str| {
+            let named = crate::home::expanded_in(kept?.get(key)?.as_str()?, user)?;
+            named.is_absolute().then_some(named)
+        };
+        Self {
+            sdk: folder(Self::SDK),
+            avd: folder(Self::AVD),
+        }
+    }
+}
+
+/// Where the Android SDK and its virtual devices are, as `settings.json`
+/// says now: read each time, so that a change holds without Cox starting
+/// again.
+#[must_use]
+pub fn android() -> Android {
+    Android::of(kept(ANDROID).as_ref(), crate::home::home().as_deref())
+}
+
 /// What this Cox's `settings.json` holds as `key`, as it is written, if
 /// it holds it.
 #[must_use]
@@ -987,11 +1036,33 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        By, IDLE, MACHINE_COX, MACHINE_DATA, Machine, Saved, SearchEngine, Server, Start, Style,
-        Subagents, Translation, folder_of, keep_home_in, keep_in, within,
+        Android, By, IDLE, MACHINE_COX, MACHINE_DATA, Machine, Saved, SearchEngine, Server, Start,
+        Style, Subagents, Translation, folder_of, keep_home_in, keep_in, within,
     };
     use crate::testing::TempDir;
     use serde_json::json;
+
+    #[test]
+    fn androids_folders_are_read_where_they_are_absolute_paths() {
+        let user = Some(Path::new("/home/me"));
+        let kept = json!({"sdk": "/opt/android-sdk", "avd": "~/avd"});
+        assert_eq!(
+            Android::of(Some(&kept), user),
+            Android {
+                sdk: Some(PathBuf::from("/opt/android-sdk")),
+                avd: Some(PathBuf::from("/home/me/avd")),
+            }
+        );
+        let only_sdk = Android {
+            sdk: Some(PathBuf::from("/opt/android-sdk")),
+            avd: None,
+        };
+        assert_eq!(Android::of(Some(&kept), None), only_sdk);
+        let kept = json!({"sdk": "android-sdk", "avd": 3});
+        assert_eq!(Android::of(Some(&kept), user), Android::default());
+        assert_eq!(Android::of(Some(&json!("/opt")), user), Android::default());
+        assert_eq!(Android::of(None, user), Android::default());
+    }
 
     #[test]
     fn the_home_is_read_and_kept_beside_what_else_the_file_holds() {

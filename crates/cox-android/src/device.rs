@@ -113,16 +113,23 @@ pub enum Input {
     Wheel { dx: i32, dy: i32 },
 }
 
+/// What a device's emulator is started with.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Emulator {
+    /// Its program, if an SDK has one (see [`crate::sdk::emulator`]).
+    pub program: Option<PathBuf>,
+    /// The AVDs' folder it is told of, as its `ANDROID_AVD_HOME`, when
+    /// its own environment does not lead it to the device (see
+    /// [`crate::avd::for_emulator`]).
+    pub avds: Option<PathBuf>,
+}
+
 impl Device {
     /// The emulator of `device`, by its name as `emulator -avd` takes it:
-    /// reached if it runs, or else started with `program`, booting as
-    /// `boot` says.
+    /// reached if it runs, or else started as `emulator` says, booting
+    /// as `boot` says.
     #[must_use]
-    pub fn open(
-        program: Option<PathBuf>,
-        device: &str,
-        boot: Boot,
-    ) -> (Self, UnboundedReceiver<Event>) {
+    pub fn open(emulator: Emulator, device: &str, boot: Boot) -> (Self, UnboundedReceiver<Event>) {
         let (to, from_tab) = unbounded_channel();
         let (events, from_device) = unbounded_channel();
         let this = Self {
@@ -134,7 +141,7 @@ impl Device {
         };
         let worker = Worker {
             device: device.to_owned(),
-            program,
+            emulator,
             boot,
             events,
             newest: this.newest.clone(),
@@ -194,7 +201,7 @@ impl Drop for Device {
 /// The thread's end of one emulator.
 struct Worker {
     device: String,
-    program: Option<PathBuf>,
+    emulator: Emulator,
     boot: Boot,
     events: UnboundedSender<Event>,
     newest: Arc<Newest>,
@@ -329,6 +336,7 @@ impl Worker {
     /// on a port free now, which asks for no token.
     fn start(&self) -> anyhow::Result<(Running, tokio::process::Child)> {
         let program = self
+            .emulator
             .program
             .as_deref()
             .ok_or_else(|| anyhow::anyhow!("no Android SDK's emulator is found"))?;
@@ -337,6 +345,9 @@ impl Worker {
         command
             .args(["-avd", &self.device, "-grpc", &port.to_string()])
             .args(["-qt-hide-window", "-no-boot-anim"]);
+        if let Some(avds) = &self.emulator.avds {
+            command.env("ANDROID_AVD_HOME", avds);
+        }
         if self.boot.cold {
             command.arg("-no-snapshot-load");
         }
