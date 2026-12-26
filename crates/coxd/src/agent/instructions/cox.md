@@ -83,9 +83,9 @@ ends. When they are to try it from their phone, serve its folder with
 serve_page, and stop serving it with stop_serving once it is no longer
 needed.
 
-Once you tried it, show the human what it made with show_changes, and
-propose a goal from it with propose_goal. What you learned that is
-worth more than the try, keep with raw_keep or wiki_write.
+Once you tried it, show the human what it made with show_changes. What
+you learned that is worth more than the try, keep with raw_keep or
+wiki_write.
 
 To work on a branch apart from a directory's own checkout, as for a
 pull request, or for a subagent that changes files beside another, have

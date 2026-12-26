@@ -10,7 +10,7 @@
 //! each line on a step and the reply, each subagent opened and done, the
 //! commits, the pull requests opened, merged and closed, and their CI
 //! ended, each turn's end, and how what ran after it went, the chat's
-//! goal and its triggers, with the end of what one that failed printed,
+//! triggers, with the end of what one that failed printed,
 //! and the commands its agent ran that ran long or failed, those it ran
 //! one after another together, under what it said before them. A command
 //! opens laid out to read, with what it printed, once the human opens it,
@@ -386,8 +386,8 @@ fn of_command(command: &KeptCommand) -> Value {
 }
 
 /// How what ran as each turn of `kept` ended went, or as something else
-/// happened in it, as its goal being met: each of the chat's goal and its
-/// triggers that ran, or runs, with how it went, and, for one that failed
+/// happened in it, as its agent writing a page of the wiki: each of the
+/// chat's triggers that ran, or runs, with how it went, and, for one that failed
 /// or could not run, the end of what it printed, or why, and the event
 /// it ran on, if it ran on one. One whose turn did not come, as one after
 /// one that failed, tells nothing.
@@ -664,7 +664,6 @@ mod tests {
             project: "/src/app".into(),
             asking: false,
             unread: false,
-            goal: None,
             working: false,
             background: Vec::new(),
             parent: None,
@@ -1140,7 +1139,9 @@ mod tests {
             threads: Vec::new(),
             subagents: Vec::new(),
             steps: Vec::new(),
-            // Kept as the turn ended, in the same millisecond.
+            // Kept as the turn ended, in the same millisecond: by the
+            // names an earlier Cox kept of a chat's goal, which tell as a
+            // trigger's do.
             milestones: vec![
                 (
                     at(10, 5),

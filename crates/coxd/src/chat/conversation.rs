@@ -2,8 +2,8 @@
 //! without GPUI: the conversation, as the agent's events change it, and
 //! the commands the human's lines turn into (see [`crate::agent`]).
 //!
-//! The goal and the triggers that run as a turn ends, or as something
-//! else happens, live in `checks`.
+//! The triggers that run as a turn ends, or as something else happens,
+//! live in `checks`.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt::Write as _;
@@ -18,7 +18,6 @@ pub use cox_core::entry::{
     Proposal, Proposed, Question, QuestionAnswer, QuestionOption, Report, Reports, Revision,
     Reworded, Stands, Step, StepState, StepsDone, TerminalLogin, ToolCallResult, Wake, WokenBy,
 };
-use cox_core::goal;
 use cox_core::settings::Setting;
 use cox_core::store::ChatId;
 use cox_core::store::{Ended as TurnOver, TurnEnd};
@@ -29,7 +28,7 @@ use crate::chat::spent::Spent;
 
 mod checks;
 
-use checks::{At, Checks, Met};
+use checks::Checks;
 pub use checks::{Came, Does, Due, Happened};
 
 /// Whose move it is.
@@ -45,9 +44,7 @@ pub enum State {
     /// The human asked the agent to stop the turn, and it has not ended
     /// yet.
     Stopping,
-    /// The turn ended, and the command of the chat's goal runs, or its
-    /// judge is asked, to see whether the goal is met, or one of the
-    /// triggers due runs.
+    /// The turn ended, and one of the triggers due runs.
     Checking,
     /// The connection has closed; nothing more can be sent.
     Closed,
@@ -108,9 +105,9 @@ fn tokens(count: u64) -> String {
     }
 }
 
-/// How many turns a chat takes toward its goal on one line of the human's,
-/// at most.
-pub const GOAL_TURNS: usize = 10;
+/// How many turns a chat takes on one line of the human's, at most, as
+/// the triggers that run as a turn ends send its agent on.
+pub const LINE_TURNS: usize = 10;
 
 /// How alike a step of a plan must read to one of the plan before, as
 /// [`alike`] measures it, to be that step reworded, which keeps what it
@@ -121,8 +118,8 @@ const REWORDED: f64 = 0.5;
 /// [`Entry::PlanRevised`]): its last takes in each change after it.
 const REVISIONS: usize = 10;
 
-/// The most of what the goal's command printed, or its judge said, that
-/// the agent is told, in characters, from the end.
+/// The most of what a trigger's command printed, or its agent said, that
+/// the chat's agent is told, in characters, from the end.
 const OUTPUT_TAIL: usize = 4000;
 
 /// What a trigger that gathers what the human needs to answer a
@@ -135,53 +132,6 @@ pub enum Gathered {
     Printed(Ran),
     /// Why it could not run.
     Broken(String),
-}
-
-/// What a chat works until, and how far it has come.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct Goal {
-    /// The goal, as the human set it.
-    what: goal::Goal,
-    /// How many turns the agent has taken toward it on the human's last
-    /// line.
-    turns: usize,
-}
-
-impl Goal {
-    fn new(what: goal::Goal) -> Self {
-        Self { what, turns: 0 }
-    }
-
-    /// The goal, as the human set it.
-    #[must_use]
-    pub fn what(&self) -> &goal::Goal {
-        &self.what
-    }
-
-    /// The command, for a goal that is one.
-    #[must_use]
-    pub fn command(&self) -> Option<&str> {
-        self.what.command()
-    }
-
-    /// The words, for a goal that is words.
-    #[must_use]
-    pub fn words(&self) -> Option<&str> {
-        self.what.words()
-    }
-
-    /// How the goal reads, after "Goal:".
-    #[must_use]
-    pub fn line(&self) -> String {
-        line(&self.what)
-    }
-
-    /// How many turns the agent has taken toward it on the human's last
-    /// line, counting the one that runs.
-    #[must_use]
-    pub fn turns(&self) -> usize {
-        self.turns
-    }
 }
 
 /// The texts of `steps`.
@@ -202,15 +152,6 @@ fn changed_steps(added: &[String], removed: &[String]) -> String {
     lines.join("\n")
 }
 
-/// How `goal` reads, after "Goal:".
-#[must_use]
-pub fn line(goal: &goal::Goal) -> String {
-    match goal {
-        goal::Goal::Command(command) => format!("until `{command}` passes."),
-        goal::Goal::Words(words) => words.clone(),
-    }
-}
-
 /// How a conversation changed, as the daemon, where it goes on, tells the
 /// window that shows it (see [`Conversation::patch`]): the entries that
 /// changed, by their places, and all the rest it holds as it is now.
@@ -222,14 +163,12 @@ pub struct Patch {
     pub entries: Vec<(usize, Entry)>,
     pub state: State,
     pub title: Option<String>,
-    pub goal: Option<Goal>,
     pub settings: Vec<Setting>,
     pub commands: Vec<SlashCommand>,
     /// From a daemon of before the agent asked between turns, it was said
     /// of logging in only.
     #[serde(alias = "before_login")]
     pub before_asking: State,
-    pub keeps: bool,
     /// Whether the agent takes a line into the turn it takes: from a
     /// daemon of before it was said, it does not.
     #[serde(default)]
@@ -319,8 +258,6 @@ pub struct Conversation {
     changed: BTreeSet<usize>,
     /// The title the agent gave its session, if it gave one.
     title: Option<String>,
-    /// What the chat works until, if the human set one.
-    goal: Option<Goal>,
     /// What the agent lets the human choose of its session, such as its
     /// model, each as it is set, once the agent has said, or as it was
     /// kept.
@@ -343,9 +280,6 @@ pub struct Conversation {
     /// what runs as the turn ended ran, which goes on then unless it was
     /// given up meanwhile.
     before_asking: State,
-    /// Whether the chat's agent can keep what it learned in the wiki, so
-    /// that the chat asks the human whether to at its milestones.
-    keeps: bool,
     /// Whether the agent takes a line the human sends while it takes a
     /// turn into that turn, as its session said as it opened.
     steers: bool,
@@ -366,14 +300,6 @@ pub struct Conversation {
     /// What runs as the turn ended, or as something else happened, while
     /// it does.
     checks: Option<Checks>,
-    /// Whether the goal was met as the turn ended, which asks the human
-    /// whether to keep what was learned once the triggers pass too, and
-    /// the host runs the triggers of.
-    met: Met,
-    /// Whether the goal was met as the last turn ended, for as long as
-    /// no later turn ended: what tells a turn that ended with its goal
-    /// met from any other, after its triggers ran.
-    goal_met: bool,
     /// How many turns the chat took on the human's last line.
     turns: usize,
     /// What happened whose triggers wait for the chat to wait for the
@@ -382,9 +308,6 @@ pub struct Conversation {
     /// The triggers `by: this` that told the agent on the last line, by
     /// their files, which a turn's end does not run again until the next.
     told_line: BTreeSet<PathBuf>,
-    /// What happened on the last line whose triggers ran, as the goal
-    /// being met, which the turns after on the line meet again.
-    raised_line: BTreeSet<&'static str>,
     /// What the session did not offer of the model the agent that opened
     /// the chat asked for, as Cox told it, if anything.
     unoffered: Option<String>,
@@ -417,14 +340,12 @@ impl Conversation {
             state: State::Idle,
             changed: BTreeSet::new(),
             title: None,
-            goal: None,
             settings: Vec::new(),
             commands: Vec::new(),
             spent: None,
             unkept: Unkept::default(),
             last_turn: None,
             before_asking: State::Idle,
-            keeps: true,
             steers: false,
             steering: 0,
             unread: Vec::new(),
@@ -432,12 +353,9 @@ impl Conversation {
             drift: Drift::default(),
             due: Vec::new(),
             checks: None,
-            met: Met::No,
-            goal_met: false,
             turns: 0,
             waiting: VecDeque::new(),
             told_line: BTreeSet::new(),
-            raised_line: BTreeSet::new(),
             unoffered: None,
             steps_made: 0,
             revising: None,
@@ -497,14 +415,12 @@ impl Conversation {
             state: State::Closed,
             changed: BTreeSet::new(),
             title: None,
-            goal: None,
             settings: Vec::new(),
             commands: Vec::new(),
             spent: None,
             unkept: Unkept::default(),
             last_turn: None,
             before_asking: State::Idle,
-            keeps: true,
             steers: false,
             steering: 0,
             unread: Vec::new(),
@@ -512,24 +428,13 @@ impl Conversation {
             drift: Drift::default(),
             due: Vec::new(),
             checks: None,
-            met: Met::No,
-            goal_met: false,
             turns: 0,
             waiting: VecDeque::new(),
             told_line: BTreeSet::new(),
-            raised_line: BTreeSet::new(),
             unoffered: None,
             steps_made,
             revising: None,
         }
-    }
-
-    /// The conversation, of a chat that works toward `goal`, if the human
-    /// set one.
-    #[must_use]
-    pub fn with_goal(mut self, goal: Option<goal::Goal>) -> Self {
-        self.goal = goal.map(Goal::new);
-        self
     }
 
     /// The conversation, of a chat whose agent's plan started the human's
@@ -563,34 +468,6 @@ impl Conversation {
     pub fn with_spent(mut self, spent: Option<Spent>) -> Self {
         self.spent = spent;
         self
-    }
-
-    /// The conversation, of a chat whose agent can keep what it learned
-    /// in the wiki, as `keeps` says, or not, when it has not the tool.
-    #[must_use]
-    pub fn with_keeping(mut self, keeps: bool) -> Self {
-        self.keeps = keeps;
-        self
-    }
-
-    /// Asks the human, on a card, whether to keep what the chat learned
-    /// in the wiki, at the milestone `why` says, when its agent can: once for a line of the
-    /// human's, so that the turn that keeps it, which meets the goal
-    /// again, does not ask again.
-    fn ask_to_keep_here(&mut self, why: &str) {
-        let asked = self
-            .entries
-            .iter()
-            .rev()
-            .take_while(|entry| !matches!(entry, Entry::Human(_)))
-            .any(|entry| matches!(entry, Entry::Keep { .. }));
-        if self.keeps && !asked {
-            self.push(Entry::Keep {
-                why: why.to_owned(),
-                chat: None,
-                kept: None,
-            });
-        }
     }
 
     /// Takes whether the human chose to keep what a chat learned, as
@@ -727,11 +604,9 @@ impl Conversation {
                 .collect(),
             state: self.state,
             title: self.title.clone(),
-            goal: self.goal.clone(),
             settings: self.settings.clone(),
             commands: self.commands.clone(),
             before_asking: self.before_asking,
-            keeps: self.keeps,
             steers: self.steers,
             unread: self.unread.clone(),
             times: changed
@@ -757,11 +632,9 @@ impl Conversation {
             entries,
             state,
             title,
-            goal,
             settings,
             commands,
             before_asking,
-            keeps,
             steers,
             unread,
             times,
@@ -783,11 +656,9 @@ impl Conversation {
         }
         self.state = state;
         self.title = title;
-        self.goal = goal;
         self.settings = settings;
         self.commands = commands;
         self.before_asking = before_asking;
-        self.keeps = keeps;
         self.steers = steers;
         self.unread = unread;
     }
@@ -1126,33 +997,6 @@ impl Conversation {
     fn new_line(&mut self) {
         self.turns = 1;
         self.told_line.clear();
-        self.raised_line.clear();
-        if let Some(goal) = &mut self.goal {
-            goal.turns = 1;
-        }
-    }
-
-    /// What the chat works until, if the human set a goal.
-    #[must_use]
-    pub fn goal(&self) -> Option<&Goal> {
-        self.goal.as_ref()
-    }
-
-    /// Sets the chat to work toward `goal`, or, given `None`, toward no
-    /// goal, and notes so. A check of the goal that runs is given up.
-    pub fn set_goal(&mut self, goal: Option<goal::Goal>) {
-        if goal.as_ref() == self.goal.as_ref().map(Goal::what) {
-            return;
-        }
-        self.goal = goal.map(Goal::new);
-        let note = match &self.goal {
-            Some(goal) => format!("Goal: {}", goal.line()),
-            None => "The goal is cleared.".to_owned(),
-        };
-        self.push(Entry::Note(note));
-        if self.checks.is_some() {
-            self.stop_checks(CheckState::Waiting);
-        }
     }
 
     /// Shows what the agent proposes, `proposed`, for the human to answer,
@@ -1255,12 +1099,6 @@ impl Conversation {
     /// The entry of [`Self::asked_at`].
     fn asked_entry(&self) -> Option<&Entry> {
         self.asked_at().map(|index| &self.entries[index])
-    }
-
-    /// Whether the goal was met as the last turn ended.
-    #[must_use]
-    pub fn goal_met(&self) -> bool {
-        self.goal_met
     }
 
     /// What the agent waits on the human to answer, while it does: the
@@ -1688,8 +1526,8 @@ impl Conversation {
     }
 
     /// The turn ended as `reason` says: a turn the agent ended as it
-    /// does, having done what it was asked, is when the goal is looked
-    /// at, and the triggers due run.
+    /// does, having done what it was asked, is when the triggers due
+    /// run.
     fn turn_ended(&mut self, reason: StopReason) {
         self.turn_over(super::meter::ended_for(reason), None);
         if let Some(note) = ended(reason) {
@@ -1706,16 +1544,9 @@ impl Conversation {
         let mut due = std::mem::take(&mut self.due);
         due.retain(|due| !matches!(due.does, Does::Tell(_)) || !self.told_line.contains(&due.file));
         let mut rest = VecDeque::from(due);
-        let first = if self.goal.is_some() {
-            Some(At::Goal)
-        } else {
-            rest.pop_front().map(At::Trigger)
-        };
-        self.goal_met = false;
-        match first {
-            Some(at) if reason == StopReason::EndTurn && self.state == State::Busy => {
-                self.met = Met::No;
-                self.run_checks(at, rest, None);
+        match rest.pop_front() {
+            Some(first) if reason == StopReason::EndTurn && self.state == State::Busy => {
+                self.run_checks(first, rest, None);
             }
             _ => self.state = State::Idle,
         }
@@ -2000,8 +1831,7 @@ impl Conversation {
 
     /// What the agent told in the last turn, whole, as [`Self::last_told`]
     /// says, but for what ran as the turn ended and the notes it added,
-    /// which the judge of the goal, or the agent of a trigger, is not told
-    /// as the turn's.
+    /// which the agent of a trigger is not told as the turn's.
     #[must_use]
     pub fn turn_told(&self) -> Option<&str> {
         let start = self
@@ -4473,7 +4303,6 @@ mod tests {
             content: None,
             options: vec!["Allow".to_owned(), "Reject".to_owned()],
         });
-        conversation.set_goal(Some(goal::Goal::Command("make".to_owned())));
         conversation.note("A trigger ran.".to_owned());
 
         assert_eq!(conversation.asking_for(), Some("Run make"));
@@ -4819,16 +4648,16 @@ mod tests {
     fn a_proposal_waits_for_the_human_to_answer_it() {
         let mut conversation = Conversation::new();
         conversation.submit("greet the user");
-        let make = Proposed::Goal("$ make".to_owned());
+        let about = Proposed::About("A greeter of users.".to_owned());
         let name = Proposed::Name("greeter".to_owned());
-        conversation.propose(make.clone(), Some("make builds it".to_owned()));
+        conversation.propose(about.clone(), Some("It greets them.".to_owned()));
         conversation.propose(name.clone(), Some(" ".to_owned()));
         assert_eq!(
             conversation.entries()[1..],
             [
                 Entry::Proposal(Proposal {
-                    proposed: make.clone(),
-                    why: Some("make builds it".to_owned()),
+                    proposed: about.clone(),
+                    why: Some("It greets them.".to_owned()),
                     answer: None,
                 }),
                 Entry::Proposal(Proposal {
@@ -4838,12 +4667,11 @@ mod tests {
                 }),
             ]
         );
-        // Proposing sets nothing, nor holds up the turn.
-        assert_eq!(conversation.goal(), None);
+        // Proposing does not hold up the turn.
         assert_eq!(conversation.state(), State::Busy);
         conversation.take_changed();
 
-        assert_eq!(conversation.proposed(1), Some(&make));
+        assert_eq!(conversation.proposed(1), Some(&about));
         assert_eq!(conversation.proposed(2), Some(&name));
         conversation.answer_proposal(1, Answer::Set);
         assert_eq!(conversation.take_changed(), [1]);

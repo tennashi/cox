@@ -831,7 +831,7 @@ mod tests {
 
     #[test]
     fn the_forms_keep_control_w_and_g_t() {
-        for region in [Region::Goal, Region::Settings] {
+        for region in [Region::Renaming, Region::Settings] {
             for keys in [&["ctrl-w"][..], &["ctrl-w", "h"], &["g", "t"]] {
                 assert_eq!(
                     Keymap::VIM.answer(Mode::Normal, region, keys),
@@ -841,7 +841,7 @@ mod tests {
             }
         }
         assert_eq!(
-            Keymap::VIM.answer(Mode::Normal, Region::Goal, &["g"]),
+            Keymap::VIM.answer(Mode::Normal, Region::Renaming, &["g"]),
             Answer::None
         );
         assert_eq!(
@@ -1029,7 +1029,7 @@ mod tests {
             answer(Region::Playground, &["shift-o"]),
             Answer::Act(Command::Insert(Place::LineAbove))
         );
-        for region in [Region::Chat, Region::Goal] {
+        for region in [Region::Chat, Region::Renaming] {
             assert_ne!(
                 answer(region, &["o"]),
                 Answer::Act(Command::Insert(Place::LineBelow)),
@@ -1095,7 +1095,7 @@ mod tests {
                 );
             }
         }
-        for region in [Region::Android, Region::Goal] {
+        for region in [Region::Android, Region::Renaming] {
             assert_eq!(
                 Keymap::VIM.answer(Mode::Normal, region, &["j"]),
                 Answer::None
@@ -1185,7 +1185,7 @@ mod tests {
                 "{region:?}"
             );
         }
-        for region in [Region::Goal, Region::Address, Region::Command] {
+        for region in [Region::Renaming, Region::Address, Region::Command] {
             assert_eq!(
                 Keymap::VIM.answer(Mode::Normal, region, &["f"]),
                 Answer::None,
@@ -1351,7 +1351,7 @@ mod tests {
         for (mode, region) in [
             (Mode::Insert, Region::Chat),
             (Mode::Insert, Region::Terminal),
-            (Mode::Normal, Region::Goal),
+            (Mode::Normal, Region::Renaming),
         ] {
             assert_eq!(Keymap::VIM.answer(mode, region, &[":"]), Answer::None);
         }
@@ -1399,7 +1399,7 @@ mod tests {
             Answer::None
         );
         assert_eq!(
-            keymap.answer(Mode::Normal, Region::Goal, &["g"]),
+            keymap.answer(Mode::Normal, Region::Renaming, &["g"]),
             Answer::None
         );
     }

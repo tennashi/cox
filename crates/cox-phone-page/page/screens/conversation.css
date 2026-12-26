@@ -6,25 +6,6 @@
   text-transform: uppercase;
 }
 
-/* The goal, over the conversation. */
-.goal {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 12px 0 0;
-  padding: 8px 12px;
-  border-radius: 12px;
-  background: var(--raised);
-  font-size: 13px;
-}
-.goal .what { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.goal code { font-family: var(--mono); font-size: 12.5px; padding: 0; background: none; }
-.goal .turns { display: flex; gap: 3px; }
-.goal .turns span { width: 5px; height: 12px; border-radius: 2px; background: var(--border); }
-.goal .turns .failed { background: var(--failed-mark); }
-.goal .turns .now { background: var(--accent); }
-.goal .count { font-size: 12px; color: var(--faint); }
-
 /* The conversation, down a line on its left, as the window's: who
    speaks is named where they start, with a dot of their color. */
 

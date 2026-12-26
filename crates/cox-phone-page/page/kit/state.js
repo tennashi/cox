@@ -16,7 +16,7 @@ function sideOf(hash) {
 let side = /^#kept\//.test(location.hash) ? "activity" : sideOf(location.hash);
 
 // The conversation shown: a chat's, or, `thread`, the standing thread's.
-let chat = null; // { thread, kept, key, entries, unread, from, state, steers, title, goal, settings, commands }
+let chat = null; // { thread, kept, key, entries, unread, from, state, steers, title, settings, commands }
 
 // What the human opened of the conversation, folded otherwise, as the
 // window keeps it: the work at its first entry, a step, a line.
@@ -79,15 +79,6 @@ function waiting() {
   return listing ? listing.chats.concat(listing.archived).filter(waits) : [];
 }
 
-// A goal as the input that sets it reads it: the chat's, as the list
-// has it, or as its conversation has it, with the turns it took.
-function goalText(goal) {
-  if (goal && goal.what) goal = goal.what;
-  if (!goal) return null;
-  if (goal.Command !== undefined) return `$ ${goal.Command}`;
-  return goal.Words;
-}
-
 function projectName(index) {
   const project = listing && listing.projects[index];
   if (!project) return "";
@@ -118,4 +109,4 @@ function setListing(next) {
   listing = next;
 }
 
-export { PLACES, SIDES, chat, contents, drawnPlaces, goalText, keyOf, listing, onThread, opened, projectName, setChat, setDrawnPlaces, setListing, setSide, shownKept, side, sideOf, standing, thread, waiting, waits };
+export { PLACES, SIDES, chat, contents, drawnPlaces, keyOf, listing, onThread, opened, projectName, setChat, setDrawnPlaces, setListing, setSide, shownKept, side, sideOf, standing, thread, waiting, waits };

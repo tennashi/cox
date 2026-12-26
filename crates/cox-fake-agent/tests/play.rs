@@ -180,7 +180,7 @@ fn a_turn_goes_on_by_itself_after_it_ended() {
 #[test]
 fn each_line_takes_the_first_turn_left_that_answers_it() {
     let scenario = json!({ "turns": [
-        { "when": "judge", "steps": [{ "say": "PASS" }] },
+        { "when": "trigger", "steps": [{ "say": "PASS" }] },
         { "steps": [{ "say": "First." }], "stop": "max_tokens" },
         { "steps": [{ "say": "Second." }] },
     ] });
@@ -189,7 +189,7 @@ fn each_line_takes_the_first_turn_left_that_answers_it() {
     let (sent, answer) = agent.turn("hello");
     assert_eq!(replied(&sent), "First.");
     assert_eq!(answer["result"]["stopReason"], "max_tokens");
-    let (sent, _) = agent.turn("You judge whether the goal is met");
+    let (sent, _) = agent.turn("You run as a trigger, as another chat's turn ends");
     assert_eq!(replied(&sent), "PASS");
     let (sent, _) = agent.turn("and then?");
     assert_eq!(replied(&sent), "Second.");

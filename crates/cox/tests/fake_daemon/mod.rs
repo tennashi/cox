@@ -60,8 +60,8 @@ impl<T: Default> Default for Shared<T> {
     }
 }
 
-/// The agent of each chat started, and of each goal's judge, in the
-/// order they started.
+/// The agent of each chat started, and of each agent a trigger runs, in
+/// the order they started.
 pub type Agents = Shared<Vec<Arc<FakeAgent>>>;
 
 /// The way to the daemon of each chat's agent, in the order they
@@ -105,8 +105,8 @@ pub struct Fakes {
     pub setup: Option<Setup>,
     /// Whether each chat's agent gets the instructions of its project.
     pub instructions: bool,
-    /// Whether the chats run commands, as their goals', in a shell, as a
-    /// terminal would.
+    /// Whether the chats run commands, as their triggers', in a shell, as
+    /// a terminal would.
     pub terminal: bool,
     /// Whether the chats with no such terminal ask their stage, through
     /// the daemon and the window, to run commands, as Cox's chats do.
@@ -223,7 +223,7 @@ impl Spawns for FakeSpawns {
         }
     }
 
-    /// What starts an agent with no chat, such as the judge of a goal,
+    /// What starts an agent with no chat, such as one a trigger runs,
     /// faked and added to the agents like the chats' own.
     fn starts(&self, _: &str) -> Starts {
         let agents = self.0.agents.clone();

@@ -14,7 +14,7 @@
 //! reads a variant it does not know as its `Unknown`, each struct reads
 //! past a field it does not know, and a field added later is read as its
 //! default where an older Cox leaves it out. What a message carries of
-//! the types Cox keeps ([`Attachment`], [`QuestionAnswer`], [`Goal`]) is
+//! the types Cox keeps ([`Attachment`], [`QuestionAnswer`]) is
 //! read as this Cox keeps it: a change to one of those that an older Cox
 //! cannot read moves [`SPEAKS`].
 
@@ -25,7 +25,6 @@ use std::str::FromStr;
 use serde::{Deserialize, Serialize};
 
 use crate::entry::{Attachment, QuestionAnswer};
-use crate::goal::Goal;
 use crate::store::{self, Ended, Rev, TurnEnd};
 
 /// The versions of what is said here that this build speaks, the lowest
@@ -357,11 +356,6 @@ pub enum Order {
         answer: QuestionAnswer,
     },
     Stop,
-    /// Sets the chat's goal, or clears it.
-    SetGoal {
-        #[serde(default)]
-        goal: Option<Goal>,
-    },
     /// Sets the setting `id` of the chat's session to `value`.
     Set {
         id: String,
@@ -412,8 +406,6 @@ pub struct Spec {
     pub allow: Vec<String>,
     #[serde(default)]
     pub reject: Vec<String>,
-    #[serde(default)]
-    pub goal: Option<Goal>,
     #[serde(default)]
     pub model: Option<String>,
     /// The agent to talk to, as home keeps it, when the runner has it
@@ -795,7 +787,6 @@ mod tests {
                 tools: Some(vec!["run_command".to_owned()]),
                 allow: vec!["edit:*".to_owned()],
                 reject: vec!["execute:git push*".to_owned()],
-                goal: Some(Goal::Command("cargo test -p cox-core".to_owned())),
                 model: Some("opus".to_owned()),
                 agent: Some("claude".to_owned()),
                 work: Work {
@@ -815,7 +806,6 @@ mod tests {
                 "tools": ["run_command"],
                 "allow": ["edit:*"],
                 "reject": ["execute:git push*"],
-                "goal": {"Command": "cargo test -p cox-core"},
                 "model": "opus",
                 "agent": "claude",
                 "work": {
@@ -866,12 +856,6 @@ mod tests {
             })),
         );
         crosses(&told(Order::Stop), &told_golden(&json!({"order": "stop"})));
-        crosses(
-            &told(Order::SetGoal {
-                goal: Some(Goal::Words("The tests pass.".to_owned())),
-            }),
-            &told_golden(&json!({"order": "set_goal", "goal": {"Words": "The tests pass."}})),
-        );
         crosses(
             &told(Order::Set {
                 id: "model".to_owned(),
@@ -1195,10 +1179,6 @@ mod tests {
             read::<Order>(json!({"order": "close"})),
             Order::Close { have: None }
         );
-        assert_eq!(
-            read::<Order>(json!({"order": "set_goal"})),
-            Order::SetGoal { goal: None }
-        );
         let spec: Spec = read(json!({
             "project": "cox",
             "title": "Chat",
@@ -1206,10 +1186,23 @@ mod tests {
             "opened_by": "the human",
             "work": {"directory": "cox", "branch": "b", "from": "61790c6"},
         }));
+        // An older Cox may still give a chat a goal: this one opens the
+        // chat without it, and reads the order that sets one as none it
+        // knows.
+        let with_goal: Spec = read(json!({
+            "project": "cox",
+            "title": "Chat",
+            "first_line": "Hi.",
+            "opened_by": "the human",
+            "goal": {"Command": "cargo test -p cox-core"},
+            "work": {"directory": "cox", "branch": "b", "from": "61790c6"},
+        }));
+        assert_eq!(with_goal, spec);
         assert_eq!(
-            (spec.allow, spec.tools, spec.goal),
-            (Vec::new(), None, None)
+            read::<Order>(json!({"order": "set_goal", "goal": {"Words": "The tests pass."}})),
+            Order::Unknown
         );
+        assert_eq!((spec.allow, spec.tools), (Vec::new(), None));
         let batch: Batch = read(json!({"handle": "home-1/42", "from": 2, "to": 2}));
         assert_eq!(batch.head, Stands::default());
         assert_eq!(

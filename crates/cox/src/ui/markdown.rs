@@ -148,7 +148,7 @@ impl Text {
 
     /// The text as [`Text::plain`] has it, but for what it puts between
     /// backticks, which is code, without them, as Cox's notes write a
-    /// command: "Goal met: `cargo test` passed." A backtick with no other
+    /// command: "Ran `cargo test`." A backtick with no other
     /// after it stays as it is.
     #[must_use]
     pub fn noted(text: &str) -> Self {
@@ -667,14 +667,14 @@ mod tests {
             code: true,
             ..Style::default()
         };
-        let noted = Text::noted("Goal met: `cargo test` passed.");
-        assert_eq!(noted.text, "Goal met: cargo test passed.");
+        let noted = Text::noted("Ran `cargo test` again.");
+        assert_eq!(noted.text, "Ran cargo test again.");
         assert_eq!(
             noted.runs,
             vec![
-                (0..10, Style::default()),
-                (10..20, code),
-                (20..28, Style::default()),
+                (0..4, Style::default()),
+                (4..14, code),
+                (14..21, Style::default()),
             ]
         );
         assert_eq!(Text::noted("a lone ` stays"), plain("a lone ` stays"));

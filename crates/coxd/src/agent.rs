@@ -262,7 +262,7 @@ pub struct Agent {
     /// The directory the agent works in.
     pub cwd: PathBuf,
     /// Where what the agent's tools ask of its chat goes, for the chat to
-    /// ask the same of its stage, such as running the command of its goal
+    /// ask the same of its stage, such as running the command of a trigger
     /// in a terminal there; `None` when the agent got no tools of Cox's
     /// own.
     pub tools: Option<UnboundedSender<mcp::ToolRequest>>,
@@ -461,7 +461,7 @@ const NO_AGENT: &str = "Cox was opened without an agent command, and settings.js
 /// Starts `known`, working in `cwd`, an absolute path, with the tools of
 /// `tools`, those of `mcp.json`'s among them called without asking as
 /// `allows` says, its session asked for with `meta` if given, as `start`
-/// says: a chat's agent, or one with no chat, such as the judge of a goal, or
+/// says: a chat's agent, or one with no chat, such as the agent of a trigger, or
 /// the agent that translates the wiki (see [`crate::translate`]).
 pub(crate) fn spawn_known(
     known: Known,
@@ -1459,7 +1459,6 @@ fn told_of_proposal(
     }: &Proposal,
 ) -> String {
     let (what, done) = match proposed {
-        Proposed::Goal(goal) => (format!("the goal: {goal}"), "the human set it"),
         Proposed::Name(name) => (
             format!("the project's name: {name}"),
             "the human renamed the project so",
@@ -1474,11 +1473,10 @@ fn told_of_proposal(
             "the human made it, and the chat moved into it",
         ),
     };
-    let answer = match (proposed, answer) {
-        (_, None) => "the human has not answered",
-        (_, Some(Answer::Dismissed)) => "the human let it be",
-        (Proposed::Goal(_), Some(Answer::Changed)) => "the human changed it, and set that",
-        (_, Some(Answer::Set | Answer::Changed)) => done,
+    let answer = match answer {
+        None => "the human has not answered",
+        Some(Answer::Dismissed) => "the human let it be",
+        Some(Answer::Set | Answer::Changed) => done,
     };
     format!("[you proposed {what}; {answer}]")
 }
@@ -2010,9 +2008,9 @@ mod tests {
             },
             Entry::Reply("Done".to_owned()),
             Entry::Proposal(Proposal {
-                proposed: Proposed::Goal("$ make".to_owned()),
-                why: Some("make builds it".to_owned()),
-                answer: Some(Answer::Changed),
+                proposed: Proposed::Name("greeter".to_owned()),
+                why: Some("It greets the user.".to_owned()),
+                answer: Some(Answer::Set),
             }),
             Entry::Note("Stopped.".to_owned()),
         ];
@@ -2028,7 +2026,7 @@ mod tests {
                  [you asked permission for: Write y.txt; Cox, as the chat is set up, chose: Reject once]\n\n\
                  [you asked the human: Which language?; they answered: Rust, but slowly]\n\n\
                  [you]\nDone\n\n\
-                 [you proposed the goal: $ make; the human changed it, and set that]"
+                 [you proposed the project's name: greeter; the human renamed the project so]"
             ),
             "{told}"
         );

@@ -55,9 +55,6 @@ pub enum Does {
     /// or on a tab of its own.
     Open(Follow),
     Settings,
-    /// Sets the goal of the chat shown, or with nothing after it opens the
-    /// input that sets it.
-    Goal,
     /// Marks the chat shown done, or reopens it once it is.
     Resolve,
     Reload,
@@ -78,8 +75,6 @@ pub enum Does {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Takes {
     Nothing,
-    /// Words of the human's own.
-    Text,
     /// A URL or a file.
     Place,
     /// The name of a chat.
@@ -183,13 +178,6 @@ pub const COMMANDS: &[Entry] = &[
         Takes::Nothing,
         Does::Settings,
         "Open the settings",
-    ),
-    entry(
-        "goal",
-        2,
-        Takes::Text,
-        Does::Goal,
-        "Set the goal of the chat shown",
     ),
     entry(
         "resolve",
@@ -347,7 +335,7 @@ mod tests {
             Ex::parse("  open  example.com "),
             ex("open", false, "example.com")
         );
-        assert_eq!(Ex::parse("goal ship it!"), ex("goal", false, "ship it!"));
+        assert_eq!(Ex::parse("open ship it!"), ex("open", false, "ship it!"));
         assert_eq!(
             Ex::parse("workspace::NewChat"),
             ex("workspace::NewChat", false, "")

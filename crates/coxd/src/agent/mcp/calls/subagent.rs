@@ -11,7 +11,6 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use cox_core::goal::Goal;
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
@@ -151,9 +150,7 @@ pub(super) fn agent_tool() -> Value {
             stage only if this chat does, rejects what this chat's setup rejects too, and \
             allows only a pattern this chat's setup allows as written, or covers with `*` \
             or a kind and `:*`; a chat the human set up with nothing allows nothing, and \
-            the answer says what was held back. `goal` is what the subagent works until it \
-            is met, as a goal the human sets: `$ ` and a shell command, which has to pass, \
-            or words, which an agent judges. `worktree` has Cox \
+            the answer says what was held back. `worktree` has Cox \
             make a Git worktree of one of the project's directories, on a branch, in \
             `worktrees` in the project's folder, for the subagent to work in from the start, \
             as for work that goes on to a pull request; Cox takes it away once the subagent \
@@ -244,11 +241,6 @@ pub(super) fn agent_tool() -> Value {
                     "description": "Patterns of the permission requests to reject once in \
                         the human's place, written as for allow, such as \"edit:*\" or \
                         \"execute:git push*\"; a request both match is rejected.",
-                },
-                "goal": {
-                    "type": "string",
-                    "description": "What the subagent works until it is met: \"$ \" and a \
-                        shell command, which has to pass, or words, which an agent judges.",
                 },
                 "worktree": {
                     "type": "object",
@@ -609,8 +601,16 @@ pub(super) async fn agent(
         said.as_deref(),
     );
     let setup = setup(arguments, context)?;
-    let goal = string(arguments, "goal")?.as_deref().and_then(Goal::parse);
-    let brief = Brief::of(&prompt, said.as_deref(), goal.is_some());
+    let brief = Brief::of(&prompt, said.as_deref());
+    // An agent that still gives it would take the subagent to work until
+    // it is met.
+    if arguments.get("goal").is_some_and(|goal| !goal.is_null()) {
+        return Err(
+            "Cox has no goals any more: say in `prompt` what the subagent is to work until; \
+             what is to be checked as a turn ends is a trigger `on: turn.end` of the project"
+                .to_owned(),
+        );
+    }
     // An agent that still gives it would take the project's own folder for
     // one apart.
     if arguments
@@ -642,7 +642,6 @@ pub(super) async fn agent(
             setup,
             agent: string(arguments, "agent")?.map(String::into_boxed_str),
             model: model.clone().map(String::into_boxed_str),
-            goal,
             within: Box::new(within),
             brief: Box::new(brief),
             answer,
@@ -1139,7 +1138,6 @@ mod tests {
                         setup,
                         agent,
                         model,
-                        goal,
                         within,
                         brief,
                         answer,
@@ -1152,7 +1150,6 @@ mod tests {
                             setup,
                             agent,
                             model,
-                            goal,
                             within,
                             brief,
                             answer,
@@ -1250,7 +1247,6 @@ mod tests {
             "description": "Fix it",
             "prompt": "Fix src/main.rs:12.",
             "context": "Change nothing else.",
-            "goal": "$ cargo test",
         });
 
         agent(&said, &kinds, false, &chats).await.unwrap();
@@ -1264,7 +1260,6 @@ mod tests {
             prompt: 19,
             context: 20,
             places: 1,
-            goal: true,
         };
         assert_eq!(**brief, wrote);
         let told = setup.context.as_deref().unwrap();
@@ -1308,7 +1303,6 @@ mod tests {
                 "stage": "look",
                 "allow": ["read:*"],
                 "reject": ["edit:*"],
-                "goal": "$ cargo test",
             }),
             project.path(),
             &chats,
@@ -1330,7 +1324,6 @@ mod tests {
                 title,
                 setup,
                 model,
-                goal,
                 ..
             },
             ChatRequest::WaitChat { chat: 7, .. },
@@ -1341,7 +1334,6 @@ mod tests {
         assert_eq!(text, "Review the parser's changes.");
         assert_eq!(title.as_deref(), Some("Review the parser"));
         assert_eq!(model.as_deref(), Some("opus"), "the opener's model wins");
-        assert_eq!(goal, &Some(Goal::Command("cargo test".to_owned())));
         assert_eq!(
             setup,
             &Setup {
@@ -1366,10 +1358,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn asks_for_a_worktree_for_the_subagent_and_for_no_sketch() {
+    async fn asks_for_a_worktree_for_the_subagent_and_for_no_sketch_or_goal() {
         let project = TempDir::new();
         let (chats, asked) = unbounded_channel();
-        let window = window(asked, opened(4), vec![Waited::default()]);
+        let opens = window(asked, opened(4), vec![Waited::default()]);
 
         let (error, told) = call(
             json!({
@@ -1383,7 +1375,7 @@ mod tests {
 
         assert!(!error, "{told}");
         drop(chats);
-        let heard = window.await.unwrap();
+        let heard = opens.await.unwrap();
         let [ChatRequest::OpenChat { within, .. }, ..] = &heard[..] else {
             panic!("the window was asked {} times", heard.len());
         };
@@ -1409,6 +1401,33 @@ mod tests {
             let (error, _) = call(arguments.clone(), project.path(), &chats).await;
             assert!(error, "{arguments}");
         }
+        // A goal an agent of an earlier Cox still gives is refused, with
+        // what to do in its place; none, or null, opens the chat as ever.
+        for goal in [json!("$ cargo test"), json!("The tests pass."), json!("")] {
+            let (error, told) = call(
+                json!({ "prompt": "go", "goal": goal }),
+                project.path(),
+                &chats,
+            )
+            .await;
+            assert!(error, "{goal}");
+            assert_eq!(
+                told,
+                "Cox has no goals any more: say in `prompt` what the subagent is to work until; \
+                 what is to be checked as a turn ends is a trigger `on: turn.end` of the project"
+            );
+        }
+        let (chats, asked) = unbounded_channel();
+        let opens = window(asked, opened(5), vec![Waited::default()]);
+        let (error, told) = call(
+            json!({ "prompt": "go", "goal": null }),
+            project.path(),
+            &chats,
+        )
+        .await;
+        assert!(!error, "{told}");
+        drop(chats);
+        assert_eq!(opens.await.unwrap().len(), 2);
     }
 
     #[tokio::test]

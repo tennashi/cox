@@ -797,7 +797,7 @@ enum Ended {
 }
 
 /// Takes the turn that answers `request`, whose text is `text`, as the
-/// prompt asks, or says `verdict` when it asks to judge a goal.
+/// prompt asks, or says `verdict` when it asks to judge.
 async fn take_turn(
     turn: &ConnectionTo<Client>,
     request: &PromptRequest,
@@ -919,8 +919,8 @@ fn texts_of(prompt: &[ContentBlock]) -> Vec<String> {
         .collect()
 }
 
-/// What Cox asks the judge of a goal to end its reply with, which tells
-/// the agent it is asked to judge.
+/// What Cox asks an agent that judges, as a trigger's, to end its reply
+/// with, which tells the agent it is asked to judge.
 const JUDGE_ASKS: &str = "PASS or FAIL";
 
 /// What the agent says as it ends the turn that leaves work running in
@@ -1000,9 +1000,9 @@ async fn compact(cx: &ConnectionTo<Client>, session: &SessionId, turns: &Turns) 
     Ok(())
 }
 
-/// What the agent says when the last of `prompts` asks it to judge a
-/// goal: it finds the goal not met the first time it is asked, and met
-/// from then on. `None` when it is not asked to judge.
+/// What the agent says when the last of `prompts` asks it to judge: it
+/// fails what it judges the first time it is asked, and passes it from
+/// then on. `None` when it is not asked to judge.
 fn judge(prompts: &[Vec<String>]) -> Option<&'static str> {
     let asks = |blocks: &Vec<String>| blocks.concat().contains(JUDGE_ASKS);
     if !prompts.last().is_some_and(asks) {

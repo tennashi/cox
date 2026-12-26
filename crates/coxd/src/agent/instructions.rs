@@ -69,7 +69,7 @@ impl Instructions {
         Self::read_with(folder, Some(crate::settings::workflow().as_path()))
     }
 
-    /// What an agent that is not a chat's, as a goal's judge, is told
+    /// What an agent that is not a chat's, as a trigger's, is told
     /// first: only the instructions of the project, in `folder`, since how
     /// the human works with Cox's tools is for the chats' agents, which
     /// have them. `None` when the project has none.

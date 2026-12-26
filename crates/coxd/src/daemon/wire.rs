@@ -6,7 +6,6 @@
 use std::path::PathBuf;
 
 use cox_core::entry::{Attachment, OnStep, WokenBy};
-use cox_core::goal::Goal;
 use cox_core::store::{BookedWake, ChatId, Habit, Named, ProjectId, Resolved, TurnEnd, Unseen};
 use cox_core::tabs::{KeptTabs, Lines, TabId};
 use serde::{Deserialize, Serialize};
@@ -74,7 +73,6 @@ pub struct ChatRow {
     /// Whether a turn of the human's ended that they have not seen; a
     /// turn of a chat an agent opened is that agent's to read.
     pub unread: bool,
-    pub goal: Option<Goal>,
     /// The chat whose agent opened it, by its key.
     pub parent: Option<u64>,
     /// How its agent is set up, when the chat that opened it said.
@@ -295,7 +293,7 @@ pub struct Listing {
 
 /// The standing thread, as the window and the phones are told it: what a
 /// view of its conversation needs, and its pill. Not a [`ChatRow`]: it
-/// has no project, parent, goal, pull requests or mark of done to read
+/// has no project, parent, pull requests or mark of done to read
 /// off it, and nothing that takes a chat's row can be handed it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StandingRow {
@@ -956,17 +954,12 @@ pub enum ToDaemon {
     TakeBack { key: u64, lines: Vec<u64> },
     /// The human stopped the chat `key`'s turn.
     Stop { key: u64 },
-    /// The human set the goal of the chat `key`, or cleared it.
-    SetGoal { key: u64, goal: Option<Goal> },
     /// The human answered what was proposed at `index` in the chat `key`.
     AnswerProposal {
         key: u64,
         index: usize,
         answer: Answer,
     },
-    /// The human changed the goal proposed at `index` in the chat `key`
-    /// into `goal`, and set it.
-    ChangeProposal { key: u64, index: usize, goal: Goal },
     /// The human chose, on the card at `index` of the chat `key`, whether
     /// to keep what a chat learned in the wiki.
     AnswerKeep { key: u64, index: usize, keep: bool },
@@ -1194,7 +1187,6 @@ mod tests {
             again: false,
             state: State::Idle,
             unread: false,
-            goal: None,
             parent: None,
             setup: None,
             agent: "claude".to_owned(),

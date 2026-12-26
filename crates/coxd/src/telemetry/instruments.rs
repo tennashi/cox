@@ -287,7 +287,6 @@ pub const EVENT: Label = Label {
         "relay",
         "checked",
         "logged_in",
-        "judge",
         "trigger",
         "gathered",
         "gathered_enough",
@@ -581,7 +580,6 @@ pub const ON: Label = Label {
     key: "on",
     values: Values::Listed(&[
         "turn.end",
-        "goal.met",
         "wiki.written",
         "chat.open",
         "plan.changed",

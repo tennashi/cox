@@ -87,7 +87,6 @@ impl Workspace {
                     .gap_1()
                     .p(px(6.))
                     .child(self.render_switcher(cx))
-                    .children(self.render_goal_button(cx))
                     .child(
                         div()
                             .id("fold-chat")
@@ -128,39 +127,6 @@ impl Workspace {
                     .children(self.is_switching().then(|| self.render_list(window, cx))),
             )
             .children(keys_edge(&self.chat_card, window, cx))
-    }
-
-    /// The button at the head of the panel that sets the goal of the chat
-    /// shown, as "Set goal…" in its menu does, so that what the work is to
-    /// come to is a click away, as on the phone: in the accent while the
-    /// chat has a goal.
-    fn render_goal_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        let index = self.chats.shown_index()?;
-        let has_goal = self.chats.get(index)?.goal().is_some();
-        Some(
-            div()
-                .id("goal-button")
-                .debug_selector(|| "goal-button".to_owned())
-                .flex_shrink_0()
-                .size(px(ROW_HEIGHT))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(ROW_RADIUS))
-                .text_color(rgb(if has_goal { ACCENT } else { FAINT }))
-                .text_size(px(15.))
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(HOVER)).text_color(rgb(FOREGROUND)))
-                .tooltip(tip(if has_goal {
-                    "Change the goal"
-                } else {
-                    "Set goal…"
-                }))
-                .child("◎")
-                .on_hint_click(cx.listener(move |workspace, _, window, cx| {
-                    workspace.edit_goal(index, window, cx);
-                })),
-        )
     }
 
     /// The button at the head of the panel that opens the list of the
@@ -781,10 +747,6 @@ impl Workspace {
     pub(super) fn render_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let (at, key) = self.menu?;
         let index = self.index_of(key)?;
-        let has_goal = self
-            .chats
-            .get(index)
-            .is_some_and(|chat| chat.goal.is_some());
         let saves_to_wiki = self.saves_to_wiki(index);
         let resolved = self.chats.get(index).is_some_and(super::Chat::is_resolved);
         let item = |id: &'static str, label: &'static str| crate::ui::menu::item(id, label, "");
@@ -797,16 +759,6 @@ impl Workspace {
             .child(item("rename-chat", "Rename").on_hint_click(
                 cx.listener(move |workspace, _, window, cx| workspace.rename(index, window, cx)),
             ))
-            .child(item("set-goal", "Set goal…").on_hint_click(cx.listener(
-                move |workspace, _, window, cx| {
-                    workspace.edit_goal(index, window, cx);
-                },
-            )))
-            .when(has_goal, |menu| {
-                menu.child(item("clear-goal", "Clear goal").on_hint_click(cx.listener(
-                    move |workspace, _, window, cx| workspace.clear_goal(index, window, cx),
-                )))
-            })
             .when(saves_to_wiki, |menu| {
                 menu.child(
                     item("save-to-wiki", "Save to wiki").on_hint_click(cx.listener(
@@ -844,9 +796,8 @@ fn small(text: &'static str, selector: String) -> AnyElement {
 }
 
 /// What tells of `chat`, on its row or at the head of the panel: a dot
-/// of how it stands, its `name`, the `branch` of
-/// the worktree it works in, and whether it has a goal, each named after
-/// `at`.
+/// of how it stands, its `name`, and the `branch` of the worktree it
+/// works in, each named after `at`.
 fn render_marks(chat: &Chat, at: &str, name: Div, branch: Option<Chip>) -> Vec<AnyElement> {
     let mut marks = Vec::new();
     if let Some((color, filled, mark)) = dot(chat) {
@@ -871,9 +822,6 @@ fn render_marks(chat: &Chat, at: &str, name: Div, branch: Option<Chip>) -> Vec<A
     }
     if let Some(branch) = branch {
         marks.push(render_branch(&branch, at));
-    }
-    if chat.goal.is_some() {
-        marks.push(small("◎", format!("{at}-goal")));
     }
     marks
 }

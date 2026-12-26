@@ -28,11 +28,8 @@ things change often.
   and the code each owns; Cox reads the rest from an index of the code,
   down to each type's fields and functions and where each is used, and
   shows where the names and the code disagree, to talk through.
-- **Goals.** Give a chat a command that has to pass, such as
-  `cargo xtask ci`, or a goal in words that another agent judges. The
-  chat keeps working until the goal is met.
-- **Triggers and schedules.** Run checks or agents when a turn ends, when
-  a goal is met, and on other events, or open a chat on a schedule.
+- **Triggers and schedules.** Run checks or agents when a turn ends and
+  on other events, or open a chat on a schedule.
 - **A wiki.** Agents keep what they learn in Markdown pages (an Obsidian
   vault works), and keep the sources they read. Cox can translate what
   you read into your language.

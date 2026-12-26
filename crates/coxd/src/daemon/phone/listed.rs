@@ -17,7 +17,6 @@
 
 use std::path::Path;
 
-use cox_core::goal::Goal;
 use cox_core::store::{BookedWake, ChatId, Habit, ProjectId, Resolved, TurnEnd};
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
@@ -157,8 +156,6 @@ struct Chat<'a> {
     /// What it needs of the human, which the page counts it by.
     #[serde(skip_serializing_if = "Option::is_none")]
     needs: Option<Needs>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    goal: Option<&'a Goal>,
     parent: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     setup: Option<Apart<'a>>,
@@ -198,7 +195,6 @@ impl<'a> Chat<'a> {
             state: row.state,
             unread: row.unread,
             needs: Needs::of(&Stands::of(row, archived)),
-            goal: row.goal.as_ref(),
             parent: row.parent,
             setup,
             agent: &row.agent,
@@ -285,7 +281,7 @@ mod tests {
         let context = "Keep to this for the whole session. ".repeat(40);
         serde_json::from_value(serde_json::json!({
             "key": 7, "project": 0, "kept": 12, "name": "chat 7", "named": "FirstLine",
-            "open": true, "again": true, "state": "Idle", "unread": false, "goal": null,
+            "open": true, "again": true, "state": "Idle", "unread": false,
             "parent": 3, "setup": { "context": context }, "agent": "claude",
         }))
         .unwrap()

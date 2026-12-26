@@ -105,8 +105,6 @@ pub struct Chat {
     pub asking: bool,
     /// Whether its turn ended while the human was not looking.
     pub unread: bool,
-    /// Its goal, as the human set it, if it has one.
-    pub goal: Option<String>,
     /// Whether its agent takes a turn, or stops one, or works in the
     /// background once its turn ended.
     pub working: bool,
@@ -403,7 +401,6 @@ impl Told {
                 project: folder_of(row.project),
                 asking: row.state == State::Asking,
                 unread: row.unread,
-                goal: row.goal.as_ref().map(cox_core::goal::Goal::input),
                 working: matches!(row.state, State::Busy | State::Checking | State::Stopping)
                     || background,
                 background: if background {
@@ -1051,7 +1048,6 @@ fn waiting_in(told: &Told, root: &Path, now: &dyn Fn(u64) -> Option<commands::No
                 "asks": chat.asking.then(|| now(chat.key).and_then(|now| now.asks)).flatten(),
                 "cut_off": cut_off_of(chat),
                 "resume": chat.resumes(),
-                "goal": chat.goal,
                 "apart": chat.cwd != chat.project,
                 "where": where_of(told, &chat.project),
                 "active": chat.active,
@@ -1193,7 +1189,6 @@ fn row_of(
         "key": chat.key,
         "chat": chat.kept, "takes": takes_a_line(chat), "steers": chat.steers,
         "name": chat.name,
-        "goal": chat.goal,
         "depth": depth,
         "working": chat.working,
         "waits": waits_of(told, chat, depth),
@@ -1541,7 +1536,6 @@ mod tests {
             project: project.to_owned(),
             asking,
             unread,
-            goal: None,
             working: false,
             background: Vec::new(),
             parent: None,
@@ -1602,7 +1596,7 @@ mod tests {
             json!({
                 "key": key, "project": project, "kept": key + 10, "name": format!("chat {key}"),
                 "named": "FirstLine", "open": true, "again": false, "state": state,
-                "unread": false, "goal": null, "parent": null, "setup": null, "ending": false,
+                "unread": false, "parent": null, "setup": null, "ending": false,
                 "agent": "claude", "active": 7,
             })
         };
@@ -1797,7 +1791,6 @@ mod tests {
         asking.kept = Some(kept(1));
         let mut parent = chat(2, &root, &root, false, false);
         parent.working = true;
-        parent.goal = Some("ship it".to_owned());
         let mut subagent = chat(3, &root, &root, false, false);
         subagent.working = true;
         subagent.parent = Some(2);
@@ -1845,7 +1838,6 @@ mod tests {
         // A subagent comes under the chat that opened it, and one whose
         // opener is not at work comes on its own.
         assert_eq!(working, [(2, 0), (3, 1), (5, 0)]);
-        assert_eq!(json["plans"][0]["goal"], "ship it");
         assert_eq!(json["plans"][0]["said"], "step of 2");
         let running = json!({"called": "Wait", "line": "sleep 30"});
         assert_eq!(json["plans"][1]["running"], running);

@@ -2212,9 +2212,7 @@ fn done_on_the_page(message: &mut ToDaemon) -> Option<Done<'_>> {
         | ToDaemon::AnswerQuestion { key, .. }
         | ToDaemon::TakeBack { key, .. }
         | ToDaemon::Stop { key }
-        | ToDaemon::SetGoal { key, .. }
         | ToDaemon::AnswerProposal { key, .. }
-        | ToDaemon::ChangeProposal { key, .. }
         | ToDaemon::AnswerKeep { key, .. }
         | ToDaemon::Set { key, .. }
         | ToDaemon::SwitchAgent { key, .. }
@@ -3820,7 +3818,7 @@ mod tests {
         let list = |name: &str, spent: bool| -> FromDaemon {
             let mut row = serde_json::json!({
                 "key": 7, "project": 0, "kept": 12, "name": name, "named": "Human",
-                "open": true, "again": true, "state": "Busy", "unread": false, "goal": null,
+                "open": true, "again": true, "state": "Busy", "unread": false,
                 "parent": null, "setup": { "context": "Keep to this." }, "ending": false,
                 "agent": "claude",
             });
@@ -4103,11 +4101,9 @@ mod tests {
                 entries: vec![(0, Entry::Reply(said.into()))],
                 state: State::Idle,
                 title: None,
-                goal: None,
                 settings: Vec::new(),
                 commands: Vec::new(),
                 before_asking: State::Idle,
-                keeps: true,
                 steers: false,
                 unread: Vec::new(),
                 times: Vec::new(),
@@ -4303,11 +4299,9 @@ mod tests {
             ],
             state: State::Asking,
             title: None,
-            goal: None,
             settings: Vec::new(),
             commands: Vec::new(),
             before_asking: State::Idle,
-            keeps: true,
             steers: false,
             unread: Vec::new(),
             times: Vec::new(),
@@ -4434,11 +4428,9 @@ mod tests {
             entries,
             state: State::Idle,
             title: None,
-            goal: None,
             settings: Vec::new(),
             commands: Vec::new(),
             before_asking: State::Idle,
-            keeps: true,
             steers: false,
             unread: Vec::new(),
         };
@@ -4537,11 +4529,9 @@ mod tests {
                     entries,
                     state: State::Idle,
                     title: None,
-                    goal: None,
                     settings: Vec::new(),
                     commands: Vec::new(),
                     before_asking: State::Idle,
-                    keeps: true,
                     steers: false,
                     unread: Vec::new(),
                     times: Vec::new(),
@@ -4585,11 +4575,9 @@ mod tests {
                     entries,
                     state: State::Idle,
                     title: None,
-                    goal: None,
                     settings: Vec::new(),
                     commands: Vec::new(),
                     before_asking: State::Idle,
-                    keeps: true,
                     steers: false,
                     unread: Vec::new(),
                     times: Vec::new(),
@@ -4695,7 +4683,6 @@ mod tests {
             project: project.to_owned(),
             asking: false,
             unread: false,
-            goal: None,
             working: false,
             background: Vec::new(),
             parent: None,

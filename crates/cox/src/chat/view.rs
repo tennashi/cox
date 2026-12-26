@@ -25,9 +25,7 @@
 //! conversation, after its turn too, until the human sends the next line,
 //! and a click on its line folds it to that line. The input, while it is
 //! empty, tells what the chat waits for, when it is not the human's next
-//! line, and the goal the chat works toward, while it has one; the human
-//! sets the goal in an input that opens above it (see
-//! [`ChatView::edit_goal`]).
+//! line.
 //!
 //! A pill above the conversation shows the agent and what it lets the
 //! human choose of its session, such as its model,
@@ -47,7 +45,6 @@ use std::time::Duration;
 const MARKED_FOR: Duration = Duration::from_millis(1600);
 
 use cox_core::entry::{self, Attachment, StepsDone};
-use cox_core::goal;
 use cox_core::store::ChatId;
 use cox_core::tabs::KeptTabs;
 use gpui::{
@@ -60,7 +57,6 @@ use gpui::{
 use crate::chat::region::{self, Described};
 use crate::stage::Stage;
 use crate::ui::drag::{self, Dragging, Drags};
-use crate::ui::icons::{Icon, icon};
 use crate::ui::input::{self, LineInput, Submitted};
 use crate::ui::pasteboard::{self, Source};
 use crate::ui::selected::{self, Selected};
@@ -69,15 +65,10 @@ use crate::ui::text::Reading;
 use crate::ui::text::cursor::Step;
 use crate::ui::{Copy, Panel, tip};
 use coxd::agents::Agents;
-use coxd::chat::conversation::{
-    Answer, Conversation, Entry, GOAL_TURNS, Goal, Patch, Picked, Proposed, QuestionAnswer, State,
-};
+use coxd::chat::conversation::{Answer, Conversation, Entry, Patch, Picked, QuestionAnswer, State};
 use coxd::daemon::Link;
 use coxd::daemon::wire::ToDaemon;
-use coxd::theme::{
-    ACCENT, BORDER, BUTTON, BUTTON_HOVER, CODE_FONT, DIM, FAINT, FOREGROUND, OFFERING_EDGE, RAISED,
-    UI_FONT,
-};
+use coxd::theme::{BUTTON, BUTTON_HOVER, DIM, FAINT, FOREGROUND, OFFERING_EDGE, RAISED, UI_FONT};
 
 use crate::vim::keymap::{self, Across, Motion, Selects};
 
@@ -103,8 +94,6 @@ actions!(
     [
         /// Stops the turn the agent is taking.
         Stop,
-        /// Leaves the chat's goal as it was.
-        CancelGoal,
         /// Closes the input of the human's own answer to a question,
         /// leaving the answer as it was.
         CancelOther,
@@ -119,9 +108,6 @@ pub(crate) const KEY_CONTEXT: &str = "Conversation";
 /// The key context of the conversation, while it has the keyboard, for
 /// Vim's keys to move a cursor through it.
 pub(crate) const READING: &str = "ChatReading";
-
-/// The key context of the input that sets the chat's goal.
-pub(crate) const GOAL: &str = "Goal";
 
 /// The key context of the input of the human's own answer to a question
 /// the agent asks.
@@ -143,7 +129,6 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("escape", Stop, Some(KEY_CONTEXT)),
         // The secondary key is Command on macOS, Control elsewhere.
         KeyBinding::new("secondary-c", Copy, Some(KEY_CONTEXT)),
-        KeyBinding::new("escape", CancelGoal, Some(GOAL)),
         KeyBinding::new("escape", CancelOther, Some(OTHER)),
     ]);
 }
@@ -160,10 +145,6 @@ pub type ShowChat = Rc<dyn Fn(ChatId, &mut Window, &mut App)>;
 /// Lays the sheet over the window to drag a region on for the chat
 /// given, whose "▭ region" the human pressed.
 pub type LayRegion = Rc<dyn Fn(Entity<ChatView>, &mut Window, &mut App)>;
-
-/// The bar of a turn toward the goal whose check failed: the color of
-/// what failed, dimmed, so that the turn the agent takes stands out.
-const FAILED_TURN: u32 = 0x8c_4a48;
 
 /// How wide the card of the plan in sight is, and how tall its steps grow
 /// before they scroll on their own.
@@ -381,9 +362,6 @@ pub struct ChatView {
     folds: Folds,
     /// Whether the human folded the card of the plan to its line.
     plan_folded: bool,
-    /// The input the human sets the goal in, while it is open, with the
-    /// index of the proposed goal it changes, when it changes one.
-    goal_input: Option<(Entity<LineInput>, Option<usize>, Subscription)>,
     /// What the human picked so far of the questions the agent asks, on
     /// the card of the entry at its index, before they send it.
     draft: Option<(usize, Vec<Picked>)>,
@@ -494,7 +472,6 @@ impl ChatView {
             finding: None,
             folds: Folds::default(),
             plan_folded: false,
-            goal_input: None,
             draft: None,
             other_input: None,
             setting_open: None,
@@ -657,15 +634,6 @@ impl ChatView {
         self.link.send(message);
     }
 
-    /// Sets the chat's goal to `goal`, or clears it, as the input that
-    /// sets the goal does.
-    pub fn set_goal(&self, goal: Option<goal::Goal>) {
-        self.tell(ToDaemon::SetGoal {
-            key: self.key,
-            goal,
-        });
-    }
-
     /// The agents the chat can talk to, when it can choose.
     #[must_use]
     pub fn agents(&self) -> Option<&Agents> {
@@ -719,72 +687,6 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Opens an input above the chat's own, for the human to set the goal:
-    /// words, or `$ ` and the command the chat works until it passes,
-    /// which Enter sets, and Escape leaves as it was. Emptied, the input
-    /// clears the goal.
-    pub fn edit_goal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let line = self
-            .conversation
-            .goal()
-            .map_or_default(|goal| goal.what().input());
-        self.open_goal_input(&line, None, window, cx);
-    }
-
-    /// Opens the input that sets the goal on `line`, which changes the
-    /// goal proposed at `proposal`, when given.
-    fn open_goal_input(
-        &mut self,
-        line: &str,
-        proposal: Option<usize>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let input = cx.new(|cx| {
-            let mut input = LineInput::new(cx);
-            input.set_text(line, cx);
-            input.select_whole(cx);
-            input
-        });
-        let submitted = cx.subscribe_in(&input, window, |view, _, Submitted, window, cx| {
-            view.end_editing_goal(true, window, cx);
-        });
-        window.focus(&input.focus_handle(cx));
-        self.goal_input = Some((input, proposal, submitted));
-        cx.notify();
-    }
-
-    /// Closes the input that sets the goal, setting the goal to what it
-    /// holds when `keep` says to, and brings the keyboard back to the
-    /// chat's input.
-    fn end_editing_goal(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((input, proposal, _)) = self.goal_input.take() else {
-            return;
-        };
-        if keep {
-            let goal = goal::Goal::parse(input.read(cx).text());
-            match proposal {
-                None => self.tell(ToDaemon::SetGoal {
-                    key: self.key,
-                    goal,
-                }),
-                // Emptied, the input changes the goal proposed into none,
-                // and leaves both goals as they were.
-                Some(index) => {
-                    if let Some(goal) = goal {
-                        self.tell(ToDaemon::ChangeProposal {
-                            key: self.key,
-                            index,
-                            goal,
-                        });
-                    }
-                }
-            }
-        }
-        window.focus(&self.input.focus_handle(cx));
-        cx.notify();
-    }
-
     /// The human answered what was proposed at `index`: carry it out, or
     /// let it be.
     fn answer_proposal(&mut self, index: usize, answer: Answer, _: &mut Context<Self>) {
@@ -803,14 +705,6 @@ impl ChatView {
             index,
             keep,
         });
-    }
-
-    /// Opens the input that sets the goal on the goal proposed at `index`,
-    /// for the human to change it before they set it.
-    fn change_proposal(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(goal) = self.conversation.proposed(index).and_then(Proposed::goal) {
-            self.open_goal_input(&goal.input(), Some(index), window, cx);
-        }
     }
 
     /// Whether the chat's agent runs.
@@ -848,12 +742,6 @@ impl ChatView {
     #[must_use]
     pub fn writes_own_answer(&self) -> bool {
         self.other_input.is_some()
-    }
-
-    /// The input the human sets the goal in, while it is open.
-    #[must_use]
-    pub fn goal_input(&self) -> Option<&Entity<LineInput>> {
-        self.goal_input.as_ref().map(|(input, _, _)| input)
     }
 
     /// The stage's tabs, as they are kept, each of a chat by its key,
@@ -1521,39 +1409,21 @@ impl Selected for ChatView {
 }
 
 impl ChatView {
-    /// What the chat waits for, when it is not the human's next line, or
-    /// the goal it works toward, while it has one: what the input shows
-    /// while it is empty.
+    /// What the chat waits for, when it is not the human's next line:
+    /// what the input shows while it is empty.
     #[must_use]
     pub fn waiting(&self) -> Option<String> {
-        let goal = self.conversation.goal();
         match self.conversation.state() {
-            // The goal shows above the conversation.
             State::Idle => None,
-            State::Busy => Some(match goal {
-                Some(goal) => format!(
-                    "The agent works toward the goal, turn {} of {GOAL_TURNS}. Escape stops it.",
-                    goal.turns()
-                ),
-                None if self.conversation.steers() => {
-                    "A line goes into this turn. Escape stops it.".to_owned()
-                }
-                None => "A line waits for this turn to end. Escape stops it.".to_owned(),
+            State::Busy => Some(if self.conversation.steers() {
+                "A line goes into this turn. Escape stops it.".to_owned()
+            } else {
+                "A line waits for this turn to end. Escape stops it.".to_owned()
             }),
-            State::Checking => Some(
-                match (
-                    self.conversation.running_check(),
-                    goal.and_then(Goal::command),
-                ) {
-                    (Some(trigger), _) if trigger != "goal" => {
-                        format!("The trigger `{trigger}` runs. Escape stops it.")
-                    }
-                    (_, Some(command)) => {
-                        format!("Checking the goal: `{command}` runs. Escape stops it.")
-                    }
-                    _ => "Judging the goal. Escape stops it.".to_owned(),
-                },
-            ),
+            State::Checking => Some(match self.conversation.running_check() {
+                Some(trigger) => format!("The trigger `{trigger}` runs. Escape stops it."),
+                None => "A trigger runs. Escape stops it.".to_owned(),
+            }),
             State::Asking => {
                 let count = self.conversation.options_asked();
                 let numbers = if count > 1 {
@@ -1669,7 +1539,6 @@ impl ChatView {
         let placeholder = self.waiting().unwrap_or_else(|| "Reply".to_owned());
         self.input
             .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
-        let goal_input = self.render_goal_input(cx);
         let other_input = self.render_other_input(cx);
         let unread = self.render_unread(cx);
         // As messages, the plan is among the details of the work.
@@ -1678,7 +1547,6 @@ impl ChatView {
             Look::Bubbles => None,
         };
         let details = self.render_details(cx);
-        let goal = self.render_goal();
         let pulls = self.render_pulls(cx);
         div()
             .key_context(KEY_CONTEXT)
@@ -1735,7 +1603,6 @@ impl ChatView {
             .size_full()
             .flex()
             .flex_col()
-            .children(goal)
             .children(pulls)
             .child(
                 div()
@@ -1750,7 +1617,6 @@ impl ChatView {
                     // Drawn after the conversation, over it.
                     .children(plan),
             )
-            .children(goal_input)
             .children(other_input)
             .children(unread)
             .child(
@@ -2101,79 +1967,9 @@ impl ChatView {
             .child(div().size(px(10.)).rounded(px(2.)).bg(rgb(FOREGROUND)))
             .on_hint_click(cx.listener(|view, _, _, cx| view.stop(cx)))
     }
-
-    /// The goal, above the conversation, while the chat has one: what it
-    /// is, and, while the agent works toward it, a bar for each turn its
-    /// line gets, those whose check failed, the one it takes, and the
-    /// rest.
-    fn render_goal(&self) -> Option<impl IntoElement + use<>> {
-        let goal = self.conversation.goal()?;
-        let turns = goal.turns();
-        let what = match goal.command() {
-            Some(command) => div()
-                .font_family(CODE_FONT)
-                .text_size(px(12.5))
-                .child(command.to_owned()),
-            None => div()
-                .text_size(px(13.))
-                .child(goal.words().unwrap_or_default().to_owned()),
-        };
-        let bars = (1..=GOAL_TURNS).map(move |turn| {
-            let color = match turn.cmp(&turns) {
-                std::cmp::Ordering::Less => FAILED_TURN,
-                std::cmp::Ordering::Equal => ACCENT,
-                std::cmp::Ordering::Greater => BORDER,
-            };
-            div().w(px(5.)).h(px(12.)).rounded(px(2.)).bg(rgb(color))
-        });
-        Some(
-            div()
-                .debug_selector(|| "goal".to_owned())
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .mx(px(12.))
-                .mt(px(12.))
-                .px(px(12.))
-                .py(px(8.))
-                .rounded(px(12.))
-                .bg(rgb(RAISED))
-                .child(icon(Icon::Target, 14., ACCENT))
-                .child(div().flex_1().min_w_0().truncate().child(what))
-                .when(turns > 0, |bar| {
-                    bar.child(div().flex_shrink_0().flex().gap(px(3.)).children(bars))
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .text_size(px(12.))
-                                .text_color(rgb(FAINT))
-                                .child(format!("{turns} / {GOAL_TURNS}")),
-                        )
-                }),
-        )
-    }
 }
 
 impl ChatView {
-    /// The input that sets the goal, in place of the line that tells what
-    /// the chat waits for, while it is open.
-    fn render_goal_input(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let (input, _, _) = self.goal_input.as_ref()?;
-        Some(
-            Self::render_input_card("Goal", "words, or $ and a command · Enter sets it")
-                .key_context(GOAL)
-                .debug_selector(|| "goal-input".to_owned())
-                .on_action(cx.listener(|view, _: &CancelGoal, window, cx| {
-                    view.end_editing_goal(false, window, cx);
-                }))
-                .on_mouse_down_out(cx.listener(|view, _, window, cx| {
-                    view.end_editing_goal(true, window, cx);
-                }))
-                .child(input.clone()),
-        )
-    }
-
     /// A card over the chat's input, as the input's own box is drawn but
     /// edged in the accent, for an input that takes `what`, as `hint`
     /// says.

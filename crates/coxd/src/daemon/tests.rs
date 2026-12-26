@@ -5,7 +5,7 @@ use crate::ael::placement::Placement;
 use crate::chat::handover::Brief;
 use std::time::Duration;
 
-use cox_core::entry::ToolCallResult;
+use cox_core::entry::{Check, CheckState, ToolCallResult};
 use cox_core::tabs::KeptTab;
 
 use super::chat::GOES_ON_QUIET;
@@ -118,26 +118,17 @@ fn the_phone_reaches_the_chat_it_named_after_coxd_starts_again() {
     );
 
     let key = key_of(&mut after, named).unwrap();
-    after.act(ToDaemon::SetGoal {
+    after.act(ToDaemon::Rename {
         key,
-        goal: Some(Goal::Words("Meant for Named".to_owned())),
+        name: "Meant for Named".to_owned(),
     });
-    let goals: Vec<_> = store
+    let kept: Vec<_> = store
         .chats()
         .unwrap()
         .into_iter()
-        .map(|chat| (chat.name, chat.goal))
+        .map(|chat| chat.name)
         .collect();
-    assert_eq!(
-        goals,
-        [
-            (
-                "Named".to_owned(),
-                Some(Goal::Words("Meant for Named".to_owned()))
-            ),
-            ("Next".to_owned(), None),
-        ]
-    );
+    assert_eq!(kept, ["Meant for Named", "Next"]);
     let none = store.add_chat(Some(here), "Not listed").unwrap();
     assert_eq!(key_of(&mut after, none), None);
 }
@@ -1080,6 +1071,9 @@ struct Played {
     stage_port: Option<u16>,
     /// The agent it stands for, by the id Cox keeps it by.
     agent: String,
+    /// What its chat asks of its stage, as running a trigger's command in
+    /// a terminal there, when the test plays the stage too.
+    stage: Option<UnboundedReceiver<crate::agent::mcp::ToolRequest>>,
 }
 
 /// Agents the test plays, each kept as it starts, with what else the
@@ -1095,6 +1089,9 @@ struct Others {
     own: Vec<&'static str>,
     /// The agent the settings name for the chats of subagents.
     for_subagents: Option<&'static str>,
+    /// Whether the test plays the stage of each chat, so that a chat has
+    /// a terminal to run a trigger's command in.
+    stage: bool,
 }
 
 impl Spawns for PlayedAgents {
@@ -1141,6 +1138,12 @@ impl Spawns for PlayedAgents {
                 setup,
             } => (None, instructions, setup),
         };
+        let (tools, stage) = if self.1.stage {
+            let (tools, stage) = unbounded_channel();
+            (Some(tools), Some(stage))
+        } else {
+            (None, None)
+        };
         self.0.borrow_mut().push(Played {
             commands: commands_got,
             events: events_sent,
@@ -1151,6 +1154,7 @@ impl Spawns for PlayedAgents {
             told: instructions.map_or_default(|instructions| instructions.prompts()),
             stage_port,
             agent: agent.to_owned(),
+            stage,
         });
         Spawned {
             agent: Agent {
@@ -1159,7 +1163,7 @@ impl Spawns for PlayedAgents {
                 instructions: Vec::new(),
                 setup: None,
                 cwd,
-                tools: None,
+                tools,
                 chat_requests: None,
                 thread: crate::agent::AgentThread::none(),
             },
@@ -1684,7 +1688,6 @@ impl Opener {
                     setup: Setup::default(),
                     agent: None,
                     model: None,
-                    goal: None,
                     within: Box::default(),
                     brief: Box::default(),
                     answer,
@@ -1796,7 +1799,6 @@ fn a_subagent_given_a_worktree_works_in_one_cox_makes_marked_as_its_own() {
                 setup: Setup::default(),
                 agent: None,
                 model: None,
-                goal: None,
                 within: Box::new(Within::Here {
                     project: None,
                     worktree: Some(worktrees::Asked {
@@ -1841,7 +1843,6 @@ fn the_worktree_made_for_a_subagent_goes_once_it_is_done_and_it_is_told() {
                 setup: Setup::default(),
                 agent: None,
                 model: None,
-                goal: None,
                 within: Box::new(Within::Here {
                     project: None,
                     worktree: Some(worktrees::Asked {
@@ -2077,7 +2078,6 @@ async fn looks_in_a_worktree(
             setup: Setup::default(),
             agent: None,
             model: None,
-            goal: None,
             within: Box::new(Within::Here {
                 project: None,
                 worktree: Some(worktrees::Asked {
@@ -3624,7 +3624,6 @@ async fn shop_that_ships(worktree: bool) -> (Opener, ProjectId) {
             setup: Setup::default(),
             agent: None,
             model: None,
-            goal: None,
             within: Box::new(Within::Here {
                 project: None,
                 worktree: worktree.then(|| worktrees::Asked {
@@ -4988,6 +4987,280 @@ fn a_chat_an_older_cox_kept_as_a_sketch_reads_as_one_set_up_to_work_in_its_folde
     });
 }
 
+/// What a Cox that had goals kept of a chat that worked until `make`
+/// passed, each entry as it wrote it.
+const KEPT_TOWARD_A_GOAL: [&str; 11] = [
+    r#"{"human":"fix it"}"#,
+    r#"{"note":"Goal: until `make` passes."}"#,
+    r#"{"proposal":{"goal":"$ make","why":null,"answer":null}}"#,
+    r#"{"reply":"Done."}"#,
+    r#"{"checks":[{"name":"goal","state":"failed","said":"exit code 2"}]}"#,
+    r#"{"cox":"Goal not met: `make` exit code 2. Go on until it passes."}"#,
+    r#"{"reply":"Fixed."}"#,
+    r#"{"checks":[{"name":"goal","state":"passed"}]}"#,
+    r#"{"note":"Goal met: `make` passed."}"#,
+    r#"{"event":{"on":"goal.met","checks":[{"name":"docs","state":"passed"}]}}"#,
+    r#"{"keep":{"why":"The goal is met.","kept":null}}"#,
+];
+
+/// A store kept in `home` as a Cox that had goals left it: the project
+/// `shop`, with the chat "Toward a command", which worked until `make`
+/// passed, and the chat "Toward words", whose goal an agent judged.
+fn store_of_a_cox_with_goals(home: &Path) -> Rc<Store> {
+    let shop = home.join("shop");
+    std::fs::create_dir_all(&shop).unwrap();
+    let path = home.join("chats.sqlite");
+    let store = Store::open(&path).unwrap();
+    let project = store.project(&shop, "shop").unwrap();
+    let command = store.add_chat(Some(project), "Toward a command").unwrap();
+    let words = store.add_chat(Some(project), "Toward words").unwrap();
+    drop(store);
+    let written = rusqlite::Connection::open(&path).unwrap();
+    written
+        .execute(
+            "UPDATE chats SET goal_command = 'make' WHERE id = ?1",
+            [command.number()],
+        )
+        .unwrap();
+    written
+        .execute(
+            "UPDATE chats SET goal_words = 'The greeting names the user.' WHERE id = ?1",
+            [words.number()],
+        )
+        .unwrap();
+    for (number, entry) in (0..).zip(KEPT_TOWARD_A_GOAL) {
+        written
+            .execute(
+                "INSERT INTO entries (chat, number, at, entry) VALUES (?1, ?2, ?3, ?4)",
+                rusqlite::params![command.number(), number, 1_000 + number, entry],
+            )
+            .unwrap();
+    }
+    drop(written);
+    Rc::new(Store::open(&path).unwrap())
+}
+
+/// The entries of [`KEPT_TOWARD_A_GOAL`], as this Cox reads them.
+fn read_toward_a_goal() -> Vec<Entry> {
+    let note = |said: &str| Entry::Note(said.to_owned());
+    let check = |name: &str, state, said: Option<&str>| Check {
+        name: name.to_owned(),
+        state,
+        said: said.map(str::to_owned),
+    };
+    vec![
+        Entry::Human("fix it".to_owned()),
+        note("Goal: until `make` passes."),
+        note("The agent proposed a goal for the chat: $ make"),
+        Entry::Reply("Done.".to_owned()),
+        Entry::Checks(vec![check("goal", CheckState::Failed, Some("exit code 2"))]),
+        Entry::Cox("Goal not met: `make` exit code 2. Go on until it passes.".to_owned()),
+        Entry::Reply("Fixed.".to_owned()),
+        Entry::Checks(vec![check("goal", CheckState::Passed, None)]),
+        note("Goal met: `make` passed."),
+        Entry::Event {
+            on: "goal.met".to_owned(),
+            checks: vec![check("docs", CheckState::Passed, None)],
+        },
+        Entry::Keep {
+            why: "The goal is met.".to_owned(),
+            chat: None,
+            kept: None,
+        },
+    ]
+}
+
+/// The chips of what ran as a turn of the chat `key` ended, or as
+/// something else happened in it, line by line.
+fn chips_of(daemon: &mut Daemon, key: u64) -> Vec<Vec<(String, CheckState)>> {
+    let conversation = daemon.chat(key).unwrap().conversation();
+    conversation
+        .entries()
+        .iter()
+        .filter_map(Entry::checks)
+        .map(|checks| {
+            checks
+                .iter()
+                .map(|check| (check.name.clone(), check.state))
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn a_chat_an_older_cox_kept_with_a_goal_reads_and_takes_a_line_with_nothing_checked() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let store = store_of_a_cox_with_goals(&home);
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+        pump(&mut daemon, &mut heard).await;
+
+        let mut names: Vec<_> = daemon.chats.iter().map(|slot| slot.name.clone()).collect();
+        names.sort();
+        assert_eq!(names, ["Toward a command", "Toward words"]);
+        let talks = Talks::read(&daemon.spawns.agents(), &daemon.store);
+        for name in ["Toward a command", "Toward words"] {
+            let row = daemon.slot(named(&daemon, name)).unwrap().row(&talks);
+            assert!(row.again, "{name}");
+            // An open card that asks whether to keep what it learned
+            // does not have the chat wait on the human.
+            assert_eq!(
+                crate::needs::Needs::of(&crate::needs::Stands::of(&row, false)),
+                None,
+                "{name}"
+            );
+            assert_eq!(serde_json::to_value(&row).unwrap().get("goal"), None);
+        }
+
+        let key = named(&daemon, "Toward a command");
+        let kept = read_toward_a_goal();
+        // The window is told them as the chat has them.
+        let whole = daemon.chat(key).unwrap().conversation().whole();
+        let told: Vec<Entry> = whole
+            .entries
+            .iter()
+            .map(|(_, entry)| entry.clone())
+            .collect();
+        assert_eq!(told, kept);
+        assert_eq!(serde_json::to_value(&whole).unwrap().get("goal"), None);
+        // Another chat's agent reads it too.
+        let reader = named(&daemon, "Toward words");
+        let number = daemon.slot(key).unwrap().kept.unwrap().number();
+        let read = daemon.read_chat(reader, number).unwrap();
+        assert!(read.contains("fix it") && read.contains("Fixed."), "{read}");
+
+        submit(&mut daemon, key);
+        pump(&mut daemon, &mut heard).await;
+        assert_eq!(agents.0.borrow().len(), 1, "its agent starts again");
+        assert_eq!(
+            daemon.chat(key).unwrap().conversation().state(),
+            State::Busy
+        );
+        turn_ends(&agents, 0, Some("Looked."));
+        pump(&mut daemon, &mut heard).await;
+
+        // The turn ends with nothing checked: the chat has no goal.
+        let conversation = daemon.chat(key).unwrap().conversation();
+        assert_eq!(conversation.state(), State::Idle);
+        assert_eq!(conversation.entries()[..kept.len()], kept);
+        let since = &conversation.entries()[kept.len()..];
+        assert!(
+            since.contains(&Entry::Human("work".to_owned())),
+            "{since:?}"
+        );
+        assert!(
+            since.contains(&Entry::Reply("Looked.".to_owned())),
+            "{since:?}"
+        );
+        assert!(
+            !since.iter().any(|entry| matches!(
+                entry,
+                Entry::Checks(_) | Entry::Event { .. } | Entry::Cox(_) | Entry::Keep { .. }
+            )),
+            "{since:?}"
+        );
+        assert!(
+            !format!("{since:?}").to_lowercase().contains("goal"),
+            "{since:?}"
+        );
+        // The card kept open is answered as any is.
+        daemon.act(ToDaemon::AnswerKeep {
+            key,
+            index: kept.len() - 1,
+            keep: false,
+        });
+        assert_eq!(
+            daemon.chat(key).unwrap().conversation().entries()[kept.len() - 1],
+            Entry::Keep {
+                why: "The goal is met.".to_owned(),
+                chat: None,
+                kept: Some(false),
+            }
+        );
+    });
+}
+
+#[test]
+fn a_trigger_runs_as_a_turn_ends_in_a_chat_an_older_cox_kept_with_a_goal() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        workflow_with(
+            &home,
+            "test.md",
+            "---\non: turn.end\nby: shell\n---\ncargo test\n",
+        );
+        let store = store_of_a_cox_with_goals(&home);
+        let agents = Rc::new(PlayedAgents(
+            std::cell::RefCell::default(),
+            Others {
+                stage: true,
+                ..Others::default()
+            },
+        ));
+        let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+        pump(&mut daemon, &mut heard).await;
+        let key = named(&daemon, "Toward a command");
+        let before = chips_of(&mut daemon, key);
+        assert_eq!(
+            before,
+            [
+                vec![("goal".to_owned(), CheckState::Failed)],
+                vec![("goal".to_owned(), CheckState::Passed)],
+                vec![("docs".to_owned(), CheckState::Passed)],
+            ]
+        );
+
+        submit(&mut daemon, key);
+        pump(&mut daemon, &mut heard).await;
+        turn_ends(&agents, 0, Some("Looked."));
+        pump(&mut daemon, &mut heard).await;
+
+        // The trigger's command runs, alone on its line of chips.
+        let asked = agents.0.borrow_mut()[0].stage.as_mut().unwrap().try_recv();
+        let Ok(crate::agent::mcp::ToolRequest::RunCommand {
+            command, answer, ..
+        }) = asked
+        else {
+            panic!("the chat's stage is asked to run the trigger's command");
+        };
+        assert_eq!(command, "cargo test");
+        assert_eq!(
+            daemon.chat(key).unwrap().conversation().state(),
+            State::Checking
+        );
+        assert_eq!(
+            chips_of(&mut daemon, key)[before.len()..],
+            [vec![("test".to_owned(), CheckState::Running)]]
+        );
+
+        let ran = crate::agent::mcp::Ran {
+            output: "test result: ok".to_owned(),
+            ended: crate::agent::mcp::Ended::Exited(0),
+        };
+        answer.send(Ok(ran)).unwrap();
+        pump(&mut daemon, &mut heard).await;
+
+        assert_eq!(
+            daemon.chat(key).unwrap().conversation().state(),
+            State::Idle
+        );
+        let chips = chips_of(&mut daemon, key);
+        assert_eq!(chips[..before.len()], before);
+        assert_eq!(
+            chips[before.len()..],
+            [vec![("test".to_owned(), CheckState::Passed)]]
+        );
+        assert_eq!(
+            prompts_of(&agents, 0).len(),
+            1,
+            "the agent is sent nothing more"
+        );
+    });
+}
+
 /// The key of the chat named `name`.
 fn named(daemon: &Daemon, name: &str) -> u64 {
     let slot = daemon.chats.iter().chain(&daemon.archived);
@@ -5024,7 +5297,6 @@ fn the_number_agent_answered_names_the_same_chat_to_each_tool_once_coxd_starts_a
                     setup: Setup::default(),
                     agent: None,
                     model: None,
-                    goal: None,
                     within: Box::default(),
                     brief: Box::default(),
                     answer,
@@ -6665,7 +6937,6 @@ fn runs_look(daemon: &mut Daemon, key: u64, project: Option<&str>) -> Result<Ope
             setup: Setup::default(),
             agent: None,
             model: None,
-            goal: None,
             within: Box::new(Within::Here {
                 project: project.map(str::to_owned),
                 worktree: None,
@@ -10845,7 +11116,6 @@ fn hands_over(
             setup: Setup::default(),
             agent: None,
             model: None,
-            goal: None,
             within: Box::new(within),
             brief: Box::new(brief),
             answer,
@@ -10906,7 +11176,6 @@ const A_BRIEF: Brief = Brief {
     prompt: 1200,
     context: 300,
     places: 4,
-    goal: true,
 };
 
 #[test]
@@ -10976,7 +11245,6 @@ fn the_telemetry_is_told_how_much_an_agent_said_and_did_as_it_asked_for_a_subage
                 ("chat", "1"),
                 ("child", look.as_str()),
                 ("context.bytes", "300"),
-                ("goal", "true"),
                 ("lead.change", "0"),
                 ("lead.cost", "0.25"),
                 ("lead.delegations", "0"),

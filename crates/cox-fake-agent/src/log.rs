@@ -20,8 +20,8 @@ const STDERR: &str = "cox_acp::stderr";
 const LONGEST_WAIT: u64 = 10_000;
 
 /// The scenario of the chat `chat` in `run`, the text of a run's file, or
-/// of its only chat when `chat` is `None`. A goal's judge is the chat
-/// `judge`.
+/// of its only chat when `chat` is `None`. The agent of a trigger is the
+/// chat `judge`.
 pub fn scenario(run: &str, chat: Option<&str>) -> Result<Value, String> {
     let mut chats: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     for line in run.lines().filter(|line| !line.trim().is_empty()) {

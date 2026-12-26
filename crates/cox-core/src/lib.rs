@@ -4,7 +4,6 @@
 //!
 //! - [`entry`] is what a chat's conversation shows, entry by entry, and
 //!   [`diff`] the lines a change to a file shows in it.
-//! - [`goal`] is what a chat works until, when the human set a goal.
 //! - [`settings`] is what a chat's agent lets the human choose of its
 //!   session, such as its model.
 //! - [`tabs`] is what is kept of a chat's stage.
@@ -24,7 +23,6 @@ pub mod address;
 pub mod diff;
 pub mod entry;
 pub mod folder;
-pub mod goal;
 pub mod list;
 pub mod moved;
 pub mod peer;

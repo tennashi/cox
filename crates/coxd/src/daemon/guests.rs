@@ -16,7 +16,7 @@
 //! order, [`Order::Open`], in a worktree made for it, its agent set up as
 //! the order says but for what a guest does not get (see
 //! [`crate::agent::mcp::for_guest`]), with no stage. From then on it runs
-//! here as any chat does, its goal and its permissions too, whether its
+//! here as any chat does, its permissions too, whether its
 //! home is there or not. Of its home's orders, coxd keeps the last it
 //! took, before it does it, so that an order is done once at most,
 //! however often it comes. Of its homes it keeps nothing: what a home was
@@ -574,7 +574,7 @@ impl Daemon {
                 ));
             }
             match order {
-                Order::Open(spec) if seq == Seq::OPEN => self.open_guest(handle, *spec)?,
+                Order::Open(spec) if seq == Seq::OPEN => self.open_guest(handle, &spec)?,
                 _ if seq == Seq::OPEN => {
                     return Err(format!("the first order of {handle} does not open it"));
                 }
@@ -611,7 +611,7 @@ impl Daemon {
     /// Opens the guest `handle`, as its home's first order, `spec`, says:
     /// in the project named so, made with [`Self::place`] before, in a
     /// worktree made for it of the commit the order names, kept with that
-    /// order taken, and told its first line toward its goal. A worktree
+    /// order taken, and told its first line. A worktree
     /// left there as Cox stopped while it opened the guest before, that
     /// holds nothing past that commit, it takes over (see
     /// [`worktrees::make_or_take_over`]), so that the order sent again
@@ -623,7 +623,7 @@ impl Daemon {
     /// made, as when a worktree there is another chat's or holds work past
     /// the commit, with why: nothing is taken, and a worktree made for it
     /// goes again, for its home to send it again.
-    fn open_guest(&mut self, handle: &Handle, spec: Spec) -> Result<(), String> {
+    fn open_guest(&mut self, handle: &Handle, spec: &Spec) -> Result<(), String> {
         let folder = self.project_folder(&spec.project)?;
         let index = self
             .project_at(&folder)
@@ -640,7 +640,7 @@ impl Daemon {
                 .chain(&self.archived)
                 .any(|slot| slot.kept.is_some_and(|kept| kept.number() == chat))
         })?;
-        let setup = guest_setup(&spec, &made);
+        let setup = guest_setup(spec, &made);
         let agents = self.spawns.agents();
         let agent = spec
             .agent
@@ -686,7 +686,7 @@ impl Daemon {
                 spec.opened_by,
                 handle.home.as_str()
             );
-            chat.tell(&opened_by, &spec.first_line, spec.goal);
+            chat.tell(&opened_by, &spec.first_line);
         }
         Ok(())
     }
@@ -714,11 +714,6 @@ impl Daemon {
             Order::Stop => {
                 if let Some(chat) = self.chat(key) {
                     chat.stop();
-                }
-            }
-            Order::SetGoal { goal } => {
-                if let Some(chat) = self.chat(key) {
-                    chat.set_goal(goal);
                 }
             }
             Order::Set { id, value } => {
@@ -987,7 +982,6 @@ mod tests {
             tools: tools.map(|tools| tools.iter().map(|&tool| tool.to_owned()).collect()),
             allow: vec!["edit:*".to_owned()],
             reject: vec!["execute:git push*".to_owned()],
-            goal: None,
             model: None,
             agent: None,
             work: Work {

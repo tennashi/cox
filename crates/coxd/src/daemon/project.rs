@@ -294,15 +294,6 @@ impl Daemon {
             return;
         }
         match proposed {
-            Proposed::Goal(_) => {
-                let Some(goal) = proposed.goal() else {
-                    return;
-                };
-                chat.answer_proposal(index, answer);
-                if answer == Answer::Set {
-                    chat.set_goal(Some(goal));
-                }
-            }
             Proposed::Name(name) => self.rename_as_proposed(key, index, &name),
             Proposed::About(about) => {
                 chat.answer_proposal(index, Answer::Set);

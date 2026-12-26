@@ -33,22 +33,18 @@ pub struct Brief {
     pub context: u32,
     /// How many places in the code the two name (see [`names_a_place`]).
     pub places: u32,
-    /// Whether a `goal` came with them.
-    pub goal: bool,
 }
 
 impl Brief {
-    /// Measures what the agent wrote as `prompt` and `context`, with a
-    /// `goal` or not.
+    /// Measures what the agent wrote as `prompt` and `context`.
     #[must_use]
-    pub fn of(prompt: &str, context: Option<&str>, goal: bool) -> Self {
+    pub fn of(prompt: &str, context: Option<&str>) -> Self {
         let context = context.unwrap_or_default();
         let bytes = |text: &str| u32::try_from(text.len()).unwrap_or(u32::MAX);
         Self {
             prompt: bytes(prompt),
             context: bytes(context),
             places: places(prompt).saturating_add(places(context)),
-            goal,
         }
     }
 }
@@ -244,7 +240,6 @@ impl Handover {
             ("prompt.bytes", Told::Number(brief.prompt.into())),
             ("context.bytes", Told::Number(brief.context.into())),
             ("places", Told::Number(brief.places.into())),
-            ("goal", Told::Whether(brief.goal)),
             ("lead.seconds", Told::Seconds(age.as_secs_f64())),
             ("lead.cost", Told::Dollars(lead.cost.dollars())),
             ("lead.questions", Told::Number(lead.questions.into())),
@@ -381,16 +376,15 @@ mod tests {
         let prompt = "Fix `crates/coxd/src/daemon.rs:4094` so that Daemon::asked tells it.";
         let context = "Read docs/configuration.md first.";
         assert_eq!(
-            Brief::of(prompt, Some(context), true),
+            Brief::of(prompt, Some(context)),
             Brief {
                 prompt: 68,
                 context: 33,
                 places: 3,
-                goal: true,
             }
         );
         assert_eq!(
-            Brief::of("Find out why the phone is slow.", None, false),
+            Brief::of("Find out why the phone is slow.", None),
             Brief {
                 prompt: 31,
                 ..Brief::default()
@@ -441,7 +435,7 @@ mod tests {
             starts(&telemetry);
             for role in Role::EACH.into_iter().filter(|_| asked) {
                 let handover = Handover {
-                    brief: Brief::of("Look at src/main.rs.", Some("Change nothing."), true),
+                    brief: Brief::of("Look at src/main.rs.", Some("Change nothing.")),
                     lead: Tally::default(),
                     age: Duration::from_secs(3),
                 };

@@ -37,7 +37,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 
 use anyhow::Context as _;
-use cox_core::goal::Goal;
 use cox_core::store::ChatId;
 use cox_core::tabs::Lines;
 use serde_json::{Value, json};
@@ -233,14 +232,6 @@ pub enum ChatRequest {
         caption: Option<String>,
         answer: oneshot::Sender<()>,
     },
-    /// Show the human `goal`, proposed for the chat, for them to set,
-    /// change, or let be, with `why`, if the agent said; answer the goal
-    /// the chat has now, if any.
-    ProposeGoal {
-        goal: Goal,
-        why: Option<String>,
-        answer: oneshot::Sender<Option<Goal>>,
-    },
     /// Show the human `name`, proposed for the chat's project, for them to
     /// rename it to or let be, with `why`, if the agent said; answer the
     /// project's name now, or why it cannot be proposed.
@@ -372,8 +363,7 @@ pub enum ChatRequest {
     /// id, or else to the agent the settings name for subagents, or the
     /// chat's own, whose agent is set up as `setup` says, runs with
     /// `model` as far as its session offers it (see
-    /// [`crate::agent::model`]), works until `goal` is met if given, and
-    /// gets `text` as its first line; answer how the chat goes by, or why
+    /// [`crate::agent::model`]), and gets `text` as its first line; answer how the chat goes by, or why
     /// it could not open. `brief` is how much the agent that asks said,
     /// for the telemetry.
     OpenChat {
@@ -384,7 +374,6 @@ pub enum ChatRequest {
         agent: Option<Box<str>>,
         /// Boxed likewise.
         model: Option<Box<str>>,
-        goal: Option<Goal>,
         /// Where the chat works, beside what its setup says.
         within: Box<Within>,
         /// Boxed likewise.
@@ -1431,7 +1420,7 @@ mod tests {
         let cwd = Path::new("/");
         let listed = answer_now(&ask("tools/list", &json!({})), cwd, &sent).unwrap();
         // Cox's own, the Android emulator's, and the Mac's windows' on macOS.
-        let tools = 39 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
+        let tools = 38 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
         assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), tools);
         let called = ask("tools/call", &json!({ "name": "no_such_tool" }));
         let called = answer_now(&called, cwd, &sent).unwrap();

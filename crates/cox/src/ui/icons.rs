@@ -33,14 +33,13 @@ pub enum Icon {
     Search,
     Settings,
     Sidebar,
-    Target,
     Terminal,
     Trace,
     Window,
 }
 
 impl Icon {
-    const ALL: [Self; 28] = [
+    const ALL: [Self; 27] = [
         Self::Bell,
         Self::Bolt,
         Self::Book,
@@ -65,7 +64,6 @@ impl Icon {
         Self::Search,
         Self::Settings,
         Self::Sidebar,
-        Self::Target,
         Self::Terminal,
         Self::Trace,
         Self::Window,
@@ -98,7 +96,6 @@ impl Icon {
             Self::Search => "icons/search.svg",
             Self::Settings => "icons/settings.svg",
             Self::Sidebar => "icons/sidebar.svg",
-            Self::Target => "icons/target.svg",
             Self::Terminal => "icons/terminal.svg",
             Self::Trace => "icons/trace.svg",
             Self::Window => "icons/window.svg",
@@ -132,7 +129,6 @@ impl Icon {
             Self::Search => include_bytes!("../../assets/icons/search.svg"),
             Self::Settings => include_bytes!("../../assets/icons/settings.svg"),
             Self::Sidebar => include_bytes!("../../assets/icons/sidebar.svg"),
-            Self::Target => include_bytes!("../../assets/icons/target.svg"),
             Self::Terminal => include_bytes!("../../assets/icons/terminal.svg"),
             Self::Trace => include_bytes!("../../assets/icons/trace.svg"),
             Self::Window => include_bytes!("../../assets/icons/window.svg"),
