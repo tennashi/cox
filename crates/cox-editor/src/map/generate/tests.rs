@@ -2098,6 +2098,48 @@ fn a_slice_is_placed_with_no_room_left_for_what_it_leaves_out() {
     }
 }
 
+#[test]
+fn what_those_on_the_left_come_in_at_sits_in_the_left_column() {
+    // The person placed the screen, where the user comes in, at the far
+    // end of the first row.
+    let far = DRIVEN
+        .replace(r#""ui": [60, 80]"#, r#""ui": [700, 80]"#)
+        .replace(r#""util": [700, 80]"#, r#""util": [60, 80]"#);
+    let map = generated(&far, &driven());
+    let at = |level: &Level, id: &str| level.parts[id];
+    // Drawn whole, each driver's way in is in the left column, in the
+    // drivers' order, and every place is still taken once.
+    let whole = &map.levels["app"];
+    assert_eq!(at(whole, "ui"), [60, 80]);
+    assert_eq!(at(whole, "tool"), [60, 280]);
+    assert_eq!(
+        whole.parts.values().copied().collect::<BTreeSet<_>>(),
+        [[60, 80], [380, 80], [700, 80], [60, 280], [380, 280]].into()
+    );
+    // So it is in each driver's slice, closed up over what it leaves out.
+    assert_eq!(at(&slice(&map, "user").levels["app"], "ui"), [60, 80]);
+    // The admin's slice shows the screen too, as an end: there the tool
+    // is first, and the rest keep the places of the first row and the
+    // start of the next.
+    let admin = &slice(&map, "admin").levels["app"];
+    assert_eq!(at(admin, "tool"), [60, 80]);
+    assert_eq!(
+        admin.parts.values().copied().collect::<BTreeSet<_>>(),
+        [[60, 80], [380, 80], [700, 80], [60, 280]].into()
+    );
+}
+
+#[test]
+fn a_driver_a_level_places_on_another_side_pulls_nothing_to_the_left() {
+    let above = DRIVEN
+        .replace(r#""ui": [60, 80]"#, r#""ui": [700, 80]"#)
+        .replace(r#""util": [700, 80]"#, r#""util": [60, 80]"#)
+        .replace(r#""user": ["left", 80]"#, r#""user": ["top", 700]"#);
+    let map = generated(&above, &driven());
+    // The admin's way in is the only one, so it is first.
+    assert_eq!(map.levels["app"].parts["tool"], [60, 80]);
+}
+
 /// The app of [`driven`] with the screen and the core inside one box,
 /// `inner`, which the user comes in at by `way_in`, and whose level has
 /// the lines `inside`; the line to the database leaves `inner`.
