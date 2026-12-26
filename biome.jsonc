@@ -30,7 +30,7 @@
     }
   },
   "overrides": [
-    // The phone's page is four classic scripts that share their top-level
+    // The phone's page is five classic scripts that share their top-level
     // names, strict because each says so, as its tests, which load them as
     // CommonJS, are. Each script lists here what it takes from the others,
     // so that a name neither it nor a browser declares is a mistake.
@@ -44,18 +44,24 @@
         "globals": [
           "askOf",
           "asksNow",
+          "bandOf",
+          "chatsIn",
           "closeHabits",
           "detailsOf",
           "entriesOf",
           "gathers",
           "habits",
           "kindOf",
+          "partWokeIn",
+          "partsOf",
           "queueOf",
           "queueWords",
           "rowsOf",
           "standsWords",
+          "stretchOf",
           "summaryOf",
-          "timedOf"
+          "timedOf",
+          "wakesIn"
         ]
       }
     },

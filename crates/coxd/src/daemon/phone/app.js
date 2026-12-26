@@ -861,7 +861,13 @@ function bookedWakes(booked, lit) {
 // however long the conversation is; the wakes booked are the thread's
 // row's. `sel` is the mark the human tapped, by its key, said in a strip
 // under the lanes; `jump` the entry the conversation goes to once it is
-// drawn.
+// drawn. On the lane of the chats a band shows each stretch chats worked
+// in, as thick as the chats at work at once, and a wake is a thin edge
+// over it, which a dot would hide. A band is tapped by parts, since
+// chats seldom all stop and a stretch lasts for hours: what of it shows,
+// cut at the hours of a day's span and at the quarters of a shorter one.
+// A part is chosen as a mark is, by the key of its stretch and the cut
+// it starts in, and its strip tells the chats that worked in it.
 const pulse = { span: 24, pan: 0, told: null, asked: null, sel: null, jump: null };
 const HOUR = 3600e3;
 const LANES = ["Schedule", "Booked", "Chats"];
@@ -914,7 +920,10 @@ function pulseMarks(row, now) {
   for (const woke of told.woke || []) {
     if (!within(woke.at)) continue;
     const [lane, name] = wokenBy(woke.by);
-    marks.push({ key: `e${woke.entry}`, at: woke.at, lane, came: woke.came || "works", name, line: woke.line || null, entry: woke.entry });
+    const came = woke.came || "works";
+    // A wake on more chats than ended tells of one that asks the human.
+    const asks = lane === "Chats" && came !== "quiet" && woke.by.chats.chats > woke.by.chats.ended;
+    marks.push({ key: `e${woke.entry}`, at: woke.at, lane, came, asks, name, line: woke.line || null, entry: woke.entry });
   }
   for (const due of told.due || []) {
     if (due.at > now && within(due.at)) marks.push({ key: `s${due.at}`, at: due.at, lane: "Schedule", came: "due", name: due.name, line: null });
@@ -941,21 +950,65 @@ async function pulseGo(mark) {
   draw();
 }
 
-// What the mark tapped says, in a strip under the lanes: when, what woke
-// the thread, by name, what it came to, one line of it, `Show`, which
-// goes to it in the conversation, and `Hide`, which puts the strip away.
-function pulseDetail(mark) {
+// A chat that worked in a part of a band, as a row of the strip that
+// opens it: its project, its title, and from when until when it worked,
+// or that it runs or asks still.
+function workedRow(worked) {
+  const until = worked.asks ? "asking" : worked.until == null ? "running" : clock(worked.until);
+  return el("a", { class: "worked-chat", href: `#kept/${worked.chat}` },
+    worked.project ? el("span", { class: "source" }, worked.project) : null,
+    el("span", { class: "name" }, worked.title),
+    el("span", { class: worked.asks ? "lasted asks" : "lasted" }, `${clock(worked.from)}–${until}`));
+}
+
+// From when until when a part of a band lasts, in words: its open end
+// runs still.
+function partWords(part) {
+  return `${clock(part.from)}–${part.runs ? "running" : clock(part.until)}`;
+}
+
+// How many `chats` there are, in words.
+function chatsWords(chats) {
+  return `${chats.length} ${chats.length === 1 ? "chat" : "chats"}`;
+}
+
+// What the mark or the part of a band tapped says, in a strip under the
+// lanes, of its `wakes` and of the `part` chats worked in, if one is of
+// it, with the `chats` that did. Where a wake `leads`, the strip is the
+// wake's: when, what woke the thread, by name, what it came to, one line
+// of it, `Show`, which goes to it in the conversation, then the chats of
+// its part. Where the part leads, the strip is the part's: from when
+// until when it lasts, each chat, which opens it, then each wake of the
+// part in a row. `Hide` puts the strip away.
+function pulseDetail({ wakes, part, chats, leads }) {
+  const hide = el("button", { type: "button", class: "pulse-chip", onclick: () => { pulse.sel = null; draw(); } }, "Hide");
+  const show = (mark) => (mark.entry !== undefined
+    ? el("button", { type: "button", class: "pulse-chip", onclick: () => pulseGo(mark) }, "Show") : null);
+  const came = (mark) => el("span", { class: `came ${mark.asks ? "asks" : mark.came}` }, mark.asks ? "A chat asks" : CAME[mark.came]);
+  const worked = part ? el("div", { class: "worked" }, chats.map(workedRow)) : null;
+  if (leads === "wake") {
+    const mark = wakes[0];
+    return el("div", { class: "pulse-detail" },
+      el("div", { class: "says" },
+        el("span", { class: "when" }, clock(mark.at)),
+        el("span", { class: "source" }, mark.lane),
+        el("span", { class: "name" }, mark.name),
+        came(mark)),
+      el("div", { class: "does" }, el("span", { class: "line" }, mark.line || ""), show(mark), hide),
+      worked);
+  }
   return el("div", { class: "pulse-detail" },
     el("div", { class: "says" },
+      el("span", { class: "when" }, partWords(part)),
+      el("span", { class: "source" }, "Chats"),
+      el("span", { class: "name" }, chatsWords(chats)),
+      hide),
+    worked,
+    wakes.map((mark) => el("div", { class: "does woke" },
       el("span", { class: "when" }, clock(mark.at)),
-      el("span", { class: "source" }, mark.lane),
-      el("span", { class: "name" }, mark.name),
-      el("span", { class: `came ${mark.came}` }, CAME[mark.came])),
-    el("div", { class: "does" },
+      came(mark),
       el("span", { class: "line" }, mark.line || ""),
-      mark.entry !== undefined
-        ? el("button", { type: "button", class: "pulse-chip", onclick: () => pulseGo(mark) }, "Show") : null,
-      el("button", { type: "button", class: "pulse-chip", onclick: () => { pulse.sel = null; draw(); } }, "Hide")));
+      show(mark))));
 }
 
 // `node`, with `value` as the `side` of its style it is placed by: the
@@ -976,6 +1029,13 @@ function drawPulse(row) {
   const span = to - from;
   const along = (at) => `${(((at - from) / span) * 100).toFixed(3)}%`;
   const marks = pulseMarks(row, now);
+  const busy = (pulse.told && pulse.told.busy) || [];
+  const bands = busy.map((stretch) => ({ stretch, band: bandOf(stretch, from, to, now) }))
+    .filter((one) => one.band)
+    .map((one) => ({ ...one, parts: partsOf(one.band, pulse.span === 6 ? HOUR / 4 : HOUR) }));
+  const parts = bands.flatMap(({ stretch, parts }) => parts.map((part) => ({
+    key: `c${stretch.from}:${part.at}`, part, chats: chatsIn(stretch, part, now),
+  })));
   const went = marks.filter((mark) => mark.came !== "due");
   const found = went.filter((mark) => mark.came === "found").length;
   const later = ((row && row.wakes) || []).filter((wake) => wake.at > to).length;
@@ -1013,11 +1073,29 @@ function drawPulse(row) {
         day ? `${two(hour.getMonth() + 1)}/${two(hour.getDate())}` : String(hour.getHours())), "left", along(at)));
     }
   }
+  // A band and its parts are placed by their ends, so that one too
+  // short to show, which is drawn wider, grows back from where the chats
+  // stopped, and one that runs still ends at now. A band's pieces share
+  // its width by the time each lasted.
+  const placed = (node, starts, ends) => {
+    put(node, "right", `${(((to - ends) / span) * 100).toFixed(3)}%`);
+    return put(node, "width", `${(((ends - starts) / span) * 100).toFixed(3)}%`);
+  };
+  const bandOn = ({ band }) => placed(el("div", { class: "band" },
+    band.pieces.map((piece) => put(el("i", { class: `level${piece.level}` }), "flexGrow", String(piece.share))),
+    band.runs && band.asks ? el("b", {}) : null), band.from, band.until);
+  const partOn = ({ key, part, chats }) => placed(el("button", {
+    type: "button",
+    class: `part${part.starts ? " starts" : ""}${part.ends ? " ends" : ""}${pulse.sel === key ? " sel" : ""}`,
+    "aria-label": `${partWords(part)} Chats ${chatsWords(chats)}${chats.some((chat) => chat.asks) ? " A chat asks" : ""}`,
+    onclick: () => { pulse.sel = key; draw(); },
+  }), part.from, part.until);
   const lane = (name) => el("div", { class: "lane" },
+    name === "Chats" ? [bands.map(bandOn), parts.map(partOn)] : null,
     marks.filter((mark) => mark.lane === name).map((mark) => put(el("button", {
       type: "button",
-      class: `mark ${mark.came}${mark.lane === "Booked" ? " booked" : ""}${pulse.sel === mark.key ? " sel" : ""}`,
-      "aria-label": `${clock(mark.at)} ${mark.lane} ${CAME[mark.came]}`,
+      class: `mark ${mark.came}${mark.lane === "Booked" ? " booked" : ""}${mark.lane === "Chats" ? " edge" : ""}${mark.asks ? " asks" : ""}${pulse.sel === mark.key ? " sel" : ""}`,
+      "aria-label": `${clock(mark.at)} ${mark.lane} ${mark.asks ? "A chat asks" : CAME[mark.came]}`,
       onclick: () => {
         pulse.sel = mark.key;
         // A wake booked opens the wakes booked at once, its row lit: what
@@ -1034,12 +1112,29 @@ function drawPulse(row) {
     LANES.map(lane),
     nowShows ? put(el("i", { class: "now-line" }), "left", along(now)) : null,
     nowShows ? put(el("span", { class: "now-label" }, `Now ${two(new Date(now).getHours())}:${two(new Date(now).getMinutes())}`), "left", along(now)) : null);
-  const chosen = marks.find((mark) => mark.key === pulse.sel);
+  const onChats = (mark) => mark.lane === "Chats" && mark.entry !== undefined;
+  const mark = marks.find((one) => one.key === pulse.sel);
+  const tapped = parts.find((one) => one.key === pulse.sel);
+  const partOfWake = (wake) => {
+    const stretch = onChats(wake) ? stretchOf(busy, wake.at, now) : null;
+    const band = stretch && bands.find((one) => one.stretch === stretch);
+    const part = band ? partWokeIn(band.parts, wake.at) : null;
+    return part ? { part, chats: chatsIn(stretch, part, now) } : {};
+  };
+  const chosen = mark
+    ? { wakes: [mark], ...partOfWake(mark), leads: "wake" }
+    : tapped ? { wakes: wakesIn(tapped.part, marks.filter(onChats)), part: tapped.part, chats: tapped.chats, leads: "part" } : null;
+  // The chats of a part scroll in the strip: a strip drawn again
+  // stays where the human scrolled it to.
+  const was = head.pulse.querySelector(".worked");
+  const scrolled = was ? was.scrollTop : 0;
   head.pulse.replaceChildren(top,
     el("div", { class: "lanes" },
       el("div", { class: "names" }, LANES.map((name) => el("span", {}, name))),
       field),
     ...(chosen ? [pulseDetail(chosen)] : []));
+  const worked = head.pulse.querySelector(".worked");
+  if (worked) worked.scrollTop = scrolled;
 }
 
 // Once the conversation is drawn, goes where the ruler was asked to: to
