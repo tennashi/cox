@@ -944,6 +944,7 @@ mod tests {
             to,
             woke: vec![woke("03T13:00", watch(), Some(Came::Quiet), 4)],
             due: Vec::new(),
+            busy: Vec::new(),
         };
         ruler.take(told(to + MINUTE));
         assert_eq!(ruler.marks(&[], now), []);
@@ -987,6 +988,7 @@ mod tests {
                     name: "watch".to_owned(),
                 },
             ],
+            busy: Vec::new(),
         });
         let booked = [
             BookedWake {

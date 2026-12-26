@@ -13,6 +13,7 @@
 //! what was written past a count, and [`Store::keep_synced`] writes that
 //! to a copy of the chat ([`Away`]) once, however often it comes.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
@@ -28,7 +29,7 @@ use crate::settings::Setting;
 use crate::tabs::KeptTabs;
 
 /// The version of the tables below, as `SQLite`'s `user_version` holds it.
-const VERSION: i64 = 39;
+const VERSION: i64 = 40;
 
 const TABLES: &str = "
 CREATE TABLE projects (
@@ -150,6 +151,13 @@ CREATE TABLE shown (
 -- The wakes of the standing thread by when each woke, which its ruler
 -- reads a span of time of without reading the whole conversation.
 CREATE INDEX woke ON entries (chat, entry ->> '$.wake.at') WHERE entry LIKE '{\"wake\":%';
+-- The entries that start a turn of a chat's agent, a line of the human's
+-- or of Cox's, a wake or the reports of chats, by when each was written:
+-- what the stretches chats worked in are read by, as nothing else keeps
+-- when a turn started.
+CREATE INDEX starts ON entries (chat, at) WHERE entry LIKE '{\"human\":%'
+    OR entry LIKE '{\"cox\":%' OR entry LIKE '{\"wake\":%'
+    OR entry LIKE '{\"reports\":%';
 -- How each turn of a chat's agent ended, and when: what the Activity
 -- page tells a chat's story by, as the entries keep no end of a turn
 -- that ended as turns do.
@@ -533,7 +541,16 @@ const UPGRADES: &[&str] = &[
          said TEXT CHECK ((by = 'thread') = (said IS NOT NULL)),
          kept INTEGER NOT NULL
      );",
+    r#"CREATE INDEX starts ON entries (chat, at) WHERE entry LIKE '{"human":%'
+         OR entry LIKE '{"cox":%' OR entry LIKE '{"wake":%'
+         OR entry LIKE '{"reports":%';"#,
 ];
+
+/// What is true of the entries that start a turn of a chat's agent: the
+/// WHERE of the index `starts`, word for word, for SQLite to read that
+/// index, as for the milestones.
+const STARTS: &str = r#"(entry LIKE '{"human":%' OR entry LIKE '{"cox":%'
+     OR entry LIKE '{"wake":%' OR entry LIKE '{"reports":%')"#;
 
 /// The columns [`kept_chat`] reads a chat from.
 const CHAT_COLUMNS: &str =
@@ -1089,6 +1106,26 @@ pub struct KeptStep {
     pub started: Option<i64>,
     /// When it was done, while it is.
     pub done: Option<i64>,
+}
+
+/// A turn of a chat's agent, as [`Store::worked`] reads it: of which
+/// chat, under which chat of the human's, and from when until when.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkedTurn {
+    /// The chat the turn's chat was opened from, however far up: the one
+    /// no chat opened, or the standing thread's agent did. The chat
+    /// itself, when it is one.
+    pub root: ChatId,
+    /// The name of `root`.
+    pub title: String,
+    /// The name of the project of `root`: none for a chat of Cox's own.
+    pub project: Option<String>,
+    pub chat: ChatId,
+    /// When the entry that started it was written, in milliseconds since
+    /// the epoch.
+    pub from: i64,
+    /// When it ended: none for one that runs still.
+    pub until: Option<i64>,
 }
 
 /// Commands a chat's agent ran one after another, with nothing said
@@ -3556,6 +3593,102 @@ impl Store {
         Ok(woke)
     }
 
+    /// The turns of the chats' agents that ran in the span from `from`
+    /// until before `to`, in milliseconds since the epoch, whether they
+    /// started or ended in it or not: those that ended, and that of each
+    /// chat of `running`, which runs still. The standing thread's own
+    /// are left out, and so is a turn whose start is not kept.
+    ///
+    /// A turn started when the first entry that starts one was written
+    /// after the turn before it ended, read by the index of such entries,
+    /// however long the conversations are.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub fn worked(
+        &self,
+        from: i64,
+        to: i64,
+        running: &[ChatId],
+    ) -> anyhow::Result<Vec<WorkedTurn>> {
+        let standing: Option<i64> = self
+            .connection
+            .query_row("SELECT chat FROM standing", [], |row| row.get(0))
+            .optional()?;
+        let mut ended = self.connection.prepare_cached(&format!(
+            "SELECT chat, started, at FROM (
+                 SELECT chat, at, (
+                     SELECT min(entries.at) FROM entries INDEXED BY starts
+                     WHERE entries.chat = turns.chat AND entries.at <= turns.at
+                     AND entries.at > (
+                         SELECT coalesce(max(before.at), 0) FROM turns AS before
+                         WHERE before.chat = turns.chat AND before.at < turns.at)
+                     AND {STARTS}) AS started
+                 FROM turns WHERE at > ?1 AND chat IS NOT ?3)
+             WHERE started < ?2"
+        ))?;
+        let mut turns: Vec<(i64, i64, Option<i64>)> = ended
+            .query_map(params![from, to, standing], |row| {
+                Ok((row.get(0)?, row.get(1)?, Some(row.get(2)?)))
+            })?
+            .collect::<Result<_, _>>()?;
+        let mut started = self.connection.prepare_cached(&format!(
+            "SELECT min(at) FROM entries INDEXED BY starts WHERE chat = ?1
+             AND at > (SELECT coalesce(max(at), 0) FROM turns WHERE chat = ?1)
+             AND {STARTS}"
+        ))?;
+        for chat in running {
+            if Some(chat.0) == standing {
+                continue;
+            }
+            let started: Option<i64> = started.query_row([chat.0], |row| row.get(0))?;
+            turns.extend(
+                started
+                    .filter(|started| *started < to)
+                    .map(|started| (chat.0, started, None)),
+            );
+        }
+        if turns.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut statement = self.connection.prepare_cached(
+            "SELECT chats.id, chats.parent, chats.name, projects.name
+             FROM chats LEFT JOIN projects ON projects.id = chats.project",
+        )?;
+        let chats: HashMap<i64, (Option<i64>, String, Option<String>)> = statement
+            .query_map([], |row| {
+                Ok((row.get(0)?, (row.get(1)?, row.get(2)?, row.get(3)?)))
+            })?
+            .collect::<Result<_, _>>()?;
+        let root = |chat: i64| {
+            let mut root = chat;
+            // No chat is opened from more chats than there are.
+            for _ in 0..chats.len() {
+                match chats.get(&root) {
+                    Some((Some(parent), ..)) if Some(*parent) != standing => root = *parent,
+                    _ => break,
+                }
+            }
+            root
+        };
+        Ok(turns
+            .into_iter()
+            .filter_map(|(chat, from, until)| {
+                let root = root(chat);
+                let (_, title, project) = chats.get(&root)?;
+                Some(WorkedTurn {
+                    root: ChatId(root),
+                    title: title.clone(),
+                    project: project.clone(),
+                    chat: ChatId(chat),
+                    from,
+                    until,
+                })
+            })
+            .collect())
+    }
+
     /// The turn of `chat` that the entry `number` started: the entries
     /// after it, in order, until the next that starts a turn, a line of
     /// the human's or of Cox's, a wake or the reports of chats; and
@@ -4299,7 +4432,8 @@ mod tests {
         Connection::open(&path)
             .unwrap()
             .execute_batch(
-                "DROP TABLE habits;
+                "DROP INDEX starts;
+                 DROP TABLE habits;
                  DROP INDEX woke;
                  DROP TABLE wakes;
                  DROP TABLE standing;
@@ -7152,6 +7286,142 @@ mod tests {
                 .any(|step| step.contains("USING INDEX woke (chat=? AND <expr>>? AND <expr><?)")),
             "{plan:?}"
         );
+    }
+
+    #[test]
+    fn the_turns_that_ran_in_a_span_are_read_each_under_the_chat_it_was_opened_from() {
+        let store = Store::in_memory().unwrap();
+        let thread = store.make_standing("Cox").unwrap().id;
+        let shop = store.project(Path::new("/src/shop"), "shop").unwrap();
+        let work = store.add_chat(Some(shop), "Fix the cart").unwrap();
+        let helper = store
+            .add_chat_under(work, Some(shop), "Run the tests", None, None)
+            .unwrap();
+        let deeper = store
+            .add_chat_under(helper, Some(shop), "Read the log", None, None)
+            .unwrap();
+        let own = store
+            .add_chat_under(thread, None, "Look at the mail", None, None)
+            .unwrap();
+        let said = |chat, number, entry: Entry, at| {
+            store.keep_entry_at(chat, number, &entry, at).unwrap();
+        };
+        let ended = |chat, at| {
+            let end = TurnEnd {
+                at,
+                how: Ended::Done,
+                why: None,
+            };
+            store.keep_turn_end(chat, &end).unwrap();
+        };
+        let human = |line: &str| Entry::Human(line.to_owned());
+        let reports = Entry::Reports(crate::entry::Reports {
+            of: Vec::new(),
+            line: "The tests pass.".to_owned(),
+        });
+        said(work, 0, human("Fix the cart."), 1_000);
+        said(work, 1, Entry::Reply("On it.".to_owned()), 1_100);
+        said(work, 2, human("And the total."), 1_500);
+        ended(work, 2_000);
+        said(
+            work,
+            3,
+            Entry::Cox("The goal is not met.".to_owned()),
+            3_000,
+        );
+        ended(work, 4_000);
+        said(helper, 0, human("Run the tests."), 1_200);
+        ended(helper, 2_500);
+        said(deeper, 0, human("Read the log."), 5_000);
+        said(own, 0, reports, 6_000);
+        said(thread, 0, human("How is the cart?"), 1_000);
+        ended(thread, 1_100);
+
+        let turn = |root, title: &str, project: Option<&str>, chat, from, until| WorkedTurn {
+            root,
+            title: title.to_owned(),
+            project: project.map(str::to_owned),
+            chat,
+            from,
+            until,
+        };
+        let under_work =
+            |chat, from, until| turn(work, "Fix the cart", Some("shop"), chat, from, until);
+        let read = |from, to, running: &[ChatId]| {
+            let mut turns = store.worked(from, to, running).unwrap();
+            turns.sort_by_key(|turn| (turn.from, turn.chat.0));
+            turns
+        };
+        assert_eq!(
+            read(0, 10_000, &[deeper, own, thread, work]),
+            [
+                under_work(work, 1_000, Some(2_000)),
+                under_work(helper, 1_200, Some(2_500)),
+                under_work(work, 3_000, Some(4_000)),
+                under_work(deeper, 5_000, None),
+                turn(own, "Look at the mail", None, own, 6_000, None),
+            ]
+        );
+        assert_eq!(
+            read(2_000, 3_000, &[]),
+            [under_work(helper, 1_200, Some(2_500))]
+        );
+        assert_eq!(
+            read(1_300, 1_400, &[]),
+            [
+                under_work(work, 1_000, Some(2_000)),
+                under_work(helper, 1_200, Some(2_500)),
+            ]
+        );
+        assert_eq!(
+            read(2_600, 5_000, &[deeper]),
+            [under_work(work, 3_000, Some(4_000))]
+        );
+        assert_eq!(read(2_600, 5_001, &[deeper]).len(), 2);
+    }
+
+    #[test]
+    fn the_start_of_a_turn_is_read_by_the_index_not_from_every_entry_of_its_chat() {
+        let store = Store::in_memory().unwrap();
+        let work = store.add_chat(None, "Chat 1").unwrap();
+
+        let plan: Vec<String> = store
+            .connection
+            .prepare(&format!(
+                "EXPLAIN QUERY PLAN SELECT min(at) FROM entries INDEXED BY starts
+                 WHERE chat = ?1 AND at > ?2 AND at <= ?3 AND {STARTS}"
+            ))
+            .unwrap()
+            .query_map(params![work.0, 0, 1], |row| row.get(3))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert!(
+            plan.iter()
+                .any(|step| step.contains("INDEX starts (chat=? AND at>? AND at<?)")),
+            "{plan:?}"
+        );
+    }
+
+    #[test]
+    fn a_database_of_the_version_before_reads_the_turns_that_ran_once_upgraded() {
+        let directory = scratch();
+        let path = directory.path().join("before.sqlite");
+        database_of_version(&path, usize::try_from(VERSION).unwrap() - 1);
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch(
+                r#"INSERT INTO entries (chat, number, at, entry) VALUES (1, 0, 1000, '{"human":"Hi."}');
+                 INSERT INTO turns (chat, at, how) VALUES (1, 2000, 'done');"#,
+            )
+            .unwrap();
+
+        let store = Store::open(&path).unwrap();
+
+        let turns = store.worked(0, 10_000, &[]).unwrap();
+        assert_eq!(turns.len(), 1);
+        assert_eq!((turns[0].from, turns[0].until), (1_000, Some(2_000)));
+        assert_eq!(turns[0].project.as_deref(), Some("cox"));
     }
 
     #[test]
