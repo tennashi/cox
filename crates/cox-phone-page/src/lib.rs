@@ -5,6 +5,11 @@
 //!
 //! The scripts are checked as the phone runs them, by the tests in
 //! `tests`, which Node.js runs (see `cargo xtask ci`).
+//!
+//! The scripts are in folders, one over another (see [`FILES`]), which
+//! the map of Cox draws as the boxes of its "Phone page": `tsconfig.json`
+//! at the top of the repository has the map's indexer read them, with
+//! the TypeScript it read before there was one.
 
 use sha2::{Digest as _, Sha256};
 
