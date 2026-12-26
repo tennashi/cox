@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { rowsOf, entriesOf, summaryOf, detailsOf, timedOf } from "../page/bubbles.js";
+import { rowsOf, entriesOf, summaryOf, detailsOf, timedOf } from "../page/readings/bubbles.js";
 
 const QUIET = "NOTHING TO TELL";
 const cases = JSON.parse(readFileSync(join(import.meta.dirname, "bubbles.json"), "utf8"));

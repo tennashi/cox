@@ -33,7 +33,7 @@
     // The phone's service worker is a classic script, as the page
     // registers it, strict because it says so.
     {
-      "includes": ["crates/cox-phone-page/page/sw.js"],
+      "includes": ["crates/cox-phone-page/page/worker/sw.js"],
       "linter": { "rules": { "suspicious": { "noRedundantUseStrict": "off" } } }
     },
     // Cox's own tabs are classic scripts: each takes `follow` from

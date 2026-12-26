@@ -8,59 +8,69 @@
 
 use sha2::{Digest as _, Sha256};
 
+/// A script of the page at `$at`, as one of the [`FILES`].
+macro_rules! script {
+    ($at:literal) => {
+        ($at, SCRIPT, include_str!(concat!("../page", $at)))
+    };
+}
+
+/// A stylesheet of the page at `$at`, as one of the [`FILES`].
+macro_rules! style {
+    ($at:literal) => {
+        ($at, STYLE, include_str!(concat!("../page", $at)))
+    };
+}
+
 /// The page's files, built into Cox: its path, its type, and what it
-/// holds.
+/// holds. The scripts are in folders that import downward only, in the
+/// order they are listed in here (see `tests/layers.test.js`).
 pub const FILES: &[(&str, &str, &str)] = &[
     (
         "/",
         "text/html; charset=utf-8",
         include_str!("../page/index.html"),
     ),
-    (
-        "/app.js",
-        "text/javascript; charset=utf-8",
-        include_str!("../page/app.js"),
-    ),
-    (
-        "/app.css",
-        "text/css; charset=utf-8",
-        include_str!("../page/app.css"),
-    ),
-    (
-        "/habits.js",
-        "text/javascript; charset=utf-8",
-        include_str!("../page/habits.js"),
-    ),
-    (
-        "/bubbles.js",
-        "text/javascript; charset=utf-8",
-        include_str!("../page/bubbles.js"),
-    ),
-    (
-        "/queue.js",
-        "text/javascript; charset=utf-8",
-        include_str!("../page/queue.js"),
-    ),
-    (
-        "/pulse.js",
-        "text/javascript; charset=utf-8",
-        include_str!("../page/pulse.js"),
-    ),
-    (
-        "/fresh.js",
-        "text/javascript; charset=utf-8",
-        include_str!("../page/fresh.js"),
-    ),
-    (
-        "/habits.css",
-        "text/css; charset=utf-8",
-        include_str!("../page/habits.css"),
-    ),
-    (
-        "/sw.js",
-        "text/javascript; charset=utf-8",
-        include_str!("../page/sw.js"),
-    ),
+    script!("/main/draw.js"),
+    script!("/main/hear.js"),
+    script!("/main/start.js"),
+    script!("/screens/activity.js"),
+    script!("/screens/chat.js"),
+    script!("/screens/conversation.js"),
+    script!("/screens/home.js"),
+    script!("/regions/compose.js"),
+    script!("/regions/head.js"),
+    script!("/regions/pulse.js"),
+    script!("/regions/push.js"),
+    script!("/viewers/changes.js"),
+    script!("/viewers/details.js"),
+    script!("/viewers/habits.js"),
+    script!("/viewers/look.js"),
+    script!("/viewers/pages.js"),
+    script!("/viewers/queue.js"),
+    script!("/viewers/settings.js"),
+    script!("/viewers/shown.js"),
+    script!("/viewers/stage.js"),
+    script!("/viewers/wakes.js"),
+    script!("/parts/entries.js"),
+    script!("/parts/lines.js"),
+    script!("/parts/markdown.js"),
+    script!("/parts/proposals.js"),
+    script!("/parts/shown.js"),
+    script!("/kit/dom.js"),
+    script!("/kit/open.js"),
+    script!("/kit/redraw.js"),
+    script!("/kit/state.js"),
+    script!("/kit/telemetry.js"),
+    script!("/kit/wire.js"),
+    script!("/readings/bubbles.js"),
+    script!("/readings/fresh.js"),
+    script!("/readings/pulse.js"),
+    script!("/readings/queue.js"),
+    script!("/readings/words.js"),
+    style!("/app.css"),
+    style!("/habits.css"),
+    (WORKER, SCRIPT, include_str!("../page/worker/sw.js")),
     (
         "/manifest.webmanifest",
         "application/manifest+json",
@@ -76,15 +86,22 @@ pub const FILES: &[(&str, &str, &str)] = &[
 /// The type of a script, as the [`FILES`] say it.
 const SCRIPT: &str = "text/javascript; charset=utf-8";
 
+/// The type of a stylesheet, as the [`FILES`] say it.
+const STYLE: &str = "text/css; charset=utf-8";
+
 /// The page's own file, which names the others.
 pub const PAGE: &str = "/";
 
+/// The script the page's file names, which imports the others.
+pub const START: &str = "/main/start.js";
+
 /// The service worker, which the browser asks for by its path alone, as
-/// what it runs under is the folder it is in: all of the page.
+/// what it runs under is the folder it is asked for in: all of the page.
+/// Its file is in `page/worker`.
 pub const WORKER: &str = "/sw.js";
 
 /// What starts the path of a file asked for by the page's tag, as
-/// `/v/<tag>/app.js`.
+/// `/v/<tag>/main/start.js`.
 const BY_TAG: &str = "/v/";
 
 /// The tag of a file that holds `bytes`: the start of their SHA-256.
@@ -113,7 +130,7 @@ pub fn page_tag() -> &'static str {
 }
 
 /// The path of the file at `at` by the page's tag, as the page names it:
-/// `/v/<tag>/app.js` for `/app.js`. A file under it never changes, since
+/// `/v/<tag>/main/start.js` for `/main/start.js`. A file under it never changes, since
 /// another page has another tag, and a script there names the scripts
 /// beside it by the same tag.
 #[must_use]
@@ -122,7 +139,7 @@ pub fn by_tag(at: &str) -> String {
 }
 
 /// The tag a file is asked for by, and the file's own path, of `path`:
-/// `("0123456789abcdef", "/app.js")` of `/v/0123456789abcdef/app.js`.
+/// `("0123456789abcdef", "/kit/dom.js")` of `/v/0123456789abcdef/kit/dom.js`.
 /// None of a path that names no tag.
 #[must_use]
 pub fn tagged(path: &str) -> Option<(&str, &str)> {
@@ -258,8 +275,10 @@ mod tests {
         files_in(&folder, &folder, &mut there);
         // The page's own file is at the folder's path, and the icon is
         // the app's, kept with coxd's.
-        there.remove("/index.html");
-        there.extend([PAGE.to_owned(), "/icon.svg".to_owned()]);
+        // The service worker is asked for at the top of the page, whatever
+        // folder its file is in.
+        assert!(there.remove("/index.html") && there.remove("/worker/sw.js"));
+        there.extend([PAGE, WORKER, "/icon.svg"].map(str::to_owned));
         let built: BTreeSet<String> = FILES.iter().map(|(at, _, _)| (*at).to_owned()).collect();
         assert_eq!(built, there);
         assert_eq!(built.len(), FILES.len(), "a path is listed twice");
@@ -331,26 +350,26 @@ mod tests {
     #[test]
     fn the_scripts_the_page_does_not_name_are_loaded_ahead_as_modules() {
         let page = "<head><meta name=\"page-tag\" content=\"\">\n\
-                    <script type=\"module\" src=\"/app.js\"></script>\n</head><body></body>";
+                    <script type=\"module\" src=\"/main/start.js\"></script>\n</head><body></body>";
         let served = versioned(page, "t");
         let (head, _) = served.split_once("</head>").unwrap();
         for (at, _, _) in FILES.iter().filter(|(_, kind, _)| *kind == SCRIPT) {
             let ahead = format!("<link rel=\"modulepreload\" href=\"{}\">", by_tag(at));
             let loaded = head.matches(&ahead).count();
-            let expected = usize::from(*at != "/app.js" && *at != WORKER);
+            let expected = usize::from(*at != START && *at != WORKER);
             assert_eq!(loaded, expected, "{at}: {served}");
         }
-        assert!(served.contains(&format!("src=\"{}\"", by_tag("/app.js"))));
+        assert!(served.contains(&format!("src=\"{}\"", by_tag(START))));
     }
 
     #[test]
     fn a_path_by_a_tag_reads_as_the_tag_and_the_files_path() {
-        assert_eq!(tagged(&by_tag("/app.js")), Some((page_tag(), "/app.js")));
+        assert_eq!(tagged(&by_tag(START)), Some((page_tag(), START)));
         assert_eq!(tagged("/v/old/a/b.js"), Some(("old", "/a/b.js")));
         assert_eq!(tagged("/v/old"), None);
         assert_eq!(tagged("/app.js"), None);
         assert_eq!(tagged("/events"), None);
-        assert!(named_by_tag("/app.js").is_some());
+        assert!(named_by_tag(START).is_some());
         assert!(named_by_tag(PAGE).is_none());
         assert!(named_by_tag(WORKER).is_none());
         assert!(named_by_tag("/events").is_none());
@@ -358,7 +377,7 @@ mod tests {
 
     #[test]
     fn a_script_names_a_file_beside_it_from_its_own_folder() {
-        assert_eq!(beside("/app.js", "./pulse.js"), "/pulse.js");
+        assert_eq!(beside("/start.js", "./pulse.js"), "/pulse.js");
         assert_eq!(beside("/a/b/d.js", "../c.js"), "/a/c.js");
         let holds = "import { a } from \"./a.js\";\nimport \"./b.js\";\n\
                      export { c } from \"../c.js\";\nimport {\n  d,\n} from \"./d.js\";\nconst from = \" from \\\"./no.js\\\"\";\n";

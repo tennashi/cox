@@ -1,7 +1,11 @@
 // The standing thread's habits: what the human has it keep to, listed
 // in a sheet over the page, where they add, change and take away.
 
-import { act, draw, el, openSheet, settle, shut, thread } from "./app.js";
+import { el, settle, shut } from "../kit/dom.js";
+import { closesWith, openSheet } from "../kit/open.js";
+import { drawNow } from "../kit/redraw.js";
+import { thread } from "../kit/state.js";
+import { act } from "../kit/wire.js";
 
 const HABITS_MOST = 30;
 const HABIT_MOST = 300;
@@ -39,7 +43,7 @@ function habits(row) {
     "aria-haspopup": "dialog",
     onclick: () => {
       habitsSheet = openSheet("habits", "Habits");
-      draw();
+      drawNow();
     },
   }, "Habits", all.length ? el("span", { class: "count" }, String(all.length)) : null);
 }
@@ -175,5 +179,7 @@ function habitGrow(text) {
   const borders = text.offsetHeight - text.clientHeight;
   text.style.height = `${text.scrollHeight + borders}px`;
 }
+
+closesWith(closeHabits);
 
 export { closeHabits, habits };

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { loadAgain, keepDraft, takeDraft } from "../page/fresh.js";
+import { loadAgain, keepDraft, takeDraft } from "../page/readings/fresh.js";
 
 // What lasts as a tab's sessionStorage does, across loads of the page.
 function session() {

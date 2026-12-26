@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { bandOf, stretchOf, partsOf, chatsIn, wakesIn, partWokeIn, foldedIn, keepFolded } from "../page/pulse.js";
+import { bandOf, stretchOf, partsOf, chatsIn, wakesIn, partWokeIn, foldedIn, keepFolded } from "../page/readings/pulse.js";
 
 const MINUTE = 60e3;
 // The ruler shows six hours, now at three quarters of them.

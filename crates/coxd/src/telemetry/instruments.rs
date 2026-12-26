@@ -185,17 +185,22 @@ pub const PROJECT: Label = Label {
 };
 
 /// What a phone asked for, as the pattern of its path: a value ending in
-/// `/*` stands for every path under it (see [`route`]).
+/// `/*` stands for every path under it (see [`route`]). The page's
+/// scripts are told by their folders, as `/kit/*`.
 pub const ROUTE: Label = Label {
     key: "route",
     values: Values::Listed(&[
         "/",
-        "/app.js",
+        "/main/*",
+        "/screens/*",
+        "/regions/*",
+        "/viewers/*",
+        "/parts/*",
+        "/kit/*",
+        "/readings/*",
         "/app.css",
-        "/theme.css",
-        "/habits.js",
         "/habits.css",
-        "/bubbles.js",
+        "/theme.css",
         "/sw.js",
         "/manifest.webmanifest",
         "/icon.svg",
@@ -367,18 +372,12 @@ pub const COLD_PHASE: Label = Label {
     ]),
 };
 
-/// A file of the page, as the browser timed its fetch.
+/// A file of the page, as the browser timed its fetch: the page's own
+/// file, one of its scripts or of its stylesheets, whichever, or the
+/// window's colors.
 pub const FILE: Label = Label {
     key: "file",
-    values: Values::Listed(&[
-        "document",
-        "app.js",
-        "app.css",
-        "theme.css",
-        "habits.js",
-        "habits.css",
-        "bubbles.js",
-    ]),
+    values: Values::Listed(&["document", "script", "style", "theme.css"]),
 };
 
 /// Where the browser had a file of the page from: its own copy, with
@@ -1378,9 +1377,11 @@ mod tests {
         assert_eq!(route("/contract/matrix.js"), "/contract/*");
         assert_eq!(route("/pair"), "/pair");
         assert_eq!(route("/pair/the-secret"), "/pair/*");
-        assert_eq!(route("/habits.js"), "/habits.js");
+        assert_eq!(route("/main/start.js"), "/main/*");
+        assert_eq!(route("/viewers/habits.js"), "/viewers/*");
         assert_eq!(route("/habits.css"), "/habits.css");
-        assert_eq!(route("/bubbles.js"), "/bubbles.js");
+        assert_eq!(route("/readings/bubbles.js"), "/readings/*");
+        assert_eq!(route("/app.js"), OTHER);
         assert_eq!(route("/wp-login.php"), OTHER);
     }
 
@@ -1395,15 +1396,8 @@ mod tests {
             ]
         );
         assert_eq!(
-            told(
-                Histogram::HttpDuration.spec(),
-                &["/habits.js", "304"],
-                &none
-            ),
-            [
-                ("route", "/habits.js".to_owned()),
-                ("status", "304".to_owned())
-            ]
+            told(Histogram::HttpDuration.spec(), &["/kit/*", "304"], &none),
+            [("route", "/kit/*".to_owned()), ("status", "304".to_owned())]
         );
         assert_eq!(
             told(Histogram::AskWait.spec(), &[], &none),

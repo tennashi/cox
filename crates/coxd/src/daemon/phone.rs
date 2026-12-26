@@ -122,7 +122,7 @@
 //! is told. The page's files it tags by what they hold, so that a phone
 //! that holds one as it is, is answered that and no more (see
 //! [`tagged`]). The page names its own files by the tag of them all, as
-//! `/v/<tag>/app.js` (see [`versioned`]), and a file asked for by the tag
+//! `/v/<tag>/main/start.js` (see [`versioned`]), and a file asked for by the tag
 //! the page has is the phone's to keep without asking again: a start of
 //! the page then asks coxd for the page alone, and not once more for each
 //! file. A script names the scripts it imports from where it is, so by
@@ -2992,7 +2992,10 @@ mod tests {
     /// Whether `page`, as a phone is served it, starts with its script
     /// and loads the script at `at`, which that one imports, ahead.
     fn loads(page: &str, at: &str) -> bool {
-        let starts = format!(r#"<script type="module" src="{}">"#, named("/app.js"));
+        let starts = format!(
+            r#"<script type="module" src="{}">"#,
+            named(cox_phone_page::START)
+        );
         let ahead = format!(r#"<link rel="modulepreload" href="{}">"#, named(at));
         page.contains(&starts) && page.contains(&ahead)
     }
@@ -3568,16 +3571,16 @@ mod tests {
                     "GET {path} HTTP/1.1\r\nHost: x\r\nCookie: cox_phone=secret\r\nConnection: close\r\n\r\n"
                 )
             };
-            let served = ask(port, &get(&named("/bubbles.js")), "").await;
+            let served = ask(port, &get(&named("/readings/bubbles.js")), "").await;
             assert!(served.starts_with("HTTP/1.1 200"), "{served}");
             assert!(
                 served.contains("content-type: text/javascript; charset=utf-8"),
                 "{served}"
             );
-            assert!(served.ends_with(cox_phone_page::file("/bubbles.js").unwrap()));
+            assert!(served.ends_with(cox_phone_page::file("/readings/bubbles.js").unwrap()));
 
             let page = ask(port, &get("/"), "").await;
-            assert!(loads(&page, "/bubbles.js"), "{page}");
+            assert!(loads(&page, "/readings/bubbles.js"), "{page}");
         });
         tokio::time::timeout(Duration::from_secs(30), test)
             .await
@@ -3594,16 +3597,16 @@ mod tests {
                     "GET {path} HTTP/1.1\r\nHost: x\r\nCookie: cox_phone=secret\r\nConnection: close\r\n\r\n"
                 )
             };
-            let served = ask(port, &get(&named("/queue.js")), "").await;
+            let served = ask(port, &get(&named("/readings/queue.js")), "").await;
             assert!(served.starts_with("HTTP/1.1 200"), "{served}");
             assert!(
                 served.contains("content-type: text/javascript; charset=utf-8"),
                 "{served}"
             );
-            assert!(served.ends_with(cox_phone_page::file("/queue.js").unwrap()));
+            assert!(served.ends_with(cox_phone_page::file("/readings/queue.js").unwrap()));
 
             let page = ask(port, &get("/"), "").await;
-            assert!(loads(&page, "/queue.js"), "{page}");
+            assert!(loads(&page, "/readings/queue.js"), "{page}");
         });
         tokio::time::timeout(Duration::from_secs(30), test)
             .await
@@ -3621,16 +3624,16 @@ mod tests {
                     "GET {path} HTTP/1.1\r\nHost: x\r\nCookie: cox_phone=secret\r\nConnection: close\r\n\r\n"
                 )
             };
-            let served = ask(port, &get(&named("/pulse.js")), "").await;
+            let served = ask(port, &get(&named("/readings/pulse.js")), "").await;
             assert!(served.starts_with("HTTP/1.1 200"), "{served}");
             assert!(
                 served.contains("content-type: text/javascript; charset=utf-8"),
                 "{served}"
             );
-            assert!(served.ends_with(cox_phone_page::file("/pulse.js").unwrap()));
+            assert!(served.ends_with(cox_phone_page::file("/readings/pulse.js").unwrap()));
 
             let page = ask(port, &get("/"), "").await;
-            assert!(loads(&page, "/pulse.js"), "{page}");
+            assert!(loads(&page, "/readings/pulse.js"), "{page}");
         });
         tokio::time::timeout(Duration::from_secs(30), test)
             .await
@@ -3709,9 +3712,9 @@ mod tests {
 
             for (path, kind, holds) in [
                 (
-                    "/habits.js",
+                    "/viewers/habits.js",
                     "content-type: text/javascript; charset=utf-8",
-                    cox_phone_page::file("/habits.js").unwrap(),
+                    cox_phone_page::file("/viewers/habits.js").unwrap(),
                 ),
                 (
                     "/habits.css",
@@ -3736,7 +3739,7 @@ mod tests {
                 )),
                 "{page}"
             );
-            assert!(loads(&page, "/habits.js"), "{page}");
+            assert!(loads(&page, "/viewers/habits.js"), "{page}");
 
             for (said, does) in [
                 (
@@ -3912,10 +3915,10 @@ mod tests {
             assert!(page.starts_with("HTTP/1.1 200"), "{page}");
             let unknown = ask(port, &get("/wp-login.php", cookie), "").await;
             assert!(unknown.starts_with("HTTP/1.1 404"), "{unknown}");
-            let script = ask(port, &get(&named("/habits.js"), cookie), "").await;
+            let script = ask(port, &get(&named("/viewers/habits.js"), cookie), "").await;
             assert!(script.starts_with("HTTP/1.1 200"), "{script}");
             let held = format!("{cookie}If-None-Match: *\r\n");
-            for path in ["/habits.js", "/habits.css"] {
+            for path in ["/viewers/habits.js", "/habits.css"] {
                 let same = ask(port, &get(&named(path), &held), "").await;
                 assert!(same.starts_with("HTTP/1.1 304"), "{same}");
             }
@@ -3937,10 +3940,10 @@ mod tests {
             [
                 (labels(&[("route", "/"), ("status", "200")]), 1),
                 (labels(&[("route", "/habits.css"), ("status", "304")]), 1),
-                (labels(&[("route", "/habits.js"), ("status", "200")]), 1),
-                (labels(&[("route", "/habits.js"), ("status", "304")]), 1),
                 (labels(&[("route", "/media/*"), ("status", "404")]), 2),
                 (labels(&[("route", "/pair/*"), ("status", "403")]), 1),
+                (labels(&[("route", "/viewers/*"), ("status", "200")]), 1),
+                (labels(&[("route", "/viewers/*"), ("status", "304")]), 1),
                 (labels(&[("route", "other"), ("status", "404")]), 1),
             ]
         );
@@ -4028,7 +4031,7 @@ mod tests {
             let (port, _heard) = served(telemetry.clone()).await;
             let report = r#"{"m": [
                 ["cold", 1.2, "patch"], ["cold", 1.3, "conversation"],
-                ["resource", 0.1, "habits.js"], ["resource", 0.1, "habits.css"],
+                ["resource", 0.1, "script"], ["resource", 0.1, "style"],
                 ["source", 0.001, "cache"], ["source", 0.2, "revalidated"],
                 ["source", 0.4, "network"], ["source", 0.4, "elsewhere"],
                 ["resume", 0.3, "open"], ["resume", 0.5, "listing"],
@@ -4072,8 +4075,8 @@ mod tests {
                 // A page is no narrower than the screen by a number
                 // under zero, nor shown larger than its own size.
                 series("overflow", "1", "view=chat"),
-                series("resource.duration", "s", "file=habits.css"),
-                series("resource.duration", "s", "file=habits.js"),
+                series("resource.duration", "s", "file=script"),
+                series("resource.duration", "s", "file=style"),
                 series("resource.source", "s", "from=cache"),
                 series("resource.source", "s", "from=network"),
                 series("resource.source", "s", "from=other"),
@@ -6011,9 +6014,9 @@ mod tests {
                 .expect("the page says its tag");
             let tag = &tag[..tag.find('"').unwrap()];
             assert!(!tag.is_empty(), "{page}");
-            let served = ask(port, &get(&named("/fresh.js"), ""), "").await;
-            assert!(served.ends_with(cox_phone_page::file("/fresh.js").unwrap()));
-            assert!(loads(&page, "/fresh.js"), "{page}");
+            let served = ask(port, &get(&named("/readings/fresh.js"), ""), "").await;
+            assert!(served.ends_with(cox_phone_page::file("/readings/fresh.js").unwrap()));
+            assert!(loads(&page, "/readings/fresh.js"), "{page}");
 
             // Before coxd has anything to tell of the chats, packed or not.
             let first = format!("data: {{\"Page\":\"{tag}\"}}\n\n");
@@ -6317,7 +6320,10 @@ mod tests {
 
             // A phone not paired is kept out of the script whatever tag
             // it names it by, and keeps nothing of the answer.
-            for script in [named("/app.js"), "/v/0123456789abcdef/app.js".to_owned()] {
+            for script in [
+                named(cox_phone_page::START),
+                format!("/v/0123456789abcdef{}", cox_phone_page::START),
+            ] {
                 let unpaired =
                     format!("GET {script} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
                 let (head, _) = ask_bytes(port, &unpaired).await;
