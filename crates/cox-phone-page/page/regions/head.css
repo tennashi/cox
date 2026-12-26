@@ -1,0 +1,173 @@
+/* The head of the page: its bar and the buttons on it, the menu under
+   "⋯", the chat shown, the pills, and the plan. */
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+}
+
+/* A button of the head, as the window's: square, round at its corners,
+   faint until it is used, and as big as a finger. */
+.icon-button {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--row-radius);
+  background: none;
+  color: var(--faint);
+}
+.icon-button:active { background: var(--hover); color: var(--foreground); }
+#push-button.on { color: var(--accent); background: var(--accent-ground); }
+
+/* The menu under the head's "⋯", as the window's menu of a chat: what
+   to do with the chat, each on a row as tall as a finger. */
+#more-menu {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 50px);
+  right: 8px;
+  z-index: 3;
+  min-width: 180px;
+  max-width: calc(100vw - 16px);
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--raised);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.4);
+}
+#more-menu button {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--row-radius);
+  background: none;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 15px;
+  text-align: left;
+  white-space: nowrap;
+}
+#more-menu button:active { background: var(--hover); }
+#more-menu button:disabled { opacity: 0.6; }
+#more-menu button.armed { color: var(--asking); }
+#more-button[aria-expanded="true"] { background: var(--hover); color: var(--foreground); }
+
+/* The chat shown, as the head of the window's panel names it. */
+#switcher {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  border-radius: var(--row-radius);
+  font-size: 15px;
+  font-weight: 500;
+}
+#switcher:active { background: var(--hover); }
+#app-icon { width: 26px; height: 26px; }
+#title {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.badge {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 0 7px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--ground);
+  font-size: 11px;
+  font-weight: 700;
+}
+.badge.asks { background: var(--asking); }
+
+/* The pills under the head's bar, which stay while the conversation
+   scrolls: how the standing thread stands, its queue and the human's
+   habits, then the agent the chat talks to. They take a second line
+   only when they do not fit one. */
+#controls { padding: 2px 16px 8px; border-bottom: 1px solid var(--border); }
+#controls[hidden] { display: none; }
+.pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 15px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--foreground);
+  font-family: inherit;
+}
+
+/* How the standing thread stands, beside its agent's pill, and the
+   human's habits: each counts what it opens. */
+.pill.stands, .pill.kept-habits { flex-shrink: 0; color: var(--dim); font-weight: 500; }
+.pills .pill { min-width: 0; }
+.pill.stands::before, .pill.kept-habits::before { display: none; }
+.pill .count { font-weight: 400; font-variant-numeric: tabular-nums; color: var(--faint); }
+/* The agent's pill gives way to the others, down to a few words. */
+.pill.session { flex: 1 1 120px; max-width: max-content; display: block; line-height: 28px; }
+.pill.session::before { display: inline-block; margin-right: 8px; vertical-align: 1px; }
+button.pill { cursor: pointer; }
+button.pill:active { background: var(--hover); }
+.pill::before {
+  content: "";
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* The plan the agent works to, in sight under the head, as the window
+   keeps it over the conversation, folded to its line until a tap. */
+#plan {
+  margin: 0 16px 8px;
+  border-radius: 12px;
+  background: var(--raised);
+  border: 1px solid var(--border-strong);
+  font-size: 13px;
+}
+#plan > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  list-style: none;
+  color: var(--dim);
+}
+#plan > summary::-webkit-details-marker { display: none; }
+#plan .now { min-width: 0; flex: 1; color: var(--foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#plan[open] .now { display: none; }
+#plan .steps-list { padding: 0 12px 8px; }
+
+#lost, #note {
+  margin: 0 12px 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+#lost { background: var(--failed-ground); color: var(--failed); }
+#note { background: var(--raised); color: var(--dim); }

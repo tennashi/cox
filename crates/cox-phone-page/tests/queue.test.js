@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { queueOf, queueWords, asksNow, standsWords, askOf, gathers } from "../page/queue.js";
+import { queueOf, queueWords, asksNow, standsWords, askOf, gathers } from "../page/readings/queue.js";
 
 const asking = { kept: 9, project: "shop", report: { name: "Login", stands: { asks: "to allow a tool call" } }, ask: 7 };
 const ended = { kept: 12, report: { name: "Cart total check", stands: "ended", said: "Adds up." } };

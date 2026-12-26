@@ -1,0 +1,54 @@
+/* A wake of the standing thread: when, and the schedule that woke it, on
+   a rule across the conversation. One that found nothing is this row
+   alone, muted. */
+.wake {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 0 2px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--faint);
+  text-align: left;
+}
+.wake::after { content: ""; flex: 1; min-width: 12px; height: 1px; background: var(--border); }
+.wake .time { color: var(--dim); font-weight: 600; font-variant-numeric: tabular-nums; }
+.wake .source { padding: 0 6px; border: 1px solid var(--border); border-radius: 8px; font-size: 11px; line-height: 16px; }
+.wake .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wake.quiet { cursor: pointer; }
+.wake.quiet .time { color: var(--faint); font-weight: 400; }
+.wake.quiet .times { flex-shrink: 0; }
+.wake.quiet .came { order: 1; flex-shrink: 0; }
+
+/* The wakes the standing thread booked that did not go yet, in a sheet
+   its pill opens: when each is due, what for, and what takes it back. */
+.booked { display: flex; flex-direction: column; }
+.booked-wake {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  font-size: 12px;
+  color: var(--dim);
+}
+.booked-wake .source { flex-shrink: 0; padding: 0 6px; border: 1px solid var(--border); border-radius: 8px; font-size: 11px; line-height: 16px; color: var(--faint); }
+.booked-wake .time { flex-shrink: 0; color: var(--foreground); font-weight: 600; font-variant-numeric: tabular-nums; }
+.booked-wake .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.booked-wake .remove {
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--dim);
+  cursor: pointer;
+}
+.booked-wake .remove:active { background: var(--hover); }
+
+.booked-wake.lit { margin: 0 -8px; padding: 0 8px; border-radius: 8px; background: var(--accent-tint); box-shadow: inset 2px 0 0 var(--accent); }

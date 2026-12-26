@@ -1,0 +1,152 @@
+/* How a chat stands, as the window's dots: a ring while its agent is at
+   work, in the accent, or idle, in grey; filled when it waits for the
+   human, in amber, or finished a turn they have not seen, in the accent. */
+.dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1px solid var(--faint);
+}
+.dot.busy { border-color: var(--accent); }
+.dot.asks { border: 0; background: var(--asking); }
+.dot.unread { border: 0; background: var(--accent); }
+.dot.closed { border-color: transparent; }
+
+/* The chats, as the window's rail and list have them: each project
+   under its square and its name, each chat a row. */
+
+.shelf { margin: 12px 0 0; }
+.shelf-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 4px;
+  padding: 4px 4px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dim);
+}
+.shelf-head .label { margin: 0; }
+.shelf-head .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The project's map, at the end of its head: as tall as a finger, without
+   making the head taller. */
+.shelf-head .map {
+  flex-shrink: 0;
+  height: 44px;
+  margin: -7px 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--row-radius);
+  background: none;
+  color: var(--faint);
+  font: inherit;
+  font-size: 12px;
+}
+.shelf-head .map:active { background: var(--hover); color: var(--foreground); }
+.shelf.asking .shelf-head .label { color: var(--asking); }
+/* The projects, apart from the home's chats, past a line, as the window's rail
+   has them. */
+.projects-head { margin: 20px 0 0; padding: 12px 4px 0; border-top: 1px solid var(--border); }
+/* "New project", under the projects, as the + at the foot of the rail. */
+.chats.new-project { margin: 12px 0 0; }
+.square {
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--faint);
+  overflow: hidden;
+}
+.square img { width: 100%; height: 100%; display: block; }
+.square.home { border: 0; background: none; }
+.square.missing { border-style: dashed; border-color: var(--asking); opacity: 0.7; }
+
+.chats { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.chats a {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: var(--row-radius);
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--dim);
+}
+.chats a:active { background: var(--hover); }
+.chats .waits a { color: var(--foreground); }
+.chats .name { min-width: 0; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chats .closed .name { color: var(--faint); }
+.chats .project { flex-shrink: 0; max-width: 40%; font-size: 12px; font-weight: 400; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chats .new button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--row-radius);
+  background: none;
+  font-size: 15px;
+  color: var(--faint);
+  text-align: left;
+}
+.chats .new button:active { background: var(--hover); color: var(--foreground); }
+.chats .new button:disabled { opacity: 0.6; }
+.chats .new .plus { width: 8px; text-align: center; }
+.chats.resolved { margin: 4px 0 0; padding: 4px 0 0; border-top: 1px solid var(--border); }
+.chats.resolved .new button { font-size: 13px; gap: 4px; }
+.chats.resolved:not(.trees) li:not(.new) a { padding-left: 24px; }
+/* "Archived", at the foot of the list, past the projects. */
+.chats.archived { margin: 20px 0 0; padding: 8px 0 0; }
+/* A list with a chat under another, as the window's list draws the
+   trees: a row stands in by how many chats it is under, after the mark
+   that folds the chats under it, as wide as a finger, or its room. */
+.chats .fold-mark { display: none; }
+.chats.trees li:not(.new) { display: flex; align-items: center; padding-left: var(--indent, 0); }
+.chats.trees .fold-mark {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--row-radius);
+  background: none;
+  font-size: 16px;
+  color: var(--faint);
+}
+.chats.trees button.fold-mark:active { background: var(--hover); color: var(--foreground); }
+.chats.trees a { flex: 1; min-width: 0; padding-left: 0; }
+/* What a folded row tells of the chats under it: their dots, smaller
+   than its own, and how many they are. */
+.chats .below { flex-shrink: 0; display: flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 400; color: var(--faint); }
+.chats .below .dots { display: flex; align-items: center; gap: 3px; }
+.chats .below .dot { width: 6px; height: 6px; }
+/* "n done", under the dots of the chats beside it. */
+.chats .done button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 44px;
+  margin-left: 32px;
+  padding: 0 12px 0 0;
+  border: 0;
+  border-radius: var(--row-radius);
+  background: none;
+  font-size: 13px;
+  color: var(--faint);
+}
+.chats .done button:active { background: var(--hover); color: var(--foreground); }
+.small { flex-shrink: 0; font-size: 12px; color: var(--dim); }
+.empty { color: var(--faint); font-size: 14px; padding: 12px 4px; }

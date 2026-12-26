@@ -787,7 +787,7 @@
    "name": "Phone page",
    "place": "phone",
    "icon": "phone",
-   "code": "a PWA, coxd/daemon/phone",
+   "code": "a PWA, cox-phone-page",
    "lines": "hand"
   },
   "ci": {
@@ -872,7 +872,8 @@
     "crates/coxd/tests",
     "crates/cox-acp/tests",
     "crates/cox-android/tests",
-    "crates/cox-fake-agent/tests"
+    "crates/cox-fake-agent/tests",
+    "crates/cox-phone-page/tests"
    ],
    "lines": "hand"
   },
@@ -945,6 +946,79 @@
    "claims": [
     "coxd/ael/draft"
    ]
+  },
+  "pwastart": {
+   "name": "Start",
+   "icon": "run",
+   "code": "page/main",
+   "files": [
+    "crates/cox-phone-page/page/main"
+   ],
+   "open": false
+  },
+  "pwascreens": {
+   "name": "Screens",
+   "icon": "window",
+   "code": "page/screens",
+   "files": [
+    "crates/cox-phone-page/page/screens"
+   ],
+   "open": false
+  },
+  "pwaregions": {
+   "name": "Regions",
+   "icon": "layers",
+   "code": "page/regions",
+   "files": [
+    "crates/cox-phone-page/page/regions"
+   ],
+   "open": false
+  },
+  "pwaviewers": {
+   "name": "Sheets and viewers",
+   "icon": "doc",
+   "code": "page/viewers",
+   "files": [
+    "crates/cox-phone-page/page/viewers"
+   ],
+   "open": false
+  },
+  "pwaparts": {
+   "name": "Parts",
+   "icon": "chat",
+   "code": "page/parts",
+   "files": [
+    "crates/cox-phone-page/page/parts"
+   ],
+   "open": false
+  },
+  "pwakit": {
+   "name": "Kit",
+   "icon": "box",
+   "code": "page/kit",
+   "files": [
+    "crates/cox-phone-page/page/kit"
+   ],
+   "open": false
+  },
+  "pwareadings": {
+   "name": "Readings",
+   "icon": "braces",
+   "code": "page/readings",
+   "files": [
+    "crates/cox-phone-page/page/readings"
+   ],
+   "open": false
+  },
+  "pwaworker": {
+   "name": "Service worker",
+   "icon": "gear",
+   "code": "page/worker",
+   "files": [
+    "crates/cox-phone-page/page/worker"
+   ],
+   "open": false,
+   "lines": "hand"
   }
  },
  "top": {
@@ -2176,6 +2250,73 @@
      "from": "checker",
      "to": "codetools",
      "both": true
+    }
+   ]
+  },
+  "pwa": {
+   "box": [
+    0,
+    0,
+    1340,
+    420
+   ],
+   "parts": {
+    "pwastart": [
+     60,
+     80
+    ],
+    "pwascreens": [
+     380,
+     80
+    ],
+    "pwaregions": [
+     700,
+     80
+    ],
+    "pwaviewers": [
+     1020,
+     80
+    ],
+    "pwaparts": [
+     60,
+     280
+    ],
+    "pwakit": [
+     380,
+     280
+    ],
+    "pwareadings": [
+     700,
+     280
+    ],
+    "pwaworker": [
+     1020,
+     280
+    ]
+   },
+   "lines": [
+    {
+     "from": "human",
+     "to": "pwastart",
+     "both": true
+    },
+    {
+     "from": "pwastart",
+     "to": "tailscale",
+     "both": true
+    },
+    {
+     "from": "pwakit",
+     "to": "tailscale",
+     "both": true
+    },
+    {
+     "from": "pwaregions",
+     "to": "pwaworker"
+    },
+    {
+     "from": "tailscale",
+     "to": "pwaworker"
     }
    ]
   }

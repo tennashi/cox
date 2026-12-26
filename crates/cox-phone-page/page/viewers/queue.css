@@ -1,0 +1,38 @@
+/* The standing thread's queue: its control beside how the thread stands,
+   its dot in amber while a chat in it asks, and, in such a sheet, a row
+   for each chat, its report over the card that answers what it asks. */
+.pill.queue { flex-shrink: 0; }
+.pill.queue.asks::before { background: var(--asking); }
+#queue .queued { display: grid; gap: 8px; min-width: 0; }
+#queue .queued > * { min-width: 0; }
+#queue .queued + .queued { padding-top: 10px; border-top: 1px solid var(--border); }
+/* The chat's name, its project and what goes to it on a line, how it
+   stands under them, whole. */
+#queue .report-head { flex-wrap: wrap; row-gap: 2px; align-items: center; }
+#queue .report-head .name { flex-shrink: 1; }
+#queue .report-head .project { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); }
+#queue .report-head .open { flex-shrink: 0; display: inline-flex; align-items: center; gap: 4px; min-height: 28px; margin-left: auto; padding-left: 12px; color: var(--link); font-weight: 600; text-decoration: none; }
+#queue .report-head .stands { order: 1; flex-basis: 100%; white-space: normal; overflow-wrap: anywhere; }
+#queue .queued.asks .stands { color: var(--asking); }
+#queue pre, #queue .diff { background: var(--surface); }
+#queue .failed { margin: 0; font-size: 12px; color: var(--failed); }
+
+.place.starts:not(:first-child) { padding-top: 8px; }
+.tdot {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 3px solid var(--surface);
+  background: var(--foreground);
+}
+.place.starts:not(:first-child) > .tdot { top: 12px; }
+.tdot.agent { background: var(--accent); }
+.tdot.cox { background: var(--faint); }
+.tdot.asking { background: var(--asking); }
+/* A line of the human's that waits for the turn to end: a ring, where a
+   line the agent has is a dot. */
+.tdot.you.waits { background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--faint); }
+.human.unread { color: var(--dim); }

@@ -1,0 +1,60 @@
+/* The standing thread's conversation, as messages: the human's lines in
+   bubbles at the right, what Cox shows at the left, a reply in a bubble
+   under one row of words that sums up the work that led to it, and what
+   is neither across the conversation, muted. */
+.conversation.bubbles { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; }
+.msg { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; }
+.msg > * { max-width: 100%; }
+.msg.said { align-items: flex-end; }
+.msg.between { align-items: stretch; }
+.msg > p { margin: 0; }
+.msg.between > .note, .msg.between > .cox-line { text-align: center; }
+.msg.between > .earlier { align-self: center; }
+.msg > .card-ask, .msg > .card-offer { align-self: stretch; }
+/* A line that does not open keeps no room for the mark of one that does. */
+.msg .line .fold:empty, #details .line .fold:empty { display: none; }
+.bubble {
+  min-width: 0;
+  max-width: 86%;
+  padding: 7px 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  border-top-left-radius: 5px;
+  background: var(--raised);
+  overflow-wrap: anywhere;
+}
+.msg.said > .bubble {
+  max-width: 76%;
+  border-color: color-mix(in srgb, var(--accent) 20%, transparent);
+  border-radius: 14px;
+  border-top-right-radius: 5px;
+  background: var(--accent-ground);
+  white-space: pre-wrap;
+}
+/* Whether the agent was given the human's line, under it: and a line it
+   was not given yet, its bubble an edge alone, with what takes it back. */
+.receipt { display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--faint); }
+/* When what Cox shows was said, under it, as small as a receipt. */
+.said-at { font-size: 11px; color: var(--faint); }
+.msg.said.unread > .bubble { border-style: dashed; background: none; color: var(--dim); }
+.take-back { min-height: 28px; padding: 0 4px; border: 0; background: none; font: inherit; font-weight: 600; color: var(--link); }
+/* Code would melt into the bubble on the bubble's own ground. */
+.bubble pre, .bubble code, .bubble div.diagram { background: var(--surface); }
+.bubble pre code { background: none; }
+.bubble.opens { cursor: pointer; }
+.bubble.on { outline: 2px solid var(--accent); outline-offset: 2px; }
+.summary {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 12px;
+  color: var(--faint);
+}
+.summary.on, button.summary:active { color: var(--foreground); }
+/* A finger does not aim at a row of small words: it takes the taps
+   around it. */
+button.summary::after { content: ""; position: absolute; inset: -8px -12px -4px -8px; }
