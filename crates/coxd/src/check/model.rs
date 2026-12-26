@@ -63,19 +63,6 @@ pub(super) const AT_ONCE: usize = 8;
 /// What Quint prints before the name of an invariant that a run breaks.
 const BROKE: &str = "❌";
 
-/// The ways to start Quint, the one to try first before the other: the
-/// human's own, or the one npm has.
-pub(super) const QUINTS: [Start<'_>; 2] = [
-    Start {
-        program: "quint",
-        before: &[],
-    },
-    Start {
-        program: "npx",
-        before: &["-y", "@informalsystems/quint@0.35.0"],
-    },
-];
-
 /// What trying the model of a contract found and wrote. Its `Display` is
 /// what the command line prints and the agent is answered.
 #[derive(Debug)]
@@ -142,7 +129,15 @@ pub(super) type Simulates<'s> = dyn Fn(&Path, &[String]) -> io::Result<String> +
 ///
 /// [`Refused`], with nothing written.
 pub fn model(folder: &Path, contract: &str) -> Result<Modelled, Refused> {
-    model_by(folder, contract, &QUINTS)
+    let quints = crate::tools::quints();
+    let quints: Vec<Start<'_>> = quints
+        .iter()
+        .map(|quint| Start {
+            program: &quint.program,
+            before: quint.before,
+        })
+        .collect();
+    model_by(folder, contract, &quints)
 }
 
 /// [`model`], with the ways to start Quint.
@@ -1348,7 +1343,7 @@ pub fn test_helper(folder: &Path, contract: &str, file: &Path) -> Result<Wrote, 
     })
 }
 
-/// A way to start Quint.
+/// A way to start Quint (see [`crate::tools::quints`]).
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Start<'s> {
     pub program: &'s str,

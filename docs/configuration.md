@@ -164,6 +164,7 @@ Every key is optional. Paths may be absolute or start with `~`.
 | `subagent_agent` | The agent the chat of a subagent talks to, when a chat's agent runs one with Cox's `agent` tool: one of your agents or of the ACP Registry, by its name, whatever the case, as the settings screen lists it under "Subagents talk to". The agent that runs the subagent can name another, as the `agent` argument of the tool. One Cox does not know is left out, and Cox's log says so. On another machine, the chat talks to it if that machine's Cox knows it too. | The agent of the chat that runs the subagent |
 | `standing.chats` | `false` stops the standing thread from being woken on the chats that end a turn or ask you something. A change applies at once, without a restart. See [As chats end or ask](#as-chats-end-or-ask). | `true` |
 | `machines` | The other machines whose Cox may run chats for this one. See [Other machines](#other-machines). | none |
+| `binaries.tools` | Which one of a tool Cox runs, each by the tool's name: `ael`, `kcl`, `quint`, `apalache.jar` or `java`. See [The tools Cox runs](#the-tools-cox-runs). | none: the first found of each |
 
 The settings card (Cmd-, or Ctrl-,) sets `agent`, `home`, `workflow`,
 `wiki`, `translation`, `vim`, `search` and whether `phone` is on for you,
@@ -176,6 +177,46 @@ runs `tailscale serve --https=<port> off` for each port of the tailnet
 that it had handed to the page or to the relay. It leaves what
 `tailscale serve` hands to anything else. An installed Cox that starts
 with the page off does the same for what an earlier `coxd` left.
+
+### The tools Cox runs
+
+Cox runs five tools beside the agents and the language servers. The
+**Tools** pane of the settings card lists every one of each that it
+finds on this machine, with its version, and the one that runs. A click
+on another has that one run from then on, and writes it to
+`binaries.tools`:
+
+```json
+{
+  "binaries": {
+    "tools": {
+      "kcl": "/opt/homebrew/bin/kcl",
+      "quint": "managed",
+      "java": "/opt/homebrew/opt/openjdk/bin/java"
+    }
+  }
+}
+```
+
+A tool's value is the absolute path of the one to run, or `"managed"`
+for the one Cox gets itself. Under **Override**, the pane takes the path
+of one that it did not find.
+
+| Tool | Cox runs it to | Where Cox looks for it | With none chosen | `"managed"` |
+| --- | --- | --- | --- | --- |
+| `ael`, `kcl` | read a repository with `.ael/kcl.mod` for its map | `PATH`, then `/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin`, `/usr/bin`, and `~/.local/bin`, `~/.cargo/bin`, `~/go/bin` | the first found, or else the release Cox is built for | the release Cox is built for, which Cox downloads the first time it runs, or when you click **Install** |
+| `quint` | try a contract's model | `PATH` | the first found, or else the one `npx` fetches | the one `npx` fetches |
+| `apalache.jar` | search a model in every state, with the TLC in it | the Apalaches Quint fetched into `QUINT_HOME`, or into `~/.quint` | the newest | the same as none chosen: Quint fetches the jar the first time it verifies |
+| `java` | run TLC | `PATH`, then the JDKs in `/opt/homebrew/opt/openjdk*`, `/usr/local/opt/openjdk*`, `/Library/Java/JavaVirtualMachines`, `~/Library/Java/JavaVirtualMachines`, `~/.local/share/mise/installs/java`, `~/.sdkman/candidates/java` and `/usr/lib/jvm`. On a Mac, `/usr/bin/java` counts only while `/usr/libexec/java_home` finds a JDK: with none it is Apple's stub, which runs nothing | the first found | nothing: Cox gets no Java |
+
+A choice whose file is gone stays in `settings.json`, and Cox runs what
+it runs with none chosen until the file is back.
+
+An environment variable that names a tool wins over the choice:
+`COX_AEL_BIN`, `COX_KCL_BIN`, `COX_APALACHE_JAR`, and `JAVA_HOME`, whose
+`bin/java` Cox runs. While one is set, the pane shows the one it names
+as the one in use, and a click on another changes nothing. See
+[Environment variables](#environment-variables).
 
 ### Other machines
 
@@ -3317,8 +3358,10 @@ state, not only in the runs that were tried. `"checker": "sim"` with a
 
 TLC needs `java` on the `PATH`, or in `JAVA_HOME`, and the Apalache that
 Quint fetches into `~/.quint` the first time it verifies: Cox takes TLC
-from its `apalache.jar`. `COX_APALACHE_JAR` names another. With either
-missing, the check says which, and decides nothing.
+from its `apalache.jar`. `COX_APALACHE_JAR` names another. The **Tools**
+pane of the settings card shows which `java` and which jar run, and
+chooses another of each. See [The tools Cox runs](#the-tools-cox-runs).
+With either missing, the check says which, and decides nothing.
 
 Each property is asked in `main` and in each scene, one search after
 another, and a search that takes more than five minutes is given up.
@@ -3634,8 +3677,10 @@ named as one of its own plugins, such as `plugins/wiki`.
 | `COX_LOG` | What Cox keeps in its log files in `logs` in the data folder. By default, what Cox does down to `debug`, without what you typed, what an agent said, and what a page or a program showed: the [targets the telemetry never sends](#telemetry) are kept from `info` up only. `COX_LOG=info,cox=debug` keeps those too, as every message between Cox and an agent. An installed Cox takes it from your login shell. |
 | `COX_CHROMIUM_LOG` | What the stage's Chromium keeps in `logs/<run>.chromium.log` in the data folder, besides its errors: Chromium's `--vmodule`, as `device_event_log_impl=1` for passkeys, Bluetooth and USB devices. Only the errors by default. |
 | `COX_REGISTRY` | Another ACP Registry to fetch, such as a mirror. |
-| `COX_AEL_BIN`, `COX_KCL_BIN` | The `ael` and the `kcl` that read a repository with `.ael/kcl.mod`, each by its path. Unless named, Cox runs the one on its `PATH`, or downloads the release it is built for. |
-| `COX_APALACHE_JAR` | The `apalache.jar` that TLC is taken from, in place of the one Quint fetched into `~/.quint`. See [A model searched in every state](#a-model-searched-in-every-state). |
+| `COX_AEL_BIN`, `COX_KCL_BIN` | The `ael` and the `kcl` that read a repository with `.ael/kcl.mod`, each by its path. Unless named, Cox runs the one chosen on the **Tools** pane of the settings card, the one on its `PATH`, or downloads the release it is built for. The variable wins over the pane's choice. See [The tools Cox runs](#the-tools-cox-runs). |
+| `COX_APALACHE_JAR` | The `apalache.jar` that TLC is taken from, in place of the one Quint fetched into `~/.quint`, and of the one chosen on the **Tools** pane of the settings card. See [A model searched in every state](#a-model-searched-in-every-state). |
+| `JAVA_HOME` | The JDK whose `bin/java` runs TLC, in place of the `java` chosen on the **Tools** pane of the settings card. |
+| `QUINT_HOME` | Where Quint keeps the Apalache it fetches, which Cox looks for `apalache.jar` in, in place of `~/.quint`. |
 | `OTEL_METRIC_EXPORT_INTERVAL` | How often `coxd` and the window send their [telemetry](#telemetry), in milliseconds, when it is on. `60000` by default. |
 | `COX_SERVER_<NAME>_VERSION`, `COX_SERVER_<NAME>_SOURCE` | The version, and the source, of the language server `<name>` that Cox gets. See [Where Cox gets a server](#where-cox-gets-a-server). |
 | `ANDROID_HOME`, `ANDROID_SDK_ROOT` | The Android SDK whose emulator Cox runs. |

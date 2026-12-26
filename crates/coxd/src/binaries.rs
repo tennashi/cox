@@ -1,18 +1,19 @@
-//! Which program on this machine runs an agent or a language server.
-//! Whether Cox offers one is one thing; which of its programs runs is
-//! another, and this is the second: every program of it found here (see
-//! [`on_path`]), what Cox itself can fetch of it ([`Managed`]), and the
-//! one the human chose of those ([`Choice`]), which `settings.json`
-//! keeps, as
+//! Which program on this machine runs an agent, a language server or a
+//! tool (see [`crate::tools`]). Whether Cox offers one is one thing; which
+//! of its programs runs is another, and this is the second: every program
+//! of it found here (see [`on_path`]), what Cox itself can fetch of it
+//! ([`Managed`]), and the one the human chose of those ([`Choice`]),
+//! which `settings.json` keeps, as
 //!
 //! ```json
 //! "binaries": {
 //!   "agents": { "registry:gemini": "/opt/homebrew/bin/gemini" },
-//!   "servers": { "rust-analyzer": "managed" }
+//!   "servers": { "rust-analyzer": "managed" },
+//!   "tools": { "java": "/opt/homebrew/opt/openjdk/bin/java" }
 //! }
 //! ```
 //!
-//! One rule says which runs, for agents and servers alike ([`resolve`]).
+//! One rule says which runs, for all of them alike ([`resolve`]).
 //! A choice that no longer holds, as of a program since taken away, stays
 //! in the file, and what would run with none runs meanwhile.
 
@@ -50,6 +51,12 @@ pub enum Source {
     System,
     /// Somewhere else on the `PATH`.
     Path,
+    /// Where the environment variable of this name says, which runs
+    /// whatever was chosen.
+    Variable(&'static str),
+    /// Somewhere that is none of these, as this word says: a tool's own
+    /// folder, or where the human said.
+    Other(&'static str),
 }
 
 impl Source {
@@ -94,6 +101,7 @@ impl fmt::Display for Source {
             Self::Go => "go",
             Self::System => "system",
             Self::Path => "PATH",
+            Self::Variable(said) | Self::Other(said) => said,
         })
     }
 }
@@ -131,6 +139,8 @@ pub enum Kind {
     Agent,
     /// A language server, by its name.
     Server,
+    /// A tool, by its name (see [`crate::tools::Tool`]).
+    Tool,
 }
 
 impl Kind {
@@ -139,6 +149,7 @@ impl Kind {
         match self {
             Self::Agent => "agents",
             Self::Server => "servers",
+            Self::Tool => "tools",
         }
     }
 }
@@ -262,11 +273,37 @@ impl Binary {
     /// [`version`]). It runs every one of them, so it is for a thread of
     /// its own, not for where the window draws.
     #[must_use]
-    pub fn versioned(mut self) -> Self {
+    pub fn versioned(self) -> Self {
+        self.versioned_by(version)
+    }
+
+    /// The same, with the version `read` reads of each program.
+    #[must_use]
+    pub fn versioned_by(mut self, read: impl Fn(&Path) -> Option<String>) -> Self {
         for candidate in &mut self.candidates {
-            candidate.version = version(&candidate.path);
+            candidate.version = read(&candidate.path);
         }
         self
+    }
+
+    /// The program found that runs, unless what Cox manages does, or
+    /// nothing.
+    #[must_use]
+    pub fn running(&self) -> Option<&Candidate> {
+        match self.runs {
+            Runs::At(at) => self.candidates.get(at),
+            Runs::Managed | Runs::Nothing => None,
+        }
+    }
+
+    /// The environment variable that says which runs, when one does: no
+    /// choice changes it while it is set.
+    #[must_use]
+    pub fn named(&self) -> Option<&'static str> {
+        match self.candidates.first()?.source {
+            Source::Variable(variable) => Some(variable),
+            _ => None,
+        }
     }
 }
 
@@ -285,12 +322,17 @@ pub fn on_path(name: &OsStr, path: &OsStr) -> Vec<PathBuf> {
 /// The programs named `name` in `folders`, in their order, each file
 /// once.
 pub(crate) fn in_folders(name: &OsStr, folders: &[PathBuf]) -> Vec<PathBuf> {
-    let mut files = HashSet::new();
-    folders
-        .iter()
-        .map(|folder| folder.join(name))
+    each_once(folders.iter().map(|folder| folder.join(name)))
+}
+
+/// Those of `files` that are programs, in their order, each file once,
+/// however many of them lead to it.
+pub(crate) fn each_once(files: impl IntoIterator<Item = PathBuf>) -> Vec<PathBuf> {
+    let mut seen = HashSet::new();
+    files
+        .into_iter()
         .filter(|file| crate::agents::check::runs(file))
-        .filter(|file| file.canonicalize().is_ok_and(|file| files.insert(file)))
+        .filter(|file| file.canonicalize().is_ok_and(|file| seen.insert(file)))
         .collect()
 }
 
@@ -639,6 +681,10 @@ mod tests {
         let gemini = Choice::At(PathBuf::from("/opt/homebrew/bin/gemini"));
         choose(Kind::Agent, "registry:gemini", Some(&gemini)).unwrap();
         choose(Kind::Server, "rust-analyzer", Some(&Choice::Managed)).unwrap();
+        let java = Choice::At(PathBuf::from("/usr/bin/java"));
+        choose(Kind::Tool, "java", Some(&java)).unwrap();
+        assert_eq!(chosen(Kind::Tool, "java"), Some(java));
+        choose(Kind::Tool, "java", None).unwrap();
         assert_eq!(chosen(Kind::Agent, "registry:gemini"), Some(gemini));
         assert_eq!(chosen(Kind::Server, "rust-analyzer"), Some(Choice::Managed));
         // A choice is of its kind alone.
