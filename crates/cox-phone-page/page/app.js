@@ -357,7 +357,9 @@ const telemetry = (() => {
     record("cold", listedAt / 1000, "listing");
     record("cold", drawnAt / 1000, "drawn");
     for (const entry of performance.getEntriesByType("resource")) {
-      const file = new URL(entry.name).pathname.slice(1);
+      // By its name alone: the page names its files by its tag, as
+      // `/v/<tag>/app.js`.
+      const file = new URL(entry.name).pathname.split("/").pop();
       if (FILES.includes(file)) tellFile(entry, file);
     }
   };
