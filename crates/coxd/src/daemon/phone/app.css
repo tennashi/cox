@@ -155,9 +155,13 @@ main {
 }
 .badge.asks { background: var(--asking); }
 
-/* The pill of the agent the chat talks to, at the top of the
-   conversation. */
-.pills { display: flex; gap: 6px; padding-top: 4px; }
+/* The pills under the head's bar, which stay while the conversation
+   scrolls: how the standing thread stands, its queue and the human's
+   habits, then the agent the chat talks to. They take a second line
+   only when they do not fit one. */
+#controls { padding: 2px 16px 8px; border-bottom: 1px solid var(--border); }
+#controls[hidden] { display: none; }
+.pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .pill {
   display: inline-flex;
   align-items: center;
@@ -177,10 +181,15 @@ main {
   font-family: inherit;
 }
 
-/* How the standing thread stands, beside its agent's pill. */
-.pill.stands { flex-shrink: 0; color: var(--dim); font-weight: 500; }
+/* How the standing thread stands, beside its agent's pill, and the
+   human's habits: each counts what it opens. */
+.pill.stands, .pill.kept-habits { flex-shrink: 0; color: var(--dim); font-weight: 500; }
 .pills .pill { min-width: 0; }
-.pill.stands::before { display: none; }
+.pill.stands::before, .pill.kept-habits::before { display: none; }
+.pill .count { font-weight: 400; font-variant-numeric: tabular-nums; color: var(--faint); }
+/* The agent's pill gives way to the others, down to a few words. */
+.pill.session { flex: 1 1 120px; max-width: max-content; display: block; line-height: 28px; }
+.pill.session::before { display: inline-block; margin-right: 8px; vertical-align: 1px; }
 button.pill { cursor: pointer; }
 button.pill:active { background: var(--hover); }
 .pill::before {
@@ -446,9 +455,9 @@ button.pill:active { background: var(--hover); }
 .wake.quiet .times { flex-shrink: 0; }
 .wake.quiet .came { order: 1; flex-shrink: 0; }
 
-/* The wakes the standing thread booked that did not go yet, under its
-   pills: when each is due, what for, and what takes it back. */
-.booked { display: flex; flex-direction: column; padding-top: 4px; }
+/* The wakes the standing thread booked that did not go yet, in a sheet
+   its pill opens: when each is due, what for, and what takes it back. */
+.booked { display: flex; flex-direction: column; }
 .booked-wake {
   display: flex;
   align-items: center;
@@ -480,7 +489,7 @@ button.pill:active { background: var(--hover); }
    of time, a lane for each of what wakes it. A wake that found nothing
    is a short grey tick, one that found something a dot in the accent,
    one that is due a ring. It stays while the conversation scrolls. */
-#pulse { padding: 2px 16px 6px; border-bottom: 1px solid var(--border); user-select: none; -webkit-user-select: none; }
+#pulse { padding: 2px 16px 6px; user-select: none; -webkit-user-select: none; }
 #pulse[hidden] { display: none; }
 .pulse-top { display: flex; align-items: center; gap: 4px; height: 28px; font-size: 11px; color: var(--faint); }
 .pulse-top b { color: var(--foreground); font-weight: 600; }

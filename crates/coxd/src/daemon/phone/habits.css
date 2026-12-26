@@ -1,32 +1,5 @@
 .habits { --tap: 44px; display: flex; flex-direction: column; }
-.habits-strip {
-  align-self: flex-start;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: var(--tap);
-  margin-left: -4px;
-  padding: 0 4px;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--dim);
-  cursor: pointer;
-}
-.habits-strip .count { font-weight: 400; font-variant-numeric: tabular-nums; color: var(--faint); }
-.habits-strip::after {
-  content: "";
-  width: 6px;
-  height: 6px;
-  margin: 0 0 3px 2px;
-  border-right: 1.5px solid var(--faint);
-  border-bottom: 1.5px solid var(--faint);
-  transform: rotate(45deg);
-}
-.habits-strip[aria-expanded="true"] { color: var(--foreground); }
-.habits-strip[aria-expanded="true"]::after { margin-bottom: -3px; transform: rotate(225deg); }
+.habits > :first-child { padding-top: 0; border-top: 0; }
 
 .habit { padding-top: 8px; border-top: 1px solid var(--border); }
 .habit .text { margin: 0; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
@@ -70,7 +43,7 @@
   border: 1px solid var(--border);
   border-radius: var(--row-radius);
   outline: 0;
-  background: var(--raised);
+  background: var(--surface);
   color: var(--foreground);
   font: inherit;
   /* An iPhone zooms the page into an input whose text is smaller. */
