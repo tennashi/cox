@@ -12,6 +12,13 @@ export const EVERYTHING = "*";
 /// alone, so it holds before the contract is read.
 export const keepsWhole = (place) => Boolean(place && place.view !== "list");
 
+/// Whether the page keeps the map it has drawn in place of `answer`: when
+/// it has `drawn` the map it asked for and the answer says only that coxd
+/// gave none, as one late while coxd is busy, which takes nothing of the
+/// map away. Any other answer is shown, as one that says the map cannot
+/// be read.
+export const keepsDrawn = (answer, drawn) => drawn && answer.state === "unanswered";
+
 /// Of `at`, where a hash says the map is: `who` is drawn there, of the
 /// `drivers` and `driver`, the one drawn now, and the rest of `at` after
 /// the driver it names first, if it names one. With nothing after a

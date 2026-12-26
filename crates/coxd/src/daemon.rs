@@ -893,10 +893,10 @@ impl Slot {
         }
     }
 
-    fn row(&self, agents: &Agents, store: &Store) -> ChatRow {
+    fn row(&self, talks: &Talks) -> ChatRow {
         let agent = match &self.chat {
             Some(chat) => chat.agent_id().to_owned(),
-            None => agent_of(agents, self.kept, store),
+            None => talks.of(self.kept),
         };
         // A chat not read yet starts again, unless the folder it was set
         // up to work in is gone from under it.
@@ -5718,8 +5718,8 @@ impl Daemon {
     /// folder is back. One whose worktree Cox took away does, as a line
     /// sent to it has Cox make the worktree again first (see
     /// [`Self::start_again`]).
-    fn row(&self, slot: &Slot, agents: &Agents) -> ChatRow {
-        let mut row = slot.row(agents, &self.store);
+    fn row(&self, slot: &Slot, talks: &Talks) -> ChatRow {
+        let mut row = slot.row(talks);
         let cwd = self.cwd(slot);
         row.again &= slot.project == 0
             || cwd.is_dir()
@@ -5732,6 +5732,7 @@ impl Daemon {
     /// was last told.
     fn tell_listing(&mut self) {
         let agents = self.spawns.agents();
+        let talks = Talks::read(&agents, &self.store);
         let listing = Listing {
             projects: self
                 .projects
@@ -5750,12 +5751,12 @@ impl Daemon {
             chats: self
                 .chats
                 .iter()
-                .map(|slot| self.row(slot, &agents))
+                .map(|slot| self.row(slot, &talks))
                 .collect(),
             archived: self
                 .archived
                 .iter()
-                .map(|slot| self.row(slot, &agents))
+                .map(|slot| self.row(slot, &talks))
                 .collect(),
             agents: agents
                 .with_off()
@@ -5783,7 +5784,7 @@ impl Daemon {
                     &jiff::tz::TimeZone::system(),
                     |slot| self.slot_stands(slot),
                 );
-                standing.row(self.row(slot, &agents), self.cwd(slot), queue)
+                standing.row(self.row(slot, &talks), self.cwd(slot), queue)
             }),
         };
         if self.listed.as_ref() != Some(&listing) {
@@ -6001,6 +6002,38 @@ fn spent_kept(spent: Option<&str>) -> Option<Spent> {
 /// setup names one.
 fn start_cwd(start: &Start) -> Option<PathBuf> {
     start.setup().and_then(|setup| setup.folder.clone())
+}
+
+/// The agent each chat talks to, for a list of all the chats: read once
+/// for the list, which is told after everything the daemon hears, so
+/// that telling it reads the agents and the store once, not for each
+/// chat.
+struct Talks {
+    /// Every agent, the one a chat starts with first.
+    known: Vec<Known>,
+    /// The id of the agent the human chose, by the chat.
+    chosen: HashMap<ChatId, String>,
+}
+
+impl Talks {
+    fn read(agents: &Agents, store: &Store) -> Self {
+        let chosen = store
+            .agents()
+            .inspect_err(|error| tracing::error!("the chats' agents cannot be read: {error:#}"))
+            .unwrap_or_default();
+        Self {
+            known: agents.all(),
+            chosen,
+        }
+    }
+
+    /// The id of the agent the chat kept as `kept` talks to, as
+    /// [`agent_of`] tells it.
+    fn of(&self, kept: Option<ChatId>) -> String {
+        let chosen = kept.and_then(|kept| self.chosen.get(&kept));
+        let known = chosen.and_then(|id| self.known.iter().find(|known| known.id == *id));
+        known.unwrap_or(&self.known[0]).id.clone()
+    }
 }
 
 /// The id of the agent the chat kept as `kept` talks to: the one the

@@ -3151,6 +3151,21 @@ impl Store {
             })?)
     }
 
+    /// The id of the agent each chat talks to, by the chat, of those the
+    /// human chose one for: all in one reading, for what tells of every
+    /// chat at once.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be read.
+    pub fn agents(&self) -> anyhow::Result<HashMap<ChatId, String>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT id, agent FROM chats WHERE agent IS NOT NULL")?;
+        let chosen = statement.query_map([], |row| Ok((ChatId(row.get(0)?), row.get(1)?)))?;
+        Ok(chosen.collect::<Result<_, _>>()?)
+    }
+
     /// Keeps `agent` as the id of the agent `chat` talks to from now on,
     /// and forgets the session and the settings of the agent it had,
     /// which the new one has none of.

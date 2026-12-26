@@ -16,6 +16,7 @@ use crate::telemetry::testing::{Collector, Held, Series, Spanned, labels};
 use crate::testing::TempDir;
 
 mod habits;
+mod listing;
 mod making;
 mod serving;
 mod showing;
@@ -2166,7 +2167,7 @@ fn a_chat_whose_worktree_was_taken_away_starts_again_there_once_coxd_did() {
         let row = after
             .slot(look)
             .unwrap()
-            .row(&after.spawns.agents(), &store);
+            .row(&Talks::read(&after.spawns.agents(), &store));
         assert!(row.again, "it starts again, though its folder is gone");
         submit(&mut after, look);
 
@@ -2195,7 +2196,7 @@ fn a_chat_whose_worktree_was_taken_away_is_listed_as_taking_a_line() {
         let spawns: Rc<dyn Spawns> = agents.clone();
         let after = Daemon::new(home.to_path_buf(), false, store, spawns, internal);
         let look = after.chats.iter().find(|slot| slot.kept == kept).unwrap();
-        let row = after.row(look, &after.spawns.agents());
+        let row = after.row(look, &Talks::read(&after.spawns.agents(), &after.store));
 
         assert!(!made.exists());
         assert!(
@@ -4921,7 +4922,10 @@ fn a_chat_an_older_cox_kept_as_a_sketch_reads_as_one_set_up_to_work_in_its_folde
             assert_eq!(&again.cwd(slot), folder, "{name}");
             let setup = slot.setup.as_ref().unwrap();
             assert_eq!(setup.policy.within.as_ref(), Some(folder), "{name}");
-            let row = serde_json::to_value(again.row(slot, &again.spawns.agents())).unwrap();
+            let row = serde_json::to_value(
+                again.row(slot, &Talks::read(&again.spawns.agents(), &again.store)),
+            )
+            .unwrap();
             assert_eq!(row["setup"]["folder"], serde_json::json!(folder), "{name}");
             assert_eq!(row["setup"].get("sketch"), None, "{name}");
         }
