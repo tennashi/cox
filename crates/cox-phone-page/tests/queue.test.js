@@ -2,12 +2,10 @@
 // coxd lists, as crates/coxd/src/daemon/phone/listed.rs tells them, and
 // the entries of /entries.
 
-"use strict";
+import assert from "node:assert/strict";
+import { test } from "node:test";
 
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-
-const { queueOf, queueWords, asksNow, standsWords, askOf, gathers } = require("../page/queue.js");
+import { queueOf, queueWords, asksNow, standsWords, askOf, gathers } from "../page/queue.js";
 
 const asking = { kept: 9, project: "shop", report: { name: "Login", stands: { asks: "to allow a tool call" } }, ask: 7 };
 const ended = { kept: 12, report: { name: "Cart total check", stands: "ended", said: "Adds up." } };

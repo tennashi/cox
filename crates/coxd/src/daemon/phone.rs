@@ -2989,6 +2989,14 @@ mod tests {
         cox_phone_page::by_tag(at)
     }
 
+    /// Whether `page`, as a phone is served it, starts with its script
+    /// and loads the script at `at`, which that one imports, ahead.
+    fn loads(page: &str, at: &str) -> bool {
+        let starts = format!(r#"<script type="module" src="{}">"#, named("/app.js"));
+        let ahead = format!(r#"<link rel="modulepreload" href="{}">"#, named(at));
+        page.contains(&starts) && page.contains(&ahead)
+    }
+
     #[test]
     fn serves_the_part_of_a_video_a_browser_asks_for() {
         assert_eq!(ranged("bytes=0-1", 10), Some((0, 1)));
@@ -3569,9 +3577,7 @@ mod tests {
             assert!(served.ends_with(cox_phone_page::file("/bubbles.js").unwrap()));
 
             let page = ask(port, &get("/"), "").await;
-            let rule = page.find(&format!(r#"<script src="{}""#, named("/bubbles.js")));
-            let app = page.find(&format!(r#"<script src="{}""#, named("/app.js")));
-            assert!(rule.is_some() && rule < app, "{page}");
+            assert!(loads(&page, "/bubbles.js"), "{page}");
         });
         tokio::time::timeout(Duration::from_secs(30), test)
             .await
@@ -3597,9 +3603,7 @@ mod tests {
             assert!(served.ends_with(cox_phone_page::file("/queue.js").unwrap()));
 
             let page = ask(port, &get("/"), "").await;
-            let rule = page.find(&format!(r#"<script src="{}""#, named("/queue.js")));
-            let app = page.find(&format!(r#"<script src="{}""#, named("/app.js")));
-            assert!(rule.is_some() && rule < app, "{page}");
+            assert!(loads(&page, "/queue.js"), "{page}");
         });
         tokio::time::timeout(Duration::from_secs(30), test)
             .await
@@ -3626,9 +3630,7 @@ mod tests {
             assert!(served.ends_with(cox_phone_page::file("/pulse.js").unwrap()));
 
             let page = ask(port, &get("/"), "").await;
-            let rule = page.find(&format!(r#"<script src="{}""#, named("/pulse.js")));
-            let app = page.find(&format!(r#"<script src="{}""#, named("/app.js")));
-            assert!(rule.is_some() && rule < app, "{page}");
+            assert!(loads(&page, "/pulse.js"), "{page}");
         });
         tokio::time::timeout(Duration::from_secs(30), test)
             .await
@@ -3734,9 +3736,7 @@ mod tests {
                 )),
                 "{page}"
             );
-            let list = page.find(&format!(r#"<script src="{}""#, named("/habits.js")));
-            let app = page.find(&format!(r#"<script src="{}""#, named("/app.js")));
-            assert!(list.is_some() && list < app, "{page}");
+            assert!(loads(&page, "/habits.js"), "{page}");
 
             for (said, does) in [
                 (
@@ -6013,9 +6013,7 @@ mod tests {
             assert!(!tag.is_empty(), "{page}");
             let served = ask(port, &get(&named("/fresh.js"), ""), "").await;
             assert!(served.ends_with(cox_phone_page::file("/fresh.js").unwrap()));
-            let reads = page.find(&format!(r#"<script src="{}""#, named("/fresh.js")));
-            let app = page.find(&format!(r#"<script src="{}""#, named("/app.js")));
-            assert!(reads.is_some() && reads < app, "{page}");
+            assert!(loads(&page, "/fresh.js"), "{page}");
 
             // Before coxd has anything to tell of the chats, packed or not.
             let first = format!("data: {{\"Page\":\"{tag}\"}}\n\n");

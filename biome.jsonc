@@ -30,51 +30,13 @@
     }
   },
   "overrides": [
-    // The phone's page is six classic scripts that share their top-level
-    // names, strict because each says so, as its tests, which load them as
-    // CommonJS, are. Each script lists here what it takes from the others,
-    // so that a name neither it nor a browser declares is a mistake.
+    // The phone's service worker is a classic script, as the page
+    // registers it, strict because it says so.
     {
-      "includes": ["crates/cox-phone-page/page/*.js", "crates/cox-phone-page/tests/*.js"],
+      "includes": ["crates/cox-phone-page/page/sw.js"],
       "linter": { "rules": { "suspicious": { "noRedundantUseStrict": "off" } } }
     },
-    {
-      "includes": ["crates/cox-phone-page/page/app.js"],
-      "javascript": {
-        "globals": [
-          "askOf",
-          "asksNow",
-          "bandOf",
-          "chatsIn",
-          "closeHabits",
-          "detailsOf",
-          "entriesOf",
-          "foldedIn",
-          "gathers",
-          "habits",
-          "keepFolded",
-          "keepDraft",
-          "kindOf",
-          "loadAgain",
-          "partWokeIn",
-          "partsOf",
-          "queueOf",
-          "queueWords",
-          "rowsOf",
-          "standsWords",
-          "stretchOf",
-          "summaryOf",
-          "takeDraft",
-          "timedOf",
-          "wakesIn"
-        ]
-      }
-    },
-    {
-      "includes": ["crates/cox-phone-page/page/habits.js"],
-      "javascript": { "globals": ["act", "draw", "el", "openSheet", "settle", "shut", "thread"] }
-    },
-    // Cox's own tabs are classic scripts too: each takes `follow` from
+    // Cox's own tabs are classic scripts: each takes `follow` from
     // the `poll.js` its page loads before it, which no script of that
     // file itself calls.
     {

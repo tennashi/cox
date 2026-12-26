@@ -1,17 +1,15 @@
 // Holds the phone's reading of a conversation as messages to the cases
 // crates/coxd/src/chat/bubbles.rs is held to.
 
-"use strict";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
 
-const assert = require("node:assert/strict");
-const { readFileSync } = require("node:fs");
-const { join } = require("node:path");
-const { test } = require("node:test");
-
-const { rowsOf, entriesOf, summaryOf, detailsOf, timedOf } = require("../page/bubbles.js");
+import { rowsOf, entriesOf, summaryOf, detailsOf, timedOf } from "../page/bubbles.js";
 
 const QUIET = "NOTHING TO TELL";
-const cases = JSON.parse(readFileSync(join(__dirname, "bubbles.json"), "utf8"));
+const cases = JSON.parse(readFileSync(join(import.meta.dirname, "bubbles.json"), "utf8"));
 
 for (const { name, entries, asked = -1, running = false, rows } of cases) {
   test(name, () => {
