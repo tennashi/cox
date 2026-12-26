@@ -890,11 +890,17 @@ async fn a_project_keeps_its_ael_where_its_cards_switch_says(cx: &mut TestAppCon
         described.contains("AEL kept in the project's folder"),
         "{described}"
     );
+    let switch = at(cx, "new-project-ael-switch");
     click(cx, "new-project-ael-switch");
     let described = new_card(cx);
     assert!(
         described.contains("AEL kept in the repository"),
         "{described}"
+    );
+    assert_eq!(
+        at(cx, "new-project-ael-switch"),
+        switch,
+        "the switch stays under the pointer that turned it"
     );
     click(cx, "new-project-create");
     say(cx, &workspace, "one").await;
@@ -908,12 +914,14 @@ async fn a_project_keeps_its_ael_where_its_cards_switch_says(cx: &mut TestAppCon
         described.contains("AEL kept in the repository"),
         "{described}"
     );
+    let switch = at(cx, "project-ael-switch");
     click(cx, "project-ael-switch");
     let described = card(cx);
     assert!(
         described.contains("AEL kept in the project's folder"),
         "{described}"
     );
+    assert_eq!(at(cx, "project-ael-switch"), switch);
     assert_eq!(Placement::of(&made), Placement::Project);
 }
 

@@ -1397,14 +1397,20 @@ fn described_ael(kept: Placement) -> String {
 
 /// The part of a card that says where the project keeps the AEL of its
 /// repositories, `kept`, with the `switch` that turns it and, after what
-/// it says of the place, `more`.
+/// it says of the place, `more`. What it says of the other place is laid
+/// out with it, unseen, so that the part is as tall whichever is kept,
+/// and the switch stays under the pointer that turns it.
 fn ael_part(kept: Placement, more: Option<&'static str>, switch: Stateful<Div>) -> Div {
-    let said = match kept {
-        Placement::Project => {
-            "The map's specification and its contracts are in the project's folder, in ael/, \
-             one for each repository and all its worktrees. Git sees nothing of them."
-        }
-        Placement::Repository => "They are in each checkout, in .ael and .cox, on its branch.",
+    let said = |of: Placement| {
+        let said = match of {
+            Placement::Project => {
+                "The map's specification and its contracts are in the project's folder, in \
+                 ael/, one for each repository and all its worktrees. Git sees nothing of them."
+            }
+            Placement::Repository => "They are in each checkout, in .ael and .cox, on its branch.",
+        };
+        let said = more.map_or_else(|| said.to_owned(), |more| format!("{said} {more}"));
+        div().when(of != kept, Styled::invisible).child(said)
     };
     div()
         .mb_3()
@@ -1422,9 +1428,18 @@ fn ael_part(kept: Placement, more: Option<&'static str>, switch: Stateful<Div>) 
         )
         .child(
             div()
+                .relative()
                 .text_size(px(12.))
                 .text_color(rgb(FAINT))
-                .child(more.map_or_else(|| said.to_owned(), |more| format!("{said} {more}"))),
+                // The longer of the two is the one that takes the room.
+                .child(said(Placement::Project))
+                .child(
+                    said(Placement::Repository)
+                        .absolute()
+                        .top_0()
+                        .left_0()
+                        .right_0(),
+                ),
         )
 }
 
