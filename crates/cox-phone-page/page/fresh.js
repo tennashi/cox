@@ -5,8 +5,6 @@
 // on each stream. It touches no page, so that Node.js runs it as the
 // phone does.
 
-"use strict";
-
 // Where the told tag the page was last loaded again for is kept, and the
 // line the human was writing then.
 const TRIED = "fresh.tried";
@@ -55,4 +53,4 @@ function takeDraft(storage, hash) {
   }
 }
 
-if (typeof module !== "undefined") module.exports = { loadAgain, keepDraft, takeDraft };
+export { loadAgain, keepDraft, takeDraft };

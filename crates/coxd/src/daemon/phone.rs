@@ -23,7 +23,7 @@
 //! secret is not the cookie's, and coxd makes it again once the link
 //! paired a phone (see [`Phones`]).
 //!
-//! The page is the files in `phone/`, built into Cox. It follows the
+//! The page is the files of [`cox_phone_page`], built into Cox. It follows the
 //! chats on `/events`, a stream of server-sent events, each a
 //! [`FromDaemon`] as JSON: the [`FromDaemon::Listing`] of the projects
 //! and chats, of which it is told what it reads, whenever that changes,
@@ -121,10 +121,13 @@
 //! stream of events it packs too, event by event, each sent whole as it
 //! is told. The page's files it tags by what they hold, so that a phone
 //! that holds one as it is, is answered that and no more (see
-//! [`tagged`]). The page names its own files by those tags, as
-//! `/app.js?v=<tag>` (see [`versioned`]), and a file asked for by the tag
-//! it has is the phone's to keep without asking again: a start of the page
-//! then asks coxd for the page alone, and not once more for each file.
+//! [`tagged`]). The page names its own files by the tag of them all, as
+//! `/v/<tag>/app.js` (see [`versioned`]), and a file asked for by the tag
+//! the page has is the phone's to keep without asking again: a start of
+//! the page then asks coxd for the page alone, and not once more for each
+//! file. A script names the scripts it imports from where it is, so by
+//! the same tag. By another tag, a phone is sent on to the file by the
+//! tag the page has now (see [`by_tag`]).
 //!
 //! A page outlives the coxd that served it, as one on a phone's home
 //! screen, which has no button to load it again: it would go on as the
@@ -163,11 +166,11 @@ use bytes::Bytes;
 use cox_core::entry::Attachment;
 use cox_core::store::{ChatId, ProjectId};
 use cox_core::tabs::KeptTab;
+use cox_phone_page::{page_tag, tag_of, versioned};
 use http_body::Frame;
 use hyper::body::Incoming;
 use hyper::header::{self, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
-use sha2::{Digest as _, Sha256};
 use tokio::net::TcpListener;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::{JoinHandle, JoinSet};
@@ -249,156 +252,17 @@ const PUBLIC: &[&str] = &[
 ];
 
 /// Whether a phone gets what is at `path` before it is paired: the
-/// [`PUBLIC`] files, and the icons of its home screen, which it asks for
-/// without the cookie as it adds the page there.
+/// [`PUBLIC`] files, by their paths or by a tag of the page, as the page
+/// names its manifest, and the icons of its home screen, which it asks
+/// for without the cookie as it adds the page there.
 fn public(path: &str) -> bool {
-    PUBLIC.contains(&path) || home_icon::png(path).is_some()
+    let file = cox_phone_page::tagged(path).map_or(path, |(_, file)| file);
+    PUBLIC.contains(&file) || home_icon::png(path).is_some()
 }
-
-/// The page's files, built into Cox: its path, its type, and what it
-/// holds.
-const FILES: &[(&str, &str, &str)] = &[
-    (
-        "/",
-        "text/html; charset=utf-8",
-        include_str!("phone/index.html"),
-    ),
-    (
-        "/app.js",
-        "text/javascript; charset=utf-8",
-        include_str!("phone/app.js"),
-    ),
-    (
-        "/app.css",
-        "text/css; charset=utf-8",
-        include_str!("phone/app.css"),
-    ),
-    (
-        "/habits.js",
-        "text/javascript; charset=utf-8",
-        include_str!("phone/habits.js"),
-    ),
-    (
-        "/bubbles.js",
-        "text/javascript; charset=utf-8",
-        include_str!("phone/bubbles.js"),
-    ),
-    (
-        "/queue.js",
-        "text/javascript; charset=utf-8",
-        include_str!("phone/queue.js"),
-    ),
-    (
-        "/pulse.js",
-        "text/javascript; charset=utf-8",
-        include_str!("phone/pulse.js"),
-    ),
-    (
-        "/fresh.js",
-        "text/javascript; charset=utf-8",
-        include_str!("phone/fresh.js"),
-    ),
-    (
-        "/habits.css",
-        "text/css; charset=utf-8",
-        include_str!("phone/habits.css"),
-    ),
-    (
-        "/sw.js",
-        "text/javascript; charset=utf-8",
-        include_str!("phone/sw.js"),
-    ),
-    (
-        "/manifest.webmanifest",
-        "application/manifest+json",
-        include_str!("phone/manifest.webmanifest"),
-    ),
-    (
-        "/icon.svg",
-        "image/svg+xml",
-        include_str!("../../assets/app-icon.svg"),
-    ),
-];
-
-/// The files the page names by the tag of what they hold, as
-/// `/app.js?v=<tag>`: all it asks for by itself as it starts. Not the
-/// page, which names them, nor the service worker, which the browser
-/// asks for by its path alone: a phone asks for those two each time.
-const VERSIONED: &[&str] = &[
-    "/theme.css",
-    "/app.css",
-    "/habits.css",
-    "/habits.js",
-    "/bubbles.js",
-    "/queue.js",
-    "/pulse.js",
-    "/fresh.js",
-    "/app.js",
-    "/icon.svg",
-    "/manifest.webmanifest",
-];
 
 /// How long a phone keeps a file it asked for by the tag the file has: a
 /// year, without asking again, since another file has another tag.
 const KEPT_BY_ITS_TAG: &str = "private, max-age=31536000, immutable";
-
-/// The tag of a file that holds `bytes`: the start of their SHA-256.
-fn tag_of(bytes: &[u8]) -> String {
-    let sum = format!("{:x}", Sha256::digest(bytes));
-    sum[..16].to_owned()
-}
-
-/// The tags of the [`FILES`], which never change while coxd runs.
-fn file_tags() -> &'static [(&'static str, String)] {
-    static TAGS: std::sync::OnceLock<Vec<(&'static str, String)>> = std::sync::OnceLock::new();
-    TAGS.get_or_init(|| {
-        FILES
-            .iter()
-            .map(|(at, _, text)| (*at, tag_of(text.as_bytes())))
-            .collect()
-    })
-}
-
-/// The tag of the page coxd serves: of every one of the [`FILES`], so
-/// that it is another once any of them is. Not of the window's colors,
-/// which a page reads again without being another page.
-fn page_tag() -> &'static str {
-    static TAG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    TAG.get_or_init(|| {
-        let mut files = String::new();
-        for (at, tag) in file_tags() {
-            files.push_str(at);
-            files.push('=');
-            files.push_str(tag);
-            files.push('\n');
-        }
-        tag_of(files.as_bytes())
-    })
-}
-
-/// Where the page's file says the page's own tag, and where it has none.
-const UNTAGGED: &str = r#"<meta name="page-tag" content="">"#;
-
-/// `page`, the page's file, saying its own tag (see [`page_tag`]), and
-/// naming each of the [`VERSIONED`] files by the tag of what it holds
-/// now: the window's colors, which change as the human changes them, by
-/// the tag of what they are now.
-fn versioned(page: &str) -> String {
-    let tagged = format!(r#"<meta name="page-tag" content="{}">"#, page_tag());
-    let mut page = page.replacen(UNTAGGED, &tagged, 1);
-    for at in VERSIONED {
-        let tag = if *at == "/theme.css" {
-            tag_of(theme::css().as_bytes())
-        } else {
-            match file_tags().iter().find(|(file, _)| file == at) {
-                Some((_, tag)) => tag.clone(),
-                None => continue,
-            }
-        };
-        page = page.replace(&format!("\"{at}\""), &format!("\"{at}?v={tag}\""));
-    }
-    page
-}
 
 /// The port the page is served on unless `settings.json` names another:
 /// what `tailscale serve` hands to the tailnet, and nothing the human
@@ -1151,7 +1015,10 @@ pub async fn serve(
                 let page = Rc::clone(&page);
                 async move {
                     let since = Instant::now();
-                    let route = instruments::route(request.uri().path());
+                    // A file asked for by a tag is counted as the file.
+                    let path = request.uri().path();
+                    let file = cox_phone_page::tagged(path).map_or(path, |(_, file)| file);
+                    let route = instruments::route(file);
                     let packs = accepts_gzip(request.headers());
                     let answer = if request.method() == Method::POST {
                         page.posted(request).await
@@ -1293,24 +1160,30 @@ impl Page {
         if let Some(file) = path.strip_prefix("/map/") {
             return tagged(request.headers(), None, framed_page(crate::map::PAGE, file));
         }
-        match FILES.iter().find(|(at, _, _)| *at == path) {
-            Some((at, kind, text)) if *at == "/" => {
-                let mut page = versioned(text);
-                if self.telemetry.on() {
-                    page = page.replacen(UNTOLD, TOLD_TO_REPORT, 1);
-                }
-                let mut response =
-                    tagged(request.headers(), None, answer(StatusCode::OK, kind, page));
-                self.frame_relayed(request.headers(), &mut response);
-                response
+        if let Some((tag, file)) = cox_phone_page::tagged(path) {
+            return by_tag(request.headers(), tag, file);
+        }
+        if path == cox_phone_page::PAGE {
+            let page = cox_phone_page::file(path).unwrap_or_default();
+            let mut page = versioned(page, &tag_of(theme::css().as_bytes()));
+            if self.telemetry.on() {
+                page = page.replacen(UNTOLD, TOLD_TO_REPORT, 1);
             }
-            Some((at, kind, text)) => {
-                let version = version.filter(|_| VERSIONED.contains(at));
-                tagged(
-                    request.headers(),
-                    version,
-                    answer(StatusCode::OK, kind, *text),
-                )
+            let page = answer(StatusCode::OK, "text/html; charset=utf-8", page);
+            let mut response = tagged(request.headers(), None, page);
+            self.frame_relayed(request.headers(), &mut response);
+            return response;
+        }
+        // By its path alone a phone gets what it asks for before it has
+        // the page: what the page that pairs it names, and the service
+        // worker. The rest it asks for by the page's tag.
+        let by_path = path == cox_phone_page::WORKER || PUBLIC.contains(&path);
+        match cox_phone_page::FILES
+            .iter()
+            .find(|(at, _, _)| *at == path && by_path)
+        {
+            Some((_, kind, text)) => {
+                tagged(request.headers(), None, answer(StatusCode::OK, kind, *text))
             }
             None => answer(StatusCode::NOT_FOUND, TEXT, "Not found"),
         }
@@ -2597,6 +2470,42 @@ fn ranged(range: &str, length: usize) -> Option<(usize, usize)> {
     (start <= end).then_some((start, end))
 }
 
+/// Answers a phone that asks for the file at `file` by `tag`, with
+/// `asked`, the headers of what it asked: by the tag of the page coxd
+/// serves, the file, to keep and not ask for again, since another page
+/// has another tag. By any other tag, as a page of a coxd before this
+/// one names its files, it is sent on to the file by the tag the page
+/// has now, and keeps nothing of that: the scripts of one page then all
+/// come from this coxd, and the page loads itself again once it is told
+/// the tag (see [`page_tag`]).
+fn by_tag(asked: &header::HeaderMap, tag: &str, file: &str) -> Response<Body> {
+    let Some((kind, holds)) = cox_phone_page::named_by_tag(file) else {
+        return kept_nowhere(answer(StatusCode::NOT_FOUND, TEXT, "Not found"));
+    };
+    if tag != page_tag() {
+        let mut response = answer(StatusCode::TEMPORARY_REDIRECT, TEXT, "");
+        if let Ok(to) = HeaderValue::from_str(&cox_phone_page::by_tag(file)) {
+            response.headers_mut().insert(header::LOCATION, to);
+        }
+        return kept_nowhere(response);
+    }
+    let mut response = tagged(asked, None, answer(StatusCode::OK, kind, holds));
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static(KEPT_BY_ITS_TAG),
+    );
+    response
+}
+
+/// `response`, which a phone is to keep nowhere: what it is answered at a
+/// path another coxd answers otherwise.
+fn kept_nowhere(mut response: Response<Body>) -> Response<Body> {
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
 fn answer(status: StatusCode, kind: &'static str, text: impl Into<Bytes>) -> Response<Body> {
     let mut response = Response::new(Body::Whole(Some(text.into())));
     *response.status_mut() = status;
@@ -2623,11 +2532,11 @@ fn answer(status: StatusCode, kind: &'static str, text: impl Into<Bytes>) -> Res
 /// that what it holds is as it is, with nothing else. A file the phone
 /// asked for by its path alone is asked for each time the page starts,
 /// since coxd may be another by then. One it asked for by the tag the
-/// file has, `version`, as the page names its files (see [`versioned`]),
-/// it is told to keep and not ask for again; by a tag the file has no
-/// more, as a page of a coxd before this one names it, it is answered as
-/// by the path alone, so that it keeps nothing under a name that is not
-/// the file's.
+/// file has, `version`, as the page names the window's colors (see
+/// [`versioned`]), it is told to keep and not ask for again; by a tag the
+/// file has no more, as a page before the human changed the colors names
+/// it, it is answered as by the path alone, so that it keeps nothing
+/// under a name that is not the file's.
 ///
 /// The tag is a weak one: the same file packed with gzip goes by it too.
 fn tagged(
@@ -3074,6 +2983,19 @@ mod tests {
 
     use super::*;
     use crate::testing::TempDir;
+
+    /// The path the page names the file at `at` by: by the page's tag.
+    fn named(at: &str) -> String {
+        cox_phone_page::by_tag(at)
+    }
+
+    /// Whether `page`, as a phone is served it, starts with its script
+    /// and loads the script at `at`, which that one imports, ahead.
+    fn loads(page: &str, at: &str) -> bool {
+        let starts = format!(r#"<script type="module" src="{}">"#, named("/app.js"));
+        let ahead = format!(r#"<link rel="modulepreload" href="{}">"#, named(at));
+        page.contains(&starts) && page.contains(&ahead)
+    }
 
     #[test]
     fn serves_the_part_of_a_video_a_browser_asks_for() {
@@ -3646,18 +3568,16 @@ mod tests {
                     "GET {path} HTTP/1.1\r\nHost: x\r\nCookie: cox_phone=secret\r\nConnection: close\r\n\r\n"
                 )
             };
-            let served = ask(port, &get("/bubbles.js"), "").await;
+            let served = ask(port, &get(&named("/bubbles.js")), "").await;
             assert!(served.starts_with("HTTP/1.1 200"), "{served}");
             assert!(
                 served.contains("content-type: text/javascript; charset=utf-8"),
                 "{served}"
             );
-            assert!(served.ends_with(include_str!("phone/bubbles.js")));
+            assert!(served.ends_with(cox_phone_page::file("/bubbles.js").unwrap()));
 
             let page = ask(port, &get("/"), "").await;
-            let rule = page.find(r#"<script src="/bubbles.js?v="#);
-            let app = page.find(r#"<script src="/app.js?v="#);
-            assert!(rule.is_some() && rule < app, "{page}");
+            assert!(loads(&page, "/bubbles.js"), "{page}");
         });
         tokio::time::timeout(Duration::from_secs(30), test)
             .await
@@ -3674,18 +3594,16 @@ mod tests {
                     "GET {path} HTTP/1.1\r\nHost: x\r\nCookie: cox_phone=secret\r\nConnection: close\r\n\r\n"
                 )
             };
-            let served = ask(port, &get("/queue.js"), "").await;
+            let served = ask(port, &get(&named("/queue.js")), "").await;
             assert!(served.starts_with("HTTP/1.1 200"), "{served}");
             assert!(
                 served.contains("content-type: text/javascript; charset=utf-8"),
                 "{served}"
             );
-            assert!(served.ends_with(include_str!("phone/queue.js")));
+            assert!(served.ends_with(cox_phone_page::file("/queue.js").unwrap()));
 
             let page = ask(port, &get("/"), "").await;
-            let rule = page.find(r#"<script src="/queue.js?v="#);
-            let app = page.find(r#"<script src="/app.js?v="#);
-            assert!(rule.is_some() && rule < app, "{page}");
+            assert!(loads(&page, "/queue.js"), "{page}");
         });
         tokio::time::timeout(Duration::from_secs(30), test)
             .await
@@ -3703,18 +3621,16 @@ mod tests {
                     "GET {path} HTTP/1.1\r\nHost: x\r\nCookie: cox_phone=secret\r\nConnection: close\r\n\r\n"
                 )
             };
-            let served = ask(port, &get("/pulse.js"), "").await;
+            let served = ask(port, &get(&named("/pulse.js")), "").await;
             assert!(served.starts_with("HTTP/1.1 200"), "{served}");
             assert!(
                 served.contains("content-type: text/javascript; charset=utf-8"),
                 "{served}"
             );
-            assert!(served.ends_with(include_str!("phone/pulse.js")));
+            assert!(served.ends_with(cox_phone_page::file("/pulse.js").unwrap()));
 
             let page = ask(port, &get("/"), "").await;
-            let rule = page.find(r#"<script src="/pulse.js?v="#);
-            let app = page.find(r#"<script src="/app.js?v="#);
-            assert!(rule.is_some() && rule < app, "{page}");
+            assert!(loads(&page, "/pulse.js"), "{page}");
         });
         tokio::time::timeout(Duration::from_secs(30), test)
             .await
@@ -3795,14 +3711,15 @@ mod tests {
                 (
                     "/habits.js",
                     "content-type: text/javascript; charset=utf-8",
-                    include_str!("phone/habits.js"),
+                    cox_phone_page::file("/habits.js").unwrap(),
                 ),
                 (
                     "/habits.css",
                     "content-type: text/css; charset=utf-8",
-                    include_str!("phone/habits.css"),
+                    cox_phone_page::file("/habits.css").unwrap(),
                 ),
             ] {
+                let path = &named(path);
                 let unpaired = ask(port, &get(path, ""), "").await;
                 assert!(unpaired.starts_with("HTTP/1.1 401"), "{path}: {unpaired}");
                 let served = ask(port, &get(path, cookie), "").await;
@@ -3813,12 +3730,13 @@ mod tests {
 
             let page = ask(port, &get("/", cookie), "").await;
             assert!(
-                page.contains(r#"<link rel="stylesheet" href="/habits.css?v="#),
+                page.contains(&format!(
+                    r#"<link rel="stylesheet" href="{}""#,
+                    named("/habits.css")
+                )),
                 "{page}"
             );
-            let list = page.find(r#"<script src="/habits.js?v="#);
-            let app = page.find(r#"<script src="/app.js?v="#);
-            assert!(list.is_some() && list < app, "{page}");
+            assert!(loads(&page, "/habits.js"), "{page}");
 
             for (said, does) in [
                 (
@@ -3994,11 +3912,11 @@ mod tests {
             assert!(page.starts_with("HTTP/1.1 200"), "{page}");
             let unknown = ask(port, &get("/wp-login.php", cookie), "").await;
             assert!(unknown.starts_with("HTTP/1.1 404"), "{unknown}");
-            let script = ask(port, &get("/habits.js", cookie), "").await;
+            let script = ask(port, &get(&named("/habits.js"), cookie), "").await;
             assert!(script.starts_with("HTTP/1.1 200"), "{script}");
             let held = format!("{cookie}If-None-Match: *\r\n");
             for path in ["/habits.js", "/habits.css"] {
-                let same = ask(port, &get(path, &held), "").await;
+                let same = ask(port, &get(&named(path), &held), "").await;
                 assert!(same.starts_with("HTTP/1.1 304"), "{same}");
             }
         });
@@ -5778,7 +5696,7 @@ mod tests {
     /// from its end.
     #[test]
     fn the_page_keeps_the_controls_of_a_conversation_in_its_head() {
-        let page = include_str!("phone/index.html");
+        let page = cox_phone_page::file("/").unwrap();
         let at = |part: &str| {
             page.find(part)
                 .unwrap_or_else(|| panic!("the page lacks {part}"))
@@ -5807,8 +5725,10 @@ mod tests {
             for (cookie, status) in [(paired, "200"), ("", "401")] {
                 let (head, page) = ask_bytes(port, &get("/", cookie)).await;
                 assert!(head.starts_with(&format!("HTTP/1.1 {status}")), "{head}");
-                // The page names its files by their tags, 16 letters each.
-                let mut pieces = String::from_utf8(page).unwrap();
+                // The page names its files by its tag, and its colors by
+                // theirs, 16 letters.
+                let page = String::from_utf8(page).unwrap();
+                let mut pieces = page.replace(&named(""), "");
                 let mut page = String::new();
                 while let Some((before, after)) = pieces.split_once("?v=") {
                     page.push_str(before);
@@ -6091,11 +6011,9 @@ mod tests {
                 .expect("the page says its tag");
             let tag = &tag[..tag.find('"').unwrap()];
             assert!(!tag.is_empty(), "{page}");
-            let served = ask(port, &get("/fresh.js", ""), "").await;
-            assert!(served.ends_with(include_str!("phone/fresh.js")));
-            let reads = page.find(r#"<script src="/fresh.js?v="#);
-            let app = page.find(r#"<script src="/app.js?v="#);
-            assert!(reads.is_some() && reads < app, "{page}");
+            let served = ask(port, &get(&named("/fresh.js"), ""), "").await;
+            assert!(served.ends_with(cox_phone_page::file("/fresh.js").unwrap()));
+            assert!(loads(&page, "/fresh.js"), "{page}");
 
             // Before coxd has anything to tell of the chats, packed or not.
             let first = format!("data: {{\"Page\":\"{tag}\"}}\n\n");
@@ -6175,6 +6093,42 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn a_phone_not_paired_gets_all_that_the_page_that_pairs_it_names() {
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, _heard) = served(Telemetry::off()).await;
+            let get =
+                |path: &str| format!("GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+            let (head, page) = ask_bytes(port, &get("/")).await;
+            assert!(head.starts_with("HTTP/1.1 401"), "{head}");
+            assert_eq!(page, NOT_PAIRED.as_bytes());
+
+            let asked: Vec<&str> = NOT_PAIRED
+                .split("href=\"")
+                .skip(1)
+                .filter_map(|after| after.split('"').next())
+                .collect();
+            assert!(
+                asked.contains(&"/theme.css") && asked.contains(&"/app.css"),
+                "the page that pairs a phone has a look: {asked:?}"
+            );
+            for name in asked {
+                let (head, _) = ask_bytes(port, &get(name)).await;
+                assert!(head.starts_with("HTTP/1.1 200"), "{name}: {head}");
+            }
+
+            // The page a phone has once paired names its manifest by the
+            // page's tag, and a browser asks for that without the cookie.
+            let manifest = named("/manifest.webmanifest");
+            let (head, _) = ask_bytes(port, &get(&manifest)).await;
+            assert!(head.starts_with("HTTP/1.1 200"), "{manifest}: {head}");
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn a_phone_that_holds_a_file_of_the_page_as_it_is_is_not_sent_it_again() {
         let local = tokio::task::LocalSet::new();
         let test = local.run_until(async {
@@ -6195,11 +6149,15 @@ mod tests {
                 .find(|(file, _)| *file == "canvas.js")
                 .unwrap();
             let look = theme::css().into_bytes();
-            let page = versioned(FILES[0].2).into_bytes();
+            let page = cox_phone_page::file("/").unwrap();
+            let page = versioned(page, &cox_phone_page::tag_of(&look)).into_bytes();
             let files: [(&str, &[u8]); 5] = [
                 ("/", &page),
-                ("/app.js", include_bytes!("phone/app.js")),
-                ("/app.css", include_bytes!("phone/app.css")),
+                ("/sw.js", cox_phone_page::file("/sw.js").unwrap().as_bytes()),
+                (
+                    "/app.css",
+                    cox_phone_page::file("/app.css").unwrap().as_bytes(),
+                ),
                 ("/theme.css", &look),
                 ("/map/canvas.js", canvas),
             ];
@@ -6266,6 +6224,10 @@ mod tests {
                 )
             };
             let kept = "cache-control: private, max-age=31536000, immutable";
+            let etag_of = |head: &str| {
+                let (_, tag) = head.split_once("etag: ").expect("the answer has a tag");
+                tag.lines().next().unwrap().to_owned()
+            };
 
             let (head, page) = ask_bytes(port, &get("/", "")).await;
             assert!(head.starts_with("HTTP/1.1 200"), "{head}");
@@ -6276,53 +6238,92 @@ mod tests {
                 "{page}"
             );
 
-            for at in VERSIONED {
-                let named = page
-                    .split('"')
-                    .find(|name| name.starts_with(&format!("{at}?v=")))
-                    .unwrap_or_else(|| panic!("the page names {at} by no tag: {page}"));
+            let tag = page_tag();
+            for (at, _, holds) in cox_phone_page::FILES {
+                let by_tag = named(at);
+                if *at == "/" || *at == "/sw.js" {
+                    // The page and the service worker go by their paths
+                    // alone, and are asked for each time.
+                    assert!(!page.contains(&format!("\"{by_tag}\"")), "{at}: {page}");
+                    let (head, _) = ask_bytes(port, &get(at, "")).await;
+                    assert!(head.starts_with("HTTP/1.1 200"), "{at}: {head}");
+                    assert!(head.contains("cache-control: no-cache"), "{at}: {head}");
+                    let (head, _) = ask_bytes(port, &get(&by_tag, "")).await;
+                    assert!(head.starts_with("HTTP/1.1 404"), "{by_tag}: {head}");
+                    assert!(head.contains("cache-control: no-store"), "{by_tag}: {head}");
+                    continue;
+                }
+                assert!(page.contains(&format!("\"{by_tag}\"")), "{at}: {page}");
                 assert!(!page.contains(&format!("\"{at}\"")), "{at}: {page}");
 
-                let (head, body) = ask_bytes(port, &get(named, "")).await;
-                assert!(head.starts_with("HTTP/1.1 200"), "{named}: {head}");
-                assert!(head.contains(kept), "{named}: {head}");
-                let (_, tag) = named.split_once("?v=").unwrap();
-                assert!(
-                    head.contains(&format!("etag: W/\"{tag}\"")),
-                    "{named}: {head}"
-                );
+                let (head, body) = ask_bytes(port, &get(&by_tag, "")).await;
+                assert!(head.starts_with("HTTP/1.1 200"), "{by_tag}: {head}");
+                assert!(head.contains(kept), "{by_tag}: {head}");
+                assert_eq!(body, holds.as_bytes(), "{by_tag}");
+                let holding = format!("If-None-Match: {}\r\n", etag_of(&head));
+                let (head, _) = ask_bytes(port, &get(&by_tag, &holding)).await;
+                assert!(head.starts_with("HTTP/1.1 304"), "{by_tag}: {head}");
 
-                // By its path alone, or by a tag it has no more, the phone
-                // asks again each time, and is told when it holds it.
-                for stale in [(*at).to_owned(), format!("{at}?v=0123456789abcdef")] {
-                    let (head, same) = ask_bytes(port, &get(&stale, "")).await;
-                    assert!(head.starts_with("HTTP/1.1 200"), "{stale}: {head}");
-                    assert!(head.contains("cache-control: no-cache"), "{stale}: {head}");
-                    assert_eq!(same, body, "{stale}");
-                    let holding = format!("If-None-Match: W/\"{tag}\"\r\n");
-                    let (head, _) = ask_bytes(port, &get(&stale, &holding)).await;
-                    assert!(head.starts_with("HTTP/1.1 304"), "{stale}: {head}");
-                    assert!(head.contains("cache-control: no-cache"), "{stale}: {head}");
+                // By a tag the page has no more, as a page of a coxd
+                // before this one names it, the phone is sent on to the
+                // file by the tag the page has now, and keeps nothing of
+                // that.
+                let stale = format!("/v/0123456789abcdef{at}");
+                let (head, body) = ask_bytes(port, &get(&stale, "")).await;
+                assert!(head.starts_with("HTTP/1.1 307"), "{stale}: {head}");
+                assert!(
+                    head.contains(&format!("location: {by_tag}\r\n")),
+                    "{stale}: {head}"
+                );
+                assert!(head.contains("cache-control: no-store"), "{stale}: {head}");
+                assert!(!head.contains("etag"), "{stale}: {head}");
+                assert!(body.is_empty(), "{stale}");
+
+                // By its path alone it is only what a phone gets before it
+                // has the page.
+                let (head, _) = ask_bytes(port, &get(at, "")).await;
+                if PUBLIC.contains(at) {
+                    assert!(head.starts_with("HTTP/1.1 200"), "{at}: {head}");
+                    assert!(head.contains("cache-control: no-cache"), "{at}: {head}");
+                } else {
+                    assert!(head.starts_with("HTTP/1.1 404"), "{at}: {head}");
                 }
             }
 
-            // The page and the service worker are asked for each time,
-            // whatever tag they are asked by.
-            for (at, _) in file_tags().iter().filter(|(at, _)| !VERSIONED.contains(at)) {
-                let tag = &file_tags().iter().find(|(file, _)| file == at).unwrap().1;
-                let (head, _) = ask_bytes(port, &get(&format!("{at}?v={tag}"), "")).await;
-                assert!(head.starts_with("HTTP/1.1 200"), "{at}: {head}");
-                assert!(head.contains("cache-control: no-cache"), "{at}: {head}");
+            // No tag names what is no file of the page, nor what coxd
+            // answers elsewhere, and nothing of the answer is kept.
+            for path in [
+                format!("/v/{tag}/nothing.js"),
+                "/v/0123456789abcdef/nothing.js".to_owned(),
+                format!("/v/{tag}/events"),
+                format!("/v/{tag}/theme.css"),
+                format!("/v/{tag}"),
+            ] {
+                let (head, _) = ask_bytes(port, &get(&path, "")).await;
+                assert!(head.starts_with("HTTP/1.1 404"), "{path}: {head}");
+                assert!(!head.contains("immutable"), "{path}: {head}");
             }
 
-            // A phone not paired is kept out of the script whatever it
-            // names it by, and keeps nothing of the answer.
-            let (_, tag) = page.split_once("\"/app.js?v=").unwrap();
-            let script = format!("/app.js?v={}", &tag[..16]);
-            let unpaired = format!("GET {script} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
-            let (head, _) = ask_bytes(port, &unpaired).await;
-            assert!(head.starts_with("HTTP/1.1 401"), "{head}");
+            // The window's colors go by a tag of their own.
+            let look = page
+                .split('"')
+                .find(|name| name.starts_with("/theme.css?v="))
+                .unwrap_or_else(|| panic!("the page names its colors by no tag: {page}"));
+            let (head, _) = ask_bytes(port, &get(look, "")).await;
+            assert!(head.contains(kept), "{look}: {head}");
+            let (head, _) = ask_bytes(port, &get("/theme.css?v=0123456789abcdef", "")).await;
+            assert!(head.starts_with("HTTP/1.1 200"), "{head}");
             assert!(head.contains("cache-control: no-cache"), "{head}");
+
+            // A phone not paired is kept out of the script whatever tag
+            // it names it by, and keeps nothing of the answer.
+            for script in [named("/app.js"), "/v/0123456789abcdef/app.js".to_owned()] {
+                let unpaired =
+                    format!("GET {script} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+                let (head, _) = ask_bytes(port, &unpaired).await;
+                assert!(head.starts_with("HTTP/1.1 401"), "{script}: {head}");
+                assert!(head.contains("cache-control: no-cache"), "{script}: {head}");
+            }
         });
         tokio::time::timeout(Duration::from_secs(30), test)
             .await

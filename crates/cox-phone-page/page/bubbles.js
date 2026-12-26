@@ -1,10 +1,8 @@
 // How the standing thread's conversation reads as messages: the rows
 // that crates/coxd/src/chat/bubbles.rs reads of the same entries, for the
-// page to draw what the window draws. The cases of
-// crates/coxd/tests/phone/bubbles.json hold both to the same reading. It
-// touches no page, so that Node.js runs it as the phone does.
-
-"use strict";
+// page to draw what the window draws. The cases of `bubbles.json`,
+// among this page's tests, hold both to the same reading. It touches no
+// page, so that Node.js runs it as the phone does.
 
 // The kind of an entry and what it holds, as serde writes it: a unit
 // variant is its name, any other an object of one key.
@@ -187,4 +185,4 @@ function timedOf(row) {
   return row.row === "cox" ? row.shows : null;
 }
 
-if (typeof module !== "undefined") module.exports = { rowsOf, entriesOf, summaryOf, detailsOf, timedOf };
+export { kindOf, rowsOf, entriesOf, summaryOf, detailsOf, timedOf };

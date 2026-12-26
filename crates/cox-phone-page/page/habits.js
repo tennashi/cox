@@ -1,4 +1,7 @@
-"use strict";
+// The standing thread's habits: what the human has it keep to, listed
+// in a sheet over the page, where they add, change and take away.
+
+import { act, draw, el, openSheet, settle, shut, thread } from "./app.js";
 
 const HABITS_MOST = 30;
 const HABIT_MOST = 300;
@@ -172,3 +175,5 @@ function habitGrow(text) {
   const borders = text.offsetHeight - text.clientHeight;
   text.style.height = `${text.scrollHeight + borders}px`;
 }
+
+export { closeHabits, habits };

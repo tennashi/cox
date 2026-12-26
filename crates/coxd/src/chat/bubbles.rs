@@ -1,6 +1,6 @@
 //! How a conversation reads as messages: a pure reading of its entries,
 //! beside [`conversation::quiet_wakes`], for the window and the phone's
-//! page to draw the same rows. `tests/phone/bubbles.json` holds the
+//! page to draw the same rows. `bubbles.json` of cox-phone-page's tests holds the
 //! cases of the rule, entries and the rows and words they read as, for
 //! whatever reads a conversation this way to be held to.
 
@@ -256,7 +256,7 @@ mod tests {
 
     use super::*;
 
-    /// One of the cases of `tests/phone/bubbles.json`.
+    /// One of the cases of `bubbles.json` of cox-phone-page's tests.
     #[derive(Deserialize)]
     struct Case {
         name: String,
@@ -286,7 +286,7 @@ mod tests {
     }
 
     fn cases() -> Vec<Case> {
-        serde_json::from_str(include_str!("../../tests/phone/bubbles.json")).unwrap()
+        serde_json::from_str(include_str!("../../../cox-phone-page/tests/bubbles.json")).unwrap()
     }
 
     #[test]
