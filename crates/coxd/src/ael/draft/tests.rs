@@ -14,6 +14,7 @@ use super::facts::{Facts, Tree};
 use super::meaning::{Meaning, Role};
 use super::plan::{Plan, Refused};
 use super::write;
+use crate::ael::Workspace;
 use crate::testing::{TempDir, run_git};
 
 /// A repository, as the texts of its files.
@@ -767,8 +768,8 @@ fn a_large_container_has_its_largest_folders_as_parts() {
 #[test]
 fn a_draft_is_drafted_again_until_git_tracks_the_specification() {
     let folder = module().on_disk();
-    assert_eq!(super::refused(folder.path()), None);
-    let told = super::asked(folder.path());
+    assert_eq!(super::refused(&Workspace::beside(folder.path())), None);
+    let told = super::asked(&Workspace::beside(folder.path()));
     assert!(
         told.contains("- `cmd/server`: a program `server`"),
         "{told}"
@@ -778,14 +779,15 @@ fn a_draft_is_drafted_again_until_git_tracks_the_specification() {
         "{told}"
     );
 
-    let problems = super::drafted(folder.path(), &json!({}), false).unwrap_err();
+    let problems =
+        super::drafted(&Workspace::beside(folder.path()), &json!({}), false).unwrap_err();
     assert!(problems.contains("`system.title` is missing"), "{problems}");
     assert!(
         !folder.path().join(".ael").exists(),
         "nothing is written with a problem"
     );
 
-    let drafted = super::drafted(folder.path(), &json!({}), true).unwrap();
+    let drafted = super::drafted(&Workspace::beside(folder.path()), &json!({}), true).unwrap();
     assert!(drafted.files.contains(&".ael/containers.k".to_owned()));
     assert!(folder.path().join(".cox/c4.k").is_file());
     let told = super::told::written(&drafted);
@@ -794,8 +796,8 @@ fn a_draft_is_drafted_again_until_git_tracks_the_specification() {
 
     // The same meaning again writes the same, and another writes over
     // it: the files of the map are no facts of the repository.
-    assert_eq!(super::refused(folder.path()), None);
-    super::drafted(folder.path(), &json!({}), true).unwrap();
+    assert_eq!(super::refused(&Workspace::beside(folder.path())), None);
+    super::drafted(&Workspace::beside(folder.path()), &json!({}), true).unwrap();
     let again = std::fs::read_to_string(folder.path().join(".ael/containers.k")).unwrap();
     assert_eq!(again, first);
     let meaning = json!({
@@ -805,14 +807,14 @@ fn a_draft_is_drafted_again_until_git_tracks_the_specification() {
             "why": "run once at each deployment",
         }],
     });
-    let drafted = super::drafted(folder.path(), &meaning, true).unwrap();
+    let drafted = super::drafted(&Workspace::beside(folder.path()), &meaning, true).unwrap();
     assert_eq!(ids(&drafted.plan, false), ["server"]);
     let over = std::fs::read_to_string(folder.path().join(".ael/containers.k")).unwrap();
     assert!(!over.contains("ael.Component(\"migrate\")"), "{over}");
 
     // Once somebody stages it, it is theirs.
     run_git(folder.path(), &["add", ".ael/system.k"]).unwrap();
-    let refused = super::drafted(folder.path(), &json!({}), true).unwrap_err();
+    let refused = super::drafted(&Workspace::beside(folder.path()), &json!({}), true).unwrap_err();
     assert!(
         refused.starts_with("Git tracks files of `.ael/`") && refused.contains("`make_map`"),
         "{refused}"
@@ -827,12 +829,12 @@ fn a_draft_is_drafted_again_until_git_tracks_the_specification() {
 fn a_draft_removes_the_parts_an_earlier_one_wrote_and_it_writes_no_more() {
     let folder = module().on_disk();
     let parts = folder.path().join(".ael/parts");
-    super::drafted(folder.path(), &json!({}), true).unwrap();
+    super::drafted(&Workspace::beside(folder.path()), &json!({}), true).unwrap();
     let earlier = format!("{}\nimport ael\n", write::MARK);
     std::fs::create_dir_all(&parts).unwrap();
     std::fs::write(parts.join("server.k"), earlier).unwrap();
     std::fs::write(parts.join("notes.md"), "kept\n").unwrap();
-    super::drafted(folder.path(), &json!({}), true).unwrap();
+    super::drafted(&Workspace::beside(folder.path()), &json!({}), true).unwrap();
     assert!(!parts.join("server.k").exists(), "the earlier parts");
     assert!(parts.join("notes.md").is_file(), "no file of the draft's");
 }

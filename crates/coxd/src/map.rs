@@ -591,7 +591,7 @@ impl Maps {
     /// repository none of whose components owns a file has no index
     /// made.
     fn told_declared(&self, mut told: Told, declared: &Declared, again: bool) -> Told {
-        let read = crate::ael::read(&declared.within);
+        let read = declared.ael.read();
         let bundle = match &read.bundle {
             Ok(bundle) => bundle,
             Err(problems) => {
@@ -600,7 +600,7 @@ impl Maps {
                 return told;
             }
         };
-        let files = crate::ael::map::files_of(&declared.within);
+        let files = crate::ael::map::files_of(declared.ael.code());
         let map = crate::ael::map::generated(bundle, &files, &declared.named.files_from);
         told.problems.clone_from(&bundle.problems);
         let mut indexes = Vec::new();
@@ -1073,6 +1073,8 @@ pub(crate) struct Declared {
     pub named: Named,
     /// The repository's folder.
     pub within: PathBuf,
+    /// Its specification.
+    pub ael: crate::ael::Workspace,
 }
 
 /// The maps the AEL repositories of the project `folder` is of declare,
@@ -1084,7 +1086,7 @@ pub(crate) struct Declared {
 pub(crate) fn declared(folder: &Path) -> Vec<Declared> {
     let project = crate::named::Project::of(folder);
     let declared = project.places.iter().filter_map(|place| {
-        if !crate::ael::is_backed(&place.within) {
+        if !place.ael.is_backed() {
             return None;
         }
         let within = place.within.strip_prefix(&project.root).ok()?.to_str()?;
@@ -1100,6 +1102,7 @@ pub(crate) fn declared(folder: &Path) -> Vec<Declared> {
                 says: "What `.ael/` tells, as a C4 map".to_owned(),
             },
             within: place.within.clone(),
+            ael: place.ael.clone(),
         })
     });
     declared.collect()

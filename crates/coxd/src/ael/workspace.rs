@@ -1,0 +1,50 @@
+//! An AEL specification and the code it is about, as two folders: the
+//! one that holds `.ael/`, `.cox/` and the folders of the contracts they
+//! declare, and the checkout that globs and the paths of code are from.
+//! They are one folder when the repository keeps its own specification.
+//!
+//! [`crate::named`] alone makes one, so that no other code decides where
+//! a specification is: what reads, checks or writes one asks its
+//! [`Workspace`] for the folder.
+
+use std::path::{Path, PathBuf};
+
+/// A specification and the checkout it is read against.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(crate) struct Workspace {
+    spec: PathBuf,
+    code: PathBuf,
+}
+
+impl Workspace {
+    /// The specification `checkout` keeps itself.
+    pub fn beside(checkout: &Path) -> Self {
+        Self {
+            spec: checkout.to_owned(),
+            code: checkout.to_owned(),
+        }
+    }
+
+    /// The folder that holds `.ael/`, `.cox/` and the contracts' folders.
+    pub fn spec(&self) -> &Path {
+        &self.spec
+    }
+
+    /// The checkout that globs and the paths of code are from.
+    pub fn code(&self) -> &Path {
+        &self.code
+    }
+
+    /// The contracts it declares, each by its name and its folder from
+    /// [`Self::spec`]; none of one that is not AEL's, or does not read.
+    pub fn homes(&self) -> Vec<(String, String)> {
+        if !self.is_backed() {
+            return Vec::new();
+        }
+        let read = self.read();
+        let written = read.contracts().iter().filter_map(|one| one.as_ref().ok());
+        written
+            .map(|written| (written.id.clone(), written.folder.clone()))
+            .collect()
+    }
+}

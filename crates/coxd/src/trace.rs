@@ -688,7 +688,7 @@ fn stamped(project: &Project, counts: impl Fn(&Shelf, &str) -> bool) -> Sha256 {
         for shelf in Shelf::of(place) {
             stamp(&mut sum, &shelf.folder(), |file| counts(&shelf, file));
         }
-        crate::contract::stamp_all(&mut sum, &place.within);
+        crate::contract::stamp_all(&mut sum, place);
     }
     sum
 }

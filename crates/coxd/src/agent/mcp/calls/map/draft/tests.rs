@@ -158,7 +158,7 @@ async fn draft_map_refuses_a_specification_somebody_wrote_or_git_tracks_and_a_fo
         "{refused}"
     );
     std::fs::remove_dir_all(folder.path().join(".ael")).unwrap();
-    crate::ael::draft::drafted(folder.path(), &json!({}), true).unwrap();
+    crate::ael::draft::drafted(&Workspace::beside(folder.path()), &json!({}), true).unwrap();
     assert!(system.is_file());
     let told = draft_map(&json!({}), folder.path()).await.unwrap();
     assert!(told.contains("- `cmd/server`"), "a draft is no refusal");

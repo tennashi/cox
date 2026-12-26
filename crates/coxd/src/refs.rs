@@ -146,7 +146,7 @@ impl Atlas {
             if let Some(declared) = declared.iter().find(|declared| declared.named == *named) {
                 // What `.ael/` says has no vocabulary whose text the
                 // writers of its states are kept by.
-                let read = crate::ael::read(&declared.within);
+                let read = declared.ael.read();
                 let map = crate::ael::map::generated(read.bundle.as_ref().ok()?, &[], "");
                 return Some(((named.name.clone(), Legend::of_generated(&map)), None));
             }

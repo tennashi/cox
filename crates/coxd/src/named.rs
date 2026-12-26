@@ -17,6 +17,8 @@ use std::time::UNIX_EPOCH;
 use cox_editor::map::MAPS_FOLDER;
 use sha2::{Digest as _, Sha256};
 
+use crate::ael::Workspace;
+
 /// A project, as its files of one kind are found: its folder, and each
 /// folder that may hold a folder of them.
 pub(crate) struct Project {
@@ -24,6 +26,7 @@ pub(crate) struct Project {
     /// Of a chat in a worktree Cox made, the repository it is of.
     pub directory: Option<String>,
     pub places: Vec<Kept>,
+    own: Workspace,
 }
 
 /// A folder that may hold such files: the project's, or a repository's
@@ -31,6 +34,8 @@ pub(crate) struct Project {
 pub(crate) struct Kept {
     pub within: PathBuf,
     pub repository: Option<String>,
+    /// The AEL specification of what is checked out there.
+    pub ael: Workspace,
 }
 
 impl Kept {
@@ -55,6 +60,7 @@ impl Project {
         let mut places = vec![Kept {
             within: root.to_owned(),
             repository: None,
+            ael: Workspace::beside(root),
         }];
         for (name, checkout) in crate::repositories::of(root) {
             let Some(name) = name else {
@@ -66,15 +72,25 @@ impl Project {
                 checkout
             };
             places.push(Kept {
+                ael: Workspace::beside(&within),
                 within,
                 repository: Some(name),
             });
         }
+        let own = Workspace::beside(folder);
         Self {
             root: root.to_owned(),
             directory,
             places,
+            own,
         }
+    }
+
+    /// The AEL specification of the checkout the project was asked of:
+    /// of a folder that is no checkout of a project's repository, the
+    /// folder's own.
+    pub fn own_ael(&self) -> Workspace {
+        self.own.clone()
     }
 
     /// The project's name: its folder's.

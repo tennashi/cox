@@ -142,7 +142,7 @@ impl Shelf {
             at,
         };
         let kept = homes(&place.within).into_iter().map(|name| (name, None));
-        let declared = crate::ael::homes(&place.within).into_iter();
+        let declared = place.ael.homes().into_iter();
         let declared = declared.map(|(name, at)| (name, Some(at)));
         let of_contracts = kept.chain(declared).flat_map(|(name, at)| {
             [

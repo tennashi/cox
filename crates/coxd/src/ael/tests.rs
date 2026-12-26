@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use super::contract::Written;
 use super::read::{self, Bundle};
 use super::tools::{self, Tools};
+use super::workspace::Workspace;
 use crate::refs::{Atlas, Ref};
 use crate::testing::{TempDir, run_git};
 
@@ -178,6 +179,13 @@ impl Shop {
 
     pub(super) fn repository(&self) -> PathBuf {
         self.root().join("directories/shop")
+    }
+
+    /// The specification of the shop, as the project finds it.
+    pub(super) fn ael(&self) -> Workspace {
+        let project = crate::named::Project::of(self.root());
+        let of_shop = |place: &&crate::named::Kept| place.repository.as_deref() == Some("shop");
+        project.places.iter().find(of_shop).unwrap().ael.clone()
     }
 
     /// What a program answers from now on.
@@ -931,9 +939,9 @@ fn a_contract_whose_file_is_in_no_folder_is_not_written() {
 fn a_repository_is_read_once_for_each_state_of_its_ael_folder() {
     let shop = Shop::new();
     let repository = shop.repository();
-    assert!(read::is_backed(&repository));
-    assert!(!read::is_backed(shop.root()));
-    let first = read::read(&repository);
+    assert!(shop.ael().is_backed());
+    assert!(!Workspace::beside(shop.root()).is_backed());
+    let first = shop.ael().read();
     assert_eq!(first.bundle.as_ref().unwrap(), &bundle());
     let runs = shop.runs();
     assert_eq!(runs.len(), 3, "{runs:#?}");
@@ -957,15 +965,15 @@ fn a_repository_is_read_once_for_each_state_of_its_ael_folder() {
     );
     // A page that asks again and again runs nothing.
     for _ in 0..5 {
-        assert_eq!(read::read(&repository).stamp, first.stamp);
+        assert_eq!(shop.ael().read().stamp, first.stamp);
     }
     assert_eq!(shop.runs().len(), 3);
     // Code is no part of `.ael/`.
     shop.write("apps/core/src/entry.ts", "export const entry = 'core 2';\n");
-    read::read(&repository);
+    shop.ael().read();
     assert_eq!(shop.runs().len(), 3);
     shop.write(".ael/cox/order.k", "import ext.cox\n# Nothing more.\n");
-    let again = read::read(&repository);
+    let again = shop.ael().read();
     assert_ne!(again.stamp, first.stamp);
     assert_eq!(shop.runs().len(), 6);
 }
@@ -974,7 +982,7 @@ fn a_repository_is_read_once_for_each_state_of_its_ael_folder() {
 fn reading_leaves_nothing_in_the_ael_folder_but_what_ael_generates() {
     let shop = Shop::new();
     let ael = shop.repository().join(".ael");
-    read::read(&shop.repository()).bundle.as_ref().unwrap();
+    shop.ael().read().bundle.as_ref().unwrap();
     let mut left: Vec<String> = std::fs::read_dir(&ael)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
@@ -1010,14 +1018,14 @@ fn a_program_that_answers_nothing_is_the_reason_nothing_is_read() {
         &shop.root().join("bin/kcl"),
         "#!/bin/sh\necho 'error[E2F04]: CannotFindModule' >&2\nexit 1\n",
     );
-    let read = read::read(&shop.repository());
+    let read = shop.ael().read();
     let why = read.bundle.as_ref().unwrap_err();
     assert!(
         why[0].starts_with("`kcl run` answered nothing: error[E2F04]"),
         "{why:?}"
     );
     // It stands until `.ael/` changes: the page does not run it again.
-    read::read(&shop.repository());
+    shop.ael().read();
     assert_eq!(shop.runs().len(), 2);
     let told = shop.maps().told(shop.root(), Some("shop/ael"), false);
     assert_eq!(told.state, crate::map::State::Invalid);
@@ -1234,7 +1242,7 @@ fn a_repository_without_ael_has_its_contracts_and_maps_as_before() {
     let project = crate::named::Project::of(folder.path());
     assert_eq!(crate::contract::names(&project), [] as [&str; 0]);
     assert_eq!(crate::map::list(folder.path()).len(), 0);
-    assert_eq!(super::homes(folder.path()), []);
+    assert_eq!(Workspace::beside(folder.path()).homes(), []);
     let home = crate::shelf::Home::kept(folder.path(), "order");
     assert_eq!(home.folder(), folder.path().join("contracts/order"));
     assert_eq!(
@@ -1273,7 +1281,7 @@ fn the_real_programs_read_the_shop() {
         kcl: Some(named("COX_KCL_BIN")),
         kcl_home: Some(shop.root().join("kcl-home")),
     };
-    let read = read::read_with(&shop.repository(), &tools).unwrap();
+    let read = read::read_with(&shop.ael(), &tools).unwrap();
     assert_eq!(read, bundle());
     assert_eq!(
         run_git(&shop.repository(), &["status", "--porcelain"]).unwrap(),
@@ -1352,7 +1360,7 @@ fn a_repository_that_inserts_nothing_is_read_without_kcl() {
     std::fs::remove_dir_all(shop.repository().join(".ael/ext")).unwrap();
     std::fs::remove_dir_all(shop.repository().join(".ael/cox")).unwrap();
     std::fs::remove_file(shop.root().join("bin/kcl")).unwrap();
-    let read = read::read(&shop.repository());
+    let read = shop.ael().read();
     assert_eq!(read.bundle.as_ref().unwrap().components.len(), 8);
     assert_eq!(shop.runs().len(), 2);
     let told = shop.maps().told(shop.root(), Some("shop/ael"), false);
@@ -1464,7 +1472,7 @@ fn what_cox_inserts_is_read_from_the_cox_folder_whatever_the_ael_folder_holds() 
     let repository = shop.repository();
     // The schemas of `.ael/ext/` are still there, and not read.
     assert!(repository.join(".ael/ext/cox.k").is_file());
-    let first = read::read(&repository);
+    let first = shop.ael().read();
     assert_eq!(first.bundle.as_ref().unwrap(), &bundle());
     let runs = shop.runs();
     assert_eq!(runs.len(), 4, "{runs:#?}");
@@ -1492,9 +1500,8 @@ fn what_cox_inserts_is_read_from_the_cox_folder_whatever_the_ael_folder_holds() 
 #[test]
 fn the_cox_folder_is_read_again_once_it_changed_and_its_package_is_fetched_once() {
     let shop = Shop::packaged();
-    let repository = shop.repository();
-    let first = read::read(&repository);
-    assert_eq!(read::read(&repository).stamp, first.stamp);
+    let first = shop.ael().read();
+    assert_eq!(shop.ael().read().stamp, first.stamp);
     assert_eq!(shop.runs().len(), 4);
     let fetches = || {
         let runs = shop.runs();
@@ -1504,7 +1511,7 @@ fn the_cox_folder_is_read_again_once_it_changed_and_its_package_is_fetched_once(
     };
     // A file of `.cox/` is read again with the package where it was.
     shop.write(".cox/more/held.k", "import cox\n# Nothing more.\n");
-    let second = read::read(&repository);
+    let second = shop.ael().read();
     assert_ne!(second.stamp, first.stamp);
     assert_eq!(second.bundle.as_ref().unwrap(), &bundle());
     let runs = shop.runs();
@@ -1513,13 +1520,13 @@ fn the_cox_folder_is_read_again_once_it_changed_and_its_package_is_fetched_once(
     assert_eq!(fetches(), 1);
     // Another lock may be of another package: it is fetched anew.
     shop.write(".cox/kcl.mod.lock", "[dependencies]\n");
-    let third = read::read(&repository);
+    let third = shop.ael().read();
     assert_ne!(third.stamp, second.stamp);
     assert_eq!(fetches(), 2);
     // And so once the package is gone from where it was kept.
     std::fs::remove_dir_all(shop.root().join("kcl-home/packages")).unwrap();
     shop.write(".cox/order.k", "import cox\n");
-    read::read(&repository).bundle.as_ref().unwrap();
+    shop.ael().read().bundle.as_ref().unwrap();
     assert_eq!(fetches(), 3);
 }
 
@@ -1531,7 +1538,7 @@ fn a_package_that_is_not_fetched_is_the_reason_nothing_is_read() {
         "#!/bin/sh\necho \"cloning 'https://github.com/tennashi/cox' with tag 'nope'\"\n\
          echo 'error downloading: invalid ref: \"nope\"' >&2\nexit 1\n",
     );
-    let read = read::read(&shop.repository());
+    let read = shop.ael().read();
     let why = read.bundle.as_ref().unwrap_err();
     assert!(
         why[0].starts_with("`kcl mod metadata --update` answered nothing: error downloading"),
@@ -1673,14 +1680,14 @@ fn the_real_programs_read_the_package_from_a_tag_of_a_git_repository() {
         kcl: Some(named("COX_KCL_BIN")),
         kcl_home: Some(shop.root().join("kcl-home")),
     };
-    assert_eq!(read::read_with(&repository, &tools).unwrap(), bundle());
+    assert_eq!(read::read_with(&shop.ael(), &tools).unwrap(), bundle());
     assert_eq!(
         run_git(&repository, &["status", "--porcelain"]).unwrap(),
         ""
     );
     // Once fetched, the package is read with nothing to fetch it from.
     std::fs::remove_dir_all(&upstream).unwrap();
-    assert_eq!(read::read_with(&repository, &tools).unwrap(), bundle());
+    assert_eq!(read::read_with(&shop.ael(), &tools).unwrap(), bundle());
     let check = std::process::Command::new(&tools.ael)
         .args(["--no-daemon", "check", "--json"])
         .current_dir(&repository)

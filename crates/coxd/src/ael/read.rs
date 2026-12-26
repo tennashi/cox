@@ -34,6 +34,7 @@ use sha2::{Digest as _, Sha256};
 
 use super::contract::{self, Declared};
 use super::tools::Tools;
+use super::workspace::Workspace;
 use crate::contract::model::{
     Basis, Checker, Direction, Fault, LinkRole, Move, Observes, Place, StateDecl, Sync, Taken,
 };
@@ -83,9 +84,11 @@ const WITHIN: Duration = Duration::from_mins(2);
 /// once a program was installed.
 const TRIED_AGAIN_AFTER: Duration = Duration::from_secs(30);
 
-/// Whether `repository` is an AEL repository.
-pub(crate) fn is_backed(repository: &Path) -> bool {
-    repository.join(AEL).join(MODULE).is_file()
+impl Workspace {
+    /// Whether there is a specification.
+    pub fn is_backed(&self) -> bool {
+        self.spec().join(AEL).join(MODULE).is_file()
+    }
 }
 
 /// An entity, as a reference names it.
@@ -722,22 +725,24 @@ impl Read {
     }
 }
 
-/// What stands for the state of the `.ael/` and the `.cox/` of
-/// `repository`: their `.k` files, but those `ael` generates, with the
-/// module and the pins of the one and the module and the lock of the
-/// other, by their sizes and times, with none read.
-pub(crate) fn stamp(repository: &Path) -> String {
-    let mut sum = Sha256::new();
-    for (folder, beside) in STAMPED {
-        let mut files = Vec::new();
-        stamped(&repository.join(folder), Path::new(""), beside, &mut files);
-        files.sort();
-        for (file, size, changed) in files {
-            sum.update(format!("{folder}\0{}\0{size}\0{changed}\0", file.display()));
+impl Workspace {
+    /// What stands for the state of its `.ael/` and its `.cox/`: their
+    /// `.k` files, but those `ael` generates, with the module and the
+    /// pins of the one and the module and the lock of the other, by
+    /// their sizes and times, with none read.
+    pub fn stamp(&self) -> String {
+        let mut sum = Sha256::new();
+        for (folder, beside) in STAMPED {
+            let mut files = Vec::new();
+            stamped(&self.spec().join(folder), Path::new(""), beside, &mut files);
+            files.sort();
+            for (file, size, changed) in files {
+                sum.update(format!("{folder}\0{}\0{size}\0{changed}\0", file.display()));
+            }
         }
+        let sum = format!("{:x}", sum.finalize());
+        sum[..16].to_owned()
     }
-    let sum = format!("{:x}", sum.finalize());
-    sum[..16].to_owned()
 }
 
 /// The `.k` files below `below` of `top`, and those of `beside` in `top`
@@ -770,54 +775,55 @@ fn stamped(top: &Path, below: &Path, beside: &[&str], files: &mut Vec<(PathBuf, 
     }
 }
 
-/// The readings kept, by repository.
-static KEPT: Mutex<BTreeMap<PathBuf, Arc<Read>>> = Mutex::new(BTreeMap::new());
-/// Held, each while its repository is read, so that two that ask of one
-/// at once run the programs once, and none waits for another's.
-static READING: Mutex<BTreeMap<PathBuf, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
+/// The readings kept, each by what it is of.
+static KEPT: Mutex<BTreeMap<Workspace, Arc<Read>>> = Mutex::new(BTreeMap::new());
+/// Held, each while its specification is read, so that two that ask of
+/// one at once run the programs once, and none waits for another's.
+static READING: Mutex<BTreeMap<Workspace, Arc<Mutex<()>>>> = Mutex::new(BTreeMap::new());
 
-fn kept(repository: &Path, stamp: &str) -> Option<Arc<Read>> {
+fn kept(of: &Workspace, stamp: &str) -> Option<Arc<Read>> {
     let kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
-    kept.get(repository)
-        .filter(|read| read.stands(stamp))
-        .cloned()
+    kept.get(of).filter(|read| read.stands(stamp)).cloned()
 }
 
-/// The AEL repository `repository`, read: as it was read last, while its
-/// `.ael/` is as it was then.
-pub(crate) fn read(repository: &Path) -> Arc<Read> {
-    let stamp = stamp(repository);
-    if let Some(read) = kept(repository, &stamp) {
-        return read;
+impl Workspace {
+    /// The specification, read: as it was read last, while its `.ael/`
+    /// and its `.cox/` are as they were then.
+    pub fn read(&self) -> Arc<Read> {
+        let stamp = self.stamp();
+        if let Some(read) = kept(self, &stamp) {
+            return read;
+        }
+        let reading = {
+            let mut reading = READING.lock().unwrap_or_else(PoisonError::into_inner);
+            reading.entry(self.clone()).or_default().clone()
+        };
+        let _one = reading.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(read) = kept(self, &stamp) {
+            return read;
+        }
+        let bundle = Tools::found(inserts(self.spec()).is_some())
+            .map_err(|why| vec![why])
+            .and_then(|tools| read_with(self, &tools));
+        let read = Arc::new(Read {
+            stamp,
+            bundle,
+            at: Instant::now(),
+            contracts: OnceLock::new(),
+        });
+        let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.insert(self.clone(), read.clone());
+        read
     }
-    let reading = {
-        let mut reading = READING.lock().unwrap_or_else(PoisonError::into_inner);
-        reading.entry(repository.to_owned()).or_default().clone()
-    };
-    let _one = reading.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(read) = kept(repository, &stamp) {
-        return read;
-    }
-    let bundle = Tools::found(inserts(repository).is_some())
-        .map_err(|why| vec![why])
-        .and_then(|tools| read_with(repository, &tools));
-    let read = Arc::new(Read {
-        stamp,
-        bundle,
-        at: Instant::now(),
-        contracts: OnceLock::new(),
-    });
-    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
-    kept.insert(repository.to_owned(), read.clone());
-    read
 }
 
-/// Reads `repository` with `tools`, whatever was read before.
+/// Reads `of` with `tools`, whatever was read before.
 ///
 /// # Errors
 ///
 /// Why a program did not run, or what it answered does not read.
-pub(crate) fn read_with(repository: &Path, tools: &Tools) -> Result<Bundle, Vec<String>> {
+pub(crate) fn read_with(of: &Workspace, tools: &Tools) -> Result<Bundle, Vec<String>> {
+    let repository = of.code();
     // `ael` generates what the module of `.ael/` depends on, so it runs
     // before `kcl`.
     let inspected = ael(repository, tools, &["inspect", "--all", "--json"])?;
