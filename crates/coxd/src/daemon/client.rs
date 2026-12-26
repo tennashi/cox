@@ -7,9 +7,8 @@
 //! A coxd of a build before this one does not stop for the window while
 //! a chat of its is at work: the window then takes its socket away, which
 //! every coxd stops for, as it does for a signal, and waits for it to
-//! have stopped before it starts its own, as the human sees (see
-//! [`Waiting`]). It needs to know nothing of what the window says, so
-//! this holds for any build to come.
+//! have stopped before it starts its own. It needs to know nothing of
+//! what the window says, so this holds for any build to come.
 
 use std::io::{BufRead as _, BufReader, Write as _};
 use std::os::fd::AsRawFd as _;
@@ -67,13 +66,6 @@ impl Reached {
     }
 }
 
-/// What the human sees while the window has a coxd of a build before
-/// this one stop.
-pub trait Waiting {
-    /// The window takes coxd's socket away, and waits for it to stop.
-    fn stopping(&mut self);
-}
-
 /// coxd does not run, as it told the window, for the human, before it
 /// stopped: to start it again would end the same.
 #[derive(Debug)]
@@ -91,8 +83,8 @@ impl std::error::Error for Refused {}
 /// when none answers there, or when the one there stopped for the
 /// window, which then joins the one it started, whatever `hello` asked.
 /// One that is to stop but does not, as one of a build before this one
-/// at work, the window has stop, the human seeing it on `waiting`. Once
-/// the daemon goes, the window hears no more, and `gone` is called.
+/// at work, the window has stop. Once the daemon goes, the window hears
+/// no more, and `gone` is called.
 ///
 /// # Errors
 ///
@@ -102,10 +94,9 @@ pub fn connect(
     socket: &Path,
     hello: &Hello,
     start: &dyn Fn() -> std::io::Result<()>,
-    waiting: &mut dyn Waiting,
     gone: impl FnOnce() + Send + 'static,
 ) -> anyhow::Result<Connected> {
-    reach(socket, hello, start, waiting, gone, &alive)
+    reach(socket, hello, start, gone, &alive)
 }
 
 /// [`connect`], telling whether a process runs still with `alive`.
@@ -113,7 +104,6 @@ fn reach(
     socket: &Path,
     hello: &Hello,
     start: &dyn Fn() -> std::io::Result<()>,
-    waiting: &mut dyn Waiting,
     gone: impl FnOnce() + Send + 'static,
     alive: &dyn Fn(libc::pid_t) -> bool,
 ) -> anyhow::Result<Connected> {
@@ -153,7 +143,6 @@ fn reach(
                 if restarted {
                     bail!("coxd stays at work");
                 }
-                waiting.stopping();
                 drop(stream);
                 started = Some(take_away(socket, coxd, start, alive)?);
             }
@@ -416,18 +405,6 @@ mod tests {
     use crate::daemon::wire::VERSION;
     use crate::testing::TempDir;
 
-    /// How often the human saw the window stop a coxd.
-    #[derive(Default)]
-    struct Seen {
-        stopping: usize,
-    }
-
-    impl Waiting for Seen {
-        fn stopping(&mut self) {
-            self.stopping += 1;
-        }
-    }
-
     #[test]
     fn a_window_joins_a_coxd_of_another_build_that_speaks_as_it_does() {
         let folder = TempDir::new();
@@ -451,13 +428,10 @@ mod tests {
             (answer, stream)
         });
 
-        let mut seen = Seen::default();
-
         let connected = connect(
             &socket,
             &Hello::new(None, Vec::new(), Asks::Join),
             &|| Err(std::io::Error::other("coxd runs already")),
-            &mut seen,
             || {},
         );
 
@@ -471,7 +445,6 @@ mod tests {
         let connected = connected.unwrap();
         assert_eq!(connected.coxd, coxd, "the window knows coxd's version");
         assert_eq!(connected.reached, Reached::Joined);
-        assert_eq!(seen.stopping, 0);
     }
 
     /// Serves one window on `socket`, as coxd of this build, and stops
@@ -506,7 +479,6 @@ mod tests {
         let socket = folder.join("restart.sock");
         let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
         serve(&socket, &asked);
-        let mut seen = Seen::default();
 
         let connected = connect(
             &socket,
@@ -515,7 +487,6 @@ mod tests {
                 serve(&socket, &asked);
                 Ok(())
             },
-            &mut seen,
             || {},
         );
 
@@ -526,7 +497,6 @@ mod tests {
             "the coxd the window started is not asked to stop too"
         );
         assert_eq!(connected.unwrap().reached, Reached::Replaced);
-        assert_eq!(seen.stopping, 0, "coxd stopped by itself, as asked");
     }
 
     /// A coxd on `socket` that answers each hello it hears, kept in
@@ -587,7 +557,6 @@ mod tests {
         };
         coxd_that(&socket, &heard, move |hello| hello.answer(older));
         let started = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let mut seen = Seen::default();
 
         let connected = connect(
             &socket,
@@ -596,7 +565,6 @@ mod tests {
                 coxd_that(&socket, &started, |hello| hello.answer(VERSION));
                 Ok(())
             },
-            &mut seen,
             || {},
         );
 
@@ -604,7 +572,6 @@ mod tests {
         assert_eq!(asked(&heard), [Asks::Join]);
         assert_eq!(asked(&started), [Asks::Join]);
         assert_eq!(connected.unwrap().reached, Reached::Replaced);
-        assert_eq!(seen.stopping, 0, "coxd stopped by itself");
     }
 
     #[test]
@@ -615,7 +582,6 @@ mod tests {
         // As a coxd of a build before this one, with a chat at work.
         coxd_that(&socket, &heard, |_| FromDaemon::Busy);
         let started = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let mut seen = Seen::default();
         let waited_for = std::sync::Mutex::new(Vec::new());
 
         let connected = reach(
@@ -625,7 +591,6 @@ mod tests {
                 coxd_that(&socket, &started, |_| FromDaemon::Joined(VERSION));
                 Ok(())
             },
-            &mut seen,
             || {},
             &|pid| {
                 waited_for.lock().unwrap().push(pid);
@@ -642,7 +607,6 @@ mod tests {
             "the coxd the window started is not asked to stop too"
         );
         assert_eq!(connected.unwrap().reached, Reached::Replaced);
-        assert_eq!(seen.stopping, 1, "the human sees coxd stopping");
         assert_eq!(
             waited_for.lock().unwrap().first().copied(),
             Some(libc::pid_t::try_from(std::process::id()).unwrap()),
