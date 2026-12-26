@@ -713,7 +713,15 @@ async fn what_is_no_picture_pastes_as_before(cx: &mut TestAppContext) {
 #[gpui::test]
 async fn a_picture_pasted_in_another_input_of_the_chat_is_not_taken(cx: &mut TestAppContext) {
     let (_agent, view, cx) = open(cx);
-    view.update_in(cx, ChatView::edit_goal);
+    cx.simulate_input("questions");
+    cx.simulate_keystrokes("enter");
+    wait_for(cx, &view, State::Asking).await;
+    let at = view.read_with(cx, |view, _| view.conversation().asked_at().unwrap());
+    click(cx, format!("question-{at}-0-other").leak());
+    assert!(
+        view.read_with(cx, |view, _| view.writes_own_answer()),
+        "the input of the human's own answer opens"
+    );
 
     copy_picture(cx, picture(40, 30, image::ImageFormat::Png));
     cx.simulate_keystrokes("secondary-v");

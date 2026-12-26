@@ -20,11 +20,10 @@
 //! [`crate::settings::workflow`]), and run in every project; a project's
 //! own are in `triggers` in its folder, beside its directories.
 //!
-//! As a chat's turn ends, as its agent ends it, its goal is checked first,
-//! then the triggers of the folder it works in, `turn.end`, run in order:
-//! the project's, then the human's, each by name. The first that fails
-//! stops them, and the chat's agent is told what it found, as the next
-//! turn, as a goal that is not met tells it (see
+//! As a chat's turn ends, as its agent ends it, the triggers of the folder
+//! it works in, `turn.end`, run in order: the project's, then the human's,
+//! each by name. The first that fails stops them, and the chat's agent is
+//! told what it found, as the next turn (see
 //! [`crate::chat::conversation`]).
 //!
 //! Which triggers run in a folder, and in which order, the human chooses
@@ -70,9 +69,6 @@ pub enum On {
     /// A chat's turn ends, as its agent ends it: `turn.end`.
     #[serde(rename = "turn.end")]
     TurnEnd,
-    /// A chat's goal is met: `goal.met`.
-    #[serde(rename = "goal.met")]
-    GoalMet,
     /// A chat's agent wrote a page of a wiki: `wiki.written`, or, for
     /// some pages, `wiki.written: {page: "research/*"}`, globs of the
     /// pages' names. Fired, it names the page written.
@@ -105,7 +101,6 @@ impl On {
     fn read(value: &Value) -> Result<Vec<Self>, String> {
         let by_name = |name: &str| match name {
             "turn.end" => Ok(Self::TurnEnd),
-            "goal.met" => Ok(Self::GoalMet),
             "wiki.written" => Ok(Self::WikiWritten { pages: None }),
             "chat.open" => Ok(Self::ChatOpen),
             "plan.changed" => Ok(Self::PlanChanged),
@@ -114,8 +109,8 @@ impl On {
                 Err("schedule says when under it, as schedule: {cron: \"0 9 * * *\"}".to_owned())
             }
             other => Err(format!(
-                "{other:?} is no event Cox knows: turn.end, goal.met, wiki.written, \
-                 chat.open, plan.changed, permission.asked or schedule"
+                "{other:?} is no event Cox knows: turn.end, wiki.written, chat.open, \
+                 plan.changed, permission.asked or schedule"
             )),
         };
         match value {
@@ -189,7 +184,6 @@ impl On {
     pub fn name(&self) -> &'static str {
         match self {
             Self::TurnEnd => "turn.end",
-            Self::GoalMet => "goal.met",
             Self::WikiWritten { .. } => "wiki.written",
             Self::ChatOpen => "chat.open",
             Self::PlanChanged => "plan.changed",
@@ -225,17 +219,16 @@ pub enum By {
     /// as the next turn: once for a line of the human's, on a turn's end,
     /// so that the turn it starts does not tell it again.
     This,
-    /// An agent Cox starts for it, as the judge of a goal: not a chat, so
-    /// not in the list, which ends its reply with `PASS`, or `FAIL: ` and
-    /// why.
+    /// An agent Cox starts for it: not a chat, so not in the list, which
+    /// ends its reply with `PASS`, or `FAIL: ` and why.
     ///
     /// On a schedule, it is a chat that opens, which the human sees in
     /// the list, its first line the trigger's text.
     New {
         /// The patterns of the permission requests it goes on with, as
-        /// `agent`'s `allow` takes them, or, when empty, what the judge
-        /// of a goal may; for a schedule's chat, whose human answers the
-        /// rest, none.
+        /// `agent`'s `allow` takes them, or, when empty, reading and
+        /// running what reads (see [`crate::chat::judge::ALLOWED`]); for
+        /// a schedule's chat, whose human answers the rest, none.
         allow: Vec<String>,
         /// The patterns of those it is refused.
         reject: Vec<String>,
@@ -755,8 +748,8 @@ const PROTOCOL: &str = "End every reply with one line of its own: `PASS` when yo
     sentence. The chat is told your whole reply when it fails.";
 
 /// How the agent of a trigger that asks `text` is set up: allowed what
-/// `allow` names, or, with none, what the judge of a goal is, and refused
-/// what `reject` names.
+/// `allow` names, or, with none, to read and to run what reads, and
+/// refused what `reject` names.
 #[must_use]
 pub fn setup(text: &str, allow: &[String], reject: &[String]) -> Setup {
     set_up(&format!("{STANCE}\n\n{PROTOCOL}"), text, allow, reject)
@@ -781,7 +774,7 @@ const GATHERS: &str = "You run as a trigger, as another chat's agent asks the hu
     rest short.";
 
 /// The agent of a trigger set up as `stance` says, asked `text`, allowed
-/// what `allow` names, or, with none, what the judge of a goal is, and
+/// what `allow` names, or, with none, to read and to run what reads, and
 /// refused what `reject` names.
 fn set_up(stance: &str, text: &str, allow: &[String], reject: &[String]) -> Setup {
     let allow = if allow.is_empty() {
@@ -1945,13 +1938,13 @@ mod tests {
                 .contains("lunch")
         );
         assert_eq!(
-            parse("---\non: [goal.met, turn.end]\nby: this\n---\nWrite the commit message.\n")
+            parse("---\non: [plan.changed, turn.end]\nby: this\n---\nWrite the commit message.\n")
                 .unwrap()
                 .by,
             By::This
         );
         assert!(
-            parse("---\non: goal.met\nby: this\nallow: [read:*]\n---\nhi\n")
+            parse("---\non: plan.changed\nby: this\nallow: [read:*]\n---\nhi\n")
                 .unwrap_err()
                 .contains("by: new")
         );
@@ -1973,7 +1966,7 @@ mod tests {
         assert!(any.runs_on(&On::PlanChanged));
         assert!(any.runs_on(&On::PermissionAsked));
         assert!(any.runs_on(&On::ChatOpen));
-        assert!(!any.runs_on(&On::GoalMet));
+        assert!(!any.runs_on(&On::TurnEnd));
         assert!(
             parse("---\non: turn.end\nby: shell\n---\n\n")
                 .unwrap_err()
@@ -1986,6 +1979,21 @@ mod tests {
                 .unwrap_err()
                 .contains("no event Cox knows")
         );
+        // So is a chat's goal being met, which an older Cox ran on: the
+        // events it is told of do not name it.
+        for on in ["goal.met", "[goal.met, turn.end]"] {
+            let why = parse(&format!(
+                "---\non: {on}\nby: this\n---\nWrite the commit message.\n"
+            ))
+            .unwrap_err();
+            assert!(
+                why.contains(
+                    "\"goal.met\" is no event Cox knows: turn.end, wiki.written, chat.open, \
+                     plan.changed, permission.asked or schedule"
+                ),
+                "{why}"
+            );
+        }
         assert!(
             parse("---\non: turn.end\nwhen:\n  sketch: skip\nby: shell\n---\nmake\n")
                 .unwrap_err()
@@ -2085,9 +2093,8 @@ mod tests {
         // a file that asks for it is told so, and how to turn it off.
         for on in [
             "turn.end",
-            "goal.met",
             "permission.asked",
-            "[turn.end, goal.met, permission.asked]",
+            "[turn.end, permission.asked]",
             "chat.open",
         ] {
             let why = refused(

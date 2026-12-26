@@ -1,9 +1,9 @@
-// The head of the page: its bar, the pills under it, the goal and the
-// plan of the conversation shown.
+// The head of the page: its bar, the pills under it, and the plan of
+// the conversation shown.
 
 import { APP, el, head, settle } from "../kit/dom.js";
 import { redraw } from "../kit/redraw.js";
-import { chat, goalText, listing, side, standing, thread, waiting, waits } from "../kit/state.js";
+import { chat, listing, side, standing, thread, waiting, waits } from "../kit/state.js";
 import { lastIndexOf, stepsList } from "../parts/entries.js";
 import { kindOf } from "../readings/bubbles.js";
 import { queueOf } from "../readings/queue.js";
@@ -16,9 +16,6 @@ import { openWakes, samePills } from "../viewers/wakes.js";
 
 // Whether the human opened the plan under the head.
 let planOpen = false;
-// How many turns toward its goal a chat takes on a line of the human's,
-// as the window's bar counts them.
-const GOAL_TURNS = 10;
 
 // How the standing thread stands, as its pill says it, as a dot.
 const PILL_DOTS = { asks: "asks", unseen: "unread", works: "busy", sleeps: "" };
@@ -152,22 +149,6 @@ function standsControl(row) {
   }, pillWords(row), el("span", { class: "count" }, String(booked)));
 }
 
-// The goal over the conversation, as the window's bar: what it is, and,
-// while the agent works toward it, a mark for each turn a line gets.
-function goalBar(goal) {
-  const text = goalText(goal);
-  if (!text) return null;
-  const turns = (goal && goal.turns) || 0;
-  const target = el("span", { class: "sign" });
-  target.style.color = "var(--accent)";
-  target.textContent = "◎";
-  return el("div", { class: "goal" }, target,
-    el("span", { class: "what" }, text.startsWith("$ ") ? el("code", {}, text.slice(2)) : text),
-    turns > 0 ? el("span", { class: "turns" }, Array.from({ length: GOAL_TURNS }, (_, at) =>
-      el("span", { class: at + 1 < turns ? "failed" : at + 1 === turns ? "now" : null }))) : null,
-    turns > 0 ? el("span", { class: "count" }, `${turns} / ${GOAL_TURNS}`) : null);
-}
-
 // The plan the agent works to since the human's last line, under the
 // head, as the window keeps it in sight over the conversation: its line,
 // with the step under way, which a tap opens to its steps.
@@ -195,4 +176,4 @@ head.plan.addEventListener("toggle", () => {
   }
 });
 
-export { drawHead, goalBar };
+export { drawHead };

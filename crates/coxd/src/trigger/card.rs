@@ -14,7 +14,7 @@ pub struct Draft {
     pub name: String,
     /// Where it is kept: the project's, or the human's.
     pub scope: Option<Scope>,
-    /// The event it runs on, as `on` names it: `turn.end`, `goal.met`,
+    /// The event it runs on, as `on` names it: `turn.end`,
     /// `wiki.written`, `chat.open`, `plan.changed`, `permission.asked` or
     /// `schedule`.
     pub on: String,

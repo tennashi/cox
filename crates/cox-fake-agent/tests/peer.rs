@@ -265,7 +265,6 @@ fn open_on(from: &str, branch: &str, permissions: Option<&str>) -> Order {
         tools: None,
         allow: Vec::new(),
         reject: Vec::new(),
-        goal: None,
         model: None,
         agent: None,
         work: Work {

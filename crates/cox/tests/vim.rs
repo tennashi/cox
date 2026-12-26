@@ -271,14 +271,6 @@ fn escape_in_normal_mode_closes_what_opened_over_the_chat(cx: &mut TestAppContex
     assert!(!open(cx, "Settings"));
 
     workspace.update_in(cx, |workspace, window, cx| {
-        workspace.edit_goal(0, window, cx);
-    });
-    keys::press(cx, &workspace, "d o n e escape");
-    assert!(open(cx, "Goal"));
-    keys::press(cx, &workspace, "escape");
-    assert!(!open(cx, "Goal"));
-
-    workspace.update_in(cx, |workspace, window, cx| {
         workspace.rename(0, window, cx);
     });
     keys::press(cx, &workspace, "escape");
@@ -1032,15 +1024,6 @@ fn colon_new_opens_a_chat_with_the_keyboard_in_its_input_in_insert(cx: &mut Test
     assert!(in_part(cx, "Conversation"));
     assert_eq!(shown_mode(cx), Some("Insert"));
     assert_eq!(keys::shown_input(cx, &workspace), "");
-}
-
-#[gpui::test]
-fn colon_goal_opens_the_goal_input_in_insert(cx: &mut TestAppContext) {
-    let (_terminals, workspace, cx) = open_session(cx, "session-colon-goal");
-
-    keys::press(cx, &workspace, ": g o a l enter");
-    assert!(in_part(cx, "Goal"));
-    assert_eq!(shown_mode(cx), Some("Insert"), "before a key is typed");
 }
 
 #[gpui::test]

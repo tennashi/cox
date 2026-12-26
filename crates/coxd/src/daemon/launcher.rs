@@ -121,7 +121,7 @@ impl Spawns for Launcher {
         Spawned { agent, stage }
     }
 
-    /// What starts an agent with no chat, such as the judge of a goal: the
+    /// What starts an agent with no chat, such as the agent of a trigger: the
     /// agent kept as `agent`, with no tools of Cox's own and none for the
     /// stage.
     fn starts(&self, agent: &str) -> Starts {

@@ -46,7 +46,7 @@ function connect(again = false) {
       thread: standing,
       kept: row ? row.kept : kept,
       key: row ? row.key : keyOf(kept),
-      entries: [], times: [], unread: [], from: 0, tag: null, state: null, steers: false, title: null, goal: null, settings: [], commands: [], came: false,
+      entries: [], times: [], unread: [], from: 0, tag: null, state: null, steers: false, title: null, settings: [], commands: [], came: false,
     });
     contents.clear();
     closeSheets();
@@ -95,11 +95,10 @@ function connect(again = false) {
 const PAGE = (document.querySelector('meta[name="page-tag"]') || {}).content || "";
 
 // Whether the human is in the middle of what loading the page again
-// would lose, which the line they write is not: pictures handed, a goal
-// being written, or an answer typed to a question.
+// would lose, which the line they write is not: pictures handed, or an
+// answer typed to a question.
 function midway() {
   return handing.attached.length > 0 || handing.taking.length > 0
-    || (!compose.goal.hidden && compose.goalLine.value !== "")
     || [...document.querySelectorAll(".question input")].some((box) => box.value.trim());
 }
 
@@ -169,7 +168,6 @@ function hear(told) {
     // coxd holds until the turn that runs ends.
     chat.unread = patch.unread || [];
     chat.title = patch.title;
-    chat.goal = patch.goal;
     chat.settings = patch.settings || [];
     chat.commands = patch.commands || [];
     chat.came = true;

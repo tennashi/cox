@@ -7,7 +7,7 @@ import { chat, contents, opened } from "../kit/state.js";
 import { act } from "../kit/wire.js";
 import { cardHead, flip, line } from "./lines.js";
 import { firstLine, markdown, shorten } from "./markdown.js";
-import { aboutProposal, buttons, checks, choose, gathered, iconProposal, keep, nameProposal, projectProposal, proposal } from "./proposals.js";
+import { aboutProposal, buttons, checks, choose, gathered, iconProposal, keep, nameProposal, projectProposal } from "./proposals.js";
 import { PAGES_SHOWN, pageShownRow, shownRow } from "./shown.js";
 import { kindOf } from "../readings/bubbles.js";
 import { standsWords } from "../readings/queue.js";
@@ -72,8 +72,6 @@ function entryNode(at, kind, value, asks) {
       return permission(at, value, asks);
     case "question":
       return question(at, value, asks);
-    case "proposal":
-      return proposal(value, at);
     case "name_proposal":
       return nameProposal(value, at);
     case "about_proposal":

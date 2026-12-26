@@ -2,7 +2,6 @@
 //! keyboard moved among the rail, the stage and the chat, a selection
 //! moved along the rail or the list of chats, and the stage's tabs.
 
-use cox_core::goal::Goal;
 use cox_editor::fuzzy;
 use gpui::{Context, Entity, Focusable as _, Window};
 
@@ -247,14 +246,6 @@ impl Workspace {
                 self.open(folder, window, cx);
             }
             Does::Settings => self.open_settings(window, cx),
-            Does::Goal => match (shown, Goal::parse(args)) {
-                (Some(index), None) => self.edit_goal(index, window, cx),
-                (Some(index), goal) => {
-                    let key = self.chats[index].key;
-                    self.tell(ToDaemon::SetGoal { key, goal });
-                }
-                (None, _) => self.say("No chat is shown", cx),
-            },
             Does::Resolve => match shown {
                 Some(index) => {
                     let resolved = self.chats[index].is_resolved();

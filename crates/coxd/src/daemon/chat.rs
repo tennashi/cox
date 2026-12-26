@@ -1,6 +1,6 @@
 //! One chat as the daemon runs it: its conversation, kept as it goes, and
-//! the agent it talks to, with what works beside it: the check of its goal
-//! and the goal's judge. What the human does reaches it from the window
+//! the agent it talks to, with what works beside it: the triggers that
+//! run in it, and their agents. What the human does reaches it from the window
 //! (see [`crate::daemon::wire::ToDaemon`]), and what changes goes to the
 //! window as a [`Patch`] of the conversation.
 //!
@@ -14,7 +14,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use cox_core::entry::{Attachment, Committed, OnStep, Reports, Wake};
-use cox_core::goal;
 use cox_core::store::{ChatId, Record};
 use cox_git::commits::{self, Turn};
 use tokio::sync::mpsc::UnboundedSender;
@@ -25,8 +24,8 @@ use crate::agent::setup::Setup;
 use crate::agent::{Agent, AgentEvent, AgentThread, Command};
 use crate::agents::Agents;
 use crate::chat::conversation::{
-    self, Answer, Came, Conversation, Does, Due, Entry, Gathered, Goal, LoginOption, Patch,
-    Proposed, QuestionAnswer, State, TerminalLogin,
+    self, Answer, Came, Conversation, Does, Due, Entry, Gathered, LoginOption, Patch, Proposed,
+    QuestionAnswer, State, TerminalLogin,
 };
 use crate::chat::handover::{Brief, Handover};
 use crate::chat::judge::{Heard, Judge, Starts};
@@ -149,7 +148,7 @@ enum Events {
 struct Running {
     commands: UnboundedSender<Command>,
     /// Where the chat asks the same of its stage as the agent's tools do,
-    /// as running the goal's command, when the agent has Cox's tools.
+    /// as running a trigger's command, when the agent has Cox's tools.
     tools: Option<UnboundedSender<ToolRequest>>,
     /// The directory it works in.
     cwd: PathBuf,
@@ -363,15 +362,13 @@ pub struct Chat {
     /// The generation of the agent that runs, or last ran: each agent
     /// started for the chat is the next.
     generation: u64,
-    /// The check of the goal that runs, if one does. Dropping it lets go
-    /// of the answer, which stops the command.
+    /// The command of a trigger that runs, if one does. Dropping it lets
+    /// go of the answer, which stops the command.
     check: Option<Task>,
     /// The login in a terminal that runs, if one does.
     login: Option<Task>,
-    /// What starts the judge of a goal in words.
+    /// What starts the agent of a trigger.
     starts: Option<Starts>,
-    /// The judge of the goal in words, once it was asked.
-    judge: Option<Judge>,
     /// The triggers that were due, as a turn ended or something else
     /// happened, by their files, as the files had them.
     due: HashMap<PathBuf, Trigger>,
@@ -471,7 +468,7 @@ pub enum Sent {
 impl Chat {
     /// A chat of `conversation`, kept in `record` if given, with no agent
     /// yet. `again` starts its agent again once the human sends to it,
-    /// when it can; `starts` starts the judge of a goal in words.
+    /// when it can; `starts` starts the agent of a trigger.
     #[must_use]
     pub fn new(
         key: u64,
@@ -494,7 +491,6 @@ impl Chat {
             check: None,
             login: None,
             starts,
-            judge: None,
             due: HashMap::new(),
             opens: false,
             ended_at: None,
@@ -557,7 +553,7 @@ impl Chat {
                     .filter_map(|setup| setup.context.as_deref())
                     .map(conversation::context_note),
             );
-        Conversation::noting_each(notes).with_keeping(crate::agent::setup::keeps_in_wiki(setup))
+        Conversation::noting_each(notes)
     }
 
     #[must_use]
@@ -825,13 +821,8 @@ impl Chat {
     }
 
     /// What follows from where the conversation got to: the triggers of
-    /// the goal being met, if it was, and those of what happened that
-    /// wait, once the chat waits for the human.
+    /// what happened that wait, once the chat waits for the human.
     fn after(&mut self) {
-        if self.conversation.take_goal_met() {
-            self.fire(&On::GoalMet, "The chat's goal is met.".to_owned());
-            return;
-        }
         if self.conversation.run_waiting() {
             self.check_next();
         }
@@ -912,18 +903,14 @@ impl Chat {
     }
 
     /// Starts the chat, opened from the chat named `opened_by`, on `text`
-    /// as its first line, sent in the human's place, working until `goal`
-    /// is met if given.
-    pub fn tell(&mut self, opened_by: &str, text: &str, goal: Option<goal::Goal>) {
+    /// as its first line, sent in the human's place.
+    pub fn tell(&mut self, opened_by: &str, text: &str) {
         // A chat named after its first line has a long name.
         let opened_by: String = match opened_by.char_indices().nth(OPENED_BY_LENGTH) {
             Some((end, _)) => format!("{}\u{2026}", opened_by[..end].trim_end()),
             None => opened_by.to_owned(),
         };
         self.conversation.note(format!("Opened by: {opened_by}"));
-        if goal.is_some() {
-            self.set_goal(goal);
-        }
         self.told(text);
     }
 
@@ -1210,9 +1197,8 @@ impl Chat {
         self.settles = None;
     }
 
-    /// Shows what the agent of `generation` told. A turn that ends with a
-    /// goal to meet starts the goal's check, or asks its judge, and then
-    /// runs the triggers due, of the folder the chat works in.
+    /// Shows what the agent of `generation` told. A turn that ends runs
+    /// the triggers due, of the folder the chat works in.
     pub fn hear(&mut self, generation: u64, event: AgentEvent) {
         if generation != self.generation {
             return;
@@ -1263,7 +1249,6 @@ impl Chat {
         if closed {
             self.running = None;
             self.check = None;
-            self.judge = None;
             self.askers.clear();
             self.asked = None;
             self.gatherers.clear();
@@ -1554,8 +1539,8 @@ impl Chat {
         trigger::changed_between(cwd, &since, now).is_none_or(|files| trigger.runs_for(&files))
     }
 
-    /// Runs what is due next as the turn ended, as the conversation says:
-    /// the goal's command, its judge, or a trigger.
+    /// Runs the trigger that is due next as the turn ended, as the
+    /// conversation says.
     fn check_next(&mut self) {
         if let (Some(due), Some(tree)) = (self.conversation.trigger(), &self.ended_at) {
             self.trees.insert(due.file.clone(), tree.clone());
@@ -1582,8 +1567,6 @@ impl Chat {
         }
         if let Some(command) = self.conversation.checking() {
             self.check(command.to_owned());
-        } else if let Some(words) = self.conversation.judging().map(str::to_owned) {
-            self.ask_judge(&words);
         } else if let Some(due) = self.conversation.asking().cloned() {
             self.ask_trigger(&due);
         } else if self.conversation.telling().is_some() {
@@ -1704,14 +1687,13 @@ impl Chat {
         }
         match came {
             Came::Ran(ran) => self.checked(ran),
-            Came::Judged(judged) => self.judged(judged),
             Came::Found(said) => self.found(said),
         }
     }
 
     /// Lets go of what ran as the turn ended, once the chat stopped it,
-    /// as when the human did: the command stops, and the judge, or the
-    /// agent of the trigger, that is asked is told to stop.
+    /// as when the human did: the command stops, and the agent of the
+    /// trigger that is asked is told to stop.
     fn let_checks_go(&mut self, was_checking: bool) {
         if self.conversation.runs_checks() {
             return;
@@ -1720,9 +1702,6 @@ impl Chat {
         if !was_checking {
             return;
         }
-        if let Some(judge) = &self.judge {
-            judge.cancel();
-        }
         if let Some(file) = self.asked.take()
             && let Some((_, asker)) = self.askers.get(&file)
         {
@@ -1730,7 +1709,7 @@ impl Chat {
         }
     }
 
-    /// Runs `command`, the goal's, in a terminal on the stage, and hands
+    /// Runs `command`, a trigger's, in a terminal on the stage, and hands
     /// the conversation how it went once it ends.
     fn check(&mut self, command: String) {
         let Some((cwd, tools)) = self.tools() else {
@@ -1833,22 +1812,22 @@ impl Chat {
         }
     }
 
-    /// The goal's command, run while the agent of `generation` ran, ended
-    /// as `ran` says.
+    /// The command of the trigger that runs, run while the agent of
+    /// `generation` ran, ended as `ran` says.
     pub fn heard_check(&mut self, generation: u64, ran: Result<Ran, String>) {
         if generation == self.generation {
             self.came(Came::Ran(ran));
         }
     }
 
-    /// The goal's command ended as `ran` says: the agent goes on if the
-    /// goal is not met yet.
+    /// The command of the trigger that runs ended as `ran` says: the agent
+    /// goes on if it failed.
     fn checked(&mut self, ran: Result<Ran, String>) {
         self.check = None;
         if self.conversation.checking().is_none() {
             return;
         }
-        if let (Some(_), Ok(ran)) = (self.conversation.trigger(), &ran) {
+        if let Ok(ran) = &ran {
             self.show_printed(&ran.output);
         }
         let running = self.running_trigger();
@@ -1917,66 +1896,6 @@ impl Chat {
         }
     }
 
-    /// Asks the judge of the goal, `words`, whether it is met now, starting
-    /// the judge if the chat has none yet.
-    fn ask_judge(&mut self, words: &str) {
-        if self.judge.is_none() {
-            let (Some(starts), Some(running)) = (&self.starts, &self.running) else {
-                self.judged(Err("the chat has no agent to judge it".to_owned()));
-                return;
-            };
-            let (key, generation) = (self.key, self.generation);
-            let internal = self.internal.clone();
-            self.judge = Some(Judge::start(
-                starts,
-                running.cwd.clone(),
-                words,
-                move |heard| {
-                    let _ = internal.send(Internal::Judge {
-                        key,
-                        generation,
-                        heard,
-                    });
-                },
-            ));
-        }
-        let said = self.conversation.turn_told().map(str::to_owned);
-        if let Some(judge) = &self.judge {
-            judge.ask(words, said.as_deref());
-        }
-    }
-
-    /// The judge said `heard` of the goal.
-    pub fn heard_judge(&mut self, generation: u64, heard: Heard) {
-        if generation != self.generation {
-            return;
-        }
-        match heard {
-            Heard::Judged(judged) => self.came(Came::Judged(judged)),
-            Heard::Closed(error) => {
-                self.judge = None;
-                self.came(Came::Judged(Err(error)));
-            }
-        }
-    }
-
-    /// The judge said `judged` of the goal, or could not judge it: the
-    /// agent goes on if the goal is not met yet.
-    fn judged(&mut self, judged: Result<String, String>) {
-        if self.conversation.judging().is_none() {
-            return;
-        }
-        let next = self.conversation.judged(judged);
-        self.go_on(next);
-    }
-
-    /// Shows `goal`, which the agent proposes, on a card in the
-    /// conversation, with `why`, and answers the goal the chat has now.
-    pub fn propose_goal(&mut self, goal: &goal::Goal, why: Option<String>) -> Option<goal::Goal> {
-        self.propose(Proposed::Goal(goal.input()), why);
-        self.conversation.goal().map(|goal| goal.what().clone())
-    }
-
     /// Shows what the agent proposes, `proposed`, on a card in the
     /// conversation, with `why`.
     pub fn propose(&mut self, proposed: Proposed, why: Option<String>) {
@@ -1995,43 +1914,12 @@ impl Chat {
         self.conversation.answer_proposal(index, answer);
     }
 
-    /// The human changed the goal proposed at `index` into `goal`, and set
-    /// it.
-    pub fn change_proposal(&mut self, index: usize, goal: goal::Goal) {
-        let Some(proposed) = self.proposed(index).as_ref().and_then(Proposed::goal) else {
-            return;
-        };
-        let answer = if proposed == goal {
-            Answer::Set
-        } else {
-            Answer::Changed
-        };
-        self.conversation.answer_proposal(index, answer);
-        self.set_goal(Some(goal));
-    }
-
     /// The human chose, on the card at `index`, whether to keep what a
     /// chat learned in the wiki: answers which chat is to keep it, `None`
     /// for this one, when they chose to.
     pub fn answer_keep(&mut self, index: usize, keep: bool) -> Option<Option<ChatId>> {
         let chat = self.conversation.answer_keep(index, keep)?;
         keep.then_some(chat)
-    }
-
-    /// Sets the chat to work toward `goal`, or toward none, and keeps it.
-    /// The judge of the goal before, if any, is let go.
-    pub fn set_goal(&mut self, goal: Option<goal::Goal>) {
-        if goal.as_ref() != self.conversation.goal().map(Goal::what) {
-            self.judge = None;
-        }
-        let was_checking = self.conversation.runs_checks();
-        self.conversation.set_goal(goal);
-        self.let_checks_go(was_checking);
-        if let Some(record) = &self.record
-            && let Err(error) = record.goal(self.conversation.goal().map(Goal::what))
-        {
-            tracing::error!("the chat's goal is not kept: {error:#}");
-        }
     }
 
     /// Adds `note`, a note from Cox, to the conversation.
@@ -2083,7 +1971,6 @@ impl Chat {
         self.queued.clear();
         self.check = None;
         self.login = None;
-        self.judge = None;
         self.generation += 1;
     }
 
@@ -3122,68 +3009,6 @@ mod tests {
                 kept.get(&file).map(|ran| ran.state),
                 Some(CheckState::Passed)
             );
-        });
-    }
-
-    #[test]
-    fn a_turn_ended_with_a_goal_runs_the_goals_command() {
-        on_daemon(async {
-            let mut talk = Talk::new(None);
-            talk.chat
-                .set_goal(Some(goal::Goal::Command("make check".to_owned())));
-
-            talk.take_a_turn("hello");
-
-            let (command, _) = talk.agent.ran().expect("the goal's command runs");
-            assert_eq!(command, "make check");
-        });
-    }
-
-    #[test]
-    fn a_goal_not_met_has_the_agent_go_on() {
-        on_daemon(async {
-            let mut talk = Talk::new(None);
-            talk.chat
-                .set_goal(Some(goal::Goal::Command("make check".to_owned())));
-            talk.take_a_turn("hello");
-            talk.agent.prompts();
-            let (_, answer) = talk.agent.ran().unwrap();
-
-            answer.send(Ok(exited(2, "check failed"))).unwrap();
-            let Internal::Checked {
-                generation, ran, ..
-            } = talk.told().await
-            else {
-                panic!("the daemon is not told the goal's command ran");
-            };
-            talk.chat.heard_check(generation, ran);
-
-            assert_eq!(talk.agent.prompts().len(), 1, "the agent goes on");
-            assert_eq!(talk.state(), State::Busy);
-        });
-    }
-
-    #[test]
-    fn a_goal_met_leaves_the_chat_to_the_human() {
-        on_daemon(async {
-            let mut talk = Talk::new(None);
-            talk.chat
-                .set_goal(Some(goal::Goal::Command("make check".to_owned())));
-            talk.take_a_turn("hello");
-            talk.agent.prompts();
-            let (_, answer) = talk.agent.ran().unwrap();
-
-            answer.send(Ok(exited(0, ""))).unwrap();
-            let Internal::Checked {
-                generation, ran, ..
-            } = talk.told().await
-            else {
-                panic!("the daemon is not told the goal's command ran");
-            };
-            talk.chat.heard_check(generation, ran);
-
-            assert_eq!(talk.agent.prompts(), Vec::<String>::new());
-            assert_eq!(talk.state(), State::Idle);
         });
     }
 

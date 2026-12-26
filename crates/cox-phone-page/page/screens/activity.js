@@ -513,16 +513,15 @@ function storyEnd(chat, story) {
   }
 }
 
-// The timeline of `chat`, under its card's foot: its goal and what it
-// spent, then what it did when, the first first, under the line of each
-// day that is not today, what it runs now, how it ended or that it goes
-// on, what it runs in the background and its open pull requests.
+// The timeline of `chat`, under its card's foot: what it spent, then
+// what it did when, the first first, under the line of each day that is
+// not today, what it runs now, how it ended or that it goes on, what it
+// runs in the background and its open pull requests.
 function storyOf(chat) {
   const story = stories.get(chat.chat);
   if (story === undefined) return el("div", { class: "story" }, el("p", { class: "none" }, "Reading what it did…"));
   if (story === null) return el("div", { class: "story" }, el("p", { class: "none" }, "Cox keeps nothing of what it did."));
   const spent = chat.spent ? [chat.spent.cost, chat.spent.context == null ? null : `${chat.spent.context}% context`].filter((part) => part != null) : [];
-  const meta = [chat.goal ? `◎ ${chat.goal}` : null, spent.length ? spent.join(" · ") : null].filter(Boolean);
   let last = null;
   const day = (time) => {
     const of = (time && time.day) || null;
@@ -531,7 +530,7 @@ function storyOf(chat) {
     return el("div", { class: "day" }, of || "Today");
   };
   return el("div", { class: "story" },
-    meta.length ? el("p", { class: "meta" }, meta.join(" · ")) : null,
+    spent.length ? el("p", { class: "meta" }, spent.join(" · ")) : null,
     story.events.map((event) => [
       day(event),
       el("div", { class: `event ${event.kind}${eventFailed(event) ? " failed" : ""}${event.dropped ? " dropped" : ""}` },

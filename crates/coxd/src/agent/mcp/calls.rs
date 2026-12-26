@@ -6,7 +6,6 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use cox_core::goal::Goal;
 use cox_core::tabs::Lines;
 use cox_git::changes::Diff;
 use serde_json::{Value, json};
@@ -47,7 +46,6 @@ const WAKE_ME: &str = "wake_me";
 const CANCEL_WAKE: &str = "cancel_wake";
 const HELD_REPORTS: &str = "held_reports";
 const RENAME_CHAT: &str = "rename_chat";
-const PROPOSE_GOAL: &str = "propose_goal";
 const PROPOSE_NAME: &str = "propose_name";
 const PROPOSE_ABOUT: &str = "propose_about";
 const PROPOSE_ICON: &str = "propose_icon";
@@ -367,7 +365,6 @@ fn all_tools() -> Value {
     resolve_chat_tool(),
     rename_chat_tool(),
     show_media_tool(),
-    propose_goal_tool(),
     propose_name_tool(),
     propose_about_tool(),
     propose_icon_tool(),
@@ -624,7 +621,7 @@ fn show_changes_tool() -> Value {
             file by file and line by line, on a tab of the stage beside the conversation, \
             where a click on a line opens the file there: what changed since the last \
             commit, with the files Git does not track yet. Use it to show the human what you made, before you talk \
-            it through or propose a goal from it. The tab follows the files as they change. \
+            it through. The tab follows the files as they change. \
             Answers the files that changed, and how many lines each gained and lost.",
         "inputSchema": {
             "type": "object",
@@ -1045,48 +1042,6 @@ fn show_media_tool() -> Value {
                 },
             },
             "required": ["path"],
-        },
-    })
-}
-
-/// The tool that proposes a goal for the chat, as the agent learns of it.
-fn propose_goal_tool() -> Value {
-    json!(
-    {
-        "name": PROPOSE_GOAL,
-        "description": "Proposes a goal for this chat to the human: what the chat works \
-            until it is met, either `$ ` and a shell command, which has to pass, or words, \
-            which an agent judges by reading the project and running what tests it. Use it \
-            once you and the human have talked through what they want, or when they ask \
-            for a goal. Make it one that can be checked: name the commands, files or \
-            behaviour that show it is met, not the steps to get there; what must not break \
-            meanwhile; and where to stop and ask the human, as when it is blocked. Make it as \
-            much as this chat's work can meet before the human looks at it, as the next step \
-            of a larger plan, not the whole of it. Leave out what the judge cannot check, \
-            reading the project and running its tests, as a deployment or a message sent out, \
-            and how the work is to be done, which belongs in the project's wiki. When one command \
-            decides it, passing exactly when it is met, such as a test that checks what the \
-            human asked for, propose the command: it checks the goal the same way every \
-            time, with no judge. The human sees it on a card in the conversation, and sets \
-            it as it is, changes it first, or lets it be; it is not the chat's goal until \
-            they set it. It answers at once, with the \
-            goal the chat has now, if any. Once a goal is set, each time your turn ends Cox \
-            runs its command or asks its judge, and while it is not met, tells you why as \
-            the next turn.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "goal": {
-                    "type": "string",
-                    "description": "The goal: \"$ \" and a shell command, which has to \
-                        pass, or words, which an agent judges.",
-                },
-                "why": {
-                    "type": "string",
-                    "description": "Why this goal, in a sentence, for the human to weigh it.",
-                },
-            },
-            "required": ["goal"],
         },
     })
 }
@@ -1548,7 +1503,6 @@ pub(super) async fn call(
         habits::DROP_HABIT => habits::drop_habit(arguments, chats).await,
         RESOLVE_CHAT => resolve_chat(arguments, chats).await,
         RENAME_CHAT => rename_chat(arguments, chats).await,
-        PROPOSE_GOAL => propose_goal(arguments, chats).await,
         PROPOSE_NAME => propose_name(arguments, chats).await,
         PROPOSE_ABOUT => propose_about(arguments, chats).await,
         PROPOSE_ICON => propose_icon(arguments, cwd, chats).await,
@@ -1816,38 +1770,6 @@ fn why(arguments: &Value) -> Result<Option<String>, String> {
         Some(Value::String(why)) => Ok(Some(why.clone())),
         Some(_) => Err("`why` is not a string".to_owned()),
     }
-}
-
-/// Asks the window to show the human the goal `arguments` propose, and
-/// tells the agent the goal the chat has now.
-async fn propose_goal(
-    arguments: &Value,
-    chats: &UnboundedSender<ChatRequest>,
-) -> Result<String, String> {
-    let goal = arguments
-        .get("goal")
-        .and_then(Value::as_str)
-        .and_then(Goal::parse)
-        .ok_or("no goal: give the goal to propose as `goal`")?;
-    let why = why(arguments)?;
-    let (answer, now) = oneshot::channel();
-    chats
-        .send(ChatRequest::ProposeGoal { goal, why, answer })
-        .map_err(|_| "the chat has closed".to_owned())?;
-    let now = now
-        .await
-        .map_err(|_| "the chat closed before it showed the goal".to_owned())?;
-    let mut told = "The goal is on a card in the conversation, for the human to set, change, \
-                    or let be; it is not the chat's goal until they set it."
-        .to_owned();
-    match now {
-        Some(now) => {
-            told.push_str(" The chat's goal now: ");
-            told.push_str(&now.input());
-        }
-        None => told.push_str(" The chat has no goal now."),
-    }
-    Ok(told)
 }
 
 /// Asks the window to show the human the name `arguments` propose for the
@@ -2837,7 +2759,6 @@ mod tests {
             "resolve_chat",
             "rename_chat",
             "show_media",
-            "propose_goal",
             "propose_name",
             "propose_about",
             "propose_icon",
@@ -3656,7 +3577,6 @@ mod tests {
             PROPOSE_NAME,
             PROPOSE_ABOUT,
             PROPOSE_ICON,
-            PROPOSE_GOAL,
             SHOW_MEDIA,
             map::SHOW_MAP,
             map::draft::DRAFT_MAP,
@@ -3950,57 +3870,6 @@ mod tests {
             );
             assert_eq!(required(&agent), ["description", "prompt"]);
         }
-    }
-
-    #[tokio::test]
-    async fn proposes_a_goal_to_the_human_and_tells_the_goal_now() {
-        let (sent, _requests) = unbounded_channel();
-        let (chats, mut asked) = unbounded_channel();
-        let window = tokio::spawn(async move {
-            let mut proposed = Vec::new();
-            for now in [None, Some(Goal::Command("make".to_owned()))] {
-                let Some(ChatRequest::ProposeGoal { goal, why, answer }) = asked.recv().await
-                else {
-                    panic!("the window was not asked");
-                };
-                proposed.push((goal, why));
-                let _ = answer.send(now);
-            }
-            proposed
-        });
-        let propose = |arguments: Value| {
-            let params = json!({ "name": PROPOSE_GOAL, "arguments": arguments });
-            let (sent, chats) = (sent.clone(), chats.clone());
-            async move {
-                call(&params, Path::new("/work"), None, false, &sent, &chats)
-                    .await
-                    .unwrap()
-            }
-        };
-        let first = propose(json!({
-            "goal": "$ cargo test greeting",
-            "why": "The test names the user.",
-        }))
-        .await;
-        assert_eq!(first["isError"], false);
-        let told = first["content"][0]["text"].as_str().unwrap();
-        assert!(told.ends_with("The chat has no goal now."), "{told}");
-        let second = propose(json!({ "goal": "The greeting names the user." })).await;
-        let told = second["content"][0]["text"].as_str().unwrap();
-        assert!(told.ends_with("The chat's goal now: $ make"), "{told}");
-        // A goal that is blank is no goal to propose, and asks nothing.
-        let blank = propose(json!({ "goal": " " })).await;
-        assert_eq!(blank["isError"], true);
-        assert_eq!(
-            window.await.unwrap(),
-            [
-                (
-                    Goal::Command("cargo test greeting".to_owned()),
-                    Some("The test names the user.".to_owned())
-                ),
-                (Goal::Words("The greeting names the user.".to_owned()), None),
-            ]
-        );
     }
 
     #[test]

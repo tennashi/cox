@@ -1,6 +1,6 @@
 //! A trigger talked through beside its card, and tried before it is
 //! saved, as the stage's Triggers tab asks, the window running both, with
-//! the agent a new chat talks to: no chat, as the judge of a goal is not.
+//! the agent a new chat talks to, in no chat.
 //!
 //! The agent a card is talked through with reads the project and the
 //! trigger's file, and changes nothing: it proposes the trigger whole, in
@@ -205,9 +205,9 @@ const STANCE: &str = "You help the human write one trigger of Cox, on its card, 
     which you talk with them. A trigger is a Markdown file whose properties, between `---` \
     lines at its top, say when it runs and who runs it, and whose rest is what is done.\n\n\
     - `on: turn.end` runs it as a chat's turn ends, and what it finds the chat's agent is \
-    told, as the next turn. `on: goal.met`, `on: wiki.written` (or `on: {wiki.written: \
+    told, as the next turn. `on: wiki.written` (or `on: {wiki.written: \
     {page: \"research/*\"}}` for some pages), `on: chat.open` and \
-    `on: plan.changed` run it as a chat's goal is met, its agent writes a page of the wiki, \
+    `on: plan.changed` run it as a chat's agent writes a page of the wiki, \
     it opens, or its agent changes a step of the plan it started \
     the human's last line with, and what it finds stays on the chat's line, untold. \
     `on: permission.asked` runs it as a chat's agent asks the human's permission, to gather \
@@ -421,8 +421,8 @@ fn ask(agent: &mut Agent, prompt: String, mut so_far: impl FnMut(&str)) -> Resul
     }
 }
 
-/// A policy that allows what `allow` names, or, with none, what the judge
-/// of a goal may, and refuses what `reject` names.
+/// A policy that allows what `allow` names, or, with none, what the agent
+/// of a trigger may by itself, and refuses what `reject` names.
 fn allowed(allow: &[String], reject: &[String]) -> Policy {
     Policy {
         allow: if allow.is_empty() {
@@ -542,7 +542,7 @@ fn tried_on(tried: &Try, last: Option<&Path>) -> Tried {
                 Ok(reply) => Tried {
                     state: match Verdict::of(&reply) {
                         Verdict::Met(_) => CheckState::Passed,
-                        Verdict::NotMet(_) | Verdict::Blocked(_) => CheckState::Failed,
+                        Verdict::NotMet(_) => CheckState::Failed,
                     },
                     said: Some(reply.trim().to_owned()),
                 },

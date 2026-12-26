@@ -458,7 +458,6 @@ fn open(from: &str, branch: &str) -> Order {
         tools: None,
         allow: Vec::new(),
         reject: Vec::new(),
-        goal: None,
         model: None,
         agent: None,
         work: Work {

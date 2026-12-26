@@ -35,11 +35,10 @@ function square(index) {
 }
 
 // The row of a chat, as the window's list draws it: a dot of how it
-// stands, its name, and whether it has a goal; in the
-// shelf of those that wait, its project too. In a list of trees, `tree`
-// is its row there: the row stands in by its depth, after the mark that
-// folds the chats under it, if it has any, and, folded, tells of them
-// at its right.
+// stands and its name; in the shelf of those that wait, its project
+// too. In a list of trees, `tree` is its row there: the row stands in
+// by its depth, after the mark that folds the chats under it, if it has
+// any, and, folded, tells of them at its right.
 function chatRow(row, opts) {
   const stands = standing(row);
   const tree = opts.tree;
@@ -49,7 +48,6 @@ function chatRow(row, opts) {
     el("a", { href: row.kept === null ? null : `#kept/${row.kept}`, title: stands.words },
       el("span", { class: `dot ${stands.dot}` }),
       el("span", { class: "name" }, row.name),
-      row.goal ? el("span", { class: "small" }, "◎") : null,
       folded ? rollUp(tree.fold.below) : null,
       opts.project ? el("span", { class: "project" }, projectName(row.project)) : null));
   if (tree) standIn(item, tree.depth);
@@ -338,8 +336,6 @@ function projectStage(index) {
 
 function drawHome() {
   compose.form.hidden = true;
-  compose.goal.hidden = true;
-  compose.goalButton.hidden = true;
   compose.changesButton.hidden = true;
   compose.mapButton.hidden = true;
   compose.stageButton.hidden = true;

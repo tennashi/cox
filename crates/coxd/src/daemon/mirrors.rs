@@ -17,7 +17,6 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use cox_core::entry::Entry;
-use cox_core::goal::Goal;
 use cox_core::peer::{Answered, Ask, Handle, Order, Phase, Seq, Speaker, Spec, Stands, Work};
 use cox_core::store::{Away, KeptAway, Named, Seen};
 use tokio::sync::oneshot;
@@ -321,7 +320,6 @@ pub(super) struct OpenAway {
     /// named one.
     pub agent: Option<String>,
     pub model: Option<String>,
-    pub goal: Option<Goal>,
     pub machine: String,
     pub worktree: worktrees::Asked,
 }
@@ -508,7 +506,6 @@ impl Daemon {
             tools: setup.tools.clone(),
             allow: setup.policy.allow.clone(),
             reject: setup.policy.reject.clone(),
-            goal: asked.goal,
             model: asked.model,
             agent: agent.as_ref().map(|agent| agent.id.clone()),
             work: Work {
@@ -754,7 +751,6 @@ impl Daemon {
             plan_changes: 0,
             asks: false,
             behind: Behind::Untold,
-            goal: None,
             parent: Some(parent),
             whose: Whose::opened(Some(parent)),
             kept_report: None,
@@ -1033,8 +1029,7 @@ impl Daemon {
             ToDaemon::Submit { key, .. }
             | ToDaemon::Choose { key, .. }
             | ToDaemon::AnswerQuestion { key, .. }
-            | ToDaemon::Stop { key }
-            | ToDaemon::SetGoal { key, .. } => *key,
+            | ToDaemon::Stop { key } => *key,
             _ => return Some(message),
         };
         if !self.mirrors.contains_key(&key) {
@@ -1073,7 +1068,6 @@ impl Daemon {
                 at: asked_at()?,
                 answer,
             },
-            ToDaemon::SetGoal { goal, .. } => Order::SetGoal { goal },
             _ => Order::Stop,
         };
         if let Some(Owed::Waits(why)) = self.order_away(key, &order) {

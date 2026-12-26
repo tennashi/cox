@@ -3,7 +3,7 @@
 
 import { compose, el, settle } from "../kit/dom.js";
 import { drawNow } from "../kit/redraw.js";
-import { chat, goalText } from "../kit/state.js";
+import { chat } from "../kit/state.js";
 import { act } from "../kit/wire.js";
 import { place } from "../parts/entries.js";
 import { working } from "../readings/words.js";
@@ -39,15 +39,6 @@ function drawCompose(row) {
     : busy && chat.steers && state === "Busy" ? "Goes into this turn"
     : busy ? "Waits for this turn to end"
       : row.open || row.again ? "Reply" : "This chat cannot start again";
-}
-
-// The goal as the input that sets it reads it: `$ ` and a command, or
-// words, or nothing to clear it.
-function goalOf(text) {
-  const line = text.trim();
-  if (!line) return null;
-  if (line.startsWith("$ ")) return { Command: line.slice(2).trim() };
-  return { Words: line };
 }
 
 // What a line the agent was not given yet says, with how much the human
@@ -190,20 +181,6 @@ compose.stop.addEventListener("click", () => {
   if (!chat) return;
   takeBack(chat.unread.map((line) => line.id));
   act({ Stop: { key: chat.key } });
-});
-compose.goalButton.addEventListener("click", () => {
-  if (!chat) return;
-  compose.goal.hidden = !compose.goal.hidden;
-  if (!compose.goal.hidden) {
-    compose.goalLine.value = goalText(chat.goal) || "";
-    compose.goalLine.focus();
-  }
-});
-compose.goal.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  if (chat && await act({ SetGoal: { key: chat.key, goal: goalOf(compose.goalLine.value) } })) {
-    compose.goal.hidden = true;
-  }
 });
 // The line grows with what is written in it, up to a few lines.
 function grow() {

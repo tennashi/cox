@@ -23,7 +23,6 @@ use cox::stage::terminal::Terminal;
 use cox::ui::input::LineInput;
 use cox::workspace::{Chat, Fold, ListRow, Workspace};
 use cox_core::entry::{Answer, Proposal, Proposed, Report, Stands};
-use cox_core::goal::Goal as KeptGoal;
 use cox_core::settings::{Choice, Setting};
 use cox_core::store::Named;
 use cox_core::store::Store;
@@ -32,7 +31,7 @@ use coxd::agent::mcp::{ChatRequest, Waited};
 use coxd::agent::setup::{Policy, Setup};
 use coxd::agents::Agents as Choices;
 use coxd::chat::conversation::{
-    Check, CheckState, Conversation, Entry, Goal, QUIET, State, WENT_ON, Wake, WokenBy,
+    Check, CheckState, Conversation, Entry, QUIET, State, WENT_ON, Wake, WokenBy,
 };
 use coxd::chat::waits::Wait;
 use coxd::needs::Needs;
@@ -95,8 +94,8 @@ fn open_window(
 }
 
 /// Opens the window with chats with no stage, each with its agent faked
-/// as `fakes` says, the commands a chat runs for its goal running in a
-/// shell in place of a terminal. A chat chooses between two agents,
+/// as `fakes` says, the commands a chat runs for its triggers running in
+/// a shell in place of a terminal. A chat chooses between two agents,
 /// [`FIRST_AGENT`] and [`SECOND_AGENT`], which are faked alike.
 fn open_with(
     cx: &mut TestAppContext,
@@ -1746,48 +1745,6 @@ async fn the_agent_asks_after_its_turn_ended_and_goes_on_once_answered(cx: &mut 
     );
 }
 
-/// Sets the goal of the chat `chat` names on the list to `goal`, from the
-/// menu of its row, as the human does, which leaves the keyboard in the
-/// chat's input.
-fn set_goal_from_the_menu(cx: &mut VisualTestContext, chat: &'static str, goal: &str) {
-    right_click(cx, chat);
-    click(cx, "set-goal");
-    cx.simulate_input(goal);
-    cx.simulate_keystrokes("enter");
-}
-
-#[gpui::test]
-async fn the_human_answers_the_agent_after_setting_a_goal_as_it_asks(cx: &mut TestAppContext) {
-    let (_, workspace, cx) = open_window(cx, scratch::folder("asks-goal"));
-    cx.simulate_keystrokes("secondary-n");
-    let view = shown(cx, &workspace);
-    cx.simulate_input("permission");
-    cx.simulate_keystrokes("enter");
-    wait_until(cx, &view, |conversation| {
-        conversation.state() == State::Asking
-    })
-    .await;
-    set_goal_from_the_menu(cx, "chat-1", "$ true");
-    wait_until(cx, &view, |conversation| {
-        matches!(conversation.entries().last(), Some(Entry::Note(note)) if note.starts_with("Goal:"))
-    })
-    .await;
-
-    click(cx, "option-1");
-    wait_for_turn(cx, &view).await;
-    let entries = entries(cx, &view);
-    assert!(
-        entries.iter().any(|entry| matches!(
-            entry,
-            Entry::Permission {
-                chosen: Some(0),
-                ..
-            }
-        )),
-        "{entries:?}"
-    );
-}
-
 /// Has the agent of a new chat ask its two questions, and waits until it
 /// does, answering the index of the question's entry.
 async fn asked_questions(
@@ -1925,16 +1882,28 @@ fn waiting_for(mark: &Path) -> String {
     )
 }
 
-/// Sets the goal of the chat `view`, whose agent is `agent`, to pass once
-/// `command` does, and has the human send a line the agent goes on with
-/// after its turn ended, asking them, as `command` runs as the turn ended.
-async fn ask_as_the_goal_is_checked(
+/// Has the project at `home` run `command` as each turn of its chats
+/// ends, by a trigger named `check` that the human turned on.
+fn check_as_turns_end(home: &Path, command: &str) {
+    let triggers = home.join("triggers");
+    std::fs::create_dir_all(&triggers).unwrap();
+    let file = triggers.join("check.md");
+    std::fs::write(
+        &file,
+        format!("---\non: turn.end\nby: shell\n---\n{command}\n"),
+    )
+    .unwrap();
+    turn_on(home, &file);
+}
+
+/// Has the human send the chat `view`, whose agent is `agent`, a line the
+/// agent goes on with after its turn ended, asking them, as the trigger
+/// of [`check_as_turns_end`] runs as the turn ended.
+async fn ask_as_the_trigger_runs(
     cx: &mut VisualTestContext,
     view: &Entity<ChatView>,
     agent: &FakeAgent,
-    command: &str,
 ) {
-    set_goal_from_the_menu(cx, "chat-1", &format!("$ {command}"));
     cx.simulate_input("background ask");
     cx.simulate_keystrokes("enter");
     wait_until(cx, view, |conversation| {
@@ -1966,26 +1935,18 @@ fn chips(entries: &[Entry]) -> Vec<(String, CheckState)> {
 }
 
 #[gpui::test]
-async fn the_goal_checked_as_the_agent_asks_goes_on_once_the_human_answers(
+async fn the_trigger_that_runs_as_the_agent_asks_goes_on_once_the_human_answers(
     cx: &mut TestAppContext,
 ) {
     let home = scratch::folder("checks-ask");
-    let triggers = home.join("triggers");
-    std::fs::create_dir_all(&triggers).unwrap();
-    std::fs::write(
-        triggers.join("check.md"),
-        "---\non: turn.end\nby: shell\n---\ntrue\n",
-    )
-    .unwrap();
-    turn_on(&home, &triggers.join("check.md"));
+    let mark = home.join("made");
+    check_as_turns_end(&home, &waiting_for(&mark));
     let (agents, workspace, cx) = open_window(cx, home.clone());
     cx.simulate_keystrokes("secondary-n");
     let view = shown(cx, &workspace);
-    let mark = home.join("made");
-    let command = waiting_for(&mark);
 
     let agent = Arc::clone(&agents.borrow()[0]);
-    ask_as_the_goal_is_checked(cx, &view, &agent, &command).await;
+    ask_as_the_trigger_runs(cx, &view, &agent).await;
     click(cx, "option-1");
     wait_until(cx, &view, |conversation| {
         conversation.entries().last() == Some(&Entry::Reply(BACKGROUND_FINISHED.to_owned()))
@@ -1994,40 +1955,29 @@ async fn the_goal_checked_as_the_agent_asks_goes_on_once_the_human_answers(
     let state = view.read_with(cx, |view, _| view.conversation().state());
     assert_eq!(state, State::Checking);
 
-    // The command ends once the human answered: the goal is met, and the
-    // trigger runs after it.
+    // The command ends once the human answered, and the trigger passes.
     std::fs::write(&mark, "").unwrap();
     wait_for_turn(cx, &view).await;
     let entries = entries(cx, &view);
-    assert!(
-        entries.contains(&Entry::Note(format!("Goal met: `{command}` passed."))),
-        "{entries:?}"
-    );
-    assert_eq!(
-        chips(&entries),
-        [
-            ("goal".to_owned(), CheckState::Passed),
-            ("check".to_owned(), CheckState::Passed),
-        ]
-    );
+    assert_eq!(chips(&entries), [("check".to_owned(), CheckState::Passed)]);
 }
 
 #[gpui::test]
-async fn what_the_goals_command_answers_as_the_agent_asks_is_taken_once_answered(
+async fn what_a_triggers_command_answers_as_the_agent_asks_is_taken_once_answered(
     cx: &mut TestAppContext,
 ) {
     let home = scratch::folder("checks-held");
-    std::fs::create_dir_all(&home).unwrap();
+    let (mark, ended) = (home.join("made"), home.join("ended"));
+    let command = format!("{} && touch '{}'", waiting_for(&mark), ended.display());
+    check_as_turns_end(&home, &command);
     let fakes = Fakes::default();
     let (agents, ran) = (fakes.agents.clone(), fakes.ran.clone());
     let (workspace, cx) = open_with(cx, home.clone(), Kept::Memory, fakes);
     cx.simulate_keystrokes("secondary-n");
     let view = shown(cx, &workspace);
-    let (mark, ended) = (home.join("made"), home.join("ended"));
-    let command = format!("{} && touch '{}'", waiting_for(&mark), ended.display());
 
     let agent = Arc::clone(&agents.borrow()[0]);
-    ask_as_the_goal_is_checked(cx, &view, &agent, &command).await;
+    ask_as_the_trigger_runs(cx, &view, &agent).await;
     // The command ends while the human is asked, and the daemon hears it.
     std::fs::write(&mark, "").unwrap();
     settle_until(cx, |_| ran.borrow().contains(&command)).await;
@@ -2037,26 +1987,22 @@ async fn what_the_goals_command_answers_as_the_agent_asks_is_taken_once_answered
     wait_for_turn(cx, &view).await;
 
     let entries = entries(cx, &view);
-    assert!(
-        entries.contains(&Entry::Note(format!("Goal met: `{command}` passed."))),
-        "{entries:?}"
-    );
-    assert_eq!(chips(&entries), [("goal".to_owned(), CheckState::Passed)]);
+    assert_eq!(chips(&entries), [("check".to_owned(), CheckState::Passed)]);
 }
 
 #[gpui::test]
-async fn stopping_the_agent_that_asks_as_the_goal_is_checked_gives_the_check_up(
+async fn stopping_the_agent_that_asks_as_a_trigger_runs_gives_the_trigger_up(
     cx: &mut TestAppContext,
 ) {
     let home = scratch::folder("checks-stop");
-    std::fs::create_dir_all(&home).unwrap();
+    let mark = home.join("made");
+    check_as_turns_end(&home, &waiting_for(&mark));
     let (agents, workspace, cx) = open_window(cx, home.clone());
     cx.simulate_keystrokes("secondary-n");
     let view = shown(cx, &workspace);
-    let mark = home.join("made");
 
     let agent = Arc::clone(&agents.borrow()[0]);
-    ask_as_the_goal_is_checked(cx, &view, &agent, &waiting_for(&mark)).await;
+    ask_as_the_trigger_runs(cx, &view, &agent).await;
     click(cx, "stop");
     wait_for_turn(cx, &view).await;
     std::fs::write(&mark, "").unwrap();
@@ -2066,7 +2012,7 @@ async fn stopping_the_agent_that_asks_as_the_goal_is_checked_gives_the_check_up(
     assert_eq!(agent.cancels(), 1);
     let entries = entries(cx, &view);
     assert_eq!(entries.last(), Some(&Entry::Note("Stopped.".to_owned())));
-    assert_eq!(chips(&entries), [("goal".to_owned(), CheckState::Waiting)]);
+    assert_eq!(chips(&entries), [("check".to_owned(), CheckState::Waiting)]);
 }
 
 /// What the closed chat of [`kept_chat`] showed.
@@ -2129,6 +2075,90 @@ fn edit_the_kept_project(cx: &mut VisualTestContext) {
 fn show_the_kept_chat(cx: &mut VisualTestContext) {
     click(cx, "project-2");
     click(cx, "chat-1");
+}
+
+#[gpui::test]
+async fn a_chat_an_earlier_cox_kept_with_a_goal_shows_what_it_kept_and_nothing_to_set_one(
+    cx: &mut TestAppContext,
+) {
+    let folder = scratch::folder("kept-goal");
+    let check = |name: &str, state| Check {
+        name: name.to_owned(),
+        state,
+        said: None,
+    };
+    let kept = [
+        Entry::Note("Goal: until `cargo test` passes.".to_owned()),
+        Entry::Human("fix the tests".to_owned()),
+        Entry::Reply("echo: fix the tests".to_owned()),
+        Entry::Checks(vec![check("goal", CheckState::Failed)]),
+        Entry::Cox("Goal not met: `cargo test` exit code 1. Go on until it passes.".to_owned()),
+        Entry::Reply("fixed".to_owned()),
+        Entry::Checks(vec![check("goal", CheckState::Passed)]),
+        Entry::Event {
+            on: "goal.met".to_owned(),
+            checks: vec![check("smoke", CheckState::Passed)],
+        },
+        Entry::Note("Goal met: `cargo test` passed.".to_owned()),
+        Entry::Keep {
+            why: "The goal is met.".to_owned(),
+            chat: None,
+            kept: None,
+        },
+    ];
+    let (store, _) = kept_chat_that_showed(&folder, None, &kept);
+    let (agents, workspace, cx) = open_window_keeping(cx, scratch::folder("kept-goal-home"), store);
+    show_the_kept_chat(cx);
+
+    assert_eq!(shown_entries(cx, &workspace), kept);
+    for selector in [
+        "check-3-0",
+        "check-6-0",
+        "checks-7",
+        "check-7-0",
+        "keep-in-wiki-9",
+    ] {
+        assert!(drawn(cx, selector), "{selector}");
+    }
+    let told = described(cx, &workspace, None);
+    for line in [
+        "turn end: goal failed",
+        "turn end: goal passed",
+        "goal.met: smoke passed",
+        "Goal met: `cargo test` passed.",
+        "keep in the wiki, open: The goal is met.",
+    ] {
+        assert!(told.contains(line), "{line}: {told}");
+    }
+
+    assert!(!drawn(cx, "goal-button"));
+    assert!(!drawn(cx, "goal"));
+    assert!(!drawn(cx, "chat-1-goal"));
+    right_click(cx, "chat-1");
+    assert!(drawn(cx, "rename-chat"));
+    assert!(cx.debug_bounds("set-goal").is_none());
+    assert!(cx.debug_bounds("clear-goal").is_none());
+    cx.simulate_keystrokes("escape");
+
+    // The card that asks whether to keep what the chat learned still
+    // asks the agent, in the human's place, as the menu's "Save to wiki".
+    let view = shown(cx, &workspace);
+    click(cx, "keep-in-wiki-9");
+    wait_for_turn(cx, &view).await;
+    // The agent starts anew, told the conversation so far before it.
+    let prompts = agents.borrow()[0].prompts();
+    assert!(
+        prompts[0].ends_with(&workflow::WIKI_SAVE.say(&[])),
+        "{prompts:?}"
+    );
+    assert_eq!(
+        shown_entries(cx, &workspace)[9],
+        Entry::Keep {
+            why: "The goal is met.".to_owned(),
+            chat: None,
+            kept: Some(true),
+        }
+    );
 }
 
 #[gpui::test]
@@ -4183,111 +4213,6 @@ fn passing_the_second_time(folder: &std::path::Path) -> String {
     format!("test -e {mark} || {{ touch {mark}; echo 'no tool ran yet'; exit 1; }}")
 }
 
-/// The goal of the chats of the project at `project`, in the order of the
-/// list.
-fn goals(
-    cx: &mut VisualTestContext,
-    workspace: &Entity<Workspace>,
-    project: usize,
-) -> Vec<Option<KeptGoal>> {
-    settled(cx, workspace);
-    workspace.read_with(cx, |workspace, _| {
-        workspace
-            .chats(project)
-            .map(|chat| chat.goal().cloned())
-            .collect()
-    })
-}
-
-#[gpui::test]
-async fn a_chat_with_a_goal_goes_on_until_its_command_passes(cx: &mut TestAppContext) {
-    let home = scratch::folder("goal");
-    std::fs::create_dir_all(&home).unwrap();
-    let store = kept_store("chats-8");
-    let (agents, workspace, cx) = open_window_keeping(cx, home.clone(), store.clone());
-    cx.simulate_keystrokes("secondary-n");
-    let view = shown(cx, &workspace);
-    let command = passing_the_second_time(&home);
-    view.read_with(cx, |view, _| {
-        view.set_goal(Some(KeptGoal::Command(command.clone())));
-    });
-    assert_eq!(
-        goals(cx, &workspace, 0),
-        [Some(KeptGoal::Command(command.clone()))]
-    );
-
-    say(cx, &workspace, "tool").await;
-
-    let prompts = agents.borrow()[0].prompts();
-    assert_eq!(prompts.len(), 2, "{prompts:?}");
-    assert!(
-        prompts[1].starts_with(&format!(
-            "Goal not met: `{command}` exit code 1. Go on until it passes. \
-             It printed, at the end:\n\nno tool ran yet"
-        )),
-        "{}",
-        prompts[1]
-    );
-    let entries = shown_entries(cx, &workspace);
-    assert_eq!(
-        entries[0],
-        Entry::Note(format!("Goal: until `{command}` passes."))
-    );
-    assert_eq!(
-        entries[entries.len() - 2],
-        Entry::Note(format!("Goal met: `{command}` passed."))
-    );
-    // The goal shows as a chip of what ran as the turn ended.
-    assert!(
-        matches!(
-            &entries[entries.len() - 3],
-            Entry::Checks(checks) if checks.len() == 1 && checks[0].name == "goal"
-        ),
-        "{:?}",
-        entries[entries.len() - 3]
-    );
-    assert_eq!(entries[entries.len() - 5], Entry::Cox(prompts[1].clone()));
-    // The goal, and the way to it, are kept.
-    let kept = store.chats().unwrap();
-    assert_eq!(kept[0].goal, Some(KeptGoal::Command(command.clone())));
-    assert_eq!(store.entries(kept[0].id).unwrap(), entries);
-
-    // Met, the goal is a milestone at which the human is asked whether
-    // to keep what the chat learned in the wiki; "Save to wiki" asks the
-    // agent, in the human's place, as the menu's does.
-    let asked = entries.len() - 1;
-    assert_eq!(
-        entries[asked],
-        Entry::Keep {
-            why: "The goal is met.".to_owned(),
-            chat: None,
-            kept: None,
-        }
-    );
-    cx.run_until_parked();
-    click(
-        cx,
-        Box::leak(format!("keep-in-wiki-{asked}").into_boxed_str()),
-    );
-    wait_for_turn(cx, &view).await;
-    let save = workflow::WIKI_SAVE.say(&[]);
-    assert_eq!(agents.borrow()[0].prompts().last(), Some(&save));
-    let entries = shown_entries(cx, &workspace);
-    assert_eq!(
-        entries[asked],
-        Entry::Keep {
-            why: "The goal is met.".to_owned(),
-            chat: None,
-            kept: Some(true),
-        }
-    );
-    assert!(entries.contains(&Entry::Cox(save)));
-
-    view.read_with(cx, |view, _| view.set_goal(None));
-    assert_eq!(goals(cx, &workspace, 0), [None]);
-    assert_eq!(store.chats().unwrap()[0].goal, None);
-}
-
 #[gpui::test]
 async fn a_trigger_of_the_folder_runs_as_a_turn_ends_until_it_passes(cx: &mut TestAppContext) {
     let home = scratch::folder("trigger");
@@ -4317,7 +4242,7 @@ async fn a_trigger_of_the_folder_runs_as_a_turn_ends_until_it_passes(cx: &mut Te
     );
     // Each turn's end shows the trigger as a chip, which failed, and then
     // passed, saying what its command printed; nothing asks to keep
-    // anything, since the chat has no goal.
+    // anything.
     let entries = shown_entries(cx, &workspace);
     let checks: Vec<&Vec<Check>> = entries
         .iter()
@@ -4398,7 +4323,7 @@ fn turn_on(folder: &Path, file: &Path) {
 #[gpui::test]
 async fn a_command_the_window_runs_answers_once_it_ends(cx: &mut TestAppContext) {
     let home = scratch::folder("window-runs");
-    std::fs::create_dir_all(&home).unwrap();
+    check_as_turns_end(&home, "echo ran");
     // The chat's commands go through the daemon to the window, which runs
     // them, as on a terminal of the stage, and answers how each ended.
     let fakes = Fakes {
@@ -4408,138 +4333,20 @@ async fn a_command_the_window_runs_answers_once_it_ends(cx: &mut TestAppContext)
     };
     let (workspace, cx) = open_with(cx, home.clone(), Kept::Memory, fakes);
     cx.simulate_keystrokes("secondary-n");
-    let view = shown(cx, &workspace);
-    let command = "echo ran".to_owned();
-    view.read_with(cx, |view, _| {
-        view.set_goal(Some(KeptGoal::Command(command.clone())));
-    });
 
     say(cx, &workspace, "hello").await;
 
     let entries = shown_entries(cx, &workspace);
-    assert!(
-        entries.contains(&Entry::Note(format!("Goal met: `{command}` passed."))),
-        "{entries:?}"
-    );
+    assert_eq!(chips(&entries), [("check".to_owned(), CheckState::Passed)]);
 }
 
 #[gpui::test]
-async fn a_goal_in_words_is_judged_by_an_agent_until_it_is_met(cx: &mut TestAppContext) {
-    let home = scratch::folder("goal-words");
-    std::fs::create_dir_all(&home).unwrap();
-    let store = kept_store("chats-9");
-    let (agents, workspace, cx) = open_window_keeping(cx, home.clone(), store.clone());
-    cx.simulate_keystrokes("secondary-n");
-    right_click(cx, "chat-1");
-    click(cx, "set-goal");
-    cx.simulate_input("The greeting names the user.");
-    cx.simulate_keystrokes("enter");
-    let goal = KeptGoal::Words("The greeting names the user.".to_owned());
-    assert_eq!(goals(cx, &workspace, 0), [Some(goal.clone())]);
-    assert_eq!(store.chats().unwrap()[0].goal, Some(goal));
-
-    say(cx, &workspace, "tool").await;
-
-    // The judge is an agent of its own, with no chat, working in the
-    // project's folder with no tools of Cox's, asked once a turn.
-    let agents = agents.borrow();
-    assert_eq!(agents.len(), 2);
-    let judge = &agents[1];
-    assert_eq!(judge.cwd(), Some(home));
-    assert_eq!(judge.mcp_servers(), []);
-    let asked = judge.prompt_blocks();
-    assert_eq!(asked.len(), 2, "{asked:?}");
-    assert!(
-        asked[0][0].contains("\n\nYou judge whether"),
-        "{}",
-        asked[0][0]
-    );
-    assert!(
-        asked[0][0].ends_with("The goal:\n\nThe greeting names the user.\n"),
-        "{}",
-        asked[0][0]
-    );
-    let question = asked[0].last().unwrap();
-    assert!(
-        question.starts_with("Is the goal met now?\n\nThe greeting names the user.\n"),
-        "{question}"
-    );
-    assert!(question.contains("last said:\n\necho: tool"), "{question}");
-    assert_eq!(asked[1].len(), 1, "{:?}", asked[1]);
-
-    // The working agent hears what the judge said, until it passes.
-    let prompts = agents[0].prompts();
-    assert_eq!(prompts.len(), 2, "{prompts:?}");
-    assert_eq!(
-        prompts[1],
-        "Goal not met, as judged: the greeting still says hello Go on until it is met. \
-         The judge said:\n\nI read src/main.rs.\nFAIL: the greeting still says hello"
-    );
-    let entries = shown_entries(cx, &workspace);
-    assert_eq!(
-        entries[0],
-        Entry::Note("Goal: The greeting names the user.".to_owned())
-    );
-    assert!(entries.contains(&Entry::Cox(prompts[1].clone())));
-    assert_eq!(
-        entries.iter().rev().nth(1),
-        Some(&Entry::Note("Goal met, as judged.".to_owned()))
-    );
-    assert_eq!(
-        store.entries(store.chats().unwrap()[0].id).unwrap(),
-        entries
-    );
-}
-
-#[gpui::test]
-async fn a_chats_goal_lasts_past_cox_starting_again(cx: &mut TestAppContext) {
-    let folder = scratch::folder("goal-again");
-    std::fs::create_dir_all(&folder).unwrap();
-    let (store, kept) = kept_chat(&folder, Some("session-1"));
-    store
-        .keep_goal(kept, Some(&KeptGoal::Command("true".to_owned())))
-        .unwrap();
-    let (agents, workspace, cx) =
-        open_window_keeping(cx, scratch::folder("goal-again-home"), store.clone());
-    assert_eq!(
-        goals(cx, &workspace, 1),
-        [Some(KeptGoal::Command("true".to_owned()))]
-    );
-
-    click(cx, "project-2");
-    click(cx, "chat-1");
-    let view = shown(cx, &workspace);
-    assert_eq!(
-        view.read_with(cx, |view, _| {
-            let conversation = view.conversation();
-            (
-                conversation.state(),
-                conversation
-                    .goal()
-                    .and_then(Goal::command)
-                    .map(str::to_owned),
-            )
-        }),
-        (State::Closed, Some("true".to_owned()))
-    );
-
-    // Sent to, the chat goes on toward its goal.
-    say(cx, &workspace, "hello").await;
-    assert_eq!(agents.borrow()[0].prompts().len(), 1);
-    assert_eq!(
-        shown_entries(cx, &workspace).iter().rev().nth(1),
-        Some(&Entry::Note("Goal met: `true` passed.".to_owned()))
-    );
-}
-
-#[gpui::test]
-async fn escape_stops_the_check_of_the_goal(cx: &mut TestAppContext) {
-    let (_, workspace, cx) = open_window(cx, scratch::folder("goal-stop"));
+async fn escape_stops_the_trigger_that_runs_as_a_turn_ended(cx: &mut TestAppContext) {
+    let home = scratch::folder("trigger-stop");
+    check_as_turns_end(&home, "sleep 3");
+    let (_, workspace, cx) = open_window(cx, home);
     cx.simulate_keystrokes("secondary-n");
     let view = shown(cx, &workspace);
-    view.read_with(cx, |view, _| {
-        view.set_goal(Some(KeptGoal::Command("sleep 3".to_owned())));
-    });
     cx.simulate_input("hello");
     cx.simulate_keystrokes("enter");
     wait_until(cx, &view, |conversation| {
@@ -4558,54 +4365,6 @@ async fn escape_stops_the_check_of_the_goal(cx: &mut TestAppContext) {
         shown_entries(cx, &workspace).last(),
         Some(&Entry::Note("Stopped.".to_owned()))
     );
-}
-
-#[gpui::test]
-async fn the_human_sets_a_chats_goal_from_its_menu(cx: &mut TestAppContext) {
-    let store = kept_store("chats-10");
-    let (agents, workspace, cx) =
-        open_window_keeping(cx, scratch::folder("goal-menu"), store.clone());
-    cx.simulate_keystrokes("secondary-n");
-    assert!(!drawn(cx, "chat-1-goal"));
-
-    right_click(cx, "chat-1");
-    assert!(cx.debug_bounds("clear-goal").is_none());
-    click(cx, "set-goal");
-    cx.simulate_input("$ true");
-    cx.simulate_keystrokes("enter");
-    assert_eq!(
-        goals(cx, &workspace, 0),
-        [Some(KeptGoal::Command("true".to_owned()))]
-    );
-    assert_eq!(
-        store.chats().unwrap()[0].goal,
-        Some(KeptGoal::Command("true".to_owned()))
-    );
-    cx.run_until_parked();
-    assert!(drawn(cx, "chat-1-goal"));
-    // The input that sets the goal is closed, and the keyboard is back in
-    // the chat's own.
-    say(cx, &workspace, "hello").await;
-    assert_eq!(agents.borrow()[0].prompts(), ["hello"]);
-    assert_eq!(
-        shown_entries(cx, &workspace).iter().rev().nth(1),
-        Some(&Entry::Note("Goal met: `true` passed.".to_owned()))
-    );
-
-    // Escape leaves the goal as it was.
-    right_click(cx, "chat-1");
-    click(cx, "set-goal");
-    cx.simulate_input("$ false");
-    cx.simulate_keystrokes("escape");
-    assert_eq!(
-        goals(cx, &workspace, 0),
-        [Some(KeptGoal::Command("true".to_owned()))]
-    );
-
-    right_click(cx, "chat-1");
-    click(cx, "clear-goal");
-    assert_eq!(goals(cx, &workspace, 0), [None]);
-    assert_eq!(store.chats().unwrap()[0].goal, None);
 }
 
 /// The key of the chat at `index` of Cox's own, and that of the chat
@@ -4677,7 +4436,6 @@ async fn opened_by_an_agent<'a>(
             setup: setup.clone(),
             agent: None,
             model: None,
-            goal: None,
             within: Box::default(),
             brief: Box::default(),
             answer,
@@ -4814,7 +4572,6 @@ async fn opened_on(
             setup: Setup::default(),
             agent: None,
             model: None,
-            goal: None,
             within: Box::default(),
             brief: Box::default(),
             answer,
@@ -4952,7 +4709,6 @@ async fn a_chat_opened_by_a_chat_is_allowed_no_more_than_it(cx: &mut TestAppCont
             },
             agent: None,
             model: None,
-            goal: None,
             within: Box::default(),
             brief: Box::default(),
             answer,
@@ -5017,7 +4773,6 @@ async fn open_child_of(
             setup: Setup::default(),
             agent: None,
             model: None,
-            goal: None,
             within: Box::default(),
             brief: Box::default(),
             answer,
@@ -5147,7 +4902,6 @@ async fn a_subagent_goes_by_its_title_and_runs_with_the_model_asked_as_offered(
                 setup: Setup::default(),
                 agent: None,
                 model: Some(model.into()),
-                goal: None,
                 within: Box::default(),
                 brief: Box::default(),
                 answer,
@@ -5231,7 +4985,6 @@ async fn a_subagent_run_in_the_background_reports_to_its_opener_unasked(cx: &mut
             setup: Setup::default(),
             agent: None,
             model: None,
-            goal: None,
             within: Box::default(),
             brief: Box::default(),
             answer,
@@ -6166,7 +5919,6 @@ async fn a_chat_in_a_worktree_is_on_its_project_s_stage_whether_the_worktree_is_
             setup: Setup::default(),
             agent: None,
             model: None,
-            goal: None,
             within: Box::new(coxd::agent::mcp::Within::Here {
                 project: None,
                 worktree: Some(coxd::worktrees::Asked {
@@ -6273,7 +6025,6 @@ async fn a_link_to_a_chat_in_a_folder_of_its_own_shows_it_on_its_project_s_stage
             },
             agent: None,
             model: None,
-            goal: None,
             within: Box::default(),
             brief: Box::default(),
             answer,

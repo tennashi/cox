@@ -31,7 +31,7 @@
 //! - how the chats wake it ([`Gathered`], [`Standing::wake_on_chats`]):
 //!   by itself, with no trigger, unless `settings.json` turns it off
 //!   (see [`crate::settings::Standing`]), the thread is told as a chat's
-//!   turn ends, its goal is met or it asks the human, what happened
+//!   turn ends or it asks the human, what happened
 //!   within [`GATHERS`] in one wake ([`LOOK_OVER`]), of the chats the
 //!   human does not look at, and never of its own turns nor of the chats
 //!   it opened, which report to it;
@@ -359,9 +359,7 @@ pub(super) fn talks(message: &ToDaemon, thread: u64) -> bool {
         | ToDaemon::Rename { .. }
         | ToDaemon::Set { .. }
         | ToDaemon::SwitchAgent { .. }
-        | ToDaemon::SetGoal { .. }
         | ToDaemon::AnswerProposal { .. }
-        | ToDaemon::ChangeProposal { .. }
         | ToDaemon::AnswerKeep { .. }
         | ToDaemon::SaveToWiki { .. }
         | ToDaemon::Float { .. }
@@ -405,8 +403,8 @@ pub(super) fn turn_talks(opener: Option<&Entry>) -> bool {
 /// The standing thread in coxd.
 pub(super) struct Standing {
     /// Its conversation and how it stands, as a chat's slot holds them.
-    /// Always of no project, with no parent, the human's, not done, with
-    /// no goal, set up as [`setup`] says.
+    /// Always of no project, with no parent, the human's, not done, set
+    /// up as [`setup`] says.
     slot: Slot,
     /// What its agent was last told of the projects, with a line, as
     /// [`told_as`] marks it: a line tells it again when it differs. Not
@@ -552,9 +550,7 @@ pub(super) fn directly<'a>(
         | ToDaemon::Rename { .. }
         | ToDaemon::Set { .. }
         | ToDaemon::SwitchAgent { .. }
-        | ToDaemon::SetGoal { .. }
         | ToDaemon::AnswerProposal { .. }
-        | ToDaemon::ChangeProposal { .. }
         | ToDaemon::AnswerKeep { .. }
         | ToDaemon::SaveToWiki { .. }
         // What is done to the thread alone, or to no chat.
@@ -771,8 +767,6 @@ pub(super) fn direct_told(
 pub(super) enum What {
     /// Its turn ended, and waits for the human.
     Ended,
-    /// Its turn ended with its goal met.
-    GoalMet,
     /// It came to ask the human something: the ask of this number in its
     /// conversation (see [`asked`]), when Cox holds it.
     Asks { ask: Option<usize> },
@@ -840,7 +834,7 @@ impl Gathered {
 /// What the thread's agent is told of `happened` in the chat of `slot`,
 /// of the project named `project`, if it is of one, in the time of
 /// `zone`: the chat by its title, its number and its project, then that
-/// its turn ended, with its goal met or not, and how what it last said
+/// its turn ended, and how what it last said
 /// starts, or all of what it asks the human (see [`asked::told`]). Or
 /// nothing, when it holds no more: the human looked at the chat since,
 /// or marked it done, its agent took another turn, or what it asked was
@@ -865,15 +859,11 @@ pub(super) fn happened_told(
         .strftime("%H:%M")
         .to_string();
     match happened.what {
-        What::Ended | What::GoalMet => {
+        What::Ended => {
             if slot.resolved.is_some() || !slot.unread || super::working(slot.state) {
                 return None;
             }
-            if happened.what == What::GoalMet {
-                let _ = write!(told, ": its goal is met, and its turn ended at {at}.");
-            } else {
-                let _ = write!(told, ": its turn ended at {at}.");
-            }
+            let _ = write!(told, ": its turn ended at {at}.");
             match conversation.turn_told().map(str::trim) {
                 Some(said) if !said.is_empty() => {
                     let said = match said.char_indices().nth(SAID_TOLD) {
@@ -1261,7 +1251,6 @@ impl Standing {
                 plan_changes: 0,
                 asks: false,
                 behind: Behind::Untold,
-                goal: None,
                 parent: None,
                 whose: Whose::Human,
                 kept_report: None,
@@ -1984,9 +1973,7 @@ pub(super) fn takes(message: &ToDaemon, standing: u64) -> bool {
         ToDaemon::Shown { key, .. } => *key != Some(standing),
         ToDaemon::Archive { key, .. }
         | ToDaemon::Resolve { key, .. }
-        | ToDaemon::SetGoal { key, .. }
         | ToDaemon::AnswerProposal { key, .. }
-        | ToDaemon::ChangeProposal { key, .. }
         | ToDaemon::SaveToWiki { key } => *key != standing,
     }
 }
@@ -2660,7 +2647,6 @@ mod tests {
                     key,
                     resolved: true,
                 },
-                ToDaemon::SetGoal { key, goal: None },
                 ToDaemon::SaveToWiki { key },
             ]
         };
@@ -3113,7 +3099,6 @@ mod tests {
                 key: 1,
                 name: "Carts".to_owned(),
             },
-            ToDaemon::SetGoal { key: 1, goal: None },
             ToDaemon::SaveToWiki { key: 1 },
             ToDaemon::Float { open: true },
             ToDaemon::NewProject(wire::Draft::default()),

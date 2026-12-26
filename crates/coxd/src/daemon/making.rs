@@ -7,7 +7,6 @@
 
 use std::path::PathBuf;
 
-use cox_core::goal::Goal;
 use tokio::sync::oneshot;
 
 use super::stock::Asked;
@@ -49,8 +48,6 @@ pub(super) struct Child {
     pub agent: Option<Known>,
     /// The model its agent runs with, as far as its session offers it.
     pub model: Option<String>,
-    /// What it works until is met.
-    pub goal: Option<Goal>,
     /// What it is not given of the setup asked for it.
     pub withheld: Withheld,
     /// How it was asked for, for the telemetry.

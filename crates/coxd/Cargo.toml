@@ -114,6 +114,9 @@ opentelemetry-proto = { version = "0.33.1", default-features = false, features =
 coxd = { path = ".", features = ["test-support"] }
 agent-client-protocol.workspace = true
 cox-git = { workspace = true, features = ["test-support"] }
+# Tests write a database as an earlier Cox left it, which the store has
+# no way to. The version cox-core has.
+rusqlite = { version = "0.41.0", features = ["bundled"] }
 # Tests move the time a chat waits on forward, as for a stop.
 tokio = { workspace = true, features = ["test-util"] }
 # Tests read what coxd's telemetry sent, as an OTLP endpoint would.

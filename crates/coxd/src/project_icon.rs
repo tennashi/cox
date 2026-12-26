@@ -85,7 +85,7 @@ pub fn set_proposed(id: ProjectId, file: &str) -> anyhow::Result<()> {
 /// agent a new chat talks to, of `agents`, as the workflow's
 /// `icon/generate.md` asks it (see [`workflow::ICON_GENERATE`]). It is no
 /// chat: it gets none of Cox's tools nor the stage's, and goes on with
-/// what reads the project, as the judge of a goal does, every other
+/// what reads the project, as the agent of a trigger does, every other
 /// permission request it makes refused. It blocks until the agent has
 /// answered, and the icon is kept.
 ///

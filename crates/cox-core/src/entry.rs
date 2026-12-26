@@ -22,7 +22,7 @@ pub enum Entry {
     /// thread there is of the line, and of what the agent replied to it.
     OnStep(OnStep),
     /// A line Cox sent the agent in the human's place, as the agent's
-    /// next turn: what the chat's goal asks while it is not met.
+    /// next turn: what a trigger that failed as a turn ended asks.
     Cox(String),
     /// The agent's reply, as much of it as has arrived.
     Reply(String),
@@ -141,7 +141,7 @@ pub enum Entry {
         gathered: Vec<Check>,
     },
     /// Cox asks the human whether to keep what a chat learned in the
-    /// wiki, at a milestone of it, as when its goal is met.
+    /// wiki, at a milestone of it.
     Keep {
         /// The milestone, as the card says it.
         why: String,
@@ -157,14 +157,13 @@ pub enum Entry {
     /// repositories of the folder the chat works in, newest first, each of
     /// which Cox marked in Git with the turn.
     Commits(Vec<Committed>),
-    /// What runs as a turn ends, as the agent ends it: the chat's goal,
-    /// then the triggers of the folder it works in, in order, each with
-    /// how it went.
+    /// What runs as a turn ends, as the agent ends it: the triggers of
+    /// the folder it works in, in order, each with how it went.
     Checks(Vec<Check>),
-    /// What runs as something else happens in the chat, as its goal
-    /// being met: the triggers of the folder it works in that run on it,
-    /// `on`, as a trigger's `on` names it, as `goal.met`, each with how
-    /// it went.
+    /// What runs as something else happens in the chat, as its agent
+    /// writing a page of the wiki: the triggers of the folder it works in
+    /// that run on it, `on`, as a trigger's `on` names it, as
+    /// `wiki.written`, each with how it went.
     Event { on: String, checks: Vec<Check> },
     /// A note from Cox of the chat's turns: the instructions the agent
     /// gets, how a turn ended, or the connection closing.
@@ -358,8 +357,7 @@ impl WokenBy {
 /// characters.
 const WHY_SHOWN: usize = 80;
 
-/// Something the agent proposed, for the human to carry out, change
-/// first, as a goal, or let be.
+/// Something the agent proposed, for the human to carry out or let be.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "Written", into = "Written")]
 pub struct Proposal {
@@ -373,9 +371,6 @@ pub struct Proposal {
 /// What the agent proposed, of each kind.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Proposed {
-    /// A goal for the chat, as the input that sets it reads: `$ ` and a
-    /// command, or words.
-    Goal(String),
     /// A name for the chat's project, which is its folder's.
     Name(String),
     /// What the chat's project is, in a sentence or two, for each chat's
@@ -397,45 +392,31 @@ pub enum Proposed {
     },
 }
 
-impl Proposed {
-    /// The goal, of a goal proposed, as its input reads, if it reads as
-    /// one.
-    #[must_use]
-    pub fn goal(&self) -> Option<crate::goal::Goal> {
-        match self {
-            Self::Goal(goal) => crate::goal::Goal::parse(goal),
-            _ => None,
-        }
-    }
-}
-
 /// A [`Proposal`] as Cox writes it, each kind under a name of its own,
 /// which chats on disk and the phone's page read it by.
 #[derive(Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 enum Written {
-    Proposal {
-        goal: String,
-        why: Option<String>,
-        answer: Option<Answer>,
-    },
-    NameProposal {
+    #[serde(rename = "name_proposal")]
+    Name {
         name: String,
         why: Option<String>,
         answer: Option<Answer>,
     },
-    AboutProposal {
+    #[serde(rename = "about_proposal")]
+    About {
         about: String,
         why: Option<String>,
         answer: Option<Answer>,
     },
-    IconProposal {
+    #[serde(rename = "icon_proposal")]
+    Icon {
         file: String,
         from: String,
         why: Option<String>,
         answer: Option<Answer>,
     },
-    ProjectProposal {
+    #[serde(rename = "project_proposal")]
+    Project {
         name: String,
         why: Option<String>,
         answer: Option<Answer>,
@@ -445,18 +426,15 @@ enum Written {
 impl From<Written> for Proposal {
     fn from(written: Written) -> Self {
         let (proposed, why, answer) = match written {
-            Written::Proposal { goal, why, answer } => (Proposed::Goal(goal), why, answer),
-            Written::NameProposal { name, why, answer } => (Proposed::Name(name), why, answer),
-            Written::AboutProposal { about, why, answer } => (Proposed::About(about), why, answer),
-            Written::IconProposal {
+            Written::Name { name, why, answer } => (Proposed::Name(name), why, answer),
+            Written::About { about, why, answer } => (Proposed::About(about), why, answer),
+            Written::Icon {
                 file,
                 from,
                 why,
                 answer,
             } => (Proposed::Icon { file, from }, why, answer),
-            Written::ProjectProposal { name, why, answer } => {
-                (Proposed::Project { name }, why, answer)
-            }
+            Written::Project { name, why, answer } => (Proposed::Project { name }, why, answer),
         };
         Self {
             proposed,
@@ -475,16 +453,15 @@ impl From<Proposal> for Written {
         }: Proposal,
     ) -> Self {
         match proposed {
-            Proposed::Goal(goal) => Self::Proposal { goal, why, answer },
-            Proposed::Name(name) => Self::NameProposal { name, why, answer },
-            Proposed::About(about) => Self::AboutProposal { about, why, answer },
-            Proposed::Icon { file, from } => Self::IconProposal {
+            Proposed::Name(name) => Self::Name { name, why, answer },
+            Proposed::About(about) => Self::About { about, why, answer },
+            Proposed::Icon { file, from } => Self::Icon {
                 file,
                 from,
                 why,
                 answer,
             },
-            Proposed::Project { name } => Self::ProjectProposal { name, why, answer },
+            Proposed::Project { name } => Self::Project { name, why, answer },
         }
     }
 }
@@ -900,11 +877,12 @@ pub enum MediaKind {
     Video,
 }
 
-/// One of what runs as a turn ends, or as something else happens: the
-/// chat's goal, or a trigger.
+/// One of what runs as a turn ends, or as something else happens: a
+/// trigger.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Check {
-    /// What it goes by: `goal`, or the trigger's name.
+    /// What it goes by: the trigger's name. An earlier Cox kept the
+    /// chat's goal here too, as `goal`.
     pub name: String,
     pub state: CheckState,
     /// What it said, once it ran: what its command printed, at the end,
@@ -920,10 +898,9 @@ pub enum CheckState {
     /// Its turn has not come, and does not, once one before it failed.
     Waiting,
     Running,
-    /// It passed: the goal is met, or the trigger found nothing.
+    /// It passed: the trigger found nothing.
     Passed,
-    /// It failed, and the agent is told why: the goal is not met, or the
-    /// trigger found something.
+    /// It failed, and the agent is told why: the trigger found something.
     Failed,
     /// It could not run, as when its agent did not start.
     Broken,
@@ -1779,9 +1756,7 @@ mod tests {
 
     /// What Cox has written of each proposal, as chats on disk and the
     /// phone's page hold it.
-    const PROPOSALS: [&str; 8] = [
-        r#"{"proposal":{"goal":"$ make","why":"make builds it","answer":null}}"#,
-        r#"{"proposal":{"goal":"The greeting names the user.","why":null,"answer":"changed"}}"#,
+    const PROPOSALS: [&str; 6] = [
         r#"{"name_proposal":{"name":"shop","why":"It sells things.","answer":"set"}}"#,
         r#"{"name_proposal":{"name":"market","why":null,"answer":null}}"#,
         r#"{"about_proposal":{"about":"A shop that sells tea.","why":null,"answer":"dismissed"}}"#,
@@ -1816,16 +1791,6 @@ mod tests {
             })
         };
         let read = [
-            proposal(
-                Proposed::Goal("$ make".to_owned()),
-                Some("make builds it"),
-                None,
-            ),
-            proposal(
-                Proposed::Goal("The greeting names the user.".to_owned()),
-                None,
-                Some(Answer::Changed),
-            ),
             proposal(
                 Proposed::Name("shop".to_owned()),
                 Some("It sells things."),

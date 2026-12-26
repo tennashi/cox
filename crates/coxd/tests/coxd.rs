@@ -22,8 +22,8 @@ use coxd::daemon::wire::{Asks, FromDaemon, Hello, ToDaemon, VERSION};
 use coxd::daemon::{Spawned, Spawns};
 use coxd::settings::Subagents;
 
-/// Spawns no agent: the tests start no chat's agent, and judge no goal,
-/// though a chat read from what is kept is given what would judge it.
+/// Spawns no agent: the tests start no chat's agent, nor a trigger's,
+/// though a chat read from what is kept is given what would start one.
 struct NoAgents;
 
 impl Spawns for NoAgents {
@@ -49,7 +49,7 @@ impl Spawns for NoAgents {
     }
 
     fn starts(&self, _: &str) -> Starts {
-        Rc::new(|_, _| unreachable!("no goal is judged"))
+        Rc::new(|_, _| unreachable!("no trigger's agent starts"))
     }
 }
 

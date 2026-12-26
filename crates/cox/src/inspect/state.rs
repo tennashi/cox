@@ -15,8 +15,8 @@ use crate::ui::translation::Shown;
 use crate::workspace::{Chat, Gives, Workspace};
 use coxd::chat::bubbles::Row;
 use coxd::chat::conversation::{
-    Answer, Attachment, Check, CheckState, Content, Entry, GOAL_TURNS, Proposal, Proposed, State,
-    Step, StepState, ToolCallResult,
+    Answer, Attachment, Check, CheckState, Content, Entry, Proposal, Proposed, State, Step,
+    StepState, ToolCallResult,
 };
 use coxd::daemon::wire::Pill;
 use coxd::needs::Needs;
@@ -446,11 +446,6 @@ fn focused(workspace: &Workspace, window: &Window, cx: &App) -> String {
     let shown = shown.read(cx);
     if focused == shown.input().focus_handle(cx) {
         "the input".to_owned()
-    } else if shown
-        .goal_input()
-        .is_some_and(|input| focused == input.focus_handle(cx))
-    {
-        "the goal's input".to_owned()
     } else {
         "the stage, or a chat's name being changed".to_owned()
     }
@@ -563,9 +558,6 @@ fn row(chat: &Chat, workspace: &Workspace) -> String {
     if chat.is_resolved() {
         row.push_str(", resolved");
     }
-    if chat.goal().is_some() {
-        row.push_str(", goal");
-    }
     if let Some(parent) = chat.parent() {
         let _ = write!(row, ", opened by chat {parent}");
     }
@@ -623,18 +615,7 @@ fn tell(told: &mut String, chat: &Chat, workspace: &Workspace, cx: &App) {
     }
     let _ = writeln!(told, "  Input: {:?}", view.input().read(cx).text());
     told.push_str(&handed(view));
-    if let Some(input) = view.goal_input() {
-        let _ = writeln!(told, "  Goal input, open: {:?}", input.read(cx).text());
-    }
     let conversation = view.conversation();
-    if let Some(goal) = conversation.goal() {
-        let _ = writeln!(
-            told,
-            "  Goal: {}, turn {} of {GOAL_TURNS}",
-            goal.line(),
-            goal.turns()
-        );
-    }
     if let Some(agents) = view.agents() {
         let known = agents.of(Some(view.agent_id()));
         let _ = writeln!(
@@ -1142,17 +1123,15 @@ fn describe_proposal(
     }: &Proposal,
 ) -> String {
     let (mut line, done) = match proposed {
-        Proposed::Goal(goal) => (format!("proposal {goal:?}"), "set"),
         Proposed::Name(name) => (format!("name proposal {name:?}"), "renamed"),
         Proposed::About(about) => (format!("about proposal {about:?}"), "set"),
         Proposed::Icon { file, from } => (format!("icon proposal {from:?} ({file})"), "set"),
         Proposed::Project { name } => (format!("project proposal {name:?}"), "made"),
     };
-    let answer = match (proposed, answer) {
-        (_, None) => "open",
-        (_, Some(Answer::Dismissed)) => "dismissed",
-        (Proposed::Goal(_), Some(Answer::Changed)) => "changed and set",
-        (_, Some(Answer::Set | Answer::Changed)) => done,
+    let answer = match answer {
+        None => "open",
+        Some(Answer::Dismissed) => "dismissed",
+        Some(Answer::Set | Answer::Changed) => done,
     };
     let _ = write!(line, ", {answer}");
     if let Some(why) = why {

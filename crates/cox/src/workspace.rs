@@ -21,11 +21,11 @@
 //! chat shown, and counts the project's other chats that need the human
 //! (see [`coxd::needs`]); a click on it opens the list of the project's
 //! chats, each telling whether its agent is at work, waits for the human, or finished
-//! a turn the human has not seen yet, and whether it has a goal, and the
+//! a turn the human has not seen yet, and the
 //! project's button on the rail counts its chats that need the human.
 //! The panel folds to the window's right edge, where a dot for each chat
 //! stays, which shows it. The menu of the right button on a chat renames
-//! it, as a double click on the head does, sets or clears its goal, marks it done or reopens it,
+//! it, as a double click on the head does, marks it done or reopens it,
 //! or archives it. A chat marked done folds away under "Resolved" at the
 //! end of the list, its agent closed, until it is reopened or something
 //! arrives in it (see [`coxd::daemon`]); an archived chat leaves the list
@@ -46,7 +46,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use cox_core::goal::Goal;
 use cox_core::list::List;
 use cox_core::store::{ChatId, Named, ProjectId, Resolved, ResolvedBy, TurnEnd};
 use gpui::{
@@ -259,8 +258,6 @@ pub struct Chat {
     /// Whether a turn ended while the chat was not shown, and it has not
     /// been shown since.
     unread: bool,
-    /// What it works until, if the human set a goal.
-    goal: Option<Goal>,
     /// The key of the chat whose agent opened it, if an agent did and
     /// that chat is in the list or archived.
     parent: Option<u64>,
@@ -306,7 +303,6 @@ impl Chat {
             again,
             state,
             unread,
-            goal,
             parent,
             setup,
             agent,
@@ -330,7 +326,6 @@ impl Chat {
             again,
             state,
             unread,
-            goal,
             parent,
             setup,
             agent,
@@ -412,12 +407,6 @@ impl Chat {
     #[must_use]
     pub fn is_resolved(&self) -> bool {
         self.resolved.is_some()
-    }
-
-    /// What it works until, if the human set a goal.
-    #[must_use]
-    pub fn goal(&self) -> Option<&Goal> {
-        self.goal.as_ref()
     }
 
     /// The number it is kept by, if it is kept.
@@ -1877,7 +1866,6 @@ impl Workspace {
                     project: self.projects[chat.project].folder.clone(),
                     asking: chat.state == State::Asking,
                     unread: chat.unread,
-                    goal: chat.goal.as_ref().map(Goal::input),
                     working: matches!(chat.state, State::Busy | State::Checking | State::Stopping)
                         || chat.in_background(),
                     background: if chat.in_background() {
@@ -2084,16 +2072,6 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Shows the chat at `index`, and opens the input that sets its goal.
-    pub fn edit_goal(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu = None;
-        self.show(index, window, cx);
-        if let Some(view) = self.chats.get(index).and_then(Chat::view) {
-            view.update(cx, |view, cx| view.edit_goal(window, cx));
-            crate::vim::came(crate::vim::Region::Goal, window, cx);
-        }
-    }
-
     /// Shows the chat at `index`, and asks its agent, in the human's
     /// place, to keep what the chat learned in the human's wiki, as their
     /// workflow says to (see [`coxd::workflow::WIKI_SAVE`]).
@@ -2115,18 +2093,6 @@ impl Workspace {
         self.chats
             .get(index)
             .is_some_and(|chat| coxd::daemon::saves_to_wiki(chat.state, chat.setup.as_ref()))
-    }
-
-    /// Shows the chat at `index`, and clears its goal.
-    pub fn clear_goal(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu = None;
-        self.show(index, window, cx);
-        if let Some(chat) = self.chats.get(index) {
-            self.tell(ToDaemon::SetGoal {
-                key: chat.key,
-                goal: None,
-            });
-        }
     }
 
     /// Takes the chat at `index` out of the list, to "Archived" at its

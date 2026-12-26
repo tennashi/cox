@@ -12,7 +12,7 @@
 //! loaded once for a page and not for each block (see [`server`]), asked
 //! as its model takes it (see [`dialect`]); or else an agent, over ACP, which
 //! the human names among the agents Cox knows, as `"agent": "Codex"`, or
-//! the one a new chat talks to: no chat, as the judge of a goal is not,
+//! the one a new chat talks to: no chat, as the agent of a trigger is not,
 //! given no tools, and its permission requests refused.
 //!
 //! Text goes into the human's language when it is in English, and into

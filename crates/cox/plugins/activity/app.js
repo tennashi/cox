@@ -27,9 +27,9 @@
 // `cox://chat/<key>`; a click elsewhere on the line opens it, and its
 // story is read, from `cox://api/activity/timeline/<chat>`, for it alone:
 // when it started, what it did when, and when and how it ended, then its
-// steps, each of which opens its thread with a click. A check that failed
-// as a turn ended, the chat's goal or a trigger, opens what it printed,
-// at the end, with a click. The commands the agent ran that ran long or
+// steps, each of which opens its thread with a click. A trigger's check
+// that failed as a turn ended opens what it printed, at the end, with a
+// click. The commands the agent ran that ran long or
 // failed show under what it said before them, those it ran one after
 // another together; a click on one opens it laid out to read, read from
 // `cox://api/activity/command/<command>` (see
@@ -641,7 +641,6 @@ function ending(chat, story, days) {
 function opening(chat) {
   const spent = chat.spent && [chat.spent.cost, chat.spent.context == null ? null : `${chat.spent.context}% context`].filter((part) => part != null);
   const meta = [
-    chat.goal ? `◎ ${esc(chat.goal)}` : null,
     spent?.length ? `<span title="${esc(chat.spent.title)}">${esc(spent.join(" · "))}</span>` : null,
   ].filter(Boolean);
   const dismissing = chat.dismiss

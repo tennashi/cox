@@ -811,8 +811,8 @@ mod tests {
             Region::Chat
         );
         assert_eq!(
-            Region::of(&stack(&["Workspace", "Conversation", "Goal", "LineInput"])),
-            Region::Goal
+            Region::of(&stack(&["Workspace", "Renaming", "LineInput"])),
+            Region::Renaming
         );
         assert_eq!(
             Region::of(&stack(&["Workspace", "Terminal"])),
@@ -952,7 +952,7 @@ mod tests {
     fn escape_in_normal_mode_goes_on_to_close_what_opened_over_the_chat() {
         let mut vim = Vim::default();
         assert_eq!(
-            press(&mut vim, Region::Goal, "escape escape"),
+            press(&mut vim, Region::Renaming, "escape escape"),
             [Outcome::Do(Command::Normal, None), Outcome::Pass]
         );
         assert_eq!(press(&mut vim, Region::Settings, "escape"), [Outcome::Pass]);
@@ -1055,8 +1055,8 @@ mod tests {
         vim.arrive(Region::Terminal);
         assert_eq!(vim.mode(), Mode::Normal, "come to anew");
         press(&mut vim, Region::Command, "escape");
-        vim.arrive(Region::Goal);
-        assert_eq!(vim.mode(), Mode::Insert, "the line's command opened it");
+        vim.arrive(Region::Renaming);
+        assert_eq!(vim.mode(), Mode::Insert, "a line's input");
     }
 
     #[test]

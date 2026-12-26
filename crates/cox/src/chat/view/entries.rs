@@ -23,7 +23,6 @@ use cox_core::diff::Line;
 use gpui::{AnyElement, Context, FontWeight, SharedString, Stateful, div, prelude::*, px, rgb};
 
 use cox_core::entry::{MediaKind, Revision, StepsDone};
-use cox_core::goal::Goal;
 
 use crate::chat::view::ChatView;
 use crate::stage::commands;
@@ -280,7 +279,7 @@ pub(super) fn shown(entries: &[Entry], running: bool) -> Vec<Shown> {
 /// What the human closes the work their last line left the agent on, in
 /// one place, as the phone gathers it: what the agent showed, what it
 /// decided on its own, against the plan it started with, and how the
-/// checks went as its last turn ended, with those of the goal met.
+/// checks went as its last turn ended.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Closing<'a> {
     /// The pictures and videos shown, by the indexes of their entries.
@@ -303,7 +302,6 @@ pub(super) fn closing(entries: &[Entry]) -> Option<Closing<'_>> {
         checks: Vec::new(),
     };
     let mut ended: Option<&[Check]> = None;
-    let mut met = Vec::new();
     for (index, entry) in entries.iter().enumerate().skip(from + 1) {
         match entry {
             Entry::Media { .. } | Entry::Shown { .. } => closing.shown.push(index),
@@ -312,7 +310,6 @@ pub(super) fn closing(entries: &[Entry]) -> Option<Closing<'_>> {
                 closing.decided = Some((added.as_slice(), removed.as_slice()));
             }
             Entry::Checks(checks) => ended = Some(checks),
-            Entry::Event { on, checks } if on == "goal.met" => met.extend(checks),
             _ => {}
         }
     }
@@ -321,7 +318,6 @@ pub(super) fn closing(entries: &[Entry]) -> Option<Closing<'_>> {
         .filter(|(added, removed)| !added.is_empty() || !removed.is_empty());
     if let Some(ended) = ended {
         closing.checks.extend(ended);
-        closing.checks.extend(met);
     }
     (!closing.shown.is_empty() || closing.decided.is_some() || !closing.checks.is_empty())
         .then_some(closing)
@@ -814,8 +810,8 @@ impl ChatView {
 
     /// What runs as a turn ends, or as something else happens, on one
     /// line: `TURN END`, or what happened, as `what` names it, then a chip
-    /// for the goal and each trigger, with a mark of how it went, which a
-    /// click opens what it said under, once it ran.
+    /// for each trigger, with a mark of how it went, which a click opens
+    /// what it said under, once it ran.
     fn render_checks(
         &self,
         index: usize,
@@ -1697,7 +1693,7 @@ fn check_chip(selector: String, check: &Check) -> Stateful<gpui::Div> {
 
 /// The colors of a card that waits for the human to answer: in amber
 /// for what asks them, as a permission request, and in the accent for
-/// what Cox or the agent offers them, as a goal to set.
+/// what Cox or the agent offers them, as a name for the project.
 #[derive(Clone, Copy)]
 struct Tone {
     /// The mark at the card's head, its tag, and the first button.
@@ -1840,8 +1836,8 @@ fn icon_of(file: &str, size: f32) -> Option<AnyElement> {
 
 /// What the agent proposed: while the human has not answered it, a card
 /// that shows it as its kind does, with why the agent proposes it, and
-/// buttons to carry it out, to change it first, for a goal, or to let it
-/// be; then a line that says what they did.
+/// buttons to carry it out or to let it be; then a line that says what
+/// they did.
 fn render_proposal(
     index: usize,
     Proposal {
@@ -1852,14 +1848,7 @@ fn render_proposal(
     writer: &mut Writer,
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
-    let goal = match proposed {
-        Proposed::Goal(goal) => {
-            Goal::parse(goal).map_or_else(|| goal.clone(), |goal| conversation::line(&goal))
-        }
-        _ => String::new(),
-    };
     let (mark, selector, title) = match proposed {
-        Proposed::Goal(_) => ("◎", "proposal", format!("Proposed goal: {goal}")),
         Proposed::Name(name) => ("✎", "name-proposal", format!("Proposed name: {name}")),
         Proposed::About(about) => (
             "✎",
@@ -1879,10 +1868,9 @@ fn render_proposal(
     if let Some(answer) = answer {
         let done = match (proposed, answer) {
             (_, Answer::Dismissed) => "let be",
-            (Proposed::Goal(_), Answer::Changed) => "changed, and set",
             (Proposed::Name(_), _) => "renamed",
             (Proposed::Project { .. }, _) => "made",
-            (Proposed::Goal(_) | Proposed::About(_) | Proposed::Icon { .. }, _) => "set",
+            (Proposed::About(_) | Proposed::Icon { .. }, _) => "set",
         };
         let icon = match proposed {
             Proposed::Icon { file, .. } => icon_of(file, ANSWERED_ICON),
@@ -1905,32 +1893,20 @@ fn render_proposal(
             OFFERING_TONE,
         )
     };
-    let change = matches!(proposed, Proposed::Goal(_)).then(|| {
-        button("change-goal", "Change…", false).on_hint_click(cx.listener(
-            move |view, _, window, cx| {
-                view.change_proposal(index, window, cx);
-            },
-        ))
-    });
     let buttons = [
-        Some(
-            button(set, set_label, true).on_hint_click(cx.listener(move |view, _, _, cx| {
-                view.answer_proposal(index, Answer::Set, cx);
-            })),
-        ),
-        change,
-        Some(button(dismiss, "Dismiss", false).on_hint_click(cx.listener(
-            move |view, _, _, cx| {
-                view.answer_proposal(index, Answer::Dismissed, cx);
-            },
-        ))),
+        button(set, set_label, true).on_hint_click(cx.listener(move |view, _, _, cx| {
+            view.answer_proposal(index, Answer::Set, cx);
+        })),
+        button(dismiss, "Dismiss", false).on_hint_click(cx.listener(move |view, _, _, cx| {
+            view.answer_proposal(index, Answer::Dismissed, cx);
+        })),
     ];
     answer_card(
         OFFERING_TONE,
         card_head(mark, OFFERING_TONE, head),
         tag,
-        render_proposed(proposed, &goal, why.as_deref(), writer),
-        buttons.into_iter().flatten(),
+        render_proposed(proposed, why.as_deref(), writer),
+        buttons,
     )
     .debug_selector(selector)
     .into_any_element()
@@ -1948,12 +1924,6 @@ fn card_words(
     &'static str,
 ) {
     match proposed {
-        Proposed::Goal(_) => (
-            "Proposed goal",
-            "for you to set",
-            ("set-goal", "Set goal"),
-            "dismiss-goal",
-        ),
         Proposed::Name(_) => (
             "Proposed name",
             "for the project, and its folder",
@@ -1981,12 +1951,10 @@ fn card_words(
     }
 }
 
-/// What the card of what was proposed shows: the goal as `goal` reads
-/// it, a name, what the project is, or the icon; then `why` the agent
-/// proposes it, if it said.
+/// What the card of what was proposed shows: a name, what the project
+/// is, or the icon; then `why` the agent proposes it, if it said.
 fn render_proposed(
     proposed: &Proposed,
-    goal: &str,
     why: Option<&str>,
     writer: &mut Writer,
 ) -> impl Iterator<Item = AnyElement> {
@@ -1998,7 +1966,6 @@ fn render_proposed(
             .into_any_element()
     };
     let shown = match proposed {
-        Proposed::Goal(_) => writer.markdown(goal).into_any_element(),
         Proposed::Name(name) | Proposed::Project { name } => named(name),
         Proposed::About(about) => div()
             .text_size(px(14.))
@@ -3383,6 +3350,13 @@ mod tests {
     }
 
     #[test]
+    fn an_event_an_earlier_cox_kept_keeps_its_heading() {
+        assert_eq!(event_label("goal.met"), "GOAL MET");
+        assert_eq!(event_label("sketch.end"), "SKETCH ENDED");
+        assert_eq!(event_label("wiki.written"), "WIKI WRITTEN");
+    }
+
+    #[test]
     fn closes_the_work_of_the_last_line_on_what_it_showed_decided_and_checked() {
         let added = vec!["Fall back to there".to_owned()];
         let entries = [
@@ -3413,11 +3387,7 @@ mod tests {
                 added: added.clone(),
                 removed: Vec::new(),
             },
-            Entry::Checks(vec![passed("goal")]),
-            Entry::Event {
-                on: "goal.met".to_owned(),
-                checks: vec![passed("smoke")],
-            },
+            Entry::Checks(vec![passed("smoke")]),
         ];
 
         let closing = closing(&entries).expect("the work closes");
@@ -3429,7 +3399,7 @@ mod tests {
                 .iter()
                 .map(|check| check.name.as_str())
                 .collect::<Vec<_>>(),
-            ["goal", "smoke"]
+            ["smoke"]
         );
     }
 

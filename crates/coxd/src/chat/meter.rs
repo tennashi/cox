@@ -1213,7 +1213,7 @@ mod tests {
         let start = Instant::now();
         let after = |seconds| start + Duration::from_secs(seconds);
         let done = Some(ToolCallResult::Completed);
-        let brief = Brief::of("Look at src/main.rs.", None, false);
+        let brief = Brief::of("Look at src/main.rs.", None);
 
         meter.prompted(start);
         meter.hear(&tool_call("read", Some(ToolKind::Read), done), after(1));

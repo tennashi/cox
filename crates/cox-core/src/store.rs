@@ -21,8 +21,7 @@ use std::time::{Duration, SystemTime};
 use anyhow::{Context as _, bail};
 use rusqlite::{Connection, OptionalExtension as _, params};
 
-use crate::entry::{Entry, Step, ToolCallResult, Wake};
-use crate::goal::Goal;
+use crate::entry::{Answer, Entry, Step, ToolCallResult, Wake};
 use crate::moved::Moved;
 use crate::peer::{Handle, Order, Seq, Work};
 use crate::settings::Setting;
@@ -54,17 +53,16 @@ CREATE TABLE chats (
     named INTEGER NOT NULL DEFAULT 0,
     -- Whether the human put it away, out of the list.
     archived INTEGER NOT NULL DEFAULT 0,
-    -- The command that checks the chat's goal, which the chat works
-    -- until it passes, while the human has set one.
+    -- The command that checked the chat's goal, when a chat had one:
+    -- what an earlier Cox kept. Nothing reads or writes it.
     goal_command TEXT,
     -- The chat whose agent opened this one, for a chat opened from a chat.
     parent INTEGER REFERENCES chats (id),
     -- How the agent of a chat opened from a chat is set up, as JSON, as
     -- the chat that opened it said.
     setup TEXT,
-    -- The words of the chat's goal, which an agent judges met or not,
-    -- while the human has set a goal in words. A chat has one goal, so
-    -- this and goal_command are not both set.
+    -- The words of the chat's goal, when a chat had one: what an
+    -- earlier Cox kept. Nothing reads or writes it.
     goal_words TEXT,
     -- What its agent lets the human choose of its session, such as the
     -- model, each as it is set, as JSON, once the agent has said.
@@ -206,7 +204,7 @@ CREATE INDEX steps_done ON steps (done) WHERE done IS NOT NULL;
 -- The entries that tell a chat's story, past its steps: the human's
 -- lines, of which the first starts it, the receipts of how its plan
 -- changed, the questions, the commits, and what ran as a turn ended or
--- as something else happened, as the chat's goal and its triggers.
+-- as something else happened, as the chat's triggers.
 CREATE INDEX milestones ON entries (chat, number) WHERE entry LIKE '{\"human\":%'
     OR entry LIKE '{\"plan_revised\":%' OR entry LIKE '{\"question\":%'
     OR entry LIKE '{\"commits\":%' OR entry LIKE '{\"checks\":%'
@@ -557,8 +555,7 @@ const STARTS: &str = r#"(entry LIKE '{"human":%' OR entry LIKE '{"cox":%'
      OR entry LIKE '{"wake":%' OR entry LIKE '{"reports":%')"#;
 
 /// The columns [`kept_chat`] reads a chat from.
-const CHAT_COLUMNS: &str =
-    "id, project, name, named, archived, goal_command, parent, setup, goal_words,
+const CHAT_COLUMNS: &str = "id, project, name, named, archived, parent, setup,
      folder, spent, resolved_at, resolved_by,
      COALESCE((SELECT at FROM entries WHERE entries.chat = chats.id
                ORDER BY number DESC LIMIT 1), created), report, shows";
@@ -576,13 +573,51 @@ const KEEP_ENTRY: &str = "INSERT INTO entries (chat, number, at, entry, rev)
 /// button, to merge what it made.
 const MERGE: &str = r#""merge""#;
 
-/// The entry kept as `kept`: one an earlier Cox kept of its Merge button,
-/// which this Cox has not, reads as a note of what it said.
+/// What starts an entry an earlier Cox kept as the agent proposed a goal
+/// for the chat, when a chat had one.
+const GOAL_PROPOSED: &str = r#"{"proposal":"#;
+
+/// A goal an earlier Cox's agent proposed, as that Cox kept it.
+#[derive(serde::Deserialize)]
+struct GoalProposed {
+    proposal: GoalProposal,
+}
+
+#[derive(serde::Deserialize)]
+struct GoalProposal {
+    goal: String,
+    #[serde(default)]
+    why: Option<String>,
+    #[serde(default)]
+    answer: Option<Answer>,
+}
+
+impl GoalProposed {
+    /// What it said, in a line: no card, since nothing sets a goal now.
+    fn note(self) -> String {
+        let GoalProposal { goal, why, answer } = self.proposal;
+        let why = why.map_or_default(|why| format!(" ({why})"));
+        let answered = match answer {
+            Some(Answer::Set) => ", and you set it",
+            Some(Answer::Changed) => ", and you changed it and set that",
+            Some(Answer::Dismissed) => ", and you dismissed it",
+            None => "",
+        };
+        format!("The agent proposed a goal for the chat{answered}: {goal}{why}")
+    }
+}
+
+/// The entry kept as `kept`: one an earlier Cox kept of what this Cox has
+/// not, its Merge button or a goal proposed for the chat, reads as a
+/// note of what it said. The database keeps it as it was written.
 fn kept_entry(kept: &str) -> serde_json::Result<Entry> {
     if kept == MERGE {
         return Ok(Entry::Note(
             "You asked the agent to merge what it made.".to_owned(),
         ));
+    }
+    if kept.starts_with(GOAL_PROPOSED) {
+        return serde_json::from_str::<GoalProposed>(kept).map(|goal| Entry::Note(goal.note()));
     }
     serde_json::from_str(kept)
 }
@@ -755,8 +790,6 @@ pub struct KeptChat {
     pub named: Named,
     /// Whether the human put it away, out of the list.
     pub archived: bool,
-    /// What it works until, if the human set a goal.
-    pub goal: Option<Goal>,
     /// The chat whose agent opened it, for a chat opened from a chat.
     pub parent: Option<ChatId>,
     /// How its agent is set up, as JSON, for a chat opened from a chat
@@ -2674,22 +2707,6 @@ impl Store {
         Ok(())
     }
 
-    /// Keeps `goal` as what `chat` works until, or that it works toward no
-    /// goal.
-    ///
-    /// # Errors
-    ///
-    /// When the database cannot be written.
-    pub fn keep_goal(&self, chat: ChatId, goal: Option<&Goal>) -> anyhow::Result<()> {
-        let command = goal.and_then(Goal::command);
-        let words = goal.and_then(Goal::words);
-        self.connection.execute(
-            "UPDATE chats SET goal_command = ?2, goal_words = ?3 WHERE id = ?1",
-            params![chat.0, command, words],
-        )?;
-        Ok(())
-    }
-
     /// What `chat` showed, in order.
     ///
     /// # Errors
@@ -4017,16 +4034,6 @@ impl Record {
         self.store.keep_session(self.chat, session)
     }
 
-    /// Keeps `goal` as what the chat works until, or that it works toward
-    /// no goal.
-    ///
-    /// # Errors
-    ///
-    /// When the database cannot be written.
-    pub fn goal(&self, goal: Option<&Goal>) -> anyhow::Result<()> {
-        self.store.keep_goal(self.chat, goal)
-    }
-
     /// Keeps `settings` as those of the chat's session.
     ///
     /// # Errors
@@ -4120,29 +4127,26 @@ impl Record {
 
 /// The chat of a row of [`CHAT_COLUMNS`].
 fn kept_chat(row: &rusqlite::Row<'_>) -> rusqlite::Result<KeptChat> {
-    let command: Option<String> = row.get(5)?;
-    let words: Option<String> = row.get(8)?;
     Ok(KeptChat {
         id: ChatId(row.get(0)?),
         project: row.get::<_, Option<i64>>(1)?.map(ProjectId),
         name: row.get(2)?,
         named: Named::from_number(row.get(3)?),
         archived: row.get(4)?,
-        goal: command.map(Goal::Command).or(words.map(Goal::Words)),
-        parent: row.get::<_, Option<i64>>(6)?.map(ChatId),
-        setup: row.get(7)?,
-        folder: row.get::<_, Option<String>>(9)?.map(PathBuf::from),
-        spent: row.get(10)?,
+        parent: row.get::<_, Option<i64>>(5)?.map(ChatId),
+        setup: row.get(6)?,
+        folder: row.get::<_, Option<String>>(7)?.map(PathBuf::from),
+        spent: row.get(8)?,
         resolved: {
-            let by: Option<String> = row.get(12)?;
-            row.get::<_, Option<i64>>(11)?.map(|at| Resolved {
+            let by: Option<String> = row.get(10)?;
+            row.get::<_, Option<i64>>(9)?.map(|at| Resolved {
                 at,
                 by: ResolvedBy::from_word(by.as_deref().unwrap_or("")),
             })
         },
-        active: row.get(13)?,
-        report: row.get(14)?,
-        shows: row.get(15)?,
+        active: row.get(11)?,
+        report: row.get(12)?,
+        shows: row.get(13)?,
     })
 }
 
@@ -5471,6 +5475,121 @@ mod tests {
         assert_eq!(store.turn_after(chat, 0).unwrap(), (vec![note], true));
     }
 
+    /// Puts `entry`, as an earlier Cox wrote it, as the `number`th of `chat`.
+    fn keep_written(store: &Store, chat: ChatId, number: i64, entry: &str) {
+        store
+            .connection
+            .execute(
+                "INSERT INTO entries (chat, number, at, entry) VALUES (?1, ?2, 0, ?3)",
+                params![chat.0, number, entry],
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn reads_the_chat_of_an_earlier_cox_that_worked_toward_a_goal() {
+        use crate::entry::CheckState;
+        let store = Store::in_memory().unwrap();
+        let toward_command = store.add_chat(None, "Chat 1").unwrap();
+        let toward_words = store.add_chat(None, "Chat 2").unwrap();
+        store
+            .connection
+            .execute_batch(
+                "UPDATE chats SET goal_command = 'cargo xtask ci' WHERE id = 1;
+                 UPDATE chats SET goal_words = 'The greeting names the user.' WHERE id = 2;",
+            )
+            .unwrap();
+        let written = [
+            r#"{"human":"fix it"}"#,
+            r#"{"note":"Goal: until `cargo xtask ci` passes."}"#,
+            r#"{"proposal":{"goal":"$ make","why":"make builds it","answer":null}}"#,
+            r#"{"proposal":{"goal":"The greeting names the user.","why":null,"answer":"changed"}}"#,
+            r#"{"proposal":{"goal":"$ make test","why":null,"answer":"set"}}"#,
+            r#"{"proposal":{"goal":"$ make all","why":"it builds all","answer":"dismissed"}}"#,
+            r#"{"checks":[{"name":"goal","state":"failed","said":"exit code 2"},{"name":"lint","state":"waiting"}]}"#,
+            r#"{"cox":"Goal not met: `cargo xtask ci` exit code 2. Go on until it passes."}"#,
+            r#"{"checks":[{"name":"goal","state":"passed"}]}"#,
+            r#"{"note":"Goal met: `cargo xtask ci` passed."}"#,
+            r#"{"event":{"on":"goal.met","checks":[{"name":"docs","state":"passed"}]}}"#,
+            r#"{"keep":{"why":"The goal is met.","kept":true}}"#,
+        ];
+        for (number, entry) in (0..).zip(written) {
+            keep_written(&store, toward_command, number, entry);
+        }
+
+        let chats = store.chats().unwrap();
+        assert_eq!(
+            chats.iter().map(|chat| chat.id).collect::<Vec<_>>(),
+            [toward_command, toward_words]
+        );
+        let note = |said: &str| Entry::Note(said.to_owned());
+        let check = |name: &str, state, said: Option<&str>| crate::entry::Check {
+            name: name.to_owned(),
+            state,
+            said: said.map(str::to_owned),
+        };
+        let read = [
+            Entry::Human("fix it".to_owned()),
+            note("Goal: until `cargo xtask ci` passes."),
+            note("The agent proposed a goal for the chat: $ make (make builds it)"),
+            note(
+                "The agent proposed a goal for the chat, and you changed it and set that: \
+                 The greeting names the user.",
+            ),
+            note("The agent proposed a goal for the chat, and you set it: $ make test"),
+            note(
+                "The agent proposed a goal for the chat, and you dismissed it: \
+                 $ make all (it builds all)",
+            ),
+            Entry::Checks(vec![
+                check("goal", CheckState::Failed, Some("exit code 2")),
+                check("lint", CheckState::Waiting, None),
+            ]),
+            Entry::Cox(
+                "Goal not met: `cargo xtask ci` exit code 2. Go on until it passes.".to_owned(),
+            ),
+            Entry::Checks(vec![check("goal", CheckState::Passed, None)]),
+            note("Goal met: `cargo xtask ci` passed."),
+            Entry::Event {
+                on: "goal.met".to_owned(),
+                checks: vec![check("docs", CheckState::Passed, None)],
+            },
+            Entry::Keep {
+                why: "The goal is met.".to_owned(),
+                chat: None,
+                kept: Some(true),
+            },
+        ];
+        assert_eq!(store.entries(toward_command).unwrap(), read);
+        // The database keeps what the earlier Cox wrote, for it to read
+        // again.
+        let kept: Vec<String> = store
+            .connection
+            .prepare("SELECT entry FROM entries WHERE chat = ?1 ORDER BY number")
+            .unwrap()
+            .query_map([toward_command.0], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        assert_eq!(kept, written);
+        let goals: (Option<String>, Option<String>) = store
+            .connection
+            .query_row(
+                "SELECT (SELECT goal_command FROM chats WHERE id = 1),
+                        (SELECT goal_words FROM chats WHERE id = 2)",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            goals,
+            (
+                Some("cargo xtask ci".to_owned()),
+                Some("The greeting names the user.".to_owned())
+            )
+        );
+    }
+
     #[test]
     fn reads_the_last_plan_of_each_chat_as_it_was_kept_with_it() {
         let store = Store::in_memory().unwrap();
@@ -6245,35 +6364,6 @@ mod tests {
         assert_eq!(store.session(chat).unwrap(), None);
         store.keep_setup(chat, None).unwrap();
         assert_eq!(setup(&store), None);
-    }
-
-    #[test]
-    fn keeps_the_goal_of_a_chat_while_the_human_sets_one() {
-        let store = Store::in_memory().unwrap();
-        let chat = store.add_chat(None, "Chat 1").unwrap();
-        let other = store.add_chat(None, "Chat 2").unwrap();
-        let goals = |store: &Store| {
-            store
-                .chats()
-                .unwrap()
-                .into_iter()
-                .map(|chat| chat.goal)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(goals(&store), [None, None]);
-
-        let ci = Goal::Command("cargo xtask ci".to_owned());
-        let words = Goal::Words("The greeting names the user.".to_owned());
-        store.keep_goal(chat, Some(&ci)).unwrap();
-        assert_eq!(goals(&store), [Some(ci.clone()), None]);
-        store.keep_goal(other, Some(&words)).unwrap();
-        store.keep_goal(chat, None).unwrap();
-        assert_eq!(goals(&store), [None, Some(words.clone())]);
-        // A goal in words takes the place of a command, and the other way.
-        store.keep_goal(other, Some(&ci)).unwrap();
-        assert_eq!(goals(&store), [None, Some(ci)]);
-        store.keep_goal(other, Some(&words)).unwrap();
-        assert_eq!(goals(&store), [None, Some(words)]);
     }
 
     #[test]
@@ -7604,7 +7694,6 @@ mod tests {
         assert_eq!(chats[0].project, Some(projects[0].id));
         assert_eq!(chats[0].named, Named::Numbered);
         assert!(!chats[0].archived);
-        assert_eq!(chats[0].goal, None);
         assert_eq!(chats[0].parent, None);
     }
 

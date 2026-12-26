@@ -58,24 +58,6 @@ function buttons(list, whose = chat) {
   return row;
 }
 
-// A goal the agent proposed: while the human has not answered it, a card
-// in the accent, with why, to set it or let it be; then its line, which
-// says what they did.
-function proposal(proposed, index) {
-  const answers = { set: "set", changed: "changed, and set", dismissed: "let be" };
-  if (proposed.answer) {
-    return line(`proposal-${index}`, "◎", "var(--link)", `Proposed goal: ${proposed.goal}`, answers[proposed.answer], false);
-  }
-  return el("div", { class: "card-offer" },
-    cardHead("◎", "Proposed goal", "for you to set"),
-    el("div", {}, proposed.goal),
-    proposed.why ? el("div", { class: "why" }, proposed.why) : null,
-    buttons([
-      ["Set goal", { AnswerProposal: { key: chat.key, index, answer: "set" } }, true],
-      ["Dismiss", { AnswerProposal: { key: chat.key, index, answer: "dismissed" } }],
-    ]));
-}
-
 // A name the agent proposed for the project: while the human has not
 // answered it, a card in the accent, with why, to rename the project so or
 // let it be; then its line, which says what they did.
@@ -181,4 +163,4 @@ function checks(title, list) {
   return el("div", { class: "checks" }, el("span", { class: "label" }, title), list.map(checkChip));
 }
 
-export { aboutProposal, buttons, checkChip, checks, choose, gathered, iconProposal, keep, nameProposal, projectProposal, proposal };
+export { aboutProposal, buttons, checkChip, checks, choose, gathered, iconProposal, keep, nameProposal, projectProposal };

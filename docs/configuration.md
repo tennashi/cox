@@ -321,7 +321,7 @@ The chat need not wait for a line:
 | --- | --- |
 | It waits for a line, and nothing runs in the background | It starts a turn. |
 | A turn runs, and the agent takes lines into its turns, as Claude Code does | It goes into the turn, as a line you type does. |
-| A turn runs with an agent that takes none, a goal or a trigger is checked, the turn is stopping, or the turn ended and the agent still runs something in the background | Cox holds it, and sends it once the chat waits for a line and nothing runs in the background. Lines held go one a turn, in the order they were sent. |
+| A turn runs with an agent that takes none, a trigger is checked, the turn is stopping, or the turn ended and the agent still runs something in the background | Cox holds it, and sends it once the chat waits for a line and nothing runs in the background. Lines held go one a turn, in the order they were sent. |
 | It waits for you to answer a question or a permission request | It is refused: your answer comes first. |
 
 The line shows in the chat as Cox's, not as yours. The agent that sent
@@ -460,7 +460,7 @@ started and how long it took:
 | Span | Under | Tells | Carries |
 | --- | --- | --- | --- |
 | `turn` | nothing | A turn, from the line that started it to its end. | `ended`, as `cox.agent.turn.duration` has it. `cost`, what the chat's sessions cost more while it ran, in US dollars. `questions`, how many it asked you. `delegations`, how many subagents it asked for. `time.work`, `time.human` and `time.subagent`, the seconds of it that went to each, as `cox.agent.turn.time` has them. The first turn of a subagent opened on this machine also carries what the `delegation` that asked for it does, but `child`. `left_out`, when the turn had more than 512 spans under it: how many are not in the trace. |
-| `delegation` | `turn` | An agent asked for a subagent with `agent`. It has no length. | `prompt.bytes` and `context.bytes`, as `cox.subagent.handover.size` has them. `places`, as `cox.subagent.handover.places` has it. `goal`, whether a goal came with it. What the turn had done before it asked: `lead.seconds`, how long it had run, `lead.read`, `lead.search`, `lead.fetch`, `lead.execute`, `lead.change` and `lead.other`, the tool calls it had ended, as `cox.subagent.handover.lead.calls` has them, `lead.cost`, in US dollars, `lead.questions` and `lead.delegations`. `child`, the number of the chat it opened, when it opened one on this machine. |
+| `delegation` | `turn` | An agent asked for a subagent with `agent`. It has no length. | `prompt.bytes` and `context.bytes`, as `cox.subagent.handover.size` has them. `places`, as `cox.subagent.handover.places` has it. What the turn had done before it asked: `lead.seconds`, how long it had run, `lead.read`, `lead.search`, `lead.fetch`, `lead.execute`, `lead.change` and `lead.other`, the tool calls it had ended, as `cox.subagent.handover.lead.calls` has them, `lead.cost`, in US dollars, `lead.questions` and `lead.delegations`. `child`, the number of the chat it opened, when it opened one on this machine. |
 | `first_output` | `turn` | The wait until the agent first said or did something. | |
 | `tool_call` | `turn` | A tool call, with its wait for your permission. | `tool` and `result`, as `cox.agent.tool.calls` has them. `waited`, the seconds of it that waited for your permission. |
 | `wait` | the `tool_call` it asked permission for, or `turn` | The wait for you to answer a permission request or a question. | `asked`, `permission` or `question`. `answered`, whether you did before the turn ended. |
@@ -580,7 +580,7 @@ them as the service `cox-window`. `coxd` records every other.
 | `cox.subagent.lines` | counter | {line} | `role`, `from` | How many lines subagents were sent after the one that opened them, by the `role` of the subagent. `from` is `parent`, for a line of the agent that opened it, sent with `agent_continue`, or `human`, for a line you sent in its chat. An answer to what it asked is no line: see `cox.agent.asks`. A line to a subagent on another machine is counted here, as it is sent. |
 | `cox.subagent.duration` | histogram | s | `project`, `by` | How long a subagent lasted, from when an agent opened it until it was marked done. `by` says who marked it: `human` or `agent`, for Cox, once its report reached the agent that opened it. Only a subagent opened since `coxd` started is measured. Its count is how many were marked done. |
 | `cox.subagents.at_work` | gauge | {subagent} | `project` | How many chats an agent opened are at work. |
-| `cox.trigger.fires` | counter | {fire} | `project`, `on`, `by`, `scope` | How often a trigger started to run on what happened in a chat. `on` is what it runs on, as its file says: `turn.end`, `goal.met`, `wiki.written`, `chat.open`, `plan.changed`, `permission.asked`. `by` is `shell`, `this` or `new`. `scope` is `project` for a project's own, or `global` for one of yours. |
+| `cox.trigger.fires` | counter | {fire} | `project`, `on`, `by`, `scope` | How often a trigger started to run on what happened in a chat. `on` is what it runs on, as its file says: `turn.end`, `wiki.written`, `chat.open`, `plan.changed`, `permission.asked`. `by` is `shell`, `this` or `new`. `scope` is `project` for a project's own, or `global` for one of yours. |
 | `cox.trigger.run.duration` | histogram | s | `by`, `result` | How long a trigger's run took. `result` is `passed`, `failed`, as when it found something, or `broken`, when it could not run. Its count is how many runs ended. |
 | `cox.schedule.runs` | counter | {run} | `project`, `result` | How often a schedule that opens a chat was due. `result` is `ran`, or `waited`, when the chat of its last run was at work still: counted once for as long as it waits. |
 | `cox.standing.wakes` | counter | {wake} | `by`, `result` | How often a wake of the standing thread was due. `by` is `schedule`, `booked`, for a wake it booked, or `chats`, for what happened in the chats. `result` is `woke`, `waited`, when the thread was at work or asking you, or `failed`, when its agent took no line: each counted once for as long as it lasts. |
@@ -964,7 +964,7 @@ The keyboard comes into a region in its own mode:
 | Region | Comes in |
 | --- | --- |
 | The chat's input | As it was: a new chat in insert mode. |
-| The inputs of a goal, a rename | Insert mode. |
+| The input of a rename | Insert mode. |
 | A page's address line | Typed in always, as a field of the page is: it has no normal mode, and Esc puts the page's address back and gives the keyboard back to the page. |
 | The rail, the list of chats, the stage's column of tabs, the chat's conversation, the settings, a project's card, code, a document, the tree, changes | Normal mode. |
 | An input of the settings or of a project's card, gone to by a click, a hint, or a button that opens it, such as a directory's Link… | Insert mode, as a web page's field. |
@@ -995,7 +995,7 @@ A lighter edge shows which part has the keyboard: the rail, the stage's
 column of tabs, the stage or the chat. On the rail, in the list of chats
 and in the column of tabs, a ring marks the row selected.
 
-**The chat.** Its input's keys work the same in the goal's and a rename's input, and in those of the settings and a project's card.
+**The chat.** Its input's keys work the same in a rename's input, and in those of the settings and a project's card.
 
 | Mode | Key | Does |
 | --- | --- | --- |
@@ -1010,7 +1010,7 @@ and in the column of tabs, a ring marks the row selected.
 | Normal | `u`, Ctrl-R | Undoes the last edit, and does it again. |
 | Normal | `v`, `V` | Goes to visual mode, which selects characters or whole lines from the cursor, as the window's foot shows. Motions grow what is selected, `d` or `x`, `c` or `s`, and `y` take it out, change it or copy it, `v` and `V` switch or stop, and Esc lets it go. |
 | Normal | Ctrl-C | Stops the agent. |
-| Normal | Esc | Forgets a count typed. In the goal's or a rename's input, the settings or a project's card, it closes them as Esc does without Vim. |
+| Normal | Esc | Forgets a count typed. In a rename's input, the settings or a project's card, it closes them as Esc does without Vim. |
 | Normal | `j`, `k`, Ctrl-D, Ctrl-U, `gg`, `G` | Scrolls the conversation a line, half its height, or to its ends. |
 | Normal | `j`, `k`, Ctrl-D, Ctrl-U, `gg`, `G` | In the settings or a project's card, scrolls them the same. |
 | Normal | `/`, `?`, `n`, `N` | Finds text in the conversation forward or back, out of sight too, and again either way: scrolls to it and selects it. |
@@ -1093,7 +1093,6 @@ what was typed before, Enter runs it and Esc closes it.
 | `:o[pen]`, `:e[dit]` | Opens a URL in the page shown, or a file. Other words are searched for in the page shown, and `!command` runs the command in a terminal. |
 | `:t[abopen]` | Opens a URL or a file on a tab of its own, or searches for other words there. |
 | `:set[tings]` | Opens the settings. |
-| `:go[al]` | Sets the goal of the chat shown, or with nothing after it opens its input. |
 | `:re[load]`, `:ba[ck]`, `:fo[rward]` | Loads the page shown again, goes back, goes forward. |
 | `:ch[at]` | Shows the chat of the project whose name fits. |
 | `:pro[ject]` | Chooses the project whose name fits. |
@@ -1284,7 +1283,6 @@ The event, or a list of events:
 | Event | When it runs |
 | --- | --- |
 | `turn.end` | A turn ends. If it fails, the chat's agent is told what it found, as the next turn. |
-| `goal.met` | The chat's goal is met. |
 | `wiki.written` | The agent writes a wiki page. `wiki.written: {page: "research/*"}` limits it to the pages the globs match. |
 | `chat.open` | A chat opens, once its agent has started. |
 | `plan.changed` | The agent changes the plan you left it to. |
@@ -1335,10 +1333,10 @@ and how much it says: packages, targets, features, names of tests,
 paths in the folder, `-k`, `-run` and the like, and after
 `cargo clippy --` the lints to deny, warn of, allow or forbid.
 
-Without `allow` and `reject`, a `new` agent may do what a goal's judge
-may: read and search, and run the usual tests, such as `git diff` and
-`cargo test`, and `npm test`, `make test` and `cargo xtask ci` only as
-they are, with nothing after them.
+Without `allow` and `reject`, a `new` agent may read and search, and
+run the usual tests, such as `git diff` and `cargo test`, and
+`npm test`, `make test` and `cargo xtask ci` only as they are, with
+nothing after them.
 
 ### Schedules
 
@@ -1417,8 +1415,8 @@ booked wake goes as a schedule's does, and waits the same way.
 ##### As chats end or ask
 
 The standing thread is woken by itself, with no trigger, on the chats
-that ended a turn, met their goal or ask you something, so that you need
-not look into each. It tells you what needs you.
+that ended a turn or ask you something, so that you need not look into
+each. It tells you what needs you.
 
 To turn it off, say so in [`settings.json`](#settingsjson):
 
@@ -1426,9 +1424,9 @@ To turn it off, say so in [`settings.json`](#settingsjson):
 {"standing": {"chats": false}}
 ```
 
-- It is told of a chat of yours whose turn ended, with its goal met or
-  not, and of any chat that comes to ask you something: to allow a tool
-  call, a question, or to log in.
+- It is told of a chat of yours whose turn ended, and of any chat that
+  comes to ask you something: to allow a tool call, a question, or to
+  log in.
 - What happens within 2 minutes of the first goes in one wake. Its line
   names each chat by its title and its project, with how what it last
   said starts, or all of what it asks.
@@ -1446,8 +1444,8 @@ To turn it off, say so in [`settings.json`](#settingsjson):
   restart of Cox.
 - The wake's row says `Chats` and how many chats it tells of, as
   `Chats · 2 chats`.
-- No trigger asks for it: one that says `by: standing` on `turn.end`,
-  `goal.met` or `permission.asked` is refused.
+- No trigger asks for it: one that says `by: standing` on `turn.end` or
+  `permission.asked` is refused.
 
 ##### The wakes on a ruler
 
@@ -1484,7 +1482,6 @@ more, so move them up out of it.
 | File | What it is |
 | --- | --- |
 | `COX.md` | What the project's chats' agents are told first, after the workflow's `COX.md`. |
-| `goal.md` | What a goal's judge is told it is, instead of Cox's default. Cox still adds how to end the reply, and the goal. |
 | `triggers/*.md` | The project's [triggers](#triggers). |
 | `wiki/` | The project's own wiki, for what holds only of it. Only its chats see it. |
 | `raw/` | The project's own sources, what its chats read (`raw_keep`), as they read it. Only its chats see them. |

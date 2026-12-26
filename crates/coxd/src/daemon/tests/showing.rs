@@ -252,7 +252,6 @@ fn a_subagent_stays_open_while_one_it_opened_shows_the_human_a_page() {
                 setup: Setup::default(),
                 agent: None,
                 model: None,
-                goal: None,
                 within: Box::default(),
                 brief: Box::default(),
                 answer,

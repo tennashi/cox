@@ -635,8 +635,8 @@
    ],
    "many": true
   },
-  "goals": {
-   "name": "Goals and judge",
+  "checks": {
+   "name": "Turn-end checks and judge",
    "icon": "check",
    "claims": [
     "coxd/chat/conversation/checks",
@@ -722,7 +722,6 @@
     "cox-core/store",
     "cox-core/list",
     "cox-core/tabs",
-    "cox-core/goal",
     "cox-core/moved",
     "cox-core/folder",
     "cox-core/address",
@@ -2015,7 +2014,7 @@
      380,
      80
     ],
-    "goals": [
+    "checks": [
      700,
      80
     ],

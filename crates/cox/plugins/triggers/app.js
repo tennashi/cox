@@ -17,7 +17,6 @@ const EVERY = 2000;
 /// The events a trigger runs on, as the headings name them.
 const EVENTS = {
   "turn.end": "Turn end",
-  "goal.met": "Goal met",
   "wiki.written": "Wiki written",
   "chat.open": "Chat opened",
   "plan.changed": "Plan changed",

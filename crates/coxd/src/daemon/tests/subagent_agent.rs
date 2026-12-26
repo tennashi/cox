@@ -13,6 +13,7 @@ fn agents(for_subagents: Option<&'static str>) -> Rc<PlayedAgents> {
         Others {
             own: vec!["Claude Agent", "Codex"],
             for_subagents,
+            ..Others::default()
         },
     ))
 }
@@ -35,7 +36,6 @@ fn runs(
             setup: Setup::default(),
             agent: agent.map(Into::into),
             model: model.map(Into::into),
-            goal: None,
             within: Box::new(Within::Here {
                 project: project.map(str::to_owned),
                 worktree: None,
@@ -228,7 +228,6 @@ fn a_subagent_on_another_machine_is_to_talk_to_the_agent_named_by_its_id() {
             setup: Setup::default(),
             agent: agent.map(str::to_owned),
             model: None,
-            goal: None,
             machine: "sub".to_owned(),
             worktree: worktrees::Asked {
                 directory: "app".to_owned(),

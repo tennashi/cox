@@ -89,7 +89,6 @@ fn runs_in_worktree(
             setup: Setup::default(),
             agent: None,
             model: None,
-            goal: None,
             within: Box::new(Within::Here {
                 project: None,
                 worktree: Some(worktrees::Asked {

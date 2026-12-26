@@ -2,7 +2,7 @@
 //! so that a chat's agent goes on while no window shows it. It holds the
 //! projects and their chats, keeps them as they go (see
 //! [`cox_core::store`]), starts each chat's agent, and goes on with its
-//! turns: the check of its goal, its judge, and the chats its agent opens.
+//! turns: the triggers that run as one ends, and the chats its agent opens.
 //!
 //! A window tells it what the human does, as [`ToDaemon`], and hears from
 //! it, as [`FromDaemon`], the projects and chats, how the conversations it
@@ -14,8 +14,8 @@
 //! a message from the window, or an [`Internal`] event its chats' tasks
 //! heard, changes it, and what changed goes to the window.
 //!
-//! - [`chat`] runs one chat: its conversation, its agent, the check of its
-//!   goal and its judge.
+//! - [`chat`] runs one chat: its conversation, its agent, and the triggers
+//!   that run in it.
 //! - [`wire`] says what the window and the daemon say to each other.
 //! - [`main`] starts coxd, and [`process`] runs it as a process of its
 //!   own, which a window reaches on a socket, and [`client`] is how the
@@ -62,7 +62,6 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use cox_core::entry::{self, Attachment, OnStep};
-use cox_core::goal::Goal;
 use cox_core::store::{
     ChatId, Named, ProjectId, Record, Resolved, ResolvedBy, Store, TurnEnd, Unseen,
 };
@@ -157,8 +156,8 @@ pub trait Spawns {
         top_level: bool,
     ) -> Spawned;
 
-    /// What starts an agent with no chat, as the judge of a goal, of the
-    /// agent kept as `agent`.
+    /// What starts an agent with no chat, as the agent of a trigger, of
+    /// the agent kept as `agent`.
     fn starts(&self, agent: &str) -> Starts;
 
     /// How the other machines of the settings are reached: over `ssh`.
@@ -267,7 +266,7 @@ pub enum Internal {
         refused: Option<u16>,
         answer: oneshot::Sender<Option<u16>>,
     },
-    /// The command of the chat's goal ran.
+    /// The command of the chat's trigger that runs ran.
     Checked {
         key: u64,
         generation: u64,
@@ -278,12 +277,6 @@ pub enum Internal {
         key: u64,
         generation: u64,
         ran: Result<Ran, String>,
-    },
-    /// The judge of the chat's goal said this.
-    Judge {
-        key: u64,
-        generation: u64,
-        heard: Heard,
     },
     /// The agent of the chat's trigger of `file` said this.
     Trigger {
@@ -508,7 +501,6 @@ named! {
     Relay { .. } => "relay",
     Checked { .. } => "checked",
     LoggedIn { .. } => "logged_in",
-    Judge { .. } => "judge",
     Trigger { .. } => "trigger",
     Gathered { .. } => "gathered",
     GatheredEnough { .. } => "gathered_enough",
@@ -793,7 +785,6 @@ struct Slot {
     /// What the agent that opened the chat heard of what the chat's agent
     /// runs in the background.
     behind: Behind,
-    goal: Option<Goal>,
     parent: Option<u64>,
     /// Whose it is; a line the human sends it makes it theirs.
     whose: Whose,
@@ -921,7 +912,6 @@ impl Slot {
             again,
             state: self.state,
             unread: self.unread,
-            goal: self.goal.clone(),
             parent: self.parent,
             setup: self.setup.clone(),
             agent,
@@ -1388,7 +1378,6 @@ impl Daemon {
                 plan_changes: 0,
                 asks: false,
                 behind: Behind::Untold,
-                goal: chat.goal,
                 parent,
                 whose: Whose::kept(parent, report),
                 kept_report: report,
@@ -1788,7 +1777,6 @@ impl Daemon {
         };
         let cwd = self.cwd(slot);
         let setup = slot.setup.clone();
-        let goal = slot.goal.clone();
         let spent = slot.spent.clone();
         let project = self.projects[slot.project].name.clone();
         let since = Instant::now();
@@ -1826,7 +1814,6 @@ impl Daemon {
         let gone = setup.as_ref().is_some_and(|setup| setup.folder.is_some())
             && !cwd.exists()
             && !worktrees::in_worktrees(&cwd);
-        let keeps = keeps_in_wiki(setup.as_ref());
         // A chat that runs on another machine starts no agent here.
         let away = self.mirrors.contains_key(&key);
         let again = (!gone && !away).then_some(Again {
@@ -1840,11 +1827,9 @@ impl Daemon {
         });
         let conversation = conversation
             .with_baseline(baseline)
-            .with_goal(goal)
             .with_settings(settings)
             .with_commands(commands)
-            .with_spent(spent)
-            .with_keeping(keeps);
+            .with_spent(spent);
         let chat = self.make_chat(key, Some(kept), conversation, again);
         if let Some(slot) = self.slot_mut(key) {
             slot.chat = Some(chat);
@@ -2396,7 +2381,6 @@ impl Daemon {
             plan_changes: 0,
             asks: false,
             behind: Behind::Untold,
-            goal: None,
             parent: by.parent(),
             whose: Whose::opened(by.parent()),
             kept_report: None,
@@ -2628,18 +2612,8 @@ impl Daemon {
                     chat.stop();
                 }
             }
-            ToDaemon::SetGoal { key, goal } => {
-                if let Some(chat) = self.chat(key) {
-                    chat.set_goal(goal);
-                }
-            }
             ToDaemon::AnswerProposal { key, index, answer } => {
                 self.answer_proposal(key, index, answer);
-            }
-            ToDaemon::ChangeProposal { key, index, goal } => {
-                if let Some(chat) = self.chat(key) {
-                    chat.change_proposal(index, goal);
-                }
             }
             ToDaemon::AnswerKeep { key, index, keep } => {
                 let keeps = self
@@ -3133,10 +3107,6 @@ impl Daemon {
                     _ => "idle",
                 };
                 let mut line = format!("- chat {number}: \"{}\", {state}", slot.name);
-                if let Some(goal) = &slot.goal {
-                    line.push_str("; works until: ");
-                    line.push_str(&goal.input());
-                }
                 // A chat the standing thread opened is told with no
                 // number of its opener: the thread's is none `read_chat`
                 // takes.
@@ -3517,15 +3487,6 @@ impl Daemon {
             } => {
                 if let Some(chat) = self.chat(key) {
                     chat.logged_in(generation, ran);
-                }
-            }
-            Internal::Judge {
-                key,
-                generation,
-                heard,
-            } => {
-                if let Some(chat) = self.chat(key) {
-                    chat.heard_judge(generation, heard);
                 }
             }
             Internal::Trigger {
@@ -4064,12 +4025,7 @@ impl Daemon {
         };
         let ended = told
             .iter()
-            .filter(|(_, _, happened)| {
-                matches!(
-                    happened.what,
-                    standing::What::Ended | standing::What::GoalMet
-                )
-            })
+            .filter(|(_, _, happened)| happened.what == standing::What::Ended)
             .count();
         let (told, named): (Vec<String>, Vec<String>) = told
             .into_iter()
@@ -4416,9 +4372,9 @@ impl Daemon {
         Ok(format!("This chat is named \"{name}\" now."))
     }
 
-    /// Answers `request`, which the agent of the chat `key` asks: shows a
-    /// goal it proposes, opens a chat under it, as the agent says, or waits
-    /// for one.
+    /// Answers `request`, which the agent of the chat `key` asks: shows
+    /// what it proposes, opens a chat under it, as the agent says, or
+    /// waits for one.
     #[expect(clippy::too_many_lines, reason = "one arm for each request")]
     fn asked(&mut self, key: u64, request: ChatRequest) {
         match request {
@@ -4432,12 +4388,6 @@ impl Daemon {
                     chat.show_media(shown, from, caption);
                 }
                 answer.send(()).ok();
-            }
-            ChatRequest::ProposeGoal { goal, why, answer } => {
-                let now = self
-                    .chat(key)
-                    .and_then(|chat| chat.propose_goal(&goal, why));
-                answer.send(now).ok();
             }
             ChatRequest::ProposeName { name, why, answer } => {
                 answer.send(self.propose_name(key, &name, why)).ok();
@@ -4513,7 +4463,6 @@ impl Daemon {
                 setup,
                 agent,
                 model,
-                goal,
                 within,
                 brief,
                 answer,
@@ -4530,7 +4479,6 @@ impl Daemon {
                             setup,
                             agent: agent.map(String::from),
                             model: model.map(String::from),
-                            goal,
                             machine,
                             worktree,
                         };
@@ -4550,7 +4498,6 @@ impl Daemon {
                             title,
                             agent: ready.agent,
                             model: model.map(String::from),
-                            goal,
                             withheld: ready.withheld,
                             asked,
                             answer,
@@ -5345,20 +5292,11 @@ impl Daemon {
             title,
             agent,
             model,
-            goal,
             withheld,
             asked,
             answer,
         } = child;
-        let opened = self.open_under(
-            key,
-            project,
-            &text,
-            setup,
-            agent.as_ref(),
-            model.as_deref(),
-            goal,
-        );
+        let opened = self.open_under(key, project, &text, setup, agent.as_ref(), model.as_deref());
         let opened = opened.map(|(child, mut opened)| {
             if let Some(slot) = self.slot_mut(child) {
                 slot.whose = Whose::opened(Some(key));
@@ -5426,12 +5364,10 @@ impl Daemon {
 
     /// Opens a chat under the chat `key`, in the project at `project`,
     /// set up as `setup` says, talking to `agent`, or else to the agent
-    /// the chat `key` talks to, on
-    /// `text`, toward `goal`, its agent running with `model` if given,
-    /// and answers its key and how it goes by to the agent that opened
-    /// it: by the number it is kept by, so a chat that could not be kept
-    /// is not started.
-    #[expect(clippy::too_many_arguments, reason = "what a chat opens with")]
+    /// the chat `key` talks to, on `text`, its agent running with `model`
+    /// if given, and answers its key and how it goes by to the agent that
+    /// opened it: by the number it is kept by, so a chat that could not be
+    /// kept is not started.
     fn open_under(
         &mut self,
         key: u64,
@@ -5440,7 +5376,6 @@ impl Daemon {
         setup: Setup,
         agent: Option<&Known>,
         model: Option<&str>,
-        goal: Option<Goal>,
     ) -> Result<(u64, OpenedChat), String> {
         let slot = self.slot(key).ok_or("the chat is gone")?;
         let (kept, opened_by) = (slot.kept, slot.name.clone());
@@ -5465,7 +5400,7 @@ impl Daemon {
             if let Some(model) = model {
                 chat.run_with(model);
             }
-            chat.tell(&opened_by, text, goal);
+            chat.tell(&opened_by, text);
         }
         Ok((opened, told))
     }
@@ -5904,7 +5839,6 @@ impl Daemon {
             slot.plan_changes = changes;
             slot.asks = asks;
             (slot.state, slot.active) = (state, moved(slot.state, state, slot.active));
-            slot.goal = conversation.goal().map(|goal| goal.what().clone());
             let title = conversation.title().map(str::to_owned);
             let line = conversation.first_line().map(str::to_owned);
             // A chat that holds a line goes on to the turn that takes it.
@@ -5963,11 +5897,7 @@ fn happened_in(
         return None;
     }
     if ended {
-        Some(if conversation.goal_met() {
-            standing::What::GoalMet
-        } else {
-            standing::What::Ended
-        })
+        Some(standing::What::Ended)
     } else if asked {
         let ask = conversation.asks_now().map(|(ask, _)| ask);
         Some(standing::What::Asks { ask })

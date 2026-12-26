@@ -12,7 +12,7 @@ import { PAGES_SHOWN, pageShownTile, shownName } from "../parts/shown.js";
 import { kindOf } from "../readings/bubbles.js";
 import { working } from "../readings/words.js";
 import { drawCompose, grow, unreadPlace } from "../regions/compose.js";
-import { drawHead, goalBar } from "../regions/head.js";
+import { drawHead } from "../regions/head.js";
 import { pulse, pulseJump } from "../regions/pulse.js";
 import { conversation } from "./conversation.js";
 import { changedFiles, changedSummary, changes, drawChangesButton, findChanges, openChanges } from "../viewers/changes.js";
@@ -33,7 +33,7 @@ function rowOfShown() {
 
 function drawChat() {
   const row = rowOfShown();
-  // A piece of work has a goal, changes and a map; the
+  // A piece of work has changes and a map; the
   // standing thread, which is none, has a conversation alone.
   const work = row && !chat.thread ? row : null;
   drawHead(row);
@@ -43,7 +43,6 @@ function drawChat() {
   const shows = compose.form.hidden && row;
   compose.form.hidden = !row;
   if (shows) grow();
-  compose.goalButton.hidden = !work;
   // The home's chats work in no project, which has no map.
   compose.mapButton.hidden = !work || listing.projects[work.project].id === null;
   // Every chat coxd keeps works in a folder, which has a stage.
@@ -62,8 +61,6 @@ function drawChat() {
   const atEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 40;
   const agent = (row && agentOf(row.agent)?.name) || "Agent";
   const nodes = [];
-  const goal = goalBar(chat.goal);
-  if (goal) nodes.push(goal);
   if (!chat.came) nodes.push(el("p", { class: "empty" }, "Reading the conversation…"));
   talk.className = chat.thread ? "conversation bubbles" : "conversation";
   const places = conversation(chat.entries, agent);
@@ -190,14 +187,12 @@ function closing(entries, row) {
   const shown = [];
   let drift = null;
   let ended = null;
-  const met = [];
   for (const entry of entries.slice(from + 1)) {
     if (!entry) continue;
     const [kind, value] = kindOf(entry);
     if (["media", "shown"].includes(kind) || PAGES_SHOWN[kind]) shown.push([kind, value]);
     else if (kind === "plan_changed") drift = value;
     else if (kind === "checks") ended = value;
-    else if (kind === "event" && value.on === "goal.met") met.push(value);
   }
   const decided = drift ? drift.added.length + drift.removed.length : 0;
   const changed = changedFiles();
@@ -225,10 +220,9 @@ function closing(entries, row) {
     parts.push(el("div", { class: "part" }, el("h3", {}, "Decided on its own"), driftList(drift)));
   }
   if (ended) {
-    const all = ended.concat(...met.map((event) => event.checks));
-    const passed = all.every((check) => check.state === "passed");
+    const passed = ended.every((check) => check.state === "passed");
     parts.push(el("div", { class: "part" }, el("h3", {}, passed ? "Checks passed" : "Checks"),
-      el("div", { class: "chips" }, all.map(checkChip))));
+      el("div", { class: "chips" }, ended.map(checkChip))));
   }
   return el("div", { class: "card-offer closing" },
     cardHead("✓", "Summary", "since your last line"),

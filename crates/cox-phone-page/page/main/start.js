@@ -77,7 +77,6 @@ function leave() {
   compose.line.value = "";
   setHanding(nothingHanded());
   drawHanding();
-  compose.goal.hidden = true;
   compose.failed.hidden = true;
   closeMore();
   say("");
