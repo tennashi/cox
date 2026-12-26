@@ -537,9 +537,6 @@ pub struct Workspace {
     /// The menu of the projects put away, where it opened in the window,
     /// while it is open.
     archived_projects: Option<Point<Pixels>>,
-    /// The menu that restarts Cox, where it opened in the window, while
-    /// it is open.
-    restart_menu: Option<Point<Pixels>>,
     /// The list of what waits for the human, beside the rail, while it is
     /// open, and where its keys go.
     waits: Option<FocusHandle>,
@@ -716,7 +713,6 @@ impl Workspace {
             project_menu: None,
             deleting: None,
             archived_projects: None,
-            restart_menu: None,
             waits: None,
             drawing: HashSet::new(),
             not_drawn: HashMap::new(),
@@ -906,7 +902,6 @@ impl Workspace {
             | FromDaemon::Taken
             | FromDaemon::Outdated
             | FromDaemon::Busy
-            | FromDaemon::AtWork(_)
             | FromDaemon::Refused { .. }
             | FromDaemon::Staged {} => {}
         }

@@ -77,8 +77,7 @@ impl Workspace {
             .child(self.render_waits_button(cx))
             .children(projects)
             .child(div().flex_1())
-            .children(self.render_restart_button(cx))
-            .children(self.render_restart_menu(cx))
+            .children(Self::render_restart_button(cx))
             .children(self.render_archived_projects_button(cx))
             .child(
                 div()

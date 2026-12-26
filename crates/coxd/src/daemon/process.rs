@@ -12,11 +12,10 @@
 //! [`FromDaemon::Taken`]. A window of another build, as once `cargo
 //! xtask install` replaced the program coxd runs, is taken if it speaks
 //! as coxd does (see [`super::wire::Version`]). One that speaks otherwise,
-//! or that asks coxd to stop, as when the human restarts Cox and coxd, is
-//! answered [`FromDaemon::Busy`] while a chat is at work, and comes again
-//! later; once none is, or at once when it asks so, it is answered
-//! [`FromDaemon::Outdated`], and coxd stops, for the window to start one
-//! of its own build (see [`super::client`]).
+//! or that asks coxd to stop, as when the human restarts Cox, is answered
+//! [`FromDaemon::Outdated`], and coxd stops at once, for the window to
+//! start one of its own build (see [`super::client`]), which resumes the
+//! turns that cut (see [`super::resume`]).
 //!
 //! Every minute, coxd runs the human's schedules that are due (see
 //! [`crate::schedule`]), whether a window is there or not.

@@ -402,7 +402,7 @@ fn a_phone_is_told_that_a_stage_changed_as_its_tabs_do_and_as_the_window_comes_a
     daemon.detach();
     assert_eq!(told(), 1, "the window went");
     assert_eq!(
-        window_comes(&mut daemon, 2, wire::VERSION, Duration::ZERO),
+        window_comes(&mut daemon, 2, wire::VERSION),
         FromDaemon::Joined(wire::VERSION)
     );
     assert_eq!(told(), 1, "a window came");
@@ -1239,15 +1239,14 @@ fn asks_for_sketch(
     opened
 }
 
-/// A window of `version` comes as the connection `id`, `later` from
-/// now, and is answered.
-fn window_comes(daemon: &mut Daemon, id: u64, version: Version, later: Duration) -> FromDaemon {
+/// A window of `version` comes as the connection `id`, and is answered.
+fn window_comes(daemon: &mut Daemon, id: u64, version: Version) -> FromDaemon {
     let hello = Hello {
         version: Some(version),
         ..Hello::default()
     };
     let (window, _told) = unbounded_channel();
-    daemon.attach(id, hello, window, Instant::now() + later)
+    daemon.attach(id, hello, window)
 }
 
 fn on_daemon(test: impl Future<Output = ()>) {
@@ -1323,7 +1322,7 @@ impl PlayedWindow {
         };
         let (window, told) = unbounded_channel();
         assert_eq!(
-            daemon.attach(id, hello, window, Instant::now()),
+            daemon.attach(id, hello, window),
             FromDaemon::Joined(wire::VERSION)
         );
         Self {
@@ -1470,14 +1469,13 @@ fn an_agent_started_with_no_window_reaches_the_stage_of_the_window_that_comes() 
     });
 }
 
-/// A chat whose agent works, as `works` has it do, in a daemon whose
-/// window then went, and the answers a window of another build that
-/// speaks otherwise, and one that speaks alike, get, `later` from then.
-fn answers_once_the_window_went(
+/// Whether a chat whose agent works, as `works` has it do, in a daemon
+/// whose window then went, is at work `later` from then.
+fn at_work_once_the_window_went(
     later: Duration,
     works: impl FnOnce(&mut Daemon, u64, &Played),
-) -> [FromDaemon; 2] {
-    let mut answers = None;
+) -> bool {
+    let mut at_work = None;
     on_daemon(async {
         let home = TempDir::new();
         storage::keep_on_this_thread(Some(home.join("data")));
@@ -1488,7 +1486,7 @@ fn answers_once_the_window_went(
         let key = daemon.chats.last().unwrap().key;
         assert_eq!(agents.0.borrow().len(), 1, "the chat's agent started");
         assert_eq!(
-            window_comes(&mut daemon, 1, wire::VERSION, Duration::ZERO),
+            window_comes(&mut daemon, 1, wire::VERSION),
             FromDaemon::Joined(wire::VERSION)
         );
 
@@ -1496,6 +1494,25 @@ fn answers_once_the_window_went(
         pump(&mut daemon, &mut heard).await;
         daemon.hear(Internal::Detach { id: 1 });
         pump(&mut daemon, &mut heard).await;
+
+        at_work = Some(daemon.slot(key).unwrap().at_work(Instant::now() + later));
+    });
+    at_work.unwrap()
+}
+
+#[test]
+fn coxd_stops_for_a_window_of_another_build_though_a_chat_is_at_work() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard) = played_daemon(&home, &agents);
+        daemon.act(ToDaemon::NewChat { folder: None });
+        pump(&mut daemon, &mut heard).await;
+        let key = daemon.chats.last().unwrap().key;
+        submit(&mut daemon, key);
+        pump(&mut daemon, &mut heard).await;
+        assert!(daemon.slot(key).unwrap().at_work(Instant::now()));
 
         let unlike = Version {
             protocol: wire::VERSION.protocol + 1,
@@ -1505,16 +1522,18 @@ fn answers_once_the_window_went(
             daemon: wire::VERSION.daemon + 1,
             ..wire::VERSION
         };
-        let unlike = window_comes(&mut daemon, 2, unlike, later);
-        let alike = window_comes(&mut daemon, 3, alike, later);
-        answers = Some([unlike, alike]);
+        assert_eq!(window_comes(&mut daemon, 1, unlike), FromDaemon::Outdated);
+        assert_eq!(
+            window_comes(&mut daemon, 2, alike),
+            FromDaemon::Joined(wire::VERSION),
+            "a window that speaks alike joins coxd, at work or not"
+        );
     });
-    answers.unwrap()
 }
 
 #[test]
-fn a_window_of_another_build_waits_for_a_turn_that_runs_after_the_window_went() {
-    let answers = answers_once_the_window_went(Duration::ZERO, |daemon, key, _| {
+fn a_chat_is_at_work_on_a_turn_that_runs_after_the_window_went() {
+    let at_work = at_work_once_the_window_went(Duration::ZERO, |daemon, key, _| {
         daemon.act(ToDaemon::Submit {
             key,
             text: "work".to_owned(),
@@ -1523,53 +1542,12 @@ fn a_window_of_another_build_waits_for_a_turn_that_runs_after_the_window_went() 
         });
     });
 
-    assert_eq!(
-        answers,
-        [FromDaemon::Busy, FromDaemon::Joined(wire::VERSION)]
-    );
+    assert!(at_work);
 }
 
 #[test]
-fn a_window_that_reads_it_hears_which_chats_keep_coxd_at_work() {
-    on_daemon(async {
-        let home = TempDir::new();
-        storage::keep_on_this_thread(Some(home.join("data")));
-        let agents = Rc::new(PlayedAgents::default());
-        let (mut daemon, mut heard) = played_daemon(&home, &agents);
-        daemon.act(ToDaemon::NewChat { folder: None });
-        daemon.act(ToDaemon::NewChat { folder: None });
-        pump(&mut daemon, &mut heard).await;
-        let key = daemon.chats.last().unwrap().key;
-        submit(&mut daemon, key);
-        pump(&mut daemon, &mut heard).await;
-        let name = daemon.slot(key).unwrap().name.clone();
-
-        let unlike = Version {
-            protocol: wire::VERSION.protocol + 1,
-            ..wire::VERSION
-        };
-        let hello = Hello {
-            version: Some(unlike),
-            reads_at_work: true,
-            ..Hello::default()
-        };
-        let (window, _told) = unbounded_channel();
-        let answer = daemon.attach(1, hello, window, Instant::now());
-
-        assert_eq!(
-            answer,
-            FromDaemon::AtWork(vec![AtWork {
-                project: None,
-                chat: name,
-            }]),
-            "the chat at work, of Cox's own, and not the one idle"
-        );
-    });
-}
-
-#[test]
-fn a_window_of_another_build_waits_for_an_agent_that_goes_on_by_itself() {
-    let answers = answers_once_the_window_went(Duration::ZERO, |daemon, key, agent| {
+fn a_chat_whose_agent_goes_on_by_itself_is_at_work() {
+    let at_work = at_work_once_the_window_went(Duration::ZERO, |daemon, key, agent| {
         daemon.act(ToDaemon::Submit {
             key,
             text: "work".to_owned(),
@@ -1587,10 +1565,7 @@ fn a_window_of_another_build_waits_for_an_agent_that_goes_on_by_itself() {
             .unwrap();
     });
 
-    assert_eq!(
-        answers,
-        [FromDaemon::Busy, FromDaemon::Joined(wire::VERSION)]
-    );
+    assert!(at_work);
 }
 
 /// Has the agent `agent` tell `events`, as it sends them.
@@ -1625,8 +1600,8 @@ fn tool_call(id: &str, result: Option<ToolCallResult>) -> AgentEvent {
 const QUIET: Duration = GOES_ON_QUIET.saturating_add(Duration::from_secs(1));
 
 #[test]
-fn a_window_of_another_build_waits_for_a_tool_call_an_agent_goes_on_with_however_quiet() {
-    let answers = answers_once_the_window_went(QUIET, |daemon, key, agent| {
+fn a_chat_is_at_work_on_a_tool_call_its_agent_goes_on_with_however_quiet() {
+    let at_work = at_work_once_the_window_went(QUIET, |daemon, key, agent| {
         submit(daemon, key);
         tells(
             agent,
@@ -1638,15 +1613,12 @@ fn a_window_of_another_build_waits_for_a_tool_call_an_agent_goes_on_with_however
         );
     });
 
-    assert_eq!(
-        answers,
-        [FromDaemon::Busy, FromDaemon::Joined(wire::VERSION)]
-    );
+    assert!(at_work);
 }
 
 #[test]
-fn a_window_of_another_build_waits_for_a_task_that_runs_after_the_turn_ended() {
-    let answers = answers_once_the_window_went(QUIET, |daemon, key, agent| {
+fn a_chat_is_at_work_on_a_task_that_runs_after_the_turn_ended() {
+    let at_work = at_work_once_the_window_went(QUIET, |daemon, key, agent| {
         submit(daemon, key);
         tells(
             agent,
@@ -1662,15 +1634,12 @@ fn a_window_of_another_build_waits_for_a_task_that_runs_after_the_turn_ended() {
         );
     });
 
-    assert_eq!(
-        answers,
-        [FromDaemon::Busy, FromDaemon::Joined(wire::VERSION)]
-    );
+    assert!(at_work);
 }
 
 #[test]
-fn a_window_of_another_build_moves_coxd_on_once_the_tool_call_and_the_task_ended() {
-    let answers = answers_once_the_window_went(QUIET, |daemon, key, agent| {
+fn a_chat_is_at_work_no_more_once_the_tool_call_and_the_task_ended() {
+    let at_work = at_work_once_the_window_went(QUIET, |daemon, key, agent| {
         submit(daemon, key);
         let task = |running| {
             AgentEvent::Task(cox_acp::Task {
@@ -1693,11 +1662,7 @@ fn a_window_of_another_build_moves_coxd_on_once_the_tool_call_and_the_task_ended
         );
     });
 
-    assert_eq!(
-        answers,
-        [FromDaemon::Outdated, FromDaemon::Joined(wire::VERSION)],
-        "a window that speaks alike joins coxd, at work or not"
-    );
+    assert!(!at_work);
 }
 
 /// A chat the human works in, with no turn running, whose agent ran

@@ -93,14 +93,6 @@ fn run_keeping(
 struct OfThisBuild;
 
 impl client::Waiting for OfThisBuild {
-    fn waits(&mut self, _chats: Option<&[coxd::daemon::wire::AtWork]>) {
-        panic!("coxd is of the window's build");
-    }
-
-    fn chosen(&mut self, _within: std::time::Duration) -> Option<client::Choice> {
-        None
-    }
-
     fn stopping(&mut self) {
         panic!("coxd is of the window's build");
     }
