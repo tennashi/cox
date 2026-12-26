@@ -16,7 +16,6 @@ use cox_core::store::ResolvedBy;
 use super::Daemon;
 use crate::agent::mcp::Within;
 use crate::chat::handover::{Brief, Handover};
-use crate::chat::sketch::Sketch;
 use crate::machines::{Down, Reached};
 use crate::telemetry::instruments::PROJECT;
 use crate::telemetry::{Counter, Gauge, Histogram, Telemetry};
@@ -104,7 +103,6 @@ fn set(telemetry: &Telemetry, gauge: Gauge, labels: &[String], count: u32) {
 #[derive(Clone, Copy)]
 pub(super) struct Asked {
     machine: bool,
-    sketch: Option<Sketch>,
     worktree: bool,
     /// How much the agent said, for one whose handover is told as it
     /// opens: one asked to run on another machine was told as it was
@@ -116,18 +114,15 @@ impl Asked {
     /// On another machine, which makes a worktree for it.
     pub(super) const AWAY: Self = Self {
         machine: true,
-        sketch: None,
         worktree: true,
         brief: None,
     };
 
-    /// On this machine, as `sketch` and `within` say, saying as much as
-    /// `brief` says.
-    pub(super) fn here(sketch: Option<Sketch>, within: &Within, brief: Brief) -> Self {
+    /// On this machine, as `within` says, saying as much as `brief` says.
+    pub(super) fn here(within: &Within, brief: Brief) -> Self {
         Self {
             brief: Some(brief),
             machine: false,
-            sketch,
             worktree: matches!(
                 within,
                 Within::Here {
@@ -257,7 +252,6 @@ impl Daemon {
             &[
                 &project,
                 if how.machine { "machine" } else { "here" },
-                how.sketch.map_or("none", Sketch::name),
                 if how.worktree { "yes" } else { "no" },
                 if child.is_some() { "opened" } else { "failed" },
             ],

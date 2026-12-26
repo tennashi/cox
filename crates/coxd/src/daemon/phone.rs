@@ -78,12 +78,11 @@
 //! on `/act` by that chat's number, not by the thread's.
 //!
 //! The page lists, too, the pages a chat has for the human to try, on
-//! `/pages`: the mocks of the sketch it works in, and the pages of its
-//! stage served on the Mac's own address, as the web app the agent makes
-//! is, and shows one in a frame over the chat, as the relay passes it on
+//! `/pages`: the pages of its stage served on the Mac's own address, as
+//! the web app the agent makes is, and shows one in a frame over the chat, as the relay passes it on
 //! at the same port of the Mac's name (see [`relay`]). An HTML file of
 //! the Mac that a stage shows opens so too, from the stage's tabs, while
-//! it is in a sketch or an agent has it served (see [`mocks`]).
+//! an agent has it served (see [`mocks`]).
 //!
 //! The page lists, too, the tabs the Mac's stage has where a chat works,
 //! or in a project's own folder, on `/stage`, and reads those coxd can
@@ -176,7 +175,7 @@ pub(crate) mod tailnet;
 pub use self::phones::Phones;
 use super::push::{self, Notice, Pushed, Pushes, Subscription};
 use super::wire::{FromDaemon, ToDaemon};
-use super::{Internal, Sketching, Staged, WhoseFolder};
+use super::{Internal, Staged, WhoseFolder};
 use crate::activity;
 use crate::chat::conversation::{Content, Entry};
 use crate::media::Unfit;
@@ -836,7 +835,8 @@ pub struct Serving {
     /// How it is served, as the settings said when it started.
     pub config: Config,
     pub phones: Rc<Phones>,
-    /// Where the sketches' mocks are served, unless their port is taken.
+    /// Where the folders agents have served are served, unless their port is
+    /// taken.
     pub mocks: Option<mocks::Mocks>,
     /// What accepts on the page's port, the relay's and the mocks', and
     /// what follows the tailnet.
@@ -979,8 +979,8 @@ pub async fn remake(
 }
 
 /// Serves the page as `config` says: listens for the phone, passes on to
-/// it what is served on the Mac's own address, serves the sketches'
-/// mocks, and, when `config` leaves the tailnet to coxd, has it hand them
+/// it what is served on the Mac's own address, serves the folders agents
+/// have served, and, when `config` leaves the tailnet to coxd, has it hand them
 /// to the phone.
 ///
 /// # Errors
@@ -1026,8 +1026,8 @@ async fn start(
 
 /// Starts the relay, which passes what is served on the Mac's own
 /// address on to the phone, on the port after the page's `port`, to the
-/// page's `phones`, and serves the sketches' mocks, and the folders an
-/// agent has served, on the port after it, for it to pass them on too:
+/// page's `phones`, and serves the folders an agent has served, on the
+/// port after it, for it to pass them on too:
 /// what it passes on, unless it cannot listen, with what serves them
 /// added to `tasks`. With `tailscale`, the phone waits for the tailnet to
 /// hand a port to the relay before it is told of it.
@@ -1062,7 +1062,7 @@ async fn relay(
                 Some(mocks)
             }
             Err(error) => {
-                tracing::warn!("the sketches are not served: {error:#}");
+                tracing::warn!("the folders agents have served are not served: {error:#}");
                 None
             }
         },
@@ -1135,8 +1135,6 @@ pub async fn serve(
                         page.stage_read(&request).await
                     } else if request.uri().path() == "/stage/look" {
                         page.stage_look(&request).await
-                    } else if request.uri().path() == "/sketch" {
-                        page.sketch(&request).await
                     } else if request.uri().path() == "/diagram" {
                         page.diagram(&request).await
                     } else if map_asked(request.uri().path()).is_some() {
@@ -1186,8 +1184,8 @@ struct Page {
     telemetry: Telemetry,
 }
 
-/// What the relay passes on to the phone: the sketches' mocks, and the
-/// folders served beside them, on a port of the Mac's own, if they are,
+/// What the relay passes on to the phone: the folders agents have served,
+/// on a port of the Mac's own, if they are,
 /// and the ports it passes on to.
 pub struct Relayed {
     pub mocks: Option<mocks::Mocks>,
@@ -1299,8 +1297,7 @@ impl Page {
     /// The pages the chat `request` names, `?kept=<number>`, has for the
     /// human to try, as JSON, each its name, the port of the Mac's own
     /// address it is served on, which the relay passes on at the same
-    /// port of the Mac's name, and its path there: the mocks of the
-    /// sketch it works in, if it works in one, and the pages of its
+    /// port of the Mac's name, and its path there: the pages of its
     /// stage served on the Mac's own address, as a web app being made
     /// is. Told once the tailnet hands their ports to the relay, or after
     /// a while, if it does not.
@@ -1326,16 +1323,6 @@ impl Page {
         let folder = staged.folder;
         let mut pages = Vec::new();
         let mut ports = BTreeSet::new();
-        if let Some(mocks) = relayed.mocks.as_ref().map(|mocks| mocks.port)
-            && let Some(sketches) = storage::path(Kept::Sketches)
-            && let Some((sketch, found)) = mocks::pages(&sketches, &folder)
-        {
-            ports.insert(mocks);
-            for page in found {
-                let path = path_of(std::iter::once(sketch.as_str()).chain(page.split('/')));
-                pages.push(serde_json::json!({ "name": page, "port": mocks, "path": path }));
-            }
-        }
         let mut stage = BTreeSet::new();
         for tab in staged.tabs.tabs {
             let KeptTab::Page {
@@ -1564,39 +1551,6 @@ impl Page {
                 "application/json",
                 serde_json::json!({ "error": error }).to_string(),
             ),
-            Err(error) => answer(StatusCode::INTERNAL_SERVER_ERROR, TEXT, error.to_string()),
-        }
-    }
-
-    /// What the human may do of sketches in the chat `request` names,
-    /// `?kept=<number>`, as JSON, as the window's menu offers it (see
-    /// [`told_sketching`]).
-    async fn sketch(&self, request: &Request<Incoming>) -> Response<Body> {
-        if !self.paired(request) {
-            return answer(StatusCode::UNAUTHORIZED, TEXT, "Not paired");
-        }
-        let key = match self.chat_named(request).await {
-            Ok(key) => key,
-            Err((status, why)) => return answer(status, TEXT, why),
-        };
-        let (asked, sketching) = tokio::sync::oneshot::channel();
-        if self
-            .internal
-            .send(Internal::Sketching { key, answer: asked })
-            .is_err()
-        {
-            return answer(StatusCode::SERVICE_UNAVAILABLE, TEXT, "coxd is stopping");
-        }
-        let Ok(sketching) = self.telemetry.waited("sketching", sketching).await else {
-            return answer(StatusCode::NOT_FOUND, TEXT, "No such chat");
-        };
-        // Whether the project is in a Git repository asks Git, and the
-        // workflow's endings are read from its folder.
-        let told = tokio::task::spawn_blocking(move || {
-            told_sketching(sketching.as_ref(), &crate::workflow::sketch().endings)
-        });
-        match told.await {
-            Ok(told) => answer(StatusCode::OK, "application/json", told.to_string()),
             Err(error) => answer(StatusCode::INTERNAL_SERVER_ERROR, TEXT, error.to_string()),
         }
     }
@@ -1967,17 +1921,6 @@ impl Page {
                 };
                 *key = found;
             }
-        }
-        // A sketch ends only in a way the human's workflow says, as the
-        // window's menu offers it.
-        if let ToDaemon::EndSketch { ending, .. } = &message
-            && !crate::workflow::sketch().endings.contains(ending)
-        {
-            return answer(
-                StatusCode::FORBIDDEN,
-                TEXT,
-                "Not a way the workflow ends a sketch",
-            );
         }
         if self.internal.send(Internal::Act { message }).is_err() {
             return answer(StatusCode::SERVICE_UNAVAILABLE, TEXT, "coxd is stopping");
@@ -2362,8 +2305,6 @@ fn done_on_the_page(message: &mut ToDaemon) -> Option<Done<'_>> {
         | ToDaemon::AnswerKeep { key, .. }
         | ToDaemon::Set { key, .. }
         | ToDaemon::SwitchAgent { key, .. }
-        | ToDaemon::StartSketch { key, .. }
-        | ToDaemon::EndSketch { key, .. }
         | ToDaemon::Resolve { key, .. }
         | ToDaemon::Archive { key, .. } => Some(Done::In(key)),
         ToDaemon::NewChat { .. }
@@ -2416,26 +2357,6 @@ fn text_asked(request: &Request<Incoming>, name: &str) -> Option<String> {
     let query = request.uri().query()?;
     url::form_urlencoded::parse(query.as_bytes())
         .find_map(|(one, value)| (one == name).then(|| value.into_owned()))
-}
-
-/// What the human may do of sketches in a chat, as the page offers it:
-/// `{"start": "project"}`, or `"empty"`, what a sketch started beside the
-/// chat starts from at first, as the window's input has it; or
-/// `{"endings": [...]}`, the ways the sketch ends, of `endings`, as the
-/// window's menu offers them; or `{}`, neither.
-fn told_sketching(
-    sketching: Option<&Sketching>,
-    endings: &[crate::workflow::Ending],
-) -> serde_json::Value {
-    match sketching {
-        Some(Sketching::Starts { project }) => {
-            serde_json::json!({ "start": crate::chat::sketch::from_at_first(project) })
-        }
-        Some(Sketching::Ends { from }) => serde_json::json!({
-            "endings": endings.iter().filter(|ending| ending.ends(*from)).collect::<Vec<_>>(),
-        }),
-        None => serde_json::json!({}),
-    }
 }
 
 /// The secret in the query `link=<link>` of the form a phone pastes the
@@ -2790,8 +2711,8 @@ async fn packed(mut response: Response<Body>) -> Response<Body> {
 }
 
 /// What the page may do: what the agents write shows as text, so the
-/// page runs only its own script, and no page frames it, a sketch's mock
-/// included. It draws pictures it holds itself, `blob:`, as those of a
+/// page runs only its own script, and no page frames it, a page an agent
+/// has served included. It draws pictures it holds itself, `blob:`, as those of a
 /// tab of the stage it looks at.
 const PAGE_POLICY: &str = "default-src 'self'; img-src 'self' data: blob:; object-src 'none'; \
     base-uri 'none'; frame-ancestors 'none'";
@@ -6598,53 +6519,6 @@ mod tests {
     }
 
     #[test]
-    fn tells_how_a_sketch_starts_or_the_ways_it_ends() {
-        use crate::chat::sketch::Sketch;
-        let ending = |name: &str, from: Option<Sketch>, open: bool| crate::workflow::Ending {
-            name: name.to_owned(),
-            from,
-            sum_up: None,
-            keep: false,
-            open,
-            then: None,
-            goal: None,
-        };
-        let endings = [
-            ending("Open as project", None, true),
-            ending("Rewrite in project", Some(Sketch::Project), false),
-            ending("Discard sketch", None, false),
-        ];
-        let names = |told: &serde_json::Value| -> Vec<String> {
-            told["endings"].as_array().map_or_default(|endings| {
-                endings
-                    .iter()
-                    .map(|ending| ending["name"].to_string())
-                    .collect()
-            })
-        };
-        let ends = |from| told_sketching(Some(&Sketching::Ends { from }), &endings);
-        assert_eq!(
-            names(&ends(Sketch::Project)),
-            [r#""Rewrite in project""#, r#""Discard sketch""#]
-        );
-        assert_eq!(
-            names(&ends(Sketch::Empty)),
-            [r#""Open as project""#, r#""Discard sketch""#]
-        );
-        assert_eq!(ends(Sketch::Project)["endings"][0]["from"], "project");
-        // A folder in no Git repository starts its sketches from nothing.
-        let project = TempDir::new();
-        let starts = told_sketching(
-            Some(&Sketching::Starts {
-                project: project.to_path_buf(),
-            }),
-            &endings,
-        );
-        assert_eq!(starts, serde_json::json!({ "start": "empty" }));
-        assert_eq!(told_sketching(None, &endings), serde_json::json!({}));
-    }
-
-    #[test]
     fn does_only_what_the_page_does() {
         /// What the phone may do with a message.
         #[derive(Debug, PartialEq)]
@@ -6679,14 +6553,6 @@ mod tests {
             done(ToDaemon::SwitchAgent {
                 key: 1,
                 agent: "registry:gemini".to_owned(),
-            }),
-            May::InChat(1)
-        );
-        assert_eq!(
-            done(ToDaemon::StartSketch {
-                key: 1,
-                sketch: crate::chat::sketch::Sketch::Empty,
-                what: "a mock".to_owned(),
             }),
             May::InChat(1)
         );

@@ -63,10 +63,6 @@ pub(super) enum Reopens {
     Reports,
     /// CI ended on a pull request it opened, which its agent is told.
     CiEnded,
-    /// Its agent is asked to sum up the sketch that ends.
-    SketchSummed,
-    /// A sketch ended, and it goes on with what the sketch came to.
-    SketchEnded,
     /// It was cut off as coxd went, and goes on.
     Resumed,
     /// Its agent is asked to keep what it learned in the wiki.
@@ -87,8 +83,6 @@ impl Reopens {
             Self::Word => "word",
             Self::Reports => "reports",
             Self::CiEnded => "ci_ended",
-            Self::SketchSummed => "sketch_summed",
-            Self::SketchEnded => "sketch_ended",
             Self::Resumed => "resumed",
             Self::WikiSave => "wiki_save",
             Self::TurnedBack { .. } => "turned_back",

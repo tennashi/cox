@@ -785,8 +785,6 @@ impl Workspace {
             .chats
             .get(index)
             .is_some_and(|chat| chat.goal.is_some());
-        let endings = self.endings(index);
-        let starts_sketch = self.starts_sketch(index);
         let saves_to_wiki = self.saves_to_wiki(index);
         let resolved = self.chats.get(index).is_some_and(super::Chat::is_resolved);
         let item = |id: &'static str, label: &'static str| crate::ui::menu::item(id, label, "");
@@ -809,13 +807,6 @@ impl Workspace {
                     move |workspace, _, window, cx| workspace.clear_goal(index, window, cx),
                 )))
             })
-            .when(starts_sketch, |menu| {
-                menu.child(
-                    item("start-sketch", "Start sketch…").on_hint_click(cx.listener(
-                        move |workspace, _, window, cx| workspace.edit_sketch(index, window, cx),
-                    )),
-                )
-            })
             .when(saves_to_wiki, |menu| {
                 menu.child(
                     item("save-to-wiki", "Save to wiki").on_hint_click(cx.listener(
@@ -823,13 +814,6 @@ impl Workspace {
                     )),
                 )
             })
-            .children(endings.into_iter().enumerate().map(|(at, ending)| {
-                crate::ui::menu::item(("sketch-ending", at), ending.name.clone(), "").on_hint_click(
-                    cx.listener(move |workspace, _, window, cx| {
-                        workspace.end_sketch_as(index, ending.clone(), window, cx);
-                    }),
-                )
-            }))
             .map(|menu| {
                 let (id, label) = if resolved {
                     ("reopen-chat", "Reopen")
@@ -860,7 +844,7 @@ fn small(text: &'static str, selector: String) -> AnyElement {
 }
 
 /// What tells of `chat`, on its row or at the head of the panel: a dot
-/// of how it stands, its `name`, whether it is a sketch, the `branch` of
+/// of how it stands, its `name`, the `branch` of
 /// the worktree it works in, and whether it has a goal, each named after
 /// `at`.
 fn render_marks(chat: &Chat, at: &str, name: Div, branch: Option<Chip>) -> Vec<AnyElement> {
@@ -884,9 +868,6 @@ fn render_marks(chat: &Chat, at: &str, name: Div, branch: Option<Chip>) -> Vec<A
     marks.push(name.into_any_element());
     if chat.in_background() {
         marks.push(render_background(chat, at));
-    }
-    if chat.is_sketch() {
-        marks.push(small("sketch", format!("{at}-sketch")));
     }
     if let Some(branch) = branch {
         marks.push(render_branch(&branch, at));

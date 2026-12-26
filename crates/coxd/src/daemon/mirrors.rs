@@ -618,7 +618,6 @@ impl Daemon {
         let opened = OpenedChat {
             number: away.chat().number(),
             name,
-            folder: None,
             withheld,
             agent,
         };
@@ -757,11 +756,10 @@ impl Daemon {
             behind: Behind::Untold,
             goal: None,
             parent: Some(parent),
-            whose: Whose::ran(parent, Some(&setup)),
+            whose: Whose::opened(Some(parent)),
             kept_report: None,
             setup: Some(setup),
             folder: None,
-            ending: None,
             pulls: super::pulls::Pulls::default(),
             spent: None,
             resolved: None,

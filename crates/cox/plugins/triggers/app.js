@@ -19,7 +19,6 @@ const EVENTS = {
   "turn.end": "Turn end",
   "goal.met": "Goal met",
   "wiki.written": "Wiki written",
-  "sketch.end": "Sketch ended",
   "chat.open": "Chat opened",
   "plan.changed": "Plan changed",
   "permission.asked": "Permission asked",
@@ -226,7 +225,7 @@ function find(folder, file) {
 // stands on what a chat here said last as its turn ended.
 
 /// The fields of a card, as Cox's draft names them.
-const FIELDS = ["name", "scope", "on", "pages", "cron", "project", "changed", "sketch", "by", "allow", "reject", "text"];
+const FIELDS = ["name", "scope", "on", "pages", "cron", "project", "changed", "by", "allow", "reject", "text"];
 
 /// The card open, while one is: the folder it is shown in, its file, if
 /// it has one yet, the draft as saved and as the human changed it, which
@@ -240,7 +239,6 @@ function sent(draft) {
   if (d.on !== "wiki.written") d.pages = [];
   if (d.on === "schedule") {
     d.changed = [];
-    d.sketch = null;
     d.by = "new";
   } else {
     d.cron = "";
@@ -269,7 +267,7 @@ const marked = () => (card.file ? changes() : new Set());
 function openCard(folder, t) {
   const saved = t
     ? structuredClone(t.draft)
-    : { name: "", scope: "project", on: "turn.end", pages: [], cron: "", project: "", changed: [], sketch: null, by: "new", allow: [], reject: [], text: "" };
+    : { name: "", scope: "project", on: "turn.end", pages: [], cron: "", project: "", changed: [], by: "new", allow: [], reject: [], text: "" };
   card = {
     id: t ? t.file : `new-${Date.now()}`,
     folder,
@@ -314,10 +312,9 @@ function patterns(field) {
 const line = (label, field, what) =>
   `<div class="line" data-of="${field}"><span class="label">${label}</span><div class="field">${what}</div></div>`;
 
-/// What the event is called, the one who runs it, and how sketches go.
+/// What the event is called, and the one who runs it.
 const EVENT_NAMES = Object.entries(EVENTS);
 const WHO = [["shell", "Shell"], ["this", "This chat's agent"], ["new", "A new agent"]];
-const SKETCHES = [["", "Any"], ["skip", "Skip"], ["only", "Only"]];
 
 function settingsOpen() {
   const d = card.draft;
@@ -330,7 +327,6 @@ function settingsOpen() {
       when.push(line("Pages", "pages", `<input data-input="pages" class="mono" value="${esc(d.pages.join(" "))}" placeholder="Any" spellcheck="false">`));
     }
     when.push(line("Changed", "changed", `<input data-input="changed" class="mono" value="${esc(d.changed.join(" "))}" placeholder="Anything" spellcheck="false">`));
-    when.push(line("Sketches", "sketch", chips("sketch", SKETCHES)));
   }
   const by = [
     d.on === "schedule"
@@ -359,7 +355,6 @@ function settingsFolded(changed) {
     cells.push(cell("By", "by", WHO.find(([by]) => by === d.by)?.[1] ?? esc(d.by)));
     if (d.on === "wiki.written") cells.push(cell("Pages", "pages", d.pages.length ? codes(d.pages) : "Any"));
     cells.push(cell("Changed", "changed", d.changed.length ? codes(d.changed) : "Anything"));
-    cells.push(cell("Sketches", "sketch", SKETCHES.find(([value]) => value === (d.sketch ?? ""))[1]));
   }
   if ((d.on === "schedule" || d.by === "new") && d.allow.length) {
     cells.push(`<span class="label">Allowed</span><span class="value wide${mark("allow")}">${codes(d.allow)}</span>`);
@@ -584,7 +579,7 @@ sheet.addEventListener("click", (event) => {
   if (chip) {
     const field = chip.parentElement.dataset.field;
     const value = chip.dataset.value;
-    card.draft[field] = field === "sketch" ? value || null : value;
+    card.draft[field] = value;
     drawMain();
     return;
   }

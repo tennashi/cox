@@ -1,26 +1,20 @@
-//! The pages of the sketches, served on the Mac's own address for the
-//! human to try a mock as it is, HTML and all, apart from Cox's own page.
+//! The folders an agent has coxd serve ([`Served`]), as the human asked
+//! it to, on the Mac's own address, for the human to touch on the phone
+//! an HTML page of the Mac's files that the stage shows the phone as a
+//! picture alone: each at `/served/<name>/<path>`, until the agent stops
+//! it, its chat is marked done, or coxd stops.
 //!
-//! An agent makes a mock as a sketch from nothing, as plain HTML, for
-//! the human to try what the work is to be before they agree on it. coxd
-//! serves the sketches on the port two after the page's, as a dev server
+//! coxd serves them on the port two after the page's, as a dev server
 //! serves a web app, and the phone reaches them as it reaches any page
 //! served on the Mac, through the relay (see [`super::relay`]), which
-//! passes on what the human's phone alone sends: so a mock, another
-//! origin than Cox's page, reads nothing of it, and does nothing on it,
-//! since what the page posts has to say it comes from the page itself
-//! (see [`super::from_the_page`]).
+//! passes on what the human's phone alone sends: so a page served,
+//! another origin than Cox's page, reads nothing of it, and does nothing
+//! on it, since what the page posts has to say it comes from the page
+//! itself (see [`super::from_the_page`]).
 //!
-//! What a sketch's folder holds can be the project's code, so a request
-//! is answered only as made to the Mac's own address, by its name, as a
-//! page whose own name was turned to `127.0.0.1` does not make it.
-//!
-//! Beside the sketches, coxd serves here the folders an agent has it
-//! serve ([`Served`]), as the human asked it to, for the human to touch
-//! on the phone an HTML page of the Mac's files that the stage shows the
-//! phone as a picture alone: each at `/served/<name>/<path>`, by the
-//! rules a sketch is served by, until the agent stops it, its chat is
-//! marked done, or coxd stops.
+//! What a folder served holds can be the project's code, so a request is
+//! answered only as made to the Mac's own address, by its name, as a page
+//! whose own name was turned to `127.0.0.1` does not make it.
 
 use std::cell::RefCell;
 use std::convert::Infallible;
@@ -33,7 +27,6 @@ use hyper::{Method, Request, Response, StatusCode};
 use tokio::net::TcpListener;
 
 use super::{Body, TEXT, answer, path_of};
-use crate::storage::{self, Kept};
 
 /// The port the mocks are served on, for the page served on `page`: two
 /// after it, the one after it being the relay's.
@@ -42,17 +35,11 @@ pub fn port(page: u16) -> Option<u16> {
     page.checked_add(2)
 }
 
-/// The folder the sketches keep what they discarded in, which is no
-/// sketch's.
-const DISCARDED: &str = "discarded";
-
-/// What the address of a folder served beside the sketches starts with,
-/// `/served/<name>/<path>`: no sketch's name, as Cox names a sketch's
-/// folder `<name>-<number>`, and a folder of this name among the
-/// sketches is taken for none.
+/// What the address of a folder served starts with,
+/// `/served/<name>/<path>`.
 const SERVED: &str = "served";
 
-/// A folder served to the phone beside the sketches.
+/// A folder served to the phone.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Serving {
     /// What it is served as, `/served/<name>/`.
@@ -63,7 +50,7 @@ pub struct Serving {
     pub chat: u64,
 }
 
-/// The folders served to the phone beside the sketches, each for the
+/// The folders served to the phone, each for the
 /// chat whose agent had it served. Kept in memory alone, so that none is
 /// served past the coxd that was asked for it.
 #[derive(Debug, Default)]
@@ -190,8 +177,7 @@ impl Serving {
     }
 }
 
-/// Where the mocks are served, and what is served there beside the
-/// sketches.
+/// Where the folders are served, and which are.
 #[derive(Clone, Debug)]
 pub struct Mocks {
     /// The port of the Mac's own address they are served on.
@@ -199,70 +185,8 @@ pub struct Mocks {
     pub served: Rc<Served>,
 }
 
-/// How many pages of a sketch the phone lists, at most.
-const PAGES: usize = 40;
-
-/// How deep in a sketch's folder its pages are looked for.
-const DEEP: usize = 4;
-
-/// The biggest file of a sketch served.
+/// The biggest file served.
 const MOST: u64 = 50 * 1024 * 1024;
-
-/// The folders a sketch's pages are not looked for in, beside those
-/// whose name starts with a dot.
-const NOT_LOOKED_IN: &[&str] = &["node_modules", "target"];
-
-/// The name of the sketch whose folder is `folder` and the paths of its
-/// HTML pages there, the shallowest first, an `index.html` first of
-/// those in a folder, unless `folder` is no sketch's, in `sketches`.
-#[must_use]
-pub fn pages(sketches: &Path, folder: &Path) -> Option<(String, Vec<String>)> {
-    let sketches = sketches.canonicalize().ok()?;
-    let folder = folder.canonicalize().ok()?;
-    if folder.parent()? != sketches {
-        return None;
-    }
-    let name = folder.file_name()?.to_str()?.to_owned();
-    if name == DISCARDED || name == SERVED || name.starts_with('.') {
-        return None;
-    }
-    let mut pages = Vec::new();
-    find(&folder, "", 0, &mut pages);
-    pages.sort_by_key(|page: &String| {
-        let index = page == "index.html" || page.ends_with("/index.html");
-        (page.matches('/').count(), !index, page.clone())
-    });
-    pages.truncate(PAGES);
-    Some((name, pages))
-}
-
-/// Adds the pages in `at` of `folder`, `deep` folders down, to `pages`.
-fn find(folder: &Path, at: &str, deep: usize, pages: &mut Vec<String>) {
-    let Ok(entries) = std::fs::read_dir(folder.join(at)) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
-        };
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        if name.starts_with('.') {
-            continue;
-        }
-        let path = if at.is_empty() {
-            name.clone()
-        } else {
-            format!("{at}/{name}")
-        };
-        if kind.is_dir() && deep < DEEP && !NOT_LOOKED_IN.contains(&name.as_str()) {
-            find(folder, &path, deep + 1, pages);
-        } else if kind.is_file() && matches!(extension(&name).as_deref(), Some("html" | "htm")) {
-            pages.push(path);
-        }
-    }
-}
 
 /// The extension of `name`, in lowercase.
 fn extension(name: &str) -> Option<String> {
@@ -272,8 +196,7 @@ fn extension(name: &str) -> Option<String> {
         .map(str::to_ascii_lowercase)
 }
 
-/// The type of a file of a sketch, by its extension, as a browser takes
-/// it.
+/// The type of a file served, by its extension, as a browser takes it.
 fn kind(path: &Path) -> &'static str {
     let name = path
         .file_name()
@@ -301,7 +224,7 @@ fn kind(path: &Path) -> &'static str {
     }
 }
 
-/// What a path of a sketch, or of a folder served, names.
+/// What a path of a folder served names.
 #[derive(Debug, PartialEq, Eq)]
 enum Found {
     File(PathBuf),
@@ -311,33 +234,25 @@ enum Found {
     Folder,
 }
 
-/// The file that `path` names, `/<sketch>/<path>` of a sketch in
-/// `sketches`, or `/served/<name>/<path>` of a folder of `served`, a
-/// folder's `index.html` for the folder: none that is out of the folder
-/// its start names, as through `..` or a link, nor hidden in it, as its
-/// `.git`.
-fn file(sketches: Option<&Path>, served: &Served, path: &str) -> Option<Found> {
+/// The file that `path` names, `/served/<name>/<path>` of a folder of
+/// `served`, a folder's `index.html` for the folder: none that is out of
+/// the folder its start names, as through `..` or a link, nor hidden in
+/// it, as its `.git`.
+fn file(served: &Served, path: &str) -> Option<Found> {
     let path = cox_core::address::percent_decoded(path.trim_start_matches('/'));
-    let mut parts = path.split('/');
-    let first = parts.next()?;
-    let mut rest: Vec<&str> = parts.filter(|part| !part.is_empty()).collect();
-    if first.is_empty()
-        || std::iter::once(first)
-            .chain(rest.iter().copied())
-            .any(|part| part.starts_with('.') || part.contains('\\'))
+    let mut parts = path.split('/').filter(|part| !part.is_empty());
+    if parts.next()? != SERVED {
+        return None;
+    }
+    let name = parts.next()?;
+    let rest: Vec<&str> = parts.collect();
+    if std::iter::once(name)
+        .chain(rest.iter().copied())
+        .any(|part| part.starts_with('.') || part.contains('\\'))
     {
         return None;
     }
-    let folder = if first == SERVED {
-        if rest.is_empty() {
-            return None;
-        }
-        served
-            .folder_of(rest.remove(0))
-            .filter(|folder| folder.is_dir())?
-    } else {
-        sketch(sketches?, first)?
-    };
+    let folder = served.folder_of(name).filter(|folder| folder.is_dir())?;
     let mut at = folder.join(rest.join("/")).canonicalize().ok()?;
     if at.is_dir() {
         if !path.ends_with('/') {
@@ -353,30 +268,12 @@ fn file(sketches: Option<&Path>, served: &Served, path: &str) -> Option<Found> {
     (!hidden && at.is_file()).then_some(Found::File(at))
 }
 
-/// The folder of the sketch named `name` in `sketches`.
-fn sketch(sketches: &Path, name: &str) -> Option<PathBuf> {
-    if name == DISCARDED {
-        return None;
-    }
-    let sketches = sketches.canonicalize().ok()?;
-    let sketch = sketches.join(name).canonicalize().ok()?;
-    // A sketch is a folder: a file beside the sketches is none of theirs,
-    // though macOS finds `<file>/` as the file itself.
-    (sketch.parent()? == sketches && sketch.is_dir()).then_some(sketch)
-}
-
 /// The path the HTML page `page`, a file of the Mac or a folder with an
-/// `index.html`, is served at: in its sketch in `sketches`, if it is in
-/// one, or else in a folder of `served`, of the chat `chat` alone, if
-/// one is given. None for a file that is not served, as one hidden, and
-/// for what is no HTML page.
+/// `index.html`, is served at, in a folder of `served`, of the chat
+/// `chat` alone, if one is given. None for a file that is not served, as
+/// one hidden, and for what is no HTML page.
 #[must_use]
-pub fn address(
-    sketches: Option<&Path>,
-    served: &Served,
-    chat: Option<u64>,
-    page: &Path,
-) -> Option<String> {
+pub fn address(served: &Served, chat: Option<u64>, page: &Path) -> Option<String> {
     let page = page.canonicalize().ok()?;
     let (target, folder) = if page.is_dir() {
         (page.join("index.html").canonicalize().ok()?, true)
@@ -387,42 +284,29 @@ pub fn address(
     if !matches!(extension(name).as_deref(), Some("html" | "htm")) {
         return None;
     }
-    let in_sketch = sketches
-        .and_then(|sketches| sketches.canonicalize().ok())
-        .and_then(|sketches| Some((None, page.strip_prefix(sketches).ok()?.to_owned())));
-    let in_served = served
-        .servings
-        .borrow()
+    let servings = served.servings.borrow();
+    servings
         .iter()
         .filter(|serving| chat.is_none_or(|chat| serving.chat == chat))
-        .filter_map(|serving| {
-            let within = page.strip_prefix(&serving.folder).ok()?;
-            Some((Some(serving.name.clone()), within.to_owned()))
-        })
-        .collect::<Vec<_>>();
-    in_sketch
-        .into_iter()
-        .chain(in_served)
-        .find_map(|(serving, within)| {
-            let within: Vec<&str> = within
+        .find_map(|serving| {
+            let within: Vec<&str> = page
+                .strip_prefix(&serving.folder)
+                .ok()?
                 .components()
                 .map(|part| part.as_os_str().to_str())
                 .collect::<Option<_>>()?;
-            let start = serving.as_deref().map(|name| [SERVED, name]);
             let path = path_of(
-                start
-                    .iter()
-                    .flatten()
-                    .copied()
+                [SERVED, serving.name.as_str()]
+                    .into_iter()
                     .chain(within)
                     .chain(folder.then_some("")),
             );
             // Only where the page is what is answered there.
-            (file(sketches, served, &path) == Some(Found::File(target.clone()))).then_some(path)
+            (file(served, &path) == Some(Found::File(target.clone()))).then_some(path)
         })
 }
 
-/// Serves the sketches' pages, and the folders of `mocks`, on `listener`,
+/// Serves the folders of `mocks` on `listener`,
 /// which listens on the port of `mocks`, of the Mac's own address.
 pub async fn serve(listener: TcpListener, mocks: Mocks) {
     // The connections end with what serves them, as the page's do.
@@ -431,7 +315,7 @@ pub async fn serve(listener: TcpListener, mocks: Mocks) {
         let stream = match listener.accept().await {
             Ok((stream, _)) => stream,
             Err(error) => {
-                tracing::error!("a page could not come for a sketch: {error}");
+                tracing::error!("a page could not come for a folder served: {error}");
                 continue;
             }
         };
@@ -446,7 +330,7 @@ pub async fn serve(listener: TcpListener, mocks: Mocks) {
                 .serve_connection(hyper_util::rt::TokioIo::new(stream), service)
                 .await
             {
-                tracing::debug!("a connection to the sketches ended: {error}");
+                tracing::debug!("a connection to the folders served ended: {error}");
             }
         });
     }
@@ -464,7 +348,7 @@ fn on_the_mac(headers: &HeaderMap, port: u16) -> bool {
 }
 
 /// What `request`, made to the port of `mocks`, is told: the file of a
-/// sketch, or of a folder served, it asks for.
+/// folder served it asks for.
 fn told(request: &Request<Incoming>, mocks: &Mocks) -> Response<Body> {
     if request.method() != Method::GET {
         return answer(StatusCode::METHOD_NOT_ALLOWED, TEXT, "Only read");
@@ -473,12 +357,11 @@ fn told(request: &Request<Incoming>, mocks: &Mocks) -> Response<Body> {
         return answer(
             StatusCode::MISDIRECTED_REQUEST,
             TEXT,
-            "The sketches are served at the Mac's own address alone.",
+            "The folders are served at the Mac's own address alone.",
         );
     }
     let path = request.uri().path();
-    let sketches = storage::path(Kept::Sketches);
-    let at = match file(sketches.as_deref(), &mocks.served, path) {
+    let at = match file(&mocks.served, path) {
         Some(Found::File(at)) => at,
         Some(Found::Folder) => {
             let mut response = answer(StatusCode::MOVED_PERMANENTLY, TEXT, "");
@@ -497,7 +380,7 @@ fn told(request: &Request<Incoming>, mocks: &Mocks) -> Response<Body> {
         return answer(StatusCode::NOT_FOUND, TEXT, "Not found");
     };
     let mut response = answer(StatusCode::OK, kind(&at), bytes);
-    // A mock runs what it holds, as the scripts it loads from elsewhere;
+    // A page served runs what it holds, as the scripts it loads from elsewhere;
     // the relay says who may frame it.
     response
         .headers_mut()
@@ -509,82 +392,6 @@ fn told(request: &Request<Incoming>, mocks: &Mocks) -> Response<Body> {
 mod tests {
     use super::*;
     use crate::testing::TempDir;
-
-    #[test]
-    fn lists_the_pages_of_a_sketch_alone() {
-        let sketches = TempDir::new();
-        let sketch = sketches.join("scratch-1");
-        for file in [
-            "about.html",
-            "index.html",
-            "shop/index.html",
-            "shop/cart.HTM",
-            "style.css",
-            ".git/info.html",
-            "node_modules/x/index.html",
-        ] {
-            let path = sketch.join(file);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, "<p>hi</p>").unwrap();
-        }
-
-        let (name, found) = pages(&sketches, &sketch).unwrap();
-
-        assert_eq!(name, "scratch-1");
-        assert_eq!(
-            found,
-            [
-                "index.html",
-                "about.html",
-                "shop/index.html",
-                "shop/cart.HTM"
-            ]
-        );
-        assert_eq!(pages(&sketches, &sketches), None);
-        assert_eq!(pages(&sketches, &sketch.join("shop")), None);
-        std::fs::create_dir_all(sketches.join(DISCARDED)).unwrap();
-        assert_eq!(pages(&sketches, &sketches.join(DISCARDED)), None);
-    }
-
-    #[test]
-    fn serves_only_what_is_in_a_sketch() {
-        let sketches = TempDir::new();
-        let sketch = sketches.join("scratch-2");
-        std::fs::create_dir_all(sketch.join(".git")).unwrap();
-        std::fs::create_dir_all(sketch.join("app")).unwrap();
-        std::fs::write(sketch.join("index.html"), "<p>mock</p>").unwrap();
-        std::fs::write(sketch.join("app/index.html"), "<p>app</p>").unwrap();
-        std::fs::write(sketch.join(".git/config"), "secret").unwrap();
-        std::fs::write(sketches.join("outside.html"), "no").unwrap();
-        let none = Served::default();
-        let file = |path: &str| file(Some(&sketches), &none, path);
-
-        assert_eq!(
-            file("/scratch-2/"),
-            Some(Found::File(sketch.join("index.html")))
-        );
-        assert_eq!(
-            file("/scratch-2/app/"),
-            Some(Found::File(sketch.join("app/index.html")))
-        );
-        assert_eq!(file("/scratch-2/app"), Some(Found::Folder));
-        assert_eq!(
-            file("/scratch%2D2/index.html"),
-            Some(Found::File(sketch.join("index.html")))
-        );
-        assert_eq!(file("/scratch-2/.git/config"), None);
-        assert_eq!(file("/scratch-2/../outside.html"), None);
-        assert_eq!(file("/scratch-2/%2E%2E/outside.html"), None);
-        assert_eq!(file("/outside.html"), None);
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(sketches.join("outside.html"), sketch.join("out.html"))
-                .unwrap();
-            std::os::unix::fs::symlink(sketch.join(".git"), sketch.join("git")).unwrap();
-            assert_eq!(file("/scratch-2/out.html"), None);
-            assert_eq!(file("/scratch-2/git/config"), None);
-        }
-    }
 
     #[test]
     fn answers_only_as_made_to_the_macs_own_address() {
@@ -667,15 +474,10 @@ mod tests {
     #[test]
     fn serves_only_what_is_in_a_folder_served() {
         let home = TempDir::new();
-        let sketches = home.join("sketches");
-        // A folder of the name the served go by, among the sketches, is no
-        // sketch.
-        std::fs::create_dir_all(sketches.join(SERVED)).unwrap();
-        std::fs::write(sketches.join(SERVED).join("index.html"), "no").unwrap();
         let folder = a_page(&home);
         let folder = folder.canonicalize().unwrap();
         let served = Served::default();
-        let file = |path: &str| file(Some(&sketches), &served, path);
+        let file = |path: &str| file(&served, path);
 
         assert_eq!(file("/served/report/index.html"), None, "not served yet");
         served.serve(1, &folder).unwrap();
@@ -687,7 +489,13 @@ mod tests {
             file("/served/report/assets/app.js"),
             Some(Found::File(folder.join("assets/app.js")))
         );
+        assert_eq!(
+            file("/served/rep%6Frt/index.html"),
+            Some(Found::File(folder.join("index.html")))
+        );
         assert_eq!(file("/served/report"), Some(Found::Folder));
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(folder.join(".git"), folder.join("git")).unwrap();
         for refused in [
             "/served",
             "/served/",
@@ -695,14 +503,15 @@ mod tests {
             "/served/other/index.html",
             "/served/report/.env",
             "/served/report/.git/config",
+            "/served/report/git/config",
             "/served/report/../outside.html",
             "/served/report/%2E%2E/outside.html",
             "/served/report/out.html",
             "/report/index.html",
+            "/outside.html",
         ] {
             assert_eq!(file(refused), None, "{refused}");
         }
-        assert_eq!(pages(&sketches, &sketches.join(SERVED)), None);
 
         served.stop(1, None, None);
         assert_eq!(file("/served/report/index.html"), None, "stopped");
@@ -711,25 +520,12 @@ mod tests {
     #[test]
     fn tells_where_a_page_is_served_only_where_it_is_answered() {
         let home = TempDir::new();
-        let sketches = home.join("sketches");
-        let sketch = sketches.join("scratch-1");
-        std::fs::create_dir_all(sketch.join("a b")).unwrap();
-        std::fs::write(sketch.join("a b/index.html"), "<p>mock</p>").unwrap();
-        std::fs::write(sketch.join("style.css"), "p {}").unwrap();
         let folder = a_page(&home);
+        std::fs::create_dir_all(folder.join("a b")).unwrap();
+        std::fs::write(folder.join("a b/index.html"), "<p>mock</p>").unwrap();
         let served = Served::default();
-        let address = |chat, page: &Path| address(Some(&sketches), &served, chat, page);
+        let address = |chat, page: &Path| address(&served, chat, page);
 
-        // In a sketch, with nothing served.
-        assert_eq!(
-            address(None, &sketch.join("a b/index.html")).as_deref(),
-            Some("/scratch-1/a%20b/index.html")
-        );
-        assert_eq!(
-            address(None, &sketch.join("a b")).as_deref(),
-            Some("/scratch-1/a%20b/")
-        );
-        assert_eq!(address(None, &sketch.join("style.css")), None, "no page");
         assert_eq!(address(None, &folder.join("index.html")), None);
 
         served.serve(1, &folder).unwrap();
@@ -738,6 +534,15 @@ mod tests {
             Some("/served/report/index.html")
         );
         assert_eq!(address(None, &folder).as_deref(), Some("/served/report/"));
+        assert_eq!(
+            address(None, &folder.join("a b")).as_deref(),
+            Some("/served/report/a%20b/")
+        );
+        assert_eq!(
+            address(None, &folder.join("assets/app.js")),
+            None,
+            "no page"
+        );
         assert_eq!(address(Some(2), &folder.join("index.html")), None);
         assert_eq!(address(None, &home.join("outside.html")), None);
         #[cfg(unix)]
@@ -748,13 +553,15 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
-    async fn answers_a_folder_served_as_it_answers_a_sketch() {
+    async fn answers_a_folder_served_and_no_folder_of_an_older_cox_s_sketches() {
         use super::super::listen;
         use super::super::tests::ask;
 
         let home = TempDir::new();
         crate::storage::keep_on_this_thread(Some(home.join("data")));
-        let sketch = storage::path(Kept::Sketches).unwrap().join("scratch-1");
+        let sketch = crate::storage::path(crate::storage::Kept::Sketches)
+            .unwrap()
+            .join("scratch-1");
         std::fs::create_dir_all(&sketch).unwrap();
         std::fs::write(sketch.join("index.html"), "<p>mock</p>").unwrap();
         let folder = a_page(&home);
@@ -789,7 +596,12 @@ mod tests {
             let sent = get("/served/report").await;
             assert!(sent.starts_with("HTTP/1.1 301"), "{sent}");
             assert!(sent.contains("location: /served/report/"), "{sent}");
+            // What an older Cox served by a sketch's name is served only
+            // once an agent has its folder served.
             let mock = get("/scratch-1/").await;
+            assert!(mock.starts_with("HTTP/1.1 404"), "{mock}");
+            served.serve(2, &sketch).unwrap();
+            let mock = get("/served/scratch-1/").await;
             assert!(mock.ends_with("<p>mock</p>"), "{mock}");
 
             for refused in [

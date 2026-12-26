@@ -20,7 +20,6 @@ use crate::agent::mcp::{
     When, Whereabouts, answered, answered_with_picture,
 };
 use crate::agent::setup::Seat;
-use crate::chat::sketch::Sketch;
 use crate::{raw, wiki, worktrees};
 
 mod android;
@@ -53,7 +52,6 @@ const PROPOSE_NAME: &str = "propose_name";
 const PROPOSE_ABOUT: &str = "propose_about";
 const PROPOSE_ICON: &str = "propose_icon";
 const PROPOSE_PROJECT: &str = "propose_project";
-const START_SKETCH: &str = "start_sketch";
 const MAKE_WORKTREE: &str = "make_worktree";
 const SERVE_PAGE: &str = "serve_page";
 const STOP_SERVING: &str = "stop_serving";
@@ -373,7 +371,6 @@ fn all_tools() -> Value {
     propose_about_tool(),
     propose_icon_tool(),
     propose_project_tool(),
-    start_sketch_tool(),
     ]);
     if let Some(all) = tools.as_array_mut() {
         all.extend([make_worktree_tool(), serve_page_tool(), stop_serving_tool()]);
@@ -565,9 +562,8 @@ fn wiki_tools() -> [Value; 3] {
                 whatever language the chat speaks, so that every chat finds it by the same \
                 words; the human reads it in their own language, as Cox translates it. A page is \
                 what was made of what the agents read and the chats said, which stay as they \
-                were: give the sources it was made from, those kept with raw_keep, as a \
-                sketch's once it ended, and the chats, this one too, for what the human said \
-                there. Cox adds, under \"Used in\", where this chat used it: the day, the \
+                were: give the sources it was made from, those kept with raw_keep, and \
+                the chats, this one too, for what the human said there. Cox adds, under \"Used in\", where this chat used it: the day, the \
                 project, the chat, the commit its folder is at, the sources and the paths you \
                 give. What holds only of this \
                 project, as of its own people, customers or plans, keep in its own wiki \
@@ -596,7 +592,7 @@ fn wiki_tools() -> [Value; 3] {
                         "items": { "type": "string" },
                         "description": "What the page was made from, one at least: the \
                             sources kept, by their names as raw_keep and raw_read give them, \
-                            as `sketches/2026-11-10-mock`, and the chats, as `chat 3`.",
+                            as `research/2026-11-10-mock`, and the chats, as `chat 3`.",
                     },
                     "keep_in_project": {
                         "type": "boolean",
@@ -620,9 +616,8 @@ fn show_changes_tool() -> Value {
         "description": "Shows the human what changed in the files of a Git repository, \
             or of each repository among a project's directories, \
             file by file and line by line, on a tab of the stage beside the conversation, \
-            where a click on a line opens the file there: in a sketch, all it changed since \
-            it started, and elsewhere what changed since the last commit, with the files \
-            Git does not track yet. Use it to show the human what you made, before you talk \
+            where a click on a line opens the file there: what changed since the last \
+            commit, with the files Git does not track yet. Use it to show the human what you made, before you talk \
             it through or propose a goal from it. The tab follows the files as they change. \
             Answers the files that changed, and how many lines each gained and lost.",
         "inputSchema": {
@@ -631,7 +626,7 @@ fn show_changes_tool() -> Value {
                 "folder": {
                     "type": "string",
                     "description": "A folder of the repository, or a project's folder, \
-                        absolute or from the working directory, such as a sketch's folder: the \
+                        absolute or from the working directory, such as a worktree's: the \
                         working directory unless given.",
                 },
             },
@@ -639,7 +634,7 @@ fn show_changes_tool() -> Value {
     })
 }
 
-/// The tool that opens a sketch beside the chat, as the agent learns of it.
+/// The tool that makes a worktree for the chat, as the agent learns of it.
 fn make_worktree_tool() -> Value {
     json!(
     {
@@ -743,8 +738,7 @@ fn serve_page_tool() -> Value {
             address the phone opens; a page open on the stage opens from its row in the \
             phone's Stage list too. Only the human's paired phone reaches it, in their \
             tailnet. It is served until you stop it with stop_serving, this chat is marked \
-            done, or Cox's daemon stops. A page in a sketch is served with its sketch \
-            already: this answers its address and serves nothing more. Only files are \
+            done, or Cox's daemon stops. Only files are \
             served: no page at an `http://` or `https://` address, which the phone opens \
             itself. What is hidden by a name that starts with a dot, and what a link leads \
             to out of the folder, is not served.",
@@ -851,25 +845,18 @@ async fn serve_page(
         .await
         .ok()
         .flatten();
-    Ok(served_said(&page, &at, host.as_deref()))
+    Ok(served_said(&at, host.as_deref()))
 }
 
-/// What the agent is told of the page `page`, served at `at`, where
+/// What the agent is told of a page served at `at`, where
 /// `host` is the Mac's name in the tailnet, if coxd knows it.
-fn served_said(page: &Path, at: &ServedAt, host: Option<&str>) -> String {
+fn served_said(at: &ServedAt, host: Option<&str>) -> String {
     let ServedAt { port, path, folder } = at;
-    let mut said = match folder {
-        Some(folder) => format!(
-            "Serving {} to the human's paired phone, until you stop it with stop_serving, \
-             this chat is marked done, or Cox's daemon stops.",
-            folder.display()
-        ),
-        None => format!(
-            "{} is in a sketch, which the human's paired phone reaches already: nothing \
-             more is served, and there is nothing to stop.",
-            page.display()
-        ),
-    };
+    let mut said = format!(
+        "Serving {} to the human's paired phone, until you stop it with stop_serving, this \
+         chat is marked done, or Cox's daemon stops.",
+        folder.display()
+    );
     match host {
         Some(host) => {
             let _ = write!(
@@ -933,44 +920,6 @@ fn stopped_said(said: &str, cwd: &Path) -> (Option<String>, Option<PathBuf>) {
         }
         None => (Some(said.to_owned()), Some(cwd.join(said))),
     }
-}
-
-fn start_sketch_tool() -> Value {
-    json!(
-    {
-        "name": START_SKETCH,
-        "description": "Opens a sketch beside this chat: a chat of its own, under this one, \
-            which works apart from the project, in a folder Cox makes for it, and changes \
-            and tests files there without asking the human. Its agent is set up as you are, \
-            and told what this chat talked through so far, and what it tries. This chat \
-            stays in the project. `from` is \"project\", a Git worktree of the project's \
-            last commit, to try a change to the project, or \"empty\", an empty Git \
-            repository, to try something from nothing. The human ends the sketch, and this \
-            chat hears how it ended.",
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "from": {
-                    "type": "string",
-                    "enum": ["project", "empty"],
-                    "description": "What the sketch starts from: the project's last \
-                        commit, or nothing.",
-                },
-                "what": {
-                    "type": "string",
-                    "description": "What the sketch tries, in a sentence: its agent is \
-                        told it, and the sketch is named after it.",
-                },
-                "directory": {
-                    "type": "string",
-                    "description": "The project's directory a sketch from \"project\" is \
-                        a worktree of, by its name in `directories`, when the project has \
-                        several repositories; its one repository unless given.",
-                },
-            },
-            "required": ["from", "what"],
-        },
-    })
 }
 
 /// The tool that shows the human a picture or a video in the
@@ -1420,12 +1369,8 @@ fn propose_project_tool() -> Value {
             or lets it be: made, the project is a folder of that name in Cox's home, and \
             this chat moves into it with the chat it was opened under, if any, and the \
             chats opened under those, each stopping, to go on there, with the conversation \
-            so far, from the human's next line. When a sketch from nothing of those holds \
-            what the project is to make, give its name as `sketch`, as the human's list \
-            shows it, which start_sketch answered: the sketch ends, and what it made is \
-            kept as a source of the project, for the project to make it again. A sketch \
-            from nothing that proposes it, giving no `sketch`, is that sketch. It answers \
-            at once, with where the project is to be.",
+            so far, from the human's next line. It answers at once, with where the project \
+            is to be.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -1436,12 +1381,6 @@ fn propose_project_tool() -> Value {
                 "why": {
                     "type": "string",
                     "description": "Why this project, in a sentence, for the human to weigh it.",
-                },
-                "sketch": {
-                    "type": "string",
-                    "description": "The name of a sketch from nothing, opened under this \
-                        chat, whose files the project starts from, as the human's list \
-                        shows it.",
                 },
             },
             "required": ["name"],
@@ -1515,7 +1454,6 @@ pub(super) async fn call(
         PROPOSE_ICON => propose_icon(arguments, cwd, chats).await,
         PROPOSE_PROJECT => propose_project(arguments, chats).await,
         SHOW_MEDIA => show_media(arguments, cwd, chats).await,
-        START_SKETCH => start_sketch(arguments, chats).await,
         MAKE_WORKTREE => make_worktree(arguments, chats).await,
         SERVE_PAGE => serve_page(arguments, cwd, chats).await,
         STOP_SERVING => stop_serving(arguments, cwd, chats).await,
@@ -2194,21 +2132,9 @@ async fn propose_project(
         .ok_or("no name: give the project's name as `name`")?
         .to_owned();
     let why = why(arguments)?;
-    // The sketch by its name, or by its chat's number, as Cox says it.
-    let sketch = match arguments.get("sketch") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(sketch)) => Some(sketch.trim().to_owned()),
-        Some(Value::Number(number)) => Some(number.to_string()),
-        Some(_) => return Err("`sketch` is not the name of a sketch".to_owned()),
-    };
     let (answer, made) = oneshot::channel();
     chats
-        .send(ChatRequest::ProposeProject {
-            name,
-            why,
-            sketch,
-            answer,
-        })
+        .send(ChatRequest::ProposeProject { name, why, answer })
         .map_err(|_| "the chat has closed".to_owned())?;
     let folder = made
         .await
@@ -2218,60 +2144,6 @@ async fn propose_project(
          chat is in no project until they make it. Made, it is in {}.",
         folder.display()
     ))
-}
-
-/// Asks the window to open a sketch beside the chat, as `arguments` say,
-/// and tells the agent how it goes by.
-async fn start_sketch(
-    arguments: &Value,
-    chats: &UnboundedSender<ChatRequest>,
-) -> Result<String, String> {
-    let sketch = arguments
-        .get("from")
-        .and_then(Value::as_str)
-        .and_then(Sketch::parse)
-        .ok_or("`from` is not \"project\" or \"empty\"")?;
-    let what = arguments
-        .get("what")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|what| !what.is_empty())
-        .ok_or("no `what`: say what you try")?
-        .to_owned();
-    let directory = match arguments.get("directory") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(directory)) => Some(directory.clone()),
-        Some(_) => return Err("`directory` is not a string".to_owned()),
-    };
-    let (answer, made) = oneshot::channel();
-    chats
-        .send(ChatRequest::StartSketch {
-            sketch,
-            directory,
-            what,
-            show: false,
-            answer,
-        })
-        .map_err(|_| "the chat has closed".to_owned())?;
-    let opened = made
-        .await
-        .map_err(|_| "the chat closed before the sketch was made".to_owned())??;
-    let mut told = format!(
-        "The sketch \"{}\" is open beside this chat, trying it. Wait for its turn to end with \
-         agent_report, giving its title.",
-        opened.name
-    );
-    if let Some(folder) = &opened.folder {
-        let _ = write!(
-            told,
-            " {}",
-            crate::workflow::SKETCH_OPENED.say(&[
-                ("folder", &folder.display().to_string()),
-                ("from", sketch.what()),
-            ])
-        );
-    }
-    Ok(told)
 }
 
 /// Where the chat is, as its workspace tells it.
@@ -2513,8 +2385,7 @@ fn sources_there(sources: &[String], folder: Option<&Path>) -> Result<(), String
     if sources.is_empty() {
         return Err(
             "no sources: give what the page was made from as `sources`, the sources kept \
-             with raw_keep by their names, as a sketch's once it ended, and the chats, as \
-             `chat 3`, this one too for what the human said here"
+             with raw_keep by their names, and the chats, as `chat 3`, this one too for what the human said here"
                 .to_owned(),
         );
     }
@@ -2763,8 +2634,8 @@ async fn raw_read(
                             return Ok(told);
                         };
                         return Ok(format!(
-                            "{told}\n\nIts file is {}: what it links to, as the pictures a \
-                             sketch showed, is beside it.",
+                            "{told}\n\nIts file is {}: what it links to, as its pictures, is \
+                             beside it.",
                             file.display()
                         ));
                     }
@@ -2804,12 +2675,9 @@ fn told(ran: &Ran) -> String {
 #[cfg(test)]
 mod tests {
 
-    use cox_git::changes;
     use tokio::sync::mpsc::unbounded_channel;
 
     use super::*;
-    use crate::agent::mcp::OpenedChat;
-    use crate::agent::setup::Withheld;
     use crate::testing::{TempDir, run_git};
 
     /// What the agent gets from calling the tool `name` with `arguments`
@@ -2873,7 +2741,6 @@ mod tests {
             "propose_about",
             "propose_icon",
             "propose_project",
-            "start_sketch",
             "make_worktree",
             "serve_page",
             "stop_serving",
@@ -2951,72 +2818,6 @@ mod tests {
         assert_eq!(answered["isError"], true, "a directory is named");
         drop(chats);
         window.await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn asks_the_window_to_make_the_chat_a_sketch() {
-        let (sent, _requests) = unbounded_channel();
-        let (chats, mut asked) = unbounded_channel();
-        let window = tokio::spawn(async move {
-            let Some(ChatRequest::StartSketch {
-                sketch,
-                directory: None,
-                what,
-                show,
-                answer,
-            }) = asked.recv().await
-            else {
-                panic!("the window was not asked");
-            };
-            assert!(!show);
-            let _ = answer.send(Ok(OpenedChat {
-                number: 3,
-                name: "A warmer greeting.".to_owned(),
-                folder: Some("/sketches/greet-1".into()),
-                withheld: Withheld::default(),
-                agent: None,
-            }));
-            (sketch, what)
-        });
-        let params = json!({ "name": START_SKETCH, "arguments": {
-            "from": "project",
-            "what": "A warmer greeting.",
-        } });
-        let answered = call(&params, Path::new("/work"), None, false, &sent, &chats)
-            .await
-            .unwrap();
-        assert_eq!(answered["isError"], false);
-        let told = answered["content"][0]["text"].as_str().unwrap();
-        assert!(
-            told.starts_with(
-                "The sketch \"A warmer greeting.\" is open beside this chat, trying it. Wait \
-                 for its turn to end with agent_report, giving its title."
-            ),
-            "{told}"
-        );
-        assert!(
-            told.contains("working in /sketches/greet-1, a worktree"),
-            "{told}"
-        );
-        assert_eq!(
-            window.await.unwrap(),
-            (Sketch::Project, "A warmer greeting.".to_owned())
-        );
-
-        // It says what it tries, and from what.
-        let (chats, mut asked) = unbounded_channel();
-        for arguments in [
-            json!({ "what": "A greeting." }),
-            json!({ "from": "container", "what": "A greeting." }),
-            json!({ "from": "empty", "what": " " }),
-        ] {
-            let params = json!({ "name": START_SKETCH, "arguments": arguments });
-            let answered = call(&params, Path::new("/"), None, false, &sent, &chats)
-                .await
-                .unwrap();
-            assert_eq!(answered["isError"], true, "{arguments}");
-        }
-        assert!(asked.try_recv().is_err());
     }
 
     #[test]
@@ -3110,14 +2911,13 @@ mod tests {
     #[test]
     fn shows_what_changed_in_a_folder_and_tells_the_agent() {
         let cwd = TempDir::new();
-        let sketch = cwd.join("sketch");
-        fs::create_dir_all(&sketch).unwrap();
-        run_git(&sketch, &["init", "--quiet"]).unwrap();
-        changes::start(&sketch).unwrap();
-        fs::write(sketch.join("hello.txt"), "Hello\nthere\n").unwrap();
+        let folder = cwd.join("made");
+        fs::create_dir_all(&folder).unwrap();
+        run_git(&folder, &["init", "--quiet"]).unwrap();
+        fs::write(folder.join("hello.txt"), "Hello\nthere\n").unwrap();
         let (sent, mut requests) = unbounded_channel();
 
-        let shown = call_now(SHOW_CHANGES, &json!({ "folder": "sketch" }), &cwd, &sent);
+        let shown = call_now(SHOW_CHANGES, &json!({ "folder": "made" }), &cwd, &sent);
 
         assert_eq!(shown["isError"], false);
         let told = shown["content"][0]["text"].as_str().unwrap();
@@ -3127,7 +2927,7 @@ mod tests {
             "{told}"
         );
         match requests.try_recv() {
-            Ok(ToolRequest::ShowChanges { folder }) => assert_eq!(folder, sketch),
+            Ok(ToolRequest::ShowChanges { folder: shown }) => assert_eq!(shown, folder),
             _ => panic!("the stage was not asked to show what changed"),
         }
     }
@@ -3402,12 +3202,12 @@ mod tests {
                 ServedAt {
                     port: 7423,
                     path: "/served/report/index.html".to_owned(),
-                    folder: Some(PathBuf::from("/work/report")),
+                    folder: PathBuf::from("/work/report"),
                 },
                 ServedAt {
                     port: 7423,
-                    path: "/scratch-1/index.html".to_owned(),
-                    folder: None,
+                    path: "/served/mock/index.html".to_owned(),
+                    folder: PathBuf::from("/work/mock"),
                 },
             ] {
                 let Some(ChatRequest::ServePage {
@@ -3434,14 +3234,8 @@ mod tests {
             said.contains("at port 7423 of that name, at /served/report/index.html"),
             "{said}"
         );
-        let sketched = serve(json!({ "page": "file:///sketches/scratch-1/index.html" })).await;
-        assert_eq!(sketched["isError"], false);
-        let said = sketched["content"][0]["text"].as_str().unwrap();
-        assert!(
-            said.starts_with("/sketches/scratch-1/index.html is in a sketch"),
-            "{said}"
-        );
-        assert!(said.contains("nothing more is served"), "{said}");
+        let addressed = serve(json!({ "page": "file:///work/mock/index.html" })).await;
+        assert_eq!(addressed["isError"], false);
         assert_eq!(
             window.await.unwrap(),
             [
@@ -3449,7 +3243,7 @@ mod tests {
                     PathBuf::from("/work/report/index.html"),
                     Some(PathBuf::from("/work/."))
                 ),
-                (PathBuf::from("/sketches/scratch-1/index.html"), None),
+                (PathBuf::from("/work/mock/index.html"), None),
             ]
         );
     }
@@ -3459,9 +3253,9 @@ mod tests {
         let at = ServedAt {
             port: 7423,
             path: "/served/report/".to_owned(),
-            folder: Some(PathBuf::from("/work/report")),
+            folder: PathBuf::from("/work/report"),
         };
-        let said = served_said(Path::new("/work/report"), &at, Some("mac.tail1234.ts.net"));
+        let said = served_said(&at, Some("mac.tail1234.ts.net"));
         assert!(
             said.contains(
                 "The phone opens the page at https://mac.tail1234.ts.net:7423/served/report/;"
@@ -3705,7 +3499,6 @@ mod tests {
             contract::SHOW_CONTRACT,
             check::CHECK_CONTRACT,
             RUN_COMMAND,
-            START_SKETCH,
             MAKE_WORKTREE,
             RENAME_CHAT,
         ] {

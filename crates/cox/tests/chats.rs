@@ -34,7 +34,6 @@ use coxd::agents::Agents as Choices;
 use coxd::chat::conversation::{
     Check, CheckState, Conversation, Entry, Goal, QUIET, State, WENT_ON, Wake, WokenBy,
 };
-use coxd::chat::sketch::Sketch;
 use coxd::chat::waits::Wait;
 use coxd::needs::Needs;
 use coxd::settings::Subagents;
@@ -1106,7 +1105,7 @@ async fn the_agent_gets_the_projects_instructions_with_the_first_line(cx: &mut T
     for agent in agents.borrow().iter() {
         let told = agent.told_by_cox();
         assert_eq!(told.len(), 1, "{told:?}");
-        assert!(told[0].contains("start_sketch"), "{told:?}");
+        assert!(told[0].contains("serve_page"), "{told:?}");
     }
     click(cx, "project-2");
     click(cx, "chat-2");
@@ -2682,57 +2681,46 @@ async fn an_agent_proposes_an_icon_which_the_project_has_once_the_human_sets_it(
 }
 
 /// Has the agent of the chat whose asks are at `from` propose the project
-/// `name`, starting from the sketch named `sketch`, if given, and
-/// answers where the project is to be, or why not, once it is told.
+/// `name`, and answers where the project is to be, or why not, once it is
+/// told.
 fn propose_project(
     asks: &Asks,
     from: usize,
     name: &str,
-    sketch: Option<&str>,
 ) -> tokio::sync::oneshot::Receiver<Result<PathBuf, String>> {
     let (answer, folder) = tokio::sync::oneshot::channel();
     asks.borrow()[from]
         .send(ChatRequest::ProposeProject {
             name: name.to_owned(),
             why: Some("We agreed on it.".to_owned()),
-            sketch: sketch.map(str::to_owned),
             answer,
         })
         .unwrap();
     folder
 }
 
-/// A chat of Cox's own where "hello" was said, which opened a sketch that
-/// made `index.html`, in a window that keeps its chats in `store`.
-struct Sketched {
+/// A chat of Cox's own where "hello" was said, in a window that keeps its
+/// chats in `store`.
+struct OfCoxsOwn {
     home: PathBuf,
     store: KeptStore,
     agents: Agents,
     asks: Asks,
     workspace: Entity<Workspace>,
-    /// The folder of the sketch.
-    made: PathBuf,
-    /// The chat that opened the sketch.
+    /// The chat.
     first: u64,
-    /// The name the human's list shows the sketch by.
-    sketch: String,
 }
 
-impl Sketched {
+impl OfCoxsOwn {
     /// Where a project named `name` is made.
     fn project(&self, name: &str) -> PathBuf {
         self.home.join("projects").join(name)
     }
 
-    /// Has the first chat's agent propose the project `name`, from the
-    /// sketch named `sketch`, if given, and answers what it is told.
-    async fn propose(
-        &self,
-        cx: &mut VisualTestContext,
-        name: &str,
-        sketch: Option<&str>,
-    ) -> Result<PathBuf, String> {
-        let told = propose_project(&self.asks, 0, name, sketch);
+    /// Has the chat's agent propose the project `name`, and answers what
+    /// it is told.
+    async fn propose(&self, cx: &mut VisualTestContext, name: &str) -> Result<PathBuf, String> {
+        let told = propose_project(&self.asks, 0, name);
         settled(cx, &self.workspace);
         told.await.unwrap()
     }
@@ -2758,114 +2746,67 @@ impl Sketched {
     }
 }
 
-/// Opens the window for the test named `name`, with a chat that opened a
-/// sketch, as [`Sketched`] says.
-async fn sketched<'a>(
+/// Opens the window for the test named `name`, with a chat of Cox's own,
+/// as [`OfCoxsOwn`] says.
+async fn of_cox_s_own<'a>(
     cx: &'a mut TestAppContext,
     name: &str,
-) -> (Sketched, &'a mut VisualTestContext) {
+) -> (OfCoxsOwn, &'a mut VisualTestContext) {
     let home = repository(&format!("{name}-home"));
     let store = kept_store(&format!("{name}-kept"));
     let (agents, asks, workspace, cx) =
         open_window_asking(cx, home.clone(), store.clone(), Resumes::Resume);
     cx.simulate_keystrokes("secondary-n");
     say(cx, &workspace, "hello").await;
-    let made = open_sketch(cx, &workspace, &asks, Sketch::Empty, 2).await;
-    std::fs::write(made.join("index.html"), "<p>shop</p>\n").unwrap();
-    // The sketch's turn ends, and the first chat hears of it, in real
-    // time: what a test does next comes after both, whenever they came.
-    let hears = shown(cx, &workspace);
-    wait_until(cx, &hears, |conversation| {
-        conversation.state() == State::Idle
-            && matches!(
-                conversation.entries(),
-                [.., Entry::Reports(_), Entry::Reply(_)]
-            )
-    })
-    .await;
-    let (first, sketch) = workspace.read_with(cx, |workspace, _| {
-        let mut chats = workspace.chats(0);
-        let first = chats.next().unwrap().key();
-        (first, chats.next().unwrap().name().to_owned())
-    });
-    let sketched = Sketched {
+    let first = workspace.read_with(cx, |workspace, _| workspace.chats(0).next().unwrap().key());
+    let own = OfCoxsOwn {
         home,
         store,
         agents,
         asks,
         workspace,
-        made,
         first,
-        sketch,
     };
-    (sketched, cx)
-}
-
-#[gpui::test]
-async fn a_project_from_a_chat_that_is_no_sketch_is_refused_naming_the_sketches(
-    cx: &mut TestAppContext,
-) {
-    let (sketched, cx) = sketched(cx, "propose-no-sketch").await;
-
-    let refused = sketched.propose(cx, "shop", Some("hello")).await;
-    assert!(
-        refused
-            .as_ref()
-            .is_err_and(|why| why.contains("is named \"hello\"")
-                && why.contains(&format!("\"{}\"", sketched.sketch))),
-        "{refused:?}"
-    );
+    (own, cx)
 }
 
 #[gpui::test]
 async fn a_proposed_project_shows_on_a_card_and_the_agent_hears_where_it_is_to_be(
     cx: &mut TestAppContext,
 ) {
-    let (sketched, cx) = sketched(cx, "propose-card").await;
+    let (own, cx) = of_cox_s_own(cx, "propose-card").await;
 
-    let market = sketched.propose(cx, "market", None).await;
-    assert_eq!(market, Ok(sketched.project("market")));
-    let shop = sketched.propose(cx, "shop", Some(&sketched.sketch)).await;
-    assert_eq!(shop, Ok(sketched.project("shop")));
-    let cards: Vec<(Option<PathBuf>, Option<String>)> = shown_entries(cx, &sketched.workspace)
-        .into_iter()
-        .filter_map(|entry| match entry {
+    let market = own.propose(cx, "market").await;
+    assert_eq!(market, Ok(own.project("market")));
+    let card = own.card(cx, 0);
+    let entries = shown_entries(cx, &own.workspace);
+    assert!(
+        matches!(
+            &entries[card],
             Entry::Proposal(Proposal {
-                proposed:
-                    Proposed::Project {
-                        sketch,
-                        sketch_name,
-                        ..
-                    },
+                proposed: Proposed::Project { name },
+                answer: None,
                 ..
-            }) => Some((sketch, sketch_name)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        cards,
-        [
-            (None, None),
-            (Some(sketched.made.clone()), Some(sketched.sketch.clone()))
-        ],
-        "the sketch goes by the name the human's list shows"
+            }) if name == "market"
+        ),
+        "{entries:?}"
     );
 }
 
 #[gpui::test]
 async fn dismissing_a_proposed_project_makes_nothing(cx: &mut TestAppContext) {
-    let (sketched, cx) = sketched(cx, "propose-dismiss").await;
-    sketched.propose(cx, "market", None).await.unwrap();
-    let card = sketched.card(cx, 0);
+    let (own, cx) = of_cox_s_own(cx, "propose-dismiss").await;
+    own.propose(cx, "market").await.unwrap();
+    let card = own.card(cx, 0);
 
     click(
         cx,
         Box::leak(format!("dismiss-project-{card}").into_boxed_str()),
     );
-    settled(cx, &sketched.workspace);
-    assert!(!sketched.project("market").exists());
-    assert_eq!(sketched.store.projects().unwrap(), []);
-    let entries = shown_entries(cx, &sketched.workspace);
+    settled(cx, &own.workspace);
+    assert!(!own.project("market").exists());
+    assert_eq!(own.store.projects().unwrap(), []);
+    let entries = shown_entries(cx, &own.workspace);
     assert!(
         matches!(
             &entries[card],
@@ -2880,33 +2821,31 @@ async fn dismissing_a_proposed_project_makes_nothing(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-async fn making_a_proposed_project_moves_the_chat_and_its_sketch_into_it(cx: &mut TestAppContext) {
-    let (sketched, cx) = sketched(cx, "propose-make").await;
-    sketched
-        .propose(cx, "shop", Some(&sketched.sketch))
-        .await
-        .unwrap();
-    let card = sketched.card(cx, 0);
+async fn making_a_proposed_project_moves_the_chat_into_it(cx: &mut TestAppContext) {
+    let (own, cx) = of_cox_s_own(cx, "propose-make").await;
+    own.propose(cx, "shop").await.unwrap();
+    let card = own.card(cx, 0);
 
     click(
         cx,
         Box::leak(format!("make-project-{card}").into_boxed_str()),
     );
-    settled(cx, &sketched.workspace);
-    let shop = sketched.project("shop");
-    assert_moved(&sketched.made.join("index.html"), "<p>shop</p>\n", &shop);
-    let kept = sketched.store.projects().unwrap();
+    settled(cx, &own.workspace);
+    let shop = own.project("shop");
+    assert!(shop.is_dir());
+    assert!(!shop.join("directories").exists());
+    let kept = own.store.projects().unwrap();
     assert_eq!(kept.len(), 1);
     assert_eq!(kept[0].folder, shop);
-    let chats = sketched.store.chats().unwrap();
-    assert_eq!(chats.len(), 2);
+    let chats = own.store.chats().unwrap();
+    assert_eq!(chats.len(), 1);
     assert!(chats.iter().all(|chat| chat.project == Some(kept[0].id)));
-    sketched.workspace.read_with(cx, |workspace, _| {
+    own.workspace.read_with(cx, |workspace, _| {
         assert_eq!(workspace.chats(0).count(), 0);
-        assert_eq!(workspace.chats(1).count(), 2);
-        assert_eq!(workspace.shown().map(Chat::key), Some(sketched.first));
+        assert_eq!(workspace.chats(1).count(), 1);
+        assert_eq!(workspace.shown().map(Chat::key), Some(own.first));
     });
-    let entries = shown_entries(cx, &sketched.workspace);
+    let entries = shown_entries(cx, &own.workspace);
     assert!(
         matches!(
             &entries[card],
@@ -2929,23 +2868,23 @@ async fn making_a_proposed_project_moves_the_chat_and_its_sketch_into_it(cx: &mu
 async fn a_chat_moved_into_a_project_goes_on_in_its_folder_and_proposes_no_other(
     cx: &mut TestAppContext,
 ) {
-    let (sketched, cx) = sketched(cx, "propose-moved").await;
-    sketched.propose(cx, "shop", None).await.unwrap();
-    let card = sketched.card(cx, 0);
+    let (own, cx) = of_cox_s_own(cx, "propose-moved").await;
+    own.propose(cx, "shop").await.unwrap();
+    let card = own.card(cx, 0);
     click(
         cx,
         Box::leak(format!("make-project-{card}").into_boxed_str()),
     );
-    settled(cx, &sketched.workspace);
+    settled(cx, &own.workspace);
 
-    say(cx, &sketched.workspace, "go on").await;
+    say(cx, &own.workspace, "go on").await;
     assert_eq!(
-        sketched.agents.borrow().last().unwrap().cwd(),
-        Some(sketched.project("shop"))
+        own.agents.borrow().last().unwrap().cwd(),
+        Some(own.project("shop"))
     );
-    let last = sketched.asks.borrow().len() - 1;
-    let again = propose_project(&sketched.asks, last, "shop-2", None);
-    settled(cx, &sketched.workspace);
+    let last = own.asks.borrow().len() - 1;
+    let again = propose_project(&own.asks, last, "shop-2");
+    settled(cx, &own.workspace);
     let again = again.await.unwrap();
     assert!(
         again
@@ -2953,53 +2892,6 @@ async fn a_chat_moved_into_a_project_goes_on_in_its_folder_and_proposes_no_other
             .is_err_and(|why| why.contains("in a project already")),
         "{again:?}"
     );
-}
-
-#[gpui::test]
-async fn a_sketch_proposes_a_project_of_what_it_made_with_the_chat_it_was_opened_under(
-    cx: &mut TestAppContext,
-) {
-    let home = repository("sketch-proposes-home");
-    let store = kept_store("sketch-proposes-kept");
-    let (_, asks, workspace, cx) =
-        open_window_asking(cx, home.clone(), store.clone(), Resumes::Resume);
-    cx.simulate_keystrokes("secondary-n");
-    say(cx, &workspace, "hello").await;
-    let made = open_sketch(cx, &workspace, &asks, Sketch::Empty, 2).await;
-    std::fs::write(made.join("index.html"), "<p>shop</p>\n").unwrap();
-    let sketch = workspace.read_with(cx, |workspace, _| {
-        workspace.chats(0).nth(1).unwrap().name().to_owned()
-    });
-
-    // The sketch's agent names no sketch: it is the sketch.
-    let shop = propose_project(&asks, 1, "shop", None);
-    settled(cx, &workspace);
-    let shop = shop.await.unwrap().unwrap();
-    click(cx, "chat-2");
-    let at = shown_entries(cx, &workspace)
-        .iter()
-        .position(|entry| {
-            matches!(entry, Entry::Proposal(Proposal {
-                proposed: Proposed::Project { sketch_name: Some(name), .. },
-                ..
-            }) if *name == sketch)
-        })
-        .expect("the card names the sketch");
-    click(cx, Box::leak(format!("make-project-{at}").into_boxed_str()));
-    settled(cx, &workspace);
-
-    // What it made is kept apart, a source of the project's, and the
-    // chat it was opened under goes into the project with it.
-    assert_moved(&made.join("index.html"), "<p>shop</p>\n", &shop);
-    let kept = store.projects().unwrap();
-    assert_eq!(kept.len(), 1);
-    let chats = store.chats().unwrap();
-    assert_eq!(chats.len(), 2);
-    assert!(chats.iter().all(|chat| chat.project == Some(kept[0].id)));
-    workspace.read_with(cx, |workspace, _| {
-        assert_eq!(workspace.chats(0).count(), 0);
-        assert_eq!(workspace.chats(1).count(), 2);
-    });
 }
 
 /// Makes a Git repository at `folder` with one commit, on `main`.
@@ -4723,7 +4615,6 @@ async fn opened_by_an_agent<'a>(
             agent: None,
             model: None,
             goal: None,
-            sketch: None,
             within: Box::default(),
             brief: Box::default(),
             answer,
@@ -4861,7 +4752,6 @@ async fn opened_on(
             agent: None,
             model: None,
             goal: None,
-            sketch: None,
             within: Box::default(),
             brief: Box::default(),
             answer,
@@ -5000,7 +4890,6 @@ async fn a_chat_opened_by_a_chat_is_allowed_no_more_than_it(cx: &mut TestAppCont
             agent: None,
             model: None,
             goal: None,
-            sketch: None,
             within: Box::default(),
             brief: Box::default(),
             answer,
@@ -5032,781 +4921,6 @@ fn repository(name: &str) -> PathBuf {
     git(&home, &["add", "."]);
     git(&home, &["commit", "-q", "-m", "first"]);
     home
-}
-
-/// Checks that the bundle the note `note` of a discarded sketch names makes
-/// the sketch again, with `file` holding `text`, and takes it away.
-fn assert_made_again(note: &str, file: &str, text: &str) {
-    let bundle = note
-        .split_once("kept in ")
-        .and_then(|(_, rest)| rest.split_once(", which"))
-        .map_or_else(|| panic!("{note}"), |(bundle, _)| PathBuf::from(bundle));
-    let again = scratch::folder("sketch-made-again");
-    let (bundle_path, again_path) = (bundle.display().to_string(), again.display().to_string());
-    git(
-        bundle.parent().unwrap(),
-        &["clone", "-q", &bundle_path, &again_path],
-    );
-    assert_eq!(std::fs::read_to_string(again.join(file)).unwrap(), text);
-    let _ = std::fs::remove_file(&bundle);
-}
-
-/// Waits until `made`, made in a sketch the human discards, is gone with
-/// the sketch's folder, once the sketch's agent has summed the sketch up.
-async fn wait_for_discarded(
-    cx: &mut VisualTestContext,
-    workspace: &Entity<Workspace>,
-    made: &std::path::Path,
-) {
-    let (_waiting, timeout) = given_up();
-    let made = made.to_owned();
-    tokio::select! {
-        () = cx.condition(workspace, move |_, _| !made.exists()) => {}
-        _ = timeout => panic!("the sketch was never discarded"),
-    }
-}
-
-/// Opens a sketch that starts from `sketch` from the first chat, as the
-/// chat's agent would, waits for the list to hold `count` chats, and
-/// answers the folder the sketch works in.
-async fn open_sketch(
-    cx: &mut VisualTestContext,
-    workspace: &Entity<Workspace>,
-    asks: &Asks,
-    sketch: Sketch,
-    count: usize,
-) -> PathBuf {
-    let (answer, opened) = tokio::sync::oneshot::channel();
-    asks.borrow()[0]
-        .send(ChatRequest::OpenChat {
-            text: "try it".to_owned(),
-            title: None,
-            setup: Setup::default(),
-            agent: None,
-            model: None,
-            goal: None,
-            sketch: Some(sketch),
-            within: Box::default(),
-            brief: Box::default(),
-            answer,
-        })
-        .unwrap();
-    cx.condition(workspace, move |workspace, _| {
-        workspace.chats(0).count() == count
-    })
-    .await;
-    let folder = opened
-        .await
-        .unwrap()
-        .unwrap()
-        .folder
-        .expect("a sketch's folder");
-    let sketches = coxd::storage::path(coxd::storage::Kept::Sketches).unwrap();
-    assert!(folder.starts_with(&sketches), "{}", folder.display());
-    settle_on(cx, workspace).await;
-    folder
-}
-
-#[gpui::test]
-async fn a_sketch_an_agent_opens_waits_for_the_human_once_its_turn_ends(cx: &mut TestAppContext) {
-    let (sketched, cx) = sketched(cx, "sketch-waits").await;
-    let workspace = &sketched.workspace;
-    let key = workspace.read_with(cx, |workspace, _| workspace.chats(0).nth(1).unwrap().key());
-    let view = workspace.update(cx, |workspace, cx| workspace.watch(key, cx).unwrap());
-    wait_for_turn(cx, &view).await;
-    assert!(unread(cx, workspace, key), "the human ends a sketch");
-}
-
-#[gpui::test]
-async fn a_sketch_works_in_a_folder_apart_from_the_project(cx: &mut TestAppContext) {
-    let home = repository("sketch-home");
-    let store = kept_store("sketch-kept");
-    let (agents, asks, workspace, cx) =
-        open_window_asking(cx, home.clone(), store.clone(), Resumes::Resume);
-    cx.simulate_keystrokes("secondary-n");
-    say(cx, &workspace, "hello").await;
-
-    let folder = open_sketch(cx, &workspace, &asks, Sketch::Project, 2).await;
-    assert_eq!(
-        std::fs::read_to_string(folder.join("main.rs")).unwrap(),
-        "fn main() {}\n"
-    );
-    // Its agent works there, changes files unasked, and the human is
-    // told where.
-    let child = view_at(cx, &workspace, 1);
-    wait_for_turn(cx, &child).await;
-    assert_eq!(agents.borrow()[1].cwd(), Some(folder.clone()));
-    let entries = entries(cx, &child);
-    assert!(
-        entries.iter().any(
-            |entry| matches!(entry, Entry::Note(note) if note.starts_with("Sketch: works in"))
-        ),
-        "{entries:?}"
-    );
-    let setup = workspace.read_with(cx, |workspace, _| {
-        workspace.chats(0).nth(1).unwrap().setup().cloned().unwrap()
-    });
-    assert_eq!(setup.folder.as_ref(), Some(&folder));
-    assert_eq!(setup.sketch, Some(Sketch::Project));
-    assert!(setup.policy.allow.contains(&"edit:*".to_owned()));
-    assert_eq!(setup.policy.within.as_ref(), Some(&folder));
-
-    // A sketch from nothing works in an empty repository of its own.
-    let empty = open_sketch(cx, &workspace, &asks, Sketch::Empty, 3).await;
-    assert!(empty.join(".git").is_dir());
-    assert!(!empty.join("main.rs").exists());
-}
-
-#[gpui::test]
-async fn a_chat_opens_a_sketch_beside_it(cx: &mut TestAppContext) {
-    let home = repository("sketch-beside-home");
-    let store = kept_store("sketch-beside-kept");
-    let (agents, asks, workspace, cx) =
-        open_window_asking(cx, home.clone(), store.clone(), Resumes::Resume);
-    cx.simulate_keystrokes("secondary-n");
-    say(cx, &workspace, "hello").await;
-    let start = |cx: &mut VisualTestContext, from: usize| {
-        let (answer, made) = tokio::sync::oneshot::channel();
-        asks.borrow()[from]
-            .send(ChatRequest::StartSketch {
-                sketch: Sketch::Project,
-                directory: None,
-                what: "A warmer greeting.".to_owned(),
-                show: false,
-                answer,
-            })
-            .unwrap();
-        cx.run_until_parked();
-        made
-    };
-
-    // The sketch opens as a chat of its own, under the chat, whose agent
-    // works in the sketch's folder, told what the chat talked through and
-    // what it tries.
-    let opened = start(cx, 0).await.unwrap().unwrap();
-    let folder = opened.folder.clone().expect("a sketch's folder");
-    let sketches = coxd::storage::path(coxd::storage::Kept::Sketches).unwrap();
-    assert!(folder.starts_with(&sketches), "{}", folder.display());
-    assert_eq!(opened.name, "A warmer greeting.");
-    cx.condition(&workspace, |workspace, _| workspace.chats(0).count() == 2)
-        .await;
-    let sketch = view_at(cx, &workspace, 1);
-    let (parent, setup, shown_view) = workspace.read_with(cx, |workspace, _| {
-        (
-            workspace.chats(0).next().unwrap().setup().cloned(),
-            workspace.chats(0).nth(1).unwrap().setup().cloned().unwrap(),
-            workspace.shown().and_then(Chat::view).cloned(),
-        )
-    });
-    wait_for_turn(cx, &sketch).await;
-    assert_eq!(agents.borrow().len(), 2);
-    assert_eq!(agents.borrow()[1].cwd(), Some(folder.clone()));
-    let told = agents.borrow()[1].prompts().concat();
-    assert!(
-        told.contains("This sketch was opened beside a chat"),
-        "{told}"
-    );
-    assert!(told.contains("[human]\nhello"), "{told}");
-    assert!(told.contains("You work in a sketch now"), "{told}");
-    assert_eq!(setup.sketch, Some(Sketch::Project));
-    assert_eq!(setup.folder.as_ref(), Some(&folder));
-    assert!(setup.policy.allow.contains(&"edit:*".to_owned()));
-    assert_eq!(setup.policy.within.as_ref(), Some(&folder));
-    // The chat stays in the project, shown, and notes the sketch.
-    assert!(parent.is_none_or(|setup| setup.sketch.is_none() && setup.folder.is_none()));
-    assert_eq!(agents.borrow()[0].cwd(), Some(home.clone()));
-    let first = shown_view.unwrap();
-    let entries = entries(cx, &first);
-    assert!(
-        entries.iter().any(|entry| matches!(entry, Entry::Aside(note)
-            if note.starts_with(&format!("Sketch: chat {} opens beside this chat", opened.number)))),
-        "{entries:?}"
-    );
-    assert_eq!(
-        names(cx, &workspace),
-        listed(&[("Cox", &["hello", "A warmer greeting."])])
-    );
-
-    // A sketch does not open a sketch beside it.
-    let again = start(cx, 1).await.unwrap();
-    assert!(
-        again
-            .as_ref()
-            .is_err_and(|error| error.contains("a sketch already")),
-        "{again:?}"
-    );
-}
-
-#[gpui::test]
-async fn the_human_starts_a_sketch_of_what_they_would_have_tried(cx: &mut TestAppContext) {
-    let home = repository("sketch-human-home");
-    let store = kept_store("sketch-human-kept");
-    let (agents, _asks, workspace, cx) =
-        open_window_asking(cx, home.clone(), store.clone(), Resumes::Resume);
-    cx.simulate_keystrokes("secondary-n");
-    say(cx, &workspace, "hello").await;
-
-    // "Start sketch…" opens the input on the chat; Escape closes it, and
-    // the chat stays as it was.
-    workspace.update_in(cx, |workspace, window, cx| {
-        workspace.edit_sketch(0, window, cx);
-    });
-    let view = shown(cx, &workspace);
-    let from = view.read_with(cx, |view, _| view.sketch_input().map(|(_, from)| from));
-    // The project is a Git repository, so the sketch starts from it.
-    assert_eq!(from, Some(Sketch::Project));
-    click(cx, "sketch-from");
-    let from = view.read_with(cx, |view, _| view.sketch_input().map(|(_, from)| from));
-    assert_eq!(from, Some(Sketch::Empty));
-    cx.simulate_keystrokes("escape");
-    view.read_with(cx, |view, _| assert!(view.sketch_input().is_none()));
-    assert_eq!(agents.borrow().len(), 1);
-
-    // Where the human says what to try, Enter opens a sketch of it beside
-    // the chat, and shows it.
-    right_click(cx, "chat-1");
-    click(cx, "start-sketch");
-    cx.simulate_input("Whether the greeting can name the user.");
-    cx.simulate_keystrokes("enter");
-    cx.run_until_parked();
-    cx.condition(&workspace, |workspace, _| workspace.chats(0).count() == 2)
-        .await;
-    let sketch = shown(cx, &workspace);
-    assert_ne!(sketch, view);
-    wait_for_turn(cx, &sketch).await;
-    let setup = workspace.read_with(cx, |workspace, _| {
-        workspace.chats(0).nth(1).unwrap().setup().cloned().unwrap()
-    });
-    assert_eq!(setup.sketch, Some(Sketch::Project));
-    let folder = setup.folder.unwrap();
-    assert_eq!(agents.borrow().last().unwrap().cwd(), Some(folder.clone()));
-    assert_eq!(
-        names(cx, &workspace),
-        listed(&[("Cox", &["hello", "Whether the greeting can name the user."])])
-    );
-    let entries = entries(cx, &sketch);
-    assert!(
-        entries.iter().any(|entry| matches!(entry, Entry::Cox(line)
-            if line.starts_with("You work in a sketch now")
-                && line.ends_with("Whether the greeting can name the user."))),
-        "{entries:?}"
-    );
-
-    // A sketch does not open a sketch beside it.
-    workspace.update_in(cx, |workspace, window, cx| {
-        workspace.edit_sketch(1, window, cx);
-    });
-    sketch.read_with(cx, |view, _| assert!(view.sketch_input().is_none()));
-}
-
-#[gpui::test]
-async fn an_ended_sketch_goes_on_in_the_project(cx: &mut TestAppContext) {
-    let home = repository("sketch-on-home");
-    let store = kept_store("sketch-on-kept");
-    let (agents, asks, workspace, cx) =
-        open_window_asking(cx, home.clone(), store.clone(), Resumes::Resume);
-    cx.simulate_keystrokes("secondary-n");
-    say(cx, &workspace, "hello").await;
-    let folder = open_sketch(cx, &workspace, &asks, Sketch::Project, 2).await;
-    // The sketch's agent opens a chat, which works in the sketch's folder.
-    let (answer, _opened) = tokio::sync::oneshot::channel();
-    asks.borrow()[1]
-        .send(ChatRequest::OpenChat {
-            text: "help".to_owned(),
-            title: None,
-            setup: Setup::default(),
-            agent: None,
-            model: None,
-            goal: None,
-            sketch: None,
-            within: Box::default(),
-            brief: Box::default(),
-            answer,
-        })
-        .unwrap();
-    cx.condition(&workspace, |workspace, _| workspace.chats(0).count() == 3)
-        .await;
-    let opened = view_at(cx, &workspace, 2);
-    workspace.read_with(cx, |workspace, _| {
-        let chat = workspace.chats(0).nth(2).unwrap();
-        assert_eq!(chat.setup().unwrap().folder.as_ref(), Some(&folder));
-    });
-    wait_for_turn(cx, &opened).await;
-    let agent = Arc::clone(&agents.borrow()[1]);
-    let sketch = view_at(cx, &workspace, 1);
-    wait_for_report(cx, &agent, &sketch).await;
-
-    // Discarded while its turn goes on, the sketch waits for the turn to
-    // end, and for its agent to sum it up.
-    workspace.update_in(cx, |workspace, window, cx| workspace.show(1, window, cx));
-    let sketch = shown(cx, &workspace);
-    cx.simulate_input("slow");
-    cx.simulate_keystrokes("enter");
-    settle_until(cx, |_| agent.did(&Event::Held)).await;
-    workspace.update_in(cx, |workspace, window, cx| {
-        workspace.end_sketch_as(1, own_ending("Discard sketch"), window, cx);
-    });
-    settled(cx, &workspace);
-    let last = sketch.read_with(cx, |view, _| {
-        assert_eq!(view.conversation().state(), State::Busy);
-        view.conversation().entries().last().cloned()
-    });
-    assert!(
-        matches!(&last, Some(Entry::Aside(note)) if note.contains("once this turn ends")),
-        "{last:?}"
-    );
-    assert!(folder.exists());
-    agent.go_on();
-    wait_for_discarded(cx, &workspace, &folder).await;
-    let prompts = agents.borrow()[1].prompts();
-    assert!(
-        prompts
-            .last()
-            .is_some_and(|prompt| prompt.starts_with("The human discards this sketch")),
-        "{prompts:?}"
-    );
-    // Both close, and are set up to work in the project, asking the human.
-    let setups = workspace.read_with(cx, |workspace, _| {
-        workspace
-            .chats(0)
-            .skip(1)
-            .map(|chat| (chat.is_open(), chat.setup().cloned().unwrap()))
-            .collect::<Vec<_>>()
-    });
-    for (open, setup) in setups {
-        assert_eq!((open, setup.folder, setup.sketch), (false, None, None));
-        assert_eq!(setup.policy, Policy::default());
-    }
-    let last = opened.read_with(cx, |view, _| {
-        assert_eq!(view.conversation().state(), State::Closed);
-        view.conversation().entries().last().cloned()
-    });
-    assert!(
-        matches!(&last, Some(Entry::Note(note)) if note.contains("has ended")),
-        "{last:?}"
-    );
-
-    // The chat the sketch was opened beside is shown; a line sent to the
-    // sketch's chat starts its agent again, in the project.
-    let first = view_at(cx, &workspace, 0);
-    assert_eq!(shown(cx, &workspace), first);
-    workspace.update_in(cx, |workspace, window, cx| workspace.show(1, window, cx));
-    let started = agents.borrow().len();
-    let sketch = shown(cx, &workspace);
-    cx.simulate_input("go on");
-    cx.simulate_keystrokes("enter");
-    // The agent started again is told the sketch's conversation, its slow
-    // line with it.
-    settle_until(cx, |_| {
-        let agents = agents.borrow();
-        agents.len() > started && agents.last().unwrap().did(&Event::Held)
-    })
-    .await;
-    agents.borrow().last().unwrap().go_on();
-    wait_for_turn(cx, &sketch).await;
-    assert_eq!(agents.borrow().last().unwrap().cwd(), Some(home.clone()));
-    let open = workspace.read_with(cx, |workspace, _| {
-        workspace.chats(0).nth(1).unwrap().is_open()
-    });
-    assert!(open);
-}
-
-/// Waits until `agent`, of the chat `view`, has heard the report of a
-/// subagent it ran, in a turn of its own, and that turn ended.
-async fn wait_for_report(cx: &mut VisualTestContext, agent: &FakeAgent, view: &Entity<ChatView>) {
-    settle_until(cx, |_| {
-        agent
-            .prompts()
-            .iter()
-            .any(|prompt| prompt.starts_with("The subagent"))
-    })
-    .await;
-    wait_for_turn(cx, view).await;
-}
-
-/// The way to end a sketch of Cox's own workflow named `name`.
-fn own_ending(name: &str) -> workflow::Ending {
-    workflow::sketch_in(None)
-        .endings
-        .into_iter()
-        .find(|ending| ending.name == name)
-        .unwrap()
-}
-
-/// A sketch of the project, which changed `main.rs`, ended as the human's
-/// own workflow says, with its ending "Rewrite in project", chosen from the
-/// menu of the right button.
-struct EndedAsTheHumansOwn {
-    home: PathBuf,
-    agents: Agents,
-    workspace: Entity<Workspace>,
-    /// The folder the sketch worked in.
-    folder: PathBuf,
-    /// What the sketch's agent said last.
-    summary: String,
-}
-
-impl EndedAsTheHumansOwn {
-    /// The name of the ref that keeps what the sketch changed.
-    fn kept(&self) -> String {
-        format!(
-            "refs/cox/discarded/{}",
-            self.folder.file_name().unwrap().to_string_lossy()
-        )
-    }
-}
-
-async fn end_as_the_human_s_own<'a>(
-    cx: &'a mut TestAppContext,
-    name: &str,
-) -> (EndedAsTheHumansOwn, &'a mut VisualTestContext) {
-    let home = repository(&format!("{name}-home"));
-    let store = kept_store(&format!("{name}-kept"));
-    let (agents, asks, workspace, cx) =
-        open_window_asking(cx, home.clone(), store, Resumes::Resume);
-    cx.simulate_keystrokes("secondary-n");
-    say(cx, &workspace, "hello").await;
-    let folder = open_sketch(cx, &workspace, &asks, Sketch::Project, 2).await;
-    let sketch = view_at(cx, &workspace, 1);
-    wait_for_turn(cx, &sketch).await;
-    let summary = entries(cx, &sketch)
-        .iter()
-        .rev()
-        .find_map(|entry| match entry {
-            Entry::Reply(text) => Some(text.clone()),
-            _ => None,
-        })
-        .unwrap();
-    // The workflow is one of the test's own, where this Cox keeps what
-    // lasts, rather than the human's in their home.
-    let workflow = scratch::data().join("workflow");
-    coxd::settings::keep(
-        "workflow",
-        Some(serde_json::Value::String(workflow.display().to_string())),
-    )
-    .unwrap();
-    let then = workflow.join("sketch/rewrite.md");
-    std::fs::create_dir_all(then.parent().unwrap()).unwrap();
-    std::fs::write(&then, "Rewrite what {kept} shows, from: {summary}\n").unwrap();
-    std::fs::write(
-        workflow.join("sketch.json"),
-        r#"{"endings": [{"name": "Rewrite in project", "from": "project", "keep": "ref",
-            "then": "sketch/rewrite.md", "goal": "$ true"}]}"#,
-    )
-    .unwrap();
-    std::fs::write(folder.join("main.rs"), "fn main() { sketch() }\n").unwrap();
-
-    right_click(cx, "chat-2");
-    click(cx, "sketch-ending-0");
-    settled(cx, &workspace);
-    wait_for_discarded(cx, &workspace, &folder).await;
-    settle(cx).await;
-    let ended = EndedAsTheHumansOwn {
-        home,
-        agents,
-        workspace,
-        folder,
-        summary,
-    };
-    (ended, cx)
-}
-
-#[gpui::test]
-async fn an_ending_of_the_human_s_own_keeps_what_the_sketch_changed_apart(cx: &mut TestAppContext) {
-    let (ended, cx) = end_as_the_human_s_own(cx, "sketch-own-kept").await;
-
-    assert_eq!(
-        git(&ended.home, &["show", &format!("{}:main.rs", ended.kept())]),
-        "fn main() { sketch() }\n"
-    );
-    assert_eq!(
-        std::fs::read_to_string(ended.home.join("main.rs")).unwrap(),
-        "fn main() {}\n",
-        "the project is as it was"
-    );
-    let endings = ended
-        .workspace
-        .read_with(cx, |workspace, _| workspace.endings(1));
-    assert!(
-        endings.is_empty(),
-        "an ended sketch ends no more: {endings:?}"
-    );
-}
-
-#[gpui::test]
-async fn an_ending_of_the_human_s_own_shows_the_chat_beside_with_the_ending_s_goal(
-    cx: &mut TestAppContext,
-) {
-    let (ended, cx) = end_as_the_human_s_own(cx, "sketch-own-goal").await;
-
-    assert_eq!(
-        goals(cx, &ended.workspace, 0),
-        [Some(KeptGoal::Command("true".to_owned())), None]
-    );
-    let first = shown(cx, &ended.workspace);
-    assert_eq!(first, view_at(cx, &ended.workspace, 0));
-    let entries = entries(cx, &first);
-    assert!(
-        entries
-            .iter()
-            .any(|entry| matches!(entry, Entry::Aside(note)
-            if note.contains("ended: The sketch is discarded"))),
-        "{entries:?}"
-    );
-}
-
-#[gpui::test]
-async fn an_ending_of_the_human_s_own_tells_the_chat_beside_what_its_then_says(
-    cx: &mut TestAppContext,
-) {
-    let (ended, cx) = end_as_the_human_s_own(cx, "sketch-own-then").await;
-
-    let told = format!(
-        "Rewrite what {} shows, from: {}",
-        ended.kept(),
-        ended.summary
-    );
-    let agents = ended.agents.clone();
-    let home = ended.home.clone();
-    let (_waiting, timeout) = given_up();
-    tokio::select! {
-        () = cx.condition(&ended.workspace, move |_, _| {
-            let agent = &agents.borrow()[0];
-            agent.cwd().as_ref() == Some(&home)
-                && agent
-                    .prompts()
-                    .last()
-                    .is_some_and(|prompt| prompt.contains(&told))
-        }) => {}
-        _ = timeout => panic!("the chat beside was never told what the ending's then says"),
-    }
-}
-
-/// A chat of Cox's own where "hello" was said, which opened a sketch of
-/// the project, then a sketch from nothing, which made `made.txt`.
-struct TwoSketches {
-    home: PathBuf,
-    workspace: Entity<Workspace>,
-    /// What the sketch from nothing made.
-    made: PathBuf,
-}
-
-async fn two_sketches<'a>(
-    cx: &'a mut TestAppContext,
-    name: &str,
-) -> (TwoSketches, &'a mut VisualTestContext) {
-    let home = repository(&format!("{name}-home"));
-    let store = kept_store(&format!("{name}-kept"));
-    let (_agents, asks, workspace, cx) =
-        open_window_asking(cx, home.clone(), store, Resumes::Resume);
-    cx.simulate_keystrokes("secondary-n");
-    say(cx, &workspace, "hello").await;
-    open_sketch(cx, &workspace, &asks, Sketch::Project, 2).await;
-    let empty = open_sketch(cx, &workspace, &asks, Sketch::Empty, 3).await;
-    let made = empty.join("made.txt");
-    std::fs::write(&made, "made in the sketch\n").unwrap();
-    let sketches = TwoSketches {
-        home,
-        workspace,
-        made,
-    };
-    (sketches, cx)
-}
-
-/// Discards the sketch from nothing of `sketches` from the menu of the
-/// right button, as Cox's own workflow offers, and waits until what it
-/// made is gone. Another test may make a sketch from nothing in a folder
-/// of the same name once this one is gone, so what goes is what this
-/// sketch made.
-async fn discard_from_the_menu(cx: &mut VisualTestContext, sketches: &TwoSketches) {
-    right_click(cx, "chat-3");
-    click(cx, "sketch-ending-1");
-    wait_for_discarded(cx, &sketches.workspace, &sketches.made).await;
-}
-
-#[gpui::test]
-async fn cox_s_own_workflow_opens_only_a_sketch_from_nothing_as_a_project(cx: &mut TestAppContext) {
-    let (sketches, cx) = two_sketches(cx, "sketch-own-endings").await;
-    let names = |cx: &mut VisualTestContext, index: usize| {
-        sketches.workspace.read_with(cx, |workspace, _| {
-            workspace
-                .endings(index)
-                .into_iter()
-                .map(|ending| ending.name)
-                .collect::<Vec<_>>()
-        })
-    };
-
-    assert_eq!(names(cx, 1), ["Discard sketch"]);
-    assert_eq!(names(cx, 2), ["Open as project", "Discard sketch"]);
-}
-
-#[gpui::test]
-async fn a_discarded_sketch_closes_summed_up_and_keeps_what_it_made_in_a_bundle(
-    cx: &mut TestAppContext,
-) {
-    let (sketches, cx) = two_sketches(cx, "sketch-discard").await;
-
-    discard_from_the_menu(cx, &sketches).await;
-    let view = view_at(cx, &sketches.workspace, 2);
-    let (open, state) = sketches.workspace.read_with(cx, |workspace, cx| {
-        let chat = workspace.chats(0).nth(2).unwrap();
-        (chat.is_open(), view.read(cx).conversation().state())
-    });
-    assert!(!open);
-    assert_eq!(state, State::Closed);
-    let entries = entries(cx, &view);
-    assert!(
-        entries.iter().any(|entry| matches!(
-            entry,
-            Entry::Cox(line) if line.starts_with("The human discards this sketch")
-        )),
-        "its agent sums it up first, asked in the human's place: {entries:?}"
-    );
-    let Some(Entry::Note(note)) = entries.last() else {
-        panic!("{entries:?}");
-    };
-    assert_made_again(note, "made.txt", "made in the sketch\n");
-}
-
-#[gpui::test]
-async fn a_discarded_sketch_is_a_source_of_the_human_s_saying_how_it_ended(
-    cx: &mut TestAppContext,
-) {
-    let (sketches, cx) = two_sketches(cx, "sketch-discard-source").await;
-
-    discard_from_the_menu(cx, &sketches).await;
-    let source = sketch_source(&sketches.home.join("raw"));
-    assert!(source.contains("## How it ended\n\n"), "{source}");
-    assert!(
-        source.contains("[cox]\nThe human discards this sketch"),
-        "{source}"
-    );
-    let view = view_at(cx, &sketches.workspace, 2);
-    let entries = entries(cx, &view);
-    let Some(Entry::Note(note)) = entries.last() else {
-        panic!("{entries:?}");
-    };
-    assert!(
-        note.contains("What it did is kept as the source sketches/"),
-        "{note}"
-    );
-}
-
-#[gpui::test]
-async fn the_chat_beside_a_discarded_sketch_asks_to_keep_what_it_found_in_the_wiki(
-    cx: &mut TestAppContext,
-) {
-    let (sketches, cx) = two_sketches(cx, "sketch-discard-wiki").await;
-    let workspace = sketches.workspace.clone();
-
-    discard_from_the_menu(cx, &sketches).await;
-    let beside = shown(cx, &workspace);
-    let sketch = view_at(cx, &workspace, 2);
-    let sketch_kept =
-        workspace.read_with(cx, |workspace, _| workspace.chats(0).nth(2).unwrap().kept());
-    assert!(sketch_kept.is_some());
-    let asked = entries(cx, &beside);
-    let at = asked.len() - 1;
-    assert!(
-        matches!(&asked[at], Entry::Keep { why, chat, kept: None }
-            if why.starts_with("The sketch \"") && why.ends_with("\" ended.") && chat == &sketch_kept),
-        "{asked:?}"
-    );
-    cx.run_until_parked();
-    click(cx, Box::leak(format!("keep-in-wiki-{at}").into_boxed_str()));
-    wait_for_turn(cx, &sketch).await;
-    let save = workflow::WIKI_SAVE.say(&[]);
-    assert!(
-        entries(cx, &sketch).contains(&Entry::Cox(save)),
-        "the sketch's own agent, which found it, is asked to keep it"
-    );
-}
-
-#[gpui::test]
-async fn a_sketch_from_nothing_opens_as_a_project_of_its_own_no_longer_discarded(
-    cx: &mut TestAppContext,
-) {
-    let (sketches, cx) = two_sketches(cx, "sketch-open").await;
-
-    right_click(cx, "chat-3");
-    click(cx, "sketch-ending-0");
-    // As a discard chosen from a menu drawn before would.
-    sketches.workspace.update_in(cx, |workspace, window, cx| {
-        workspace.end_sketch_as(2, own_ending("Discard sketch"), window, cx);
-    });
-    settled(cx, &sketches.workspace);
-    assert!(!sketches.made.exists());
-    let project = opened_as_project(cx, &sketches.workspace, &sketches.home, 2);
-    let source = sketch_source(&project.join("raw"));
-    assert!(
-        source.contains("The sketch was opened as the project untitled-1"),
-        "{source}"
-    );
-    assert_made_again(&source, "made.txt", "made in the sketch\n");
-}
-
-/// Checks that `made`, a file a sketch made that said `text`, is gone
-/// from its folder, and not the `project`'s, which has no directories,
-/// and that the one source the project keeps of a sketch says it moved
-/// into the project, and where what it made is kept, which makes it
-/// again. Another test may make a sketch from nothing in a folder of the
-/// same name once the sketch's is gone, so what is gone is what it made.
-fn assert_moved(made: &Path, text: &str, project: &Path) {
-    assert!(!made.exists(), "{}", made.display());
-    assert!(!project.join("directories").exists());
-    let source = sketch_source(&project.join("raw"));
-    assert!(
-        source.contains("The sketch moved into the project"),
-        "{source}"
-    );
-    let file = made.file_name().unwrap().to_str().unwrap();
-    assert_made_again(&source, file, text);
-}
-
-/// The one source kept of a sketch in the sources at `raw`.
-fn sketch_source(raw: &Path) -> String {
-    let sources: Vec<PathBuf> = std::fs::read_dir(raw.join("sketches"))
-        .unwrap_or_else(|error| panic!("{}: {error}", raw.display()))
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "md"))
-        .collect();
-    assert_eq!(sources.len(), 1, "{sources:?}");
-    std::fs::read_to_string(&sources[0]).unwrap()
-}
-
-/// The project the sketch at `sketch` was opened as, the first with nothing
-/// set yet in the projects of `home`, after checking that the window
-/// lists it, that it starts with none of what the sketch made, and that
-/// the sketch says so.
-fn opened_as_project(
-    cx: &mut VisualTestContext,
-    workspace: &Entity<Workspace>,
-    home: &Path,
-    sketch: usize,
-) -> PathBuf {
-    let project = home.join("projects").join("untitled-1");
-    let listed: Vec<PathBuf> = workspace.read_with(cx, |workspace, _| {
-        workspace
-            .projects()
-            .iter()
-            .map(|kept| kept.folder().to_owned())
-            .collect()
-    });
-    // What the sketch says of how it ended tells why, when it did not.
-    let sketch = view_at(cx, workspace, sketch);
-    let said = self::entries(cx, &sketch);
-    assert!(
-        listed.contains(&project),
-        "{} is not among {listed:?}: {said:?}",
-        project.display()
-    );
-    assert!(!project.join("directories").exists());
-    assert!(
-        said.iter().any(|entry| matches!(entry,
-            Entry::Note(note) if note.starts_with("The sketch was opened as the project untitled-1"))),
-    );
-    project
 }
 
 /// Opens a chat from the first chat, on `text`, set up with nothing, as
@@ -5841,7 +4955,6 @@ async fn open_child_of(
             agent: None,
             model: None,
             goal: None,
-            sketch: None,
             within: Box::default(),
             brief: Box::default(),
             answer,
@@ -5972,7 +5085,6 @@ async fn a_subagent_goes_by_its_title_and_runs_with_the_model_asked_as_offered(
                 agent: None,
                 model: Some(model.into()),
                 goal: None,
-                sketch: None,
                 within: Box::default(),
                 brief: Box::default(),
                 answer,
@@ -6057,7 +5169,6 @@ async fn a_subagent_run_in_the_background_reports_to_its_opener_unasked(cx: &mut
             agent: None,
             model: None,
             goal: None,
-            sketch: None,
             within: Box::default(),
             brief: Box::default(),
             answer,
@@ -6993,10 +6104,8 @@ async fn a_chat_in_a_worktree_is_on_its_project_s_stage_whether_the_worktree_is_
             agent: None,
             model: None,
             goal: None,
-            sketch: None,
             within: Box::new(coxd::agent::mcp::Within::Here {
                 project: None,
-                directory: None,
                 worktree: Some(coxd::worktrees::Asked {
                     directory: "app".to_owned(),
                     branch: Some("look".to_owned()),
@@ -7062,9 +6171,11 @@ async fn a_chat_in_a_worktree_is_on_its_project_s_stage_whether_the_worktree_is_
 }
 
 #[gpui::test]
-async fn a_link_to_a_chat_in_a_sketch_shows_it_on_its_project_s_stage(cx: &mut TestAppContext) {
-    let home = scratch::folder("sketch-stage-home");
-    let shop = scratch::made("sketch-stage-shop");
+async fn a_link_to_a_chat_in_a_folder_of_its_own_shows_it_on_its_project_s_stage(
+    cx: &mut TestAppContext,
+) {
+    let home = scratch::folder("apart-stage-home");
+    let shop = scratch::made("apart-stage-shop");
     let fakes = Fakes {
         instructions: false,
         ..Fakes::default()
@@ -7085,37 +6196,37 @@ async fn a_link_to_a_chat_in_a_sketch_shows_it_on_its_project_s_stage(cx: &mut T
     let shop = workspace.read_with(cx, |workspace, _| {
         workspace.projects()[project].folder().to_owned()
     });
+    // As a chat an older Cox opened in a sketch is kept: set up to work
+    // in a folder apart from its project.
+    let apart = scratch::made("apart-stage-folder");
     let (answer, made) = tokio::sync::oneshot::channel();
     asks.borrow()[0]
         .send(ChatRequest::OpenChat {
             text: "try it".to_owned(),
             title: Some("Mock".to_owned()),
-            setup: Setup::default(),
+            setup: Setup {
+                folder: Some(apart.clone()),
+                ..Setup::default()
+            },
             agent: None,
             model: None,
             goal: None,
-            sketch: Some(Sketch::Empty),
             within: Box::default(),
             brief: Box::default(),
             answer,
         })
         .unwrap();
-    let sketch = made
-        .await
-        .unwrap()
-        .unwrap()
-        .folder
-        .expect("a sketch's folder");
+    made.await.unwrap().unwrap();
     cx.condition(&workspace, |workspace, _| {
-        workspace.chats(project).any(Chat::is_sketch)
+        workspace.chats(project).any(|chat| chat.name() == "Mock")
     })
     .await;
     let (key, kept) = workspace.read_with(cx, |workspace, _| {
         let chat = workspace
             .chats(project)
-            .find(|chat| chat.is_sketch())
-            .expect("the sketch is of the project");
-        (chat.key(), chat.kept().expect("the sketch's chat is kept"))
+            .find(|chat| chat.name() == "Mock")
+            .expect("the chat is of the project");
+        (chat.key(), chat.kept().expect("the chat is kept"))
     });
 
     // The reply reads "echo: see the mock chat", the chat's name a link.
@@ -7135,7 +6246,7 @@ async fn a_link_to_a_chat_in_a_sketch_shows_it_on_its_project_s_stage(cx: &mut T
     wait_for_turn(cx, &view).await;
     assert!(
         view.read_with(cx, ChatView::stage_in_sight),
-        "the sketch's chat shows a stage"
+        "the chat shows a stage"
     );
     let folders: Vec<PathBuf> = built
         .borrow()
@@ -7146,6 +6257,6 @@ async fn a_link_to_a_chat_in_a_sketch_shows_it_on_its_project_s_stage(cx: &mut T
         folders,
         [home, shop],
         "its project's stage, and none of its own for {}",
-        sketch.display()
+        apart.display()
     );
 }

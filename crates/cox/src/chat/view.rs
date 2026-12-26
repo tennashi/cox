@@ -72,12 +72,11 @@ use coxd::agents::Agents;
 use coxd::chat::conversation::{
     Answer, Conversation, Entry, GOAL_TURNS, Goal, Patch, Picked, Proposed, QuestionAnswer, State,
 };
-use coxd::chat::sketch::Sketch;
 use coxd::daemon::Link;
 use coxd::daemon::wire::ToDaemon;
 use coxd::theme::{
-    ACCENT, ACCENT_GROUND, BORDER, BUTTON, BUTTON_HOVER, CODE_FONT, DIM, FAINT, FOREGROUND,
-    OFFERING_EDGE, RAISED, UI_FONT,
+    ACCENT, BORDER, BUTTON, BUTTON_HOVER, CODE_FONT, DIM, FAINT, FOREGROUND, OFFERING_EDGE, RAISED,
+    UI_FONT,
 };
 
 use crate::vim::keymap::{self, Across, Motion, Selects};
@@ -106,8 +105,6 @@ actions!(
         Stop,
         /// Leaves the chat's goal as it was.
         CancelGoal,
-        /// Closes the input that starts a sketch, starting none.
-        CancelSketch,
         /// Closes the input of the human's own answer to a question,
         /// leaving the answer as it was.
         CancelOther,
@@ -125,9 +122,6 @@ pub(crate) const READING: &str = "ChatReading";
 
 /// The key context of the input that sets the chat's goal.
 pub(crate) const GOAL: &str = "Goal";
-
-/// The key context of the input that starts a sketch of the chat.
-pub(crate) const SKETCH: &str = "Sketch";
 
 /// The key context of the input of the human's own answer to a question
 /// the agent asks.
@@ -150,7 +144,6 @@ pub fn bind_keys(cx: &mut App) {
         // The secondary key is Command on macOS, Control elsewhere.
         KeyBinding::new("secondary-c", Copy, Some(KEY_CONTEXT)),
         KeyBinding::new("escape", CancelGoal, Some(GOAL)),
-        KeyBinding::new("escape", CancelSketch, Some(SKETCH)),
         KeyBinding::new("escape", CancelOther, Some(OTHER)),
     ]);
 }
@@ -231,7 +224,7 @@ pub struct Row {
     /// moved it, so that it does not start again until they say where.
     pub gone: bool,
     /// How its agent is set up, if the chat that opened it said: whether
-    /// it works in the project, or in a sketch's folder.
+    /// it works in the project, or in a folder of its own.
     pub setup: Option<coxd::agent::setup::Setup>,
     /// The pull requests its agent opened, as coxd last read them.
     pub pulls: Vec<coxd::daemon::wire::PullRow>,
@@ -391,9 +384,6 @@ pub struct ChatView {
     /// The input the human sets the goal in, while it is open, with the
     /// index of the proposed goal it changes, when it changes one.
     goal_input: Option<(Entity<LineInput>, Option<usize>, Subscription)>,
-    /// The input the human says what a sketch of the chat tries in, while
-    /// it is open, with what the sketch is to start from.
-    sketch_input: Option<(Entity<LineInput>, Sketch, Subscription)>,
     /// What the human picked so far of the questions the agent asks, on
     /// the card of the entry at its index, before they send it.
     draft: Option<(usize, Vec<Picked>)>,
@@ -505,7 +495,6 @@ impl ChatView {
             folds: Folds::default(),
             plan_folded: false,
             goal_input: None,
-            sketch_input: None,
             draft: None,
             other_input: None,
             setting_open: None,
@@ -796,54 +785,6 @@ impl ChatView {
         cx.notify();
     }
 
-    /// Opens an input above the chat's own, for the human to say what a
-    /// sketch of the chat is to try, such as what to find out, and to
-    /// choose what it starts from, `from` at first. Enter makes the chat a
-    /// sketch of it, as an agent's `start_sketch` does, and Escape closes the
-    /// input, making none.
-    pub fn edit_sketch(&mut self, from: Sketch, window: &mut Window, cx: &mut Context<Self>) {
-        self.goal_input = None;
-        let input = cx.new(LineInput::new);
-        let submitted = cx.subscribe_in(&input, window, |view, _, Submitted, window, cx| {
-            view.end_editing_sketch(true, window, cx);
-        });
-        window.focus(&input.focus_handle(cx));
-        self.sketch_input = Some((input, from, submitted));
-        cx.notify();
-    }
-
-    /// Changes what the sketch the input starts starts from: the project,
-    /// or nothing, and gives the input back the keyboard.
-    fn flip_sketch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((input, from, _)) = &mut self.sketch_input {
-            *from = match from {
-                Sketch::Project => Sketch::Empty,
-                Sketch::Empty => Sketch::Project,
-            };
-            window.focus(&input.focus_handle(cx));
-            cx.notify();
-        }
-    }
-
-    /// Closes the input that starts a sketch, and, when `start` says to and
-    /// it says what to try, asks the daemon to open a sketch of it beside
-    /// the chat, and show it; the chat notes why when it cannot open.
-    fn end_editing_sketch(&mut self, start: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((input, sketch, _)) = self.sketch_input.take() else {
-            return;
-        };
-        window.focus(&self.input.focus_handle(cx));
-        cx.notify();
-        let what = input.read(cx).text().trim().to_owned();
-        if start && !what.is_empty() {
-            self.tell(ToDaemon::StartSketch {
-                key: self.key,
-                sketch,
-                what,
-            });
-        }
-    }
-
     /// The human answered what was proposed at `index`: carry it out, or
     /// let it be.
     fn answer_proposal(&mut self, index: usize, answer: Answer, _: &mut Context<Self>) {
@@ -913,15 +854,6 @@ impl ChatView {
     #[must_use]
     pub fn goal_input(&self) -> Option<&Entity<LineInput>> {
         self.goal_input.as_ref().map(|(input, _, _)| input)
-    }
-
-    /// The input the human says what a sketch tries in, while it is open,
-    /// with what the sketch is to start from.
-    #[must_use]
-    pub fn sketch_input(&self) -> Option<(&Entity<LineInput>, Sketch)> {
-        self.sketch_input
-            .as_ref()
-            .map(|(input, sketch, _)| (input, *sketch))
     }
 
     /// The stage's tabs, as they are kept, each of a chat by its key,
@@ -1738,7 +1670,6 @@ impl ChatView {
         self.input
             .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
         let goal_input = self.render_goal_input(cx);
-        let sketch_input = self.render_sketch_input(cx);
         let other_input = self.render_other_input(cx);
         let unread = self.render_unread(cx);
         // As messages, the plan is among the details of the work.
@@ -1820,7 +1751,6 @@ impl ChatView {
                     .children(plan),
             )
             .children(goal_input)
-            .children(sketch_input)
             .children(other_input)
             .children(unread)
             .child(
@@ -2241,55 +2171,6 @@ impl ChatView {
                     view.end_editing_goal(true, window, cx);
                 }))
                 .child(input.clone()),
-        )
-    }
-
-    /// The input that starts a sketch, with what the sketch starts from,
-    /// which a click on the other changes, while it is open.
-    fn render_sketch_input(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let (input, sketch, _) = self.sketch_input.as_ref()?;
-        // What the sketch starts from, lit, and the other, which a click
-        // chooses instead.
-        let from = |label: &'static str, chosen: bool| {
-            let chip = div()
-                .h(px(24.))
-                .px(px(9.))
-                .flex()
-                .items_center()
-                .rounded(px(12.))
-                .text_size(px(12.))
-                .child(label);
-            if chosen {
-                chip.bg(rgb(ACCENT_GROUND))
-                    .text_color(rgb(ACCENT))
-                    .into_any_element()
-            } else {
-                chip.id("sketch-from")
-                    .debug_selector(|| "sketch-from".to_owned())
-                    .bg(rgb(BUTTON))
-                    .text_color(rgb(FAINT))
-                    .cursor_pointer()
-                    .hover(|style| style.text_color(rgb(FOREGROUND)))
-                    .on_hint_click(cx.listener(|view, _, window, cx| view.flip_sketch(window, cx)))
-                    .into_any_element()
-            }
-        };
-        let project = *sketch == Sketch::Project;
-        Some(
-            Self::render_input_card("Sketch", "what to try out · Enter opens it")
-                .key_context(SKETCH)
-                .debug_selector(|| "sketch-input".to_owned())
-                .on_action(cx.listener(|view, _: &CancelSketch, window, cx| {
-                    view.end_editing_sketch(false, window, cx);
-                }))
-                .child(input.clone())
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(6.))
-                        .child(from("from the project", project))
-                        .child(from("from nothing", !project)),
-                ),
         )
     }
 

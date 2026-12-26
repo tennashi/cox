@@ -189,8 +189,8 @@ pub enum Opened {
     /// instructions in `instructions`, if any, and the context of its
     /// setup, if it was set up with one. The session the chat had is
     /// `lost` when the agent could not go on with it; a chat has none to
-    /// go on with when it never got one, or when it moved, as into a
-    /// sketch, where its agent works in another folder.
+    /// go on with when it never got one, or when it moved to where
+    /// its agent works in another folder.
     Retold {
         lost: bool,
         instructions: Vec<PathBuf>,
@@ -1666,14 +1666,6 @@ fn said(entries: &[Entry]) -> Option<(String, bool)> {
     Some((told.join("\n\n"), switched))
 }
 
-/// What was said in a sketch, `entries`, whole, as it is kept once the
-/// sketch ends (see [`crate::raw`]), where `[you]` stands for the
-/// sketch's agent; or nothing, when nothing was said in it.
-#[must_use]
-pub fn said_in_sketch(entries: &[Entry]) -> Option<String> {
-    said(entries).map(|(said, _)| said)
-}
-
 /// The most of another chat's conversation an agent reads with
 /// `read_chat`, in characters: past it, the start is left out.
 const READ_LENGTH: usize = 40_000;
@@ -1692,19 +1684,6 @@ pub fn read_out(number: i64, name: &str, entries: &[Entry]) -> Option<String> {
     Some(format!(
         "The chat \"{name}\" (chat {number}), as Cox kept it, where [you] stands for that chat's agent, \
          not you:\n\n{told}"
-    ))
-}
-
-/// What the agent of a sketch opened beside a chat is told of what the
-/// chat talked through so far, `entries`, ahead of what it tries; or
-/// nothing, when nothing was said in the chat.
-#[must_use]
-pub fn talked_through(entries: &[Entry]) -> Option<String> {
-    let (told, _) = told_so_far(entries)?;
-    Some(format!(
-        "This sketch was opened beside a chat, which goes on in the project. This is what \
-         that chat talked through so far, as Cox kept it, where [you] stands for that chat's \
-         agent:\n\n{told}"
     ))
 }
 

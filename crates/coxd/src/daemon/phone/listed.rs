@@ -27,7 +27,6 @@ use super::super::wire::{
     StandingRow,
 };
 use crate::chat::conversation::{self, State};
-use crate::chat::sketch::Sketch;
 use crate::needs::{Needs, Stands};
 
 /// The list, as the page is told it, under the names the window's goes
@@ -144,13 +143,8 @@ impl<'a> Project<'a> {
 
 /// A chat, as the page lists it. A field the page comes to read of a
 /// chat's row is added here, and one whose change the page is to hear
-/// of, to ask coxd again, as `ending` is for what the human may do of a
-/// sketch.
+/// of, to ask coxd again.
 #[derive(Serialize)]
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "how a chat stands, each apart, as the window's row has them"
-)]
 struct Chat<'a> {
     key: u64,
     project: usize,
@@ -168,7 +162,6 @@ struct Chat<'a> {
     parent: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     setup: Option<Apart<'a>>,
-    ending: bool,
     agent: &'a str,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     background: &'a [Background],
@@ -184,19 +177,17 @@ struct Chat<'a> {
 /// project: all the page reads of it.
 #[derive(Serialize)]
 struct Apart<'a> {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    folder: Option<&'a Path>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    sketch: Option<Sketch>,
+    folder: &'a Path,
 }
 
 impl<'a> Chat<'a> {
     /// The chat of `row`, `archived` or not.
     fn of(row: &'a ChatRow, archived: bool) -> Self {
-        let setup = row.setup.as_ref().map(|setup| Apart {
-            folder: setup.folder.as_deref(),
-            sketch: setup.sketch,
-        });
+        let setup = row
+            .setup
+            .as_ref()
+            .and_then(|setup| setup.folder.as_deref())
+            .map(|folder| Apart { folder });
         Self {
             key: row.key,
             project: row.project,
@@ -209,8 +200,7 @@ impl<'a> Chat<'a> {
             needs: Needs::of(&Stands::of(row, archived)),
             goal: row.goal.as_ref(),
             parent: row.parent,
-            setup: setup.filter(|apart| apart.folder.is_some() || apart.sketch.is_some()),
-            ending: row.ending,
+            setup,
             agent: &row.agent,
             background: &row.background,
             pulls: &row.pulls,
@@ -295,7 +285,7 @@ mod tests {
         serde_json::from_value(serde_json::json!({
             "key": 7, "project": 0, "kept": 12, "name": "chat 7", "named": "FirstLine",
             "open": true, "again": true, "state": "Idle", "unread": false, "goal": null,
-            "parent": 3, "setup": { "context": context }, "ending": false, "agent": "claude",
+            "parent": 3, "setup": { "context": context }, "agent": "claude",
         }))
         .unwrap()
     }
@@ -314,7 +304,7 @@ mod tests {
                 "chats": [{
                     "key": 7, "project": 0, "kept": 12, "name": "chat 7",
                     "open": true, "again": true, "state": "Idle", "unread": false,
-                    "parent": 3, "ending": false, "agent": "claude",
+                    "parent": 3, "agent": "claude",
                 }],
                 "archived": [],
                 "agents": [
@@ -486,15 +476,14 @@ mod tests {
         let mut row = opened_by_an_agent();
         row.setup = Some(Setup {
             context: Some("Try it.".to_owned()),
-            folder: Some(PathBuf::from("/sketches/app")),
-            sketch: Some(Sketch::Empty),
+            folder: Some(PathBuf::from("/worktrees/app")),
             ..Setup::default()
         });
         let (json, _) = listed(&listing(vec![row])).unwrap();
         let told: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(
             told["chats"][0]["setup"],
-            serde_json::json!({ "folder": "/sketches/app", "sketch": "empty" })
+            serde_json::json!({ "folder": "/worktrees/app" })
         );
     }
 

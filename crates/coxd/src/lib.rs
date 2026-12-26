@@ -20,8 +20,8 @@
 //! - [`chat`] is one chat, apart from how the window draws it.
 //! - [`agent`] is a chat's agent: the ACP connection, and the tools Cox
 //!   hands the agent.
-//! - [`workflow`] is what Cox tells a chat's agent in the human's place
-//!   at the turns of a sketch, which the human's workflow can say instead.
+//! - [`workflow`] is what Cox tells a chat's agent in the human's place,
+//!   which the human's workflow can say instead.
 //! - [`schedule`] is the agents the human has run on a schedule, a chat
 //!   that coxd opens at the times they say.
 //! - [`terminal`] is a program on a pseudoterminal, as a tab of the

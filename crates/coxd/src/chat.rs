@@ -6,8 +6,6 @@
 //! - [`bubbles`] reads a conversation as messages, as the standing
 //!   thread shows it.
 //! - [`judge`] is the agent that judges whether a chat's goal is met.
-//! - [`sketch`] is a chat that tries something out apart from its
-//!   project.
 //! - [`mention`] is the files the human points the agent to with `@`.
 //! - [`meter`] measures what the chat's agent does, for the telemetry.
 //! - [`spent`] is what the chat's agent spent, as it told Cox.
@@ -20,6 +18,5 @@ pub mod handover;
 pub mod judge;
 pub mod mention;
 pub mod meter;
-pub mod sketch;
 pub mod spent;
 pub mod waits;

@@ -206,9 +206,9 @@ const STANCE: &str = "You help the human write one trigger of Cox, on its card, 
     lines at its top, say when it runs and who runs it, and whose rest is what is done.\n\n\
     - `on: turn.end` runs it as a chat's turn ends, and what it finds the chat's agent is \
     told, as the next turn. `on: goal.met`, `on: wiki.written` (or `on: {wiki.written: \
-    {page: \"research/*\"}}` for some pages), `on: sketch.end`, `on: chat.open` and \
+    {page: \"research/*\"}}` for some pages), `on: chat.open` and \
     `on: plan.changed` run it as a chat's goal is met, its agent writes a page of the wiki, \
-    a sketch beside it ends, it opens, or its agent changes a step of the plan it started \
+    it opens, or its agent changes a step of the plan it started \
     the human's last line with, and what it finds stays on the chat's line, untold. \
     `on: permission.asked` runs it as a chat's agent asks the human's permission, to gather \
     what the human needs to answer: its first line is the headline the human reads first, \
@@ -219,8 +219,7 @@ const STANCE: &str = "You help the human write one trigger of Cox, on its card, 
     trigger's name, when it runs and when it ran last; `project: notes` has that chat \
     work in the project `notes` of Cox's home, rather than in the home.\n\
     - `when:` narrows the events of a chat: `changed: [\"**/*.rs\", \"!target/**\"]` runs it only when \
-    files the globs match changed since it last ran, those that start `!` left out, and \
-    `sketch: skip` or `sketch: only` keeps it out of sketches, or in them alone.\n\
+    files the globs match changed since it last ran, those that start `!` left out.\n\
     - `by: shell` runs the rest as a command in the chat's folder, which passes when it \
     exits 0. `by: this` tells the chat's own agent the rest, as the next turn, in the \
     human's place: on turn.end, once for a line of the human's. `by: new` asks an agent of its own the rest, which ends its reply with `PASS`, \
@@ -280,7 +279,6 @@ fn talk(card: &Card, context: &str, lines: &Receiver<String>, told: &Mutex<Told>
         stage: StageUse::Look,
         policy: allowed(&[], &[]),
         folder: None,
-        sketch: None,
     };
     let start = Start::New {
         instructions: None,

@@ -64,8 +64,10 @@ pub enum Kept {
     /// The language servers the human names, over Cox's (see
     /// `cox::stage::servers`).
     Servers,
-    /// The folders the sketches work in, and what is kept of those
-    /// discarded (see [`crate::chat::sketch`]).
+    /// The folders the sketches of an older Cox worked in, and what it
+    /// kept of those discarded. Cox makes none any more, and leaves
+    /// these where they are: a chat kept from then still works in its
+    /// folder.
     Sketches,
     /// The chats, their conversations and their stages' tabs.
     Chats,

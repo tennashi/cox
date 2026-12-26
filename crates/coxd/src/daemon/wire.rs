@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 use crate::agent::mcp::{AndroidAct, MacAct, Ran, Seen};
 use crate::agent::setup::Setup;
 use crate::chat::conversation::{Answer, Patch, QuestionAnswer, State};
-use crate::chat::sketch::Sketch;
 use crate::chat::spent::Spent;
 use crate::github::{CheckState, Pull, Status};
 
@@ -75,8 +74,6 @@ pub struct ChatRow {
     pub parent: Option<u64>,
     /// How its agent is set up, when the chat that opened it said.
     pub setup: Option<Setup>,
-    /// Whether the sketch it is is on its way to an end.
-    pub ending: bool,
     /// The id of the agent it talks to.
     pub agent: String,
     /// The folder it works in, when it is not its project's, as one that
@@ -960,13 +957,6 @@ pub enum ToDaemon {
     /// The human chose, on the card at `index` of the chat `key`, whether
     /// to keep what a chat learned in the wiki.
     AnswerKeep { key: u64, index: usize, keep: bool },
-    /// The human opened a sketch beside the chat `key`, from `sketch`, to
-    /// try `what`.
-    StartSketch {
-        key: u64,
-        sketch: Sketch,
-        what: String,
-    },
     /// The human set the setting `id` of the chat `key`'s session to
     /// `value`.
     Set { key: u64, id: String, value: String },
@@ -982,11 +972,6 @@ pub enum ToDaemon {
     /// The human asked the agent of the chat `key` to keep what it
     /// learned in the wiki.
     SaveToWiki { key: u64 },
-    /// The human ended the sketch `key` as `ending` says.
-    EndSketch {
-        key: u64,
-        ending: crate::workflow::Ending,
-    },
     /// The window shows the stage of `folder` with no chat of it: tell it
     /// the tabs the stage had (see [`FromDaemon::StageOf`]).
     StageOf { folder: PathBuf },
@@ -1196,7 +1181,6 @@ mod tests {
             goal: None,
             parent: None,
             setup: None,
-            ending: false,
             agent: "claude".to_owned(),
             folder: None,
             background: Vec::new(),

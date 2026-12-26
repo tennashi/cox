@@ -324,7 +324,7 @@ function row(chat, indent) {
   const stands = badge(chat);
   const named =
     `${indent ? `<span class="arrow">↳</span>` : ""}<a class="cname" href="cox://chat/${chat.key}" title="shows the chat">${esc(chat.name)}</a>` +
-    `${hint(chat)}${chat.sketch ? ` <span class="where">sketch</span>` : ""}`;
+    `${hint(chat)}${chat.apart ? ` <span class="where">apart</span>` : ""}`;
   const shown = chat.key === told.shown;
   const head = `<div class="row is-${chat.stands.as}${indent ? " sub" : " root"}${open ? " open" : ""}${shown ? " shown" : ""}" style="--indent: ${indent}" data-key="${chat.key}" title="${esc(shown ? `${chat.stands.says}, shown in the window` : chat.stands.says)}">`;
   const badged = `<span class="badge ${stands.as}">${stands.says}</span>`;

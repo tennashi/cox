@@ -567,7 +567,6 @@ fn setup() -> Setup {
             within: None,
         },
         folder: None,
-        sketch: None,
     }
 }
 

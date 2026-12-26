@@ -645,12 +645,10 @@
     "coxd/chat/judge"
    ]
   },
-  "sketches": {
-   "name": "Sketches",
+  "workflow": {
+   "name": "Workflow",
    "icon": "branch",
    "claims": [
-    "coxd/chat/sketch",
-    "coxd/daemon/sketches",
     "coxd/workflow"
    ]
   },
@@ -1877,7 +1875,7 @@
      700,
      80
     ],
-    "sketches": [
+    "workflow": [
      60,
      280
     ],

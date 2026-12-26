@@ -10,8 +10,8 @@
 //! directories, each a repository (see [`crate::repositories`]). The
 //! tree of such a folder shows one of them at a time, in one of its
 //! checkouts or on one of its branches, as the human chose (see
-//! [`Choice`]). A folder with no directories, as a worktree or a sketch,
-//! shows itself.
+//! [`Choice`]). A folder with no directories, as a worktree, shows
+//! itself.
 
 use std::path::{Path, PathBuf};
 

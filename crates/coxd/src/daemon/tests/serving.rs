@@ -53,7 +53,7 @@ fn serves_a_page_with_its_folder_once_and_tells_the_phones() {
         ServedAt {
             port: 7423,
             path: "/served/report/index.html".to_owned(),
-            folder: Some(folder.clone()),
+            folder: folder.clone(),
         }
     );
     assert_eq!(staged(), 1);
@@ -64,7 +64,7 @@ fn serves_a_page_with_its_folder_once_and_tells_the_phones() {
     assert_eq!(whole.path, "/served/report/");
     let above = daemon.serve_page(two, &page, Some(&home)).unwrap();
     assert!(above.path.ends_with("/report/index.html"), "{above:?}");
-    assert_eq!(above.folder, Some(home.canonicalize().unwrap()));
+    assert_eq!(above.folder, home.canonicalize().unwrap());
 
     // What is no page, or hidden, or not there, is not served, and
     // leaves nothing served for it.
@@ -82,7 +82,7 @@ fn serves_a_page_with_its_folder_once_and_tells_the_phones() {
 }
 
 #[test]
-fn a_page_in_a_sketch_is_served_already() {
+fn a_page_in_a_folder_of_an_older_cox_s_sketches_is_served_as_any_other() {
     let home = TempDir::new();
     let (mut daemon, [one, _], served, mut staged) = serving(&home);
     let sketch = storage::path(storage::Kept::Sketches)
@@ -90,6 +90,7 @@ fn a_page_in_a_sketch_is_served_already() {
         .join("scratch-1");
     std::fs::create_dir_all(&sketch).unwrap();
     std::fs::write(sketch.join("index.html"), "<p>mock</p>").unwrap();
+    let sketch = sketch.canonicalize().unwrap();
 
     let at = daemon.serve_page(one, &sketch.join("index.html"), None);
 
@@ -97,12 +98,12 @@ fn a_page_in_a_sketch_is_served_already() {
         at,
         Ok(ServedAt {
             port: 7423,
-            path: "/scratch-1/index.html".to_owned(),
-            folder: None,
+            path: "/served/scratch-1/index.html".to_owned(),
+            folder: sketch.clone(),
         })
     );
-    assert!(served.of(one).is_empty(), "nothing more is served");
-    assert_eq!(staged(), 0);
+    assert_eq!(served.of(one).len(), 1);
+    assert_eq!(staged(), 1);
 }
 
 #[test]

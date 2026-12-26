@@ -11,7 +11,6 @@ again when they change, so you can edit them while Cox runs.
 - [`agents.json`](#agentsjson)
 - [The workflow folder](#the-workflow-folder)
 - [Triggers](#triggers)
-- [`sketch.json`](#sketchjson)
 - [A project's own files](#a-projects-own-files)
 - [Environment variables](#environment-variables)
 
@@ -163,7 +162,7 @@ Every key is optional. Paths may be absolute or start with `~`.
 | `translation.server.style` | Still read. `"plamo"` for a PLaMo Translate model, as `dialect` says it of an engine. | none |
 | `phone` | `true` turns on the page for the phone: `coxd` serves it on `127.0.0.1`, and an installed Cox runs `tailscale serve` to hand it to your tailnet. An object, such as `{"port": 7421}`, turns it on too. Cox serves no page when `settings.json` cannot be read, or when `phone` is anything else. | `false` |
 | `phone.on` | `false` turns the page off and keeps the rest of the object. The **Phone** switch of the settings card writes it. | `true` |
-| `phone.port` | The port of the page for the phone. The relay, which passes the pages served on the Mac's own address on to the phone, listens on the next port, and the sketches' mocks are served on the one after, with the HTML files an agent serves to the phone when you ask it to. | `7421` |
+| `phone.port` | The port of the page for the phone. The relay, which passes the pages served on the Mac's own address on to the phone, listens on the next port, and the HTML files an agent serves to the phone when you ask it to are served on the one after. | `7421` |
 | `phone.tailscale` | `false` stops `coxd` from running `tailscale serve` for the page and the pages the relay passes on, and `true` has a Cox that is not installed run it. | `true` for an installed Cox, `false` for any other |
 | `telemetry.endpoint` | The OTLP endpoint `coxd` and the window send what they measure of themselves to, `coxd` with the traces of the agents' turns, and both with the warnings and the errors they log, from `http://` or `https://`. See [Telemetry](#telemetry). | none: nothing is sent |
 | `telemetry.projects` | `false` keeps the names of your projects out of what is sent: a metric tells every project as `other`, and a log record tells none. See [What is told](#what-is-told). | `true` |
@@ -554,7 +553,7 @@ them as the service `cox-window`. `coxd` records every other.
 | `cox.daemon.resumes` | counter | {chat} | `project`, `outcome` | How many chats were in a turn as `coxd` stopped, counted as it started again. `outcome` is `went_on`, `not_sent`, when the chat's agent took no line, `asks`, when the chat waits for you to answer it, or `again`, when it was cut off again in the turn that resumed it. |
 | `cox.daemon.logged` | counter | {line} | `level`, `source` | How often `coxd` logged a warning, an error or a panic: `warn`, `error` or `panic`. `source` is the crate of Cox that said it, as `coxd` or `cox_acp`, and `cox` for a panic. Nothing of what was said is told. |
 | `cox.daemon.store.failures` | counter | {failure} | `failed` | How often `coxd` could not keep something in its store. `failed` is `open`, when the store could not be opened and the chats last for the run only, or what of a chat was not kept: `entry`, `turn`, `settings`, `commands`, `plan`, `spent`. |
-| `cox.daemon.disk.size` | gauge | By | `kept` | How much what Cox keeps takes on disk, by kind: `chats`, `logs`, `media`, `stage`, `sketches`, `indexes`, `downloads`, `playgrounds`, in the [data folder](#the-data-folder), and `worktrees`, in the projects. |
+| `cox.daemon.disk.size` | gauge | By | `kept` | How much what Cox keeps takes on disk, by kind: `chats`, `logs`, `media`, `stage`, `sketches`, `indexes`, `downloads`, `playgrounds`, in the [data folder](#the-data-folder), and `worktrees`, in the projects. `sketches` is what an earlier Cox kept of its sketches, which Cox makes no more and leaves where they are. |
 | `cox.daemon.disk.measure.duration` | histogram | s | `kept` | How long `coxd` took to measure a kind. |
 | `cox.daemon.process.duration` | histogram | s | `program`, `ended` | How long a program `coxd` ran and waited for took, as an indexer of the maps. `program` is the name of its file when it is one Cox knows, as `rust-analyzer`. `ended` is `ok`, `failed`, `deadline` or `stopped`. Its count is how many ran. |
 | `cox.daemon.telemetry.sends` | counter | {send} | `signal`, `result` | How often `coxd` sent its telemetry. `signal` is `metrics`, `logs` or `traces`. `result` is `ok`, `refused`, when the endpoint answered with an error, or `failed`, when it did not answer. |
@@ -572,7 +571,7 @@ them as the service `cox-window`. `coxd` records every other.
 | `cox.agent.compactions` | counter | {compaction} | `project`, `trigger`, `result` | How often an agent compacted its context. `trigger` is `idle`, `automatic` or `manual`. `result` is `completed` or `failed`. |
 | `cox.agent.start.duration` | histogram | s | `project`, `opened` | How long an agent took to start, from when Cox started it until its session opened. `opened` is `new`, `resumed`, or `retold`, for a new session that was told the conversation so far. Its count is how many agents started. |
 | `cox.agent.start.failures` | counter | {failure} | `project` | How often an agent closed with an error before its session opened. |
-| `cox.subagent.opens` | counter | {subagent} | `project`, `where`, `sketch`, `worktree`, `result` | How often an agent asked for a subagent. `where` is `here` or `machine`, for one that runs on another machine. `sketch` is `none`, `project` or `empty`. `worktree` is `yes` when Cox made a worktree for it. `result` is `opened` or `failed`. |
+| `cox.subagent.opens` | counter | {subagent} | `project`, `where`, `worktree`, `result` | How often an agent asked for a subagent. `where` is `here` or `machine`, for one that runs on another machine. `worktree` is `yes` when Cox made a worktree for it. `result` is `opened` or `failed`. |
 | `cox.subagent.handovers` | counter | {handover} | `role` | How often an agent asked for a subagent with `agent`, by the `role` of the chat that asked. One that did not open is counted too, as is one asked to run on another machine, as it is asked for. |
 | `cox.subagent.handover.size` | counter | By | `role`, `part` | How many bytes the agents wrote as they asked: `prompt`, and `context`, what the agent gave as `context`, without what Cox adds to it. |
 | `cox.subagent.handover.places` | counter | {place} | `role` | How many places in the code those prompts and contexts named: see below. |
@@ -581,7 +580,7 @@ them as the service `cox-window`. `coxd` records every other.
 | `cox.subagent.lines` | counter | {line} | `role`, `from` | How many lines subagents were sent after the one that opened them, by the `role` of the subagent. `from` is `parent`, for a line of the agent that opened it, sent with `agent_continue`, or `human`, for a line you sent in its chat. An answer to what it asked is no line: see `cox.agent.asks`. A line to a subagent on another machine is counted here, as it is sent. |
 | `cox.subagent.duration` | histogram | s | `project`, `by` | How long a subagent lasted, from when an agent opened it until it was marked done. `by` says who marked it: `human` or `agent`, for Cox, once its report reached the agent that opened it. Only a subagent opened since `coxd` started is measured. Its count is how many were marked done. |
 | `cox.subagents.at_work` | gauge | {subagent} | `project` | How many chats an agent opened are at work. |
-| `cox.trigger.fires` | counter | {fire} | `project`, `on`, `by`, `scope` | How often a trigger started to run on what happened in a chat. `on` is what it runs on, as its file says: `turn.end`, `goal.met`, `wiki.written`, `sketch.end`, `chat.open`, `plan.changed`, `permission.asked`. `by` is `shell`, `this` or `new`. `scope` is `project` for a project's own, or `global` for one of yours. |
+| `cox.trigger.fires` | counter | {fire} | `project`, `on`, `by`, `scope` | How often a trigger started to run on what happened in a chat. `on` is what it runs on, as its file says: `turn.end`, `goal.met`, `wiki.written`, `chat.open`, `plan.changed`, `permission.asked`. `by` is `shell`, `this` or `new`. `scope` is `project` for a project's own, or `global` for one of yours. |
 | `cox.trigger.run.duration` | histogram | s | `by`, `result` | How long a trigger's run took. `result` is `passed`, `failed`, as when it found something, or `broken`, when it could not run. Its count is how many runs ended. |
 | `cox.schedule.runs` | counter | {run} | `project`, `result` | How often a schedule that opens a chat was due. `result` is `ran`, or `waited`, when the chat of its last run was at work still: counted once for as long as it waits. |
 | `cox.standing.wakes` | counter | {wake} | `by`, `result` | How often a wake of the standing thread was due. `by` is `schedule`, `booked`, for a wake it booked, or `chats`, for what happened in the chats. `result` is `woke`, `waited`, when the thread was at work or asking you, or `failed`, when its agent took no line: each counted once for as long as it lasts. |
@@ -661,10 +660,8 @@ the chat its tree starts from, which no agent opened:
 So what the subagents of the standing thread cost is the sum of
 `cox.agent.cost` over `child_of_standing` and `below_standing`: what a
 subagent hands on is still work the thread asked for. A chat stays what
-it was opened as: a subagent you write to is a subagent still. A sketch
-a chat's agent started beside it with `start_sketch` is told as that
-chat's child. A chat whose opener is deleted is told as `human` from
-then on. `coxd` works a role out from who opened each chat, which it
+it was opened as: a subagent you write to is a subagent still. A chat
+whose opener is deleted is told as `human` from then on. `coxd` works a role out from who opened each chat, which it
 keeps, so a subagent is told as one after `coxd` starts again. A sum
 over `role` is what the instrument told before it had the label.
 
@@ -967,7 +964,7 @@ The keyboard comes into a region in its own mode:
 | Region | Comes in |
 | --- | --- |
 | The chat's input | As it was: a new chat in insert mode. |
-| The inputs of a goal, a sketch, a rename | Insert mode. |
+| The inputs of a goal, a rename | Insert mode. |
 | A page's address line | Typed in always, as a field of the page is: it has no normal mode, and Esc puts the page's address back and gives the keyboard back to the page. |
 | The rail, the list of chats, the stage's column of tabs, the chat's conversation, the settings, a project's card, code, a document, the tree, changes | Normal mode. |
 | An input of the settings or of a project's card, gone to by a click, a hint, or a button that opens it, such as a directory's Link… | Insert mode, as a web page's field. |
@@ -998,7 +995,7 @@ A lighter edge shows which part has the keyboard: the rail, the stage's
 column of tabs, the stage or the chat. On the rail, in the list of chats
 and in the column of tabs, a ring marks the row selected.
 
-**The chat.** Its input's keys work the same in the goal's, a sketch's and a rename's input, and in those of the settings and a project's card.
+**The chat.** Its input's keys work the same in the goal's and a rename's input, and in those of the settings and a project's card.
 
 | Mode | Key | Does |
 | --- | --- | --- |
@@ -1013,7 +1010,7 @@ and in the column of tabs, a ring marks the row selected.
 | Normal | `u`, Ctrl-R | Undoes the last edit, and does it again. |
 | Normal | `v`, `V` | Goes to visual mode, which selects characters or whole lines from the cursor, as the window's foot shows. Motions grow what is selected, `d` or `x`, `c` or `s`, and `y` take it out, change it or copy it, `v` and `V` switch or stop, and Esc lets it go. |
 | Normal | Ctrl-C | Stops the agent. |
-| Normal | Esc | Forgets a count typed. In the goal's, a sketch's or a rename's input, the settings or a project's card, it closes them as Esc does without Vim. |
+| Normal | Esc | Forgets a count typed. In the goal's or a rename's input, the settings or a project's card, it closes them as Esc does without Vim. |
 | Normal | `j`, `k`, Ctrl-D, Ctrl-U, `gg`, `G` | Scrolls the conversation a line, half its height, or to its ends. |
 | Normal | `j`, `k`, Ctrl-D, Ctrl-U, `gg`, `G` | In the settings or a project's card, scrolls them the same. |
 | Normal | `/`, `?`, `n`, `N` | Finds text in the conversation forward or back, out of sight too, and again either way: scrolls to it and selects it. |
@@ -1097,7 +1094,6 @@ what was typed before, Enter runs it and Esc closes it.
 | `:t[abopen]` | Opens a URL or a file on a tab of its own, or searches for other words there. |
 | `:set[tings]` | Opens the settings. |
 | `:go[al]` | Sets the goal of the chat shown, or with nothing after it opens its input. |
-| `:sk[etch]` | Starts a sketch of the chat shown. |
 | `:re[load]`, `:ba[ck]`, `:fo[rward]` | Loads the page shown again, goes back, goes forward. |
 | `:ch[at]` | Shows the chat of the project whose name fits. |
 | `:pro[ject]` | Chooses the project whose name fits. |
@@ -1246,10 +1242,6 @@ a good starting point to copy.
 | File | What it is | Cox's own |
 | --- | --- | --- |
 | `COX.md` | What every chat's agent is told first, before the project's `COX.md`. | [`cox.md`](../crates/coxd/src/agent/instructions/cox.md) |
-| `sketch/start.md` | The first line of a sketch opened beside a chat. `{folder}`, `{from}` and `{what}` stand for the sketch's folder, what it starts from and what it tries. | [`sketch/start.md`](../crates/coxd/src/workflow/sketch/start.md) |
-| `sketch/opened.md` | What an agent that ran a subagent in a sketch with `agent` is told about it. | [`sketch/opened.md`](../crates/coxd/src/workflow/sketch/opened.md) |
-| `sketch/discard.md` | What a sketch's agent is asked before the sketch ends. `{left_out}` stands for the files too big to keep. | [`sketch/discard.md`](../crates/coxd/src/workflow/sketch/discard.md) |
-| `sketch.json` | How sketches end. See [`sketch.json`](#sketchjson). | [`sketch.json`](../crates/coxd/src/workflow/sketch.json) |
 | `wiki/save.md` | What "Save to wiki" asks the agent. | [`wiki/save.md`](../crates/coxd/src/workflow/wiki/save.md) |
 | `icon/generate.md` | What "Generate", under the icon on a project's card, asks an agent. `{name}` stands for the project's name. | [`icon/generate.md`](../crates/coxd/src/workflow/icon/generate.md) |
 | `subagent/reports.md` | What an agent that ran subagents with `agent` in the background is told, unasked, of those that ended their turn or came to ask you while it did not wait for them with `agent_report`: in one line, once its own turn is not running. `{reports}` stands for their reports, each as `subagent/ended.md`, `subagent/background.md`, `subagent/settled.md` or `subagent/asks.md` says. | [`subagent/reports.md`](../crates/coxd/src/workflow/subagent/reports.md) |
@@ -1277,7 +1269,6 @@ rest is what is done.
 on: turn.end
 when:
   changed: ["**/*.rs", "!target/**"]
-  sketch: skip
 by: new
 allow: [read:*, search:*, execute:git diff*]
 ---
@@ -1295,7 +1286,6 @@ The event, or a list of events:
 | `turn.end` | A turn ends. If it fails, the chat's agent is told what it found, as the next turn. |
 | `goal.met` | The chat's goal is met. |
 | `wiki.written` | The agent writes a wiki page. `wiki.written: {page: "research/*"}` limits it to the pages the globs match. |
-| `sketch.end` | A sketch ends, in the chat that goes on with it. |
 | `chat.open` | A chat opens, once its agent has started. |
 | `plan.changed` | The agent changes the plan you left it to. |
 | `permission.asked` | The agent asks your permission. The trigger gathers what you need to answer; it decides nothing. |
@@ -1310,7 +1300,6 @@ the agent is not told.
 | Key | Meaning |
 | --- | --- |
 | `changed` | Globs of the chat's folder; a glob starting with `!` leaves files out. The trigger runs only when a matching file changed since it last ran in the chat, or else since the last commit. |
-| `sketch` | `skip` not to run in a sketch, `only` to run only in one. |
 
 ### `by`
 
@@ -1484,43 +1473,6 @@ of that, with `Now` to come back.
   page, a tap says the same under the ruler, with `Show` and `Hide`.
 - The wakes that found nothing show on the ruler alone, and in the
   conversation only while opened from it.
-
-## `sketch.json`
-
-How sketches end, in your workflow folder. `allow` lists the calls a
-sketch's agent makes without asking, as [`allow`](#allow-and-reject)
-takes them. `endings` lists the ways a sketch ends, in the order the
-menu offers them.
-
-```json
-{
-  "allow": ["edit:*", "delete:*", "move:*"],
-  "endings": [
-    {"name": "Rewrite in project", "from": "project",
-     "sum_up": "sketch/discard.md", "keep": "ref",
-     "then": "sketch/rewrite.md", "goal": "$ cargo xtask ci"},
-    {"name": "Discard sketch", "sum_up": "sketch/discard.md", "keep": "ref"}
-  ]
-}
-```
-
-| Key | Meaning |
-| --- | --- |
-| `name` | The name the menu shows. |
-| `from` | `project` or `empty`, to offer the ending only for sketches that start from the project or from nothing. |
-| `sum_up` | A file of the workflow the sketch's agent is asked first, to sum the sketch up, with `{left_out}`. |
-| `keep` | `"ref"` keeps what the sketch changed, as one commit: under `refs/cox/discarded/` in the project's repository, or as a Git bundle in `sketches/discarded` in the data folder for a sketch from nothing. |
-| `folder` | `"open"` makes a new project for what a sketch from nothing tried. What the sketch made is kept apart, as a discarded sketch's is, and the project starts without it. |
-| `then` | A file of the workflow that the chat the sketch was opened beside is told next. `{kept}` stands for the ref or bundle, `{summary}` for the sketch's summing up, and `{source}` for the source Cox keeps of the sketch. |
-| `goal` | The goal that chat gets: `$ ` and a command, or words. |
-
-However a sketch ends, and whatever `sketch.json` says, Cox keeps what it
-did as a source of the project's, under the topic `sketches` in its
-`raw/`: how it ended, all that was said in it, and the pictures and
-recordings it showed, copied into `sketches/media/`. A sketch of Cox's
-own chats keeps it in the human's `raw`. A sketch's code never becomes
-the project's: a project made for a sketch starts without it, to make
-what the sketch tried again.
 
 ## A project's own files
 

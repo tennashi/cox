@@ -255,10 +255,6 @@ impl Workspace {
                 }
                 (None, _) => self.say("No chat is shown", cx),
             },
-            Does::Sketch => match shown {
-                Some(index) => self.edit_sketch(index, window, cx),
-                None => self.say("No chat is shown", cx),
-            },
             Does::Resolve => match shown {
                 Some(index) => {
                     let resolved = self.chats[index].is_resolved();

@@ -2,8 +2,7 @@
 //! so that a chat's agent goes on while no window shows it. It holds the
 //! projects and their chats, keeps them as they go (see
 //! [`cox_core::store`]), starts each chat's agent, and goes on with its
-//! turns: the check of its goal, its judge, the chats its agent opens, and
-//! its sketches (see [`crate::chat::sketch`]).
+//! turns: the check of its goal, its judge, and the chats its agent opens.
 //!
 //! A window tells it what the human does, as [`ToDaemon`], and hears from
 //! it, as [`FromDaemon`], the projects and chats, how the conversations it
@@ -48,7 +47,6 @@ pub mod push;
 mod resolve;
 mod resume;
 mod serving;
-mod sketches;
 mod standing;
 mod stock;
 mod tidy;
@@ -83,7 +81,6 @@ use crate::agents::{Agents, Known, REGISTRY_GROUP};
 use crate::chat::conversation::{Content, Conversation, Entry, Gathered, Patch, State};
 use crate::chat::handover::{Line, Role, Top};
 use crate::chat::judge::{Heard, Starts};
-use crate::chat::sketch::Sketch;
 use crate::chat::spent::Spent;
 use crate::settings::Subagents;
 use crate::storage;
@@ -95,7 +92,7 @@ use crate::trigger::By;
 use crate::workflow;
 use crate::worktrees;
 use chat::{Again, Chat, Sent, Task, spawn};
-use making::{AskedBy, Child, Folder, Making, Opens};
+use making::{Child, Making, Worktree};
 use resolve::Reopens;
 use standing::Standing;
 use wire::{
@@ -146,7 +143,7 @@ pub trait Spawns {
     /// Cox's own tools, unless the chat's setup says otherwise, but those
     /// a chat that sits where `seat` says does not get, its subagents run
     /// as `subagents` says. A chat the human opened, not one
-    /// an agent or a sketch did, as `top_level` says, hands its work off
+    /// an agent did, as `top_level` says, hands its work off
     /// (see [`launcher::hands_off`]).
     #[expect(clippy::too_many_arguments, reason = "what a chat's agent starts with")]
     fn chat(
@@ -181,16 +178,6 @@ pub trait Spawns {
 pub struct Spawned {
     pub agent: Agent,
     pub stage: Option<UnboundedReceiver<ToolRequest>>,
-}
-
-/// What the human may do of sketches in a chat, as the window's menu
-/// offers it (see [`Internal::Sketching`]).
-#[derive(Debug)]
-pub enum Sketching {
-    /// Start one beside it, from the project of `project`, or from nothing.
-    Starts { project: PathBuf },
-    /// End it, a sketch from `from`.
-    Ends { from: Sketch },
 }
 
 /// The stage of a folder, as the phone is told it: the tabs it had as
@@ -228,8 +215,7 @@ pub enum Glance {
 }
 
 /// Whose folder the phone asks about, as for its map or its stage: the
-/// folder a chat works in, by the chat's key, as its sketch's or its
-/// worktree's, or a project's own folder, whichever folders its chats
+/// folder a chat works in, by the chat's key, as its worktree's, or a project's own folder, whichever folders its chats
 /// work in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WhoseFolder {
@@ -449,13 +435,6 @@ pub enum Internal {
         width: u32,
         answer: oneshot::Sender<Option<Glance>>,
     },
-    /// What the human may do of sketches in the chat `key`, for the phone
-    /// to offer it as the window's menu does, told on `answer`, or nothing
-    /// of a chat that can neither start one nor end.
-    Sketching {
-        key: u64,
-        answer: oneshot::Sender<Option<Sketching>>,
-    },
     /// What the chats that need the human come to is to be pushed to
     /// their phones, on `to`, while they are away from the Mac (see
     /// [`push`]).
@@ -482,12 +461,10 @@ pub enum Internal {
         project: ProjectId,
         read: Vec<(String, Result<Vec<pulls::Found>, crate::github::Problem>)>,
     },
-    /// Cox took away the worktrees `removed`, of chats that were done,
-    /// and discarded the sketches `discarded`, which agents ran and are
-    /// done (see [`tidy`]).
+    /// Cox took away the worktrees `removed`, of chats that were done
+    /// (see [`tidy`]).
     Tidied {
         removed: Vec<crate::worktrees::Removed>,
-        discarded: Vec<tidy::Discarded>,
     },
     /// The folder `id`, which a chat waits for to open, is made, where
     /// `made` says, or is not, with why (see [`making`]).
@@ -556,7 +533,6 @@ named! {
     Entries { .. } => "entries",
     Tabs { .. } => "tabs",
     Look { .. } => "look",
-    Sketching { .. } => "sketching",
     Push { .. } => "push",
     PhoneMade => "phone_made",
     Quit => "quit",
@@ -592,8 +568,9 @@ struct Ready {
     withheld: Withheld,
     /// The agent it talks to, unless that is its opener's.
     agent: Option<Known>,
-    /// The folder to make for it, unless it works in one that is there.
-    folder: Option<Folder>,
+    /// The worktree to make for it, unless it works in a folder that is
+    /// there.
+    worktree: Option<Worktree>,
 }
 
 /// A project: a folder the human opened, whose chats work there.
@@ -618,16 +595,6 @@ struct Project {
     last: Option<u64>,
 }
 
-/// How far a sketch the human ends is on its way to its end.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Ends {
-    /// Its turn goes on; its agent is asked to sum it up once the turn
-    /// ends.
-    Waiting,
-    /// Its agent sums it up; it ends once that turn ends.
-    Summing,
-}
-
 /// Whose a chat is: who reads what it comes to once its turn ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Whose {
@@ -637,78 +604,50 @@ enum Whose {
     /// stands, as `report` says. The human still hears of what it asks
     /// them.
     Agent { parent: u64, report: Report },
-    /// The human's, as a sketch the agent of the chat `parent` ran with
-    /// `agent` is, which the human ends: a turn that ends waits for them,
-    /// and that agent hears its report too, as `report` says, though Cox
-    /// does not mark it done on it. Marked done while it is so, Cox
-    /// discards it (see [`tidy`]).
-    Sketch { parent: u64, report: Report },
 }
 
 impl Whose {
-    /// Whose a chat opened from the chat `parent`, if one opened it, set
-    /// up as `setup`, is: the agent's that opened it, unless it is a
-    /// sketch, which the human ends.
-    fn opened(parent: Option<u64>, setup: Option<&Setup>) -> Self {
+    /// Whose a chat opened from the chat `parent`, if one opened it, is:
+    /// the agent's that opened it.
+    fn opened(parent: Option<u64>) -> Self {
         match parent {
-            Some(parent) if setup.is_none_or(|setup| setup.sketch.is_none()) => Self::Agent {
+            Some(parent) => Self::Agent {
                 parent,
                 report: Report::Working,
             },
+            None => Self::Human,
+        }
+    }
+
+    /// Whose a chat the chat `parent` opened, if one did, is, as kept:
+    /// the agent's that ran it, which heard of it as `report` says, or,
+    /// with none kept, the human's alone.
+    fn kept(parent: Option<u64>, report: Option<Report>) -> Self {
+        match (parent, report) {
+            (Some(parent), Some(report)) => Self::Agent { parent, report },
             _ => Self::Human,
         }
-    }
-
-    /// Whose a chat the agent of the chat `parent` ran with `agent`, or
-    /// went on with with `agent_continue`, set up as `setup`, is: that
-    /// agent's, or, a sketch, the human's, with that agent hearing its
-    /// report too.
-    fn ran(parent: u64, setup: Option<&Setup>) -> Self {
-        match Self::opened(Some(parent), setup) {
-            Self::Human => Self::Sketch {
-                parent,
-                report: Report::Working,
-            },
-            whose => whose,
-        }
-    }
-
-    /// Whose a chat the chat `parent` opened, if one did, set up as
-    /// `setup`, is, as kept: the agent's that ran it, which heard of it as
-    /// `report` says, or, with none kept, the human's alone.
-    fn kept(parent: Option<u64>, setup: Option<&Setup>, report: Option<Report>) -> Self {
-        let (Some(parent), Some(report)) = (parent, report) else {
-            return Self::Human;
-        };
-        let mut whose = Self::ran(parent, setup);
-        if let Some((_, kept)) = whose.reports() {
-            *kept = report;
-        }
-        whose
     }
 
     /// Whether the agent that opened the chat heard what it came to last,
     /// unless the chat is the human's alone.
     fn report(self) -> Option<Report> {
         match self {
-            Self::Agent { report, .. } | Self::Sketch { report, .. } => Some(report),
+            Self::Agent { report, .. } => Some(report),
             Self::Human => None,
         }
     }
 
-    /// Whether a turn that ends waits for the human: the chat is theirs,
-    /// or a sketch, which they end.
+    /// Whether a turn that ends waits for the human: the chat is theirs.
     fn waits(self) -> bool {
-        matches!(self, Self::Human | Self::Sketch { .. })
+        self == Self::Human
     }
 
     /// The agent that opened the chat and hears its report, and the
     /// report, unless the chat is the human's alone.
     fn reports(&mut self) -> Option<(u64, &mut Report)> {
         match self {
-            Self::Agent { parent, report } | Self::Sketch { parent, report } => {
-                Some((*parent, report))
-            }
+            Self::Agent { parent, report } => Some((*parent, report)),
             Self::Human => None,
         }
     }
@@ -866,7 +805,6 @@ struct Slot {
     /// The folder it works in, when it is not its project's, as one that
     /// opened before another folder of the project became the project's.
     folder: Option<PathBuf>,
-    ending: Option<(Ends, workflow::Ending)>,
     /// The pull requests its agent opened.
     pulls: pulls::Pulls,
     /// What its agent spent, as it was kept, until the chat is read: its
@@ -899,24 +837,7 @@ impl Slot {
         if let Whose::Agent { .. } = self.whose {
             stands.ci.clone_from(&self.pulls.told);
         }
-        stands.sketch = self.left_open();
         Some(stands)
-    }
-
-    /// The number `resolve_chat` takes for the chat, when it is a sketch
-    /// an agent opened that Cox leaves open though its report was heard,
-    /// as the human ends a sketch: one neither done, nor at work, nor
-    /// asking the human, which the agent that opened it marks done.
-    fn left_open(&self) -> Option<i64> {
-        let sketch = self
-            .setup
-            .as_ref()
-            .is_some_and(|setup| setup.sketch.is_some());
-        let open = self.parent.is_some()
-            && sketch
-            && self.resolved.is_none()
-            && !self.at_work(Instant::now());
-        self.kept.filter(|_| open).map(ChatId::number)
     }
 
     /// Whether the chat is at work at `now`: in a turn, with its agent at
@@ -974,8 +895,8 @@ impl Slot {
             Some(chat) => chat.agent_id().to_owned(),
             None => agent_of(agents, self.kept, store),
         };
-        // A chat not read yet starts again, unless it is of a sketch whose
-        // folder is gone from under it.
+        // A chat not read yet starts again, unless the folder it was set
+        // up to work in is gone from under it.
         let again = match &self.chat {
             Some(chat) => chat.starts_again(),
             None => {
@@ -1000,7 +921,6 @@ impl Slot {
             goal: self.goal.clone(),
             parent: self.parent,
             setup: self.setup.clone(),
-            ending: self.ending.is_some(),
             agent,
             folder: self.folder.clone(),
             background: self.chat.as_ref().map_or_default(Chat::background),
@@ -1464,11 +1384,10 @@ impl Daemon {
                 behind: Behind::Untold,
                 goal: chat.goal,
                 parent,
-                whose: Whose::kept(parent, setup.as_ref(), report),
+                whose: Whose::kept(parent, report),
                 kept_report: report,
                 setup,
                 folder: chat.folder,
-                ending: None,
                 pulls: pulls::Pulls::default(),
                 spent: spent_kept(chat.spent.as_deref()),
                 resolved: chat.resolved,
@@ -1818,8 +1737,8 @@ impl Daemon {
         Some(stands)
     }
 
-    /// Where the chat of `slot` works: the folder of its sketch, or its
-    /// project's.
+    /// Where the chat of `slot` works: the folder it was set up to work
+    /// in, or its project's.
     fn cwd(&self, slot: &Slot) -> PathBuf {
         slot.setup
             .as_ref()
@@ -1830,7 +1749,7 @@ impl Daemon {
 
     /// Where the stage of the chat of `slot` is: its project's folder,
     /// wherever it works, in a checkout of the project or apart from it,
-    /// as in a sketch, as the window shows it.
+    /// as the window shows it.
     fn staged_in(&self, slot: &Slot) -> PathBuf {
         self.projects[slot.project].folder.clone()
     }
@@ -1891,8 +1810,8 @@ impl Daemon {
             tracing::error!("the chat's commands cannot be read: {error:#}");
             Vec::new()
         });
-        // A chat of a sketch whose folder is gone from under it does not
-        // start again; one of a worktree Cox took away has it made again
+        // A chat set up to work in a folder of its own, as an older Cox's
+        // sketch, does not start again once that folder is gone; one of a worktree Cox took away has it made again
         // as it does (see [`Self::remake_worktree`]).
         let gone = setup.as_ref().is_some_and(|setup| setup.folder.is_some())
             && !cwd.exists()
@@ -1959,7 +1878,7 @@ impl Daemon {
     }
 
     /// Reads the chat `key` again from what is kept of it, as when it
-    /// moves out of a sketch, telling the window that watches it all of
+    /// moves to another project, telling the window that watches it all of
     /// it again.
     fn read_again(&mut self, key: u64) {
         let Some(slot) = self.slot_mut(key) else {
@@ -2095,8 +2014,8 @@ impl Daemon {
         }
     }
 
-    /// Where coxd serves the sketches' mocks, and the folders the agents
-    /// have it serve beside them (see [`serving`]), unless it serves the
+    /// Where coxd serves the folders the agents have it serve (see
+    /// [`serving`]), unless it serves the
     /// phone nothing.
     fn mocks(&self) -> Option<&phone::mocks::Mocks> {
         match &self.phone {
@@ -2467,11 +2386,10 @@ impl Daemon {
             behind: Behind::Untold,
             goal: None,
             parent: by.parent(),
-            whose: Whose::opened(by.parent(), setup.as_ref()),
+            whose: Whose::opened(by.parent()),
             kept_report: None,
             setup: setup.clone(),
             folder,
-            ending: None,
             pulls: pulls::Pulls::default(),
             spent: None,
             resolved: None,
@@ -2481,9 +2399,8 @@ impl Daemon {
             chat: Some(chat),
         });
         // Its triggers run on its opening once its agent has started.
-        let in_sketch = self.sketch_of(key).is_some();
         if let Some(chat) = self.chat(key) {
-            chat.opened(in_sketch);
+            chat.opened();
         }
         self.start_agent(
             key,
@@ -2719,12 +2636,6 @@ impl Daemon {
                     self.save_to_wiki_of(key, chat);
                 }
             }
-            ToDaemon::StartSketch { key, sketch, what } => {
-                // Asked for again as nothing shows yet, it is the same one.
-                if !self.makes_sketch_for_human(key) {
-                    self.start_sketch(key, sketch, None, what, AskedBy::Human);
-                }
-            }
             ToDaemon::Set { key, id, value } => {
                 let chosen = if self.standing_is(key) {
                     chat::Chosen::ForThisChat
@@ -2759,9 +2670,6 @@ impl Daemon {
                 if self.save_to_wiki(key) {
                     self.reveals.push(key);
                 }
-            }
-            ToDaemon::EndSketch { key, ending } => {
-                self.end_sketch_as(key, ending);
             }
             ToDaemon::StageOf { folder } => {
                 let tabs = self.stage_in(&folder);
@@ -3230,7 +3138,7 @@ impl Daemon {
                     .as_ref()
                     .is_some_and(|setup| setup.folder.is_some())
                 {
-                    line.push_str("; a sketch, apart from the project");
+                    line.push_str("; in a folder of its own, apart from the project");
                 }
                 Some(line)
             })
@@ -3560,12 +3468,8 @@ impl Daemon {
                 generation,
                 event,
             } => {
-                let in_sketch = matches!(
-                    event,
-                    AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn) | AgentEvent::Plan(_)
-                ) && self.sketch_of(key).is_some();
                 if let Some(chat) = self.chat(key) {
-                    chat.hear(generation, event, in_sketch);
+                    chat.hear(generation, event);
                 }
             }
             Internal::Asked {
@@ -3791,9 +3695,6 @@ impl Daemon {
                     answer.send(None).ok();
                 }
             },
-            Internal::Sketching { key, answer } => {
-                answer.send(self.sketching(key)).ok();
-            }
             Internal::Push { to } => self.push = Some(to),
             Internal::PhoneMade => self.phone_made(),
             Internal::Unview { id } => {
@@ -3837,7 +3738,7 @@ impl Daemon {
             }
             Internal::Pulled { pull, read } => self.pulled(&pull, read, Instant::now()),
             Internal::Listed { project, read } => self.listed(project, read, Instant::now()),
-            Internal::Tidied { removed, discarded } => self.tidied(removed, discarded),
+            Internal::Tidied { removed } => self.tidied(removed),
             Internal::Made { id, made } => self.made(id, made),
             Internal::Mcp { rows } => self.tell(FromDaemon::Mcp(rows)),
         }
@@ -4496,25 +4397,12 @@ impl Daemon {
         Ok(format!("This chat is named \"{name}\" now."))
     }
 
-    /// Answers `request`, which the agent of the chat `key` asks: opens a
-    /// sketch beside the chat, shows a goal it proposes, opens a chat under
-    /// it, as the agent says, or waits for one.
+    /// Answers `request`, which the agent of the chat `key` asks: shows a
+    /// goal it proposes, opens a chat under it, as the agent says, or waits
+    /// for one.
     #[expect(clippy::too_many_lines, reason = "one arm for each request")]
     fn asked(&mut self, key: u64, request: ChatRequest) {
         match request {
-            ChatRequest::StartSketch {
-                sketch,
-                directory,
-                what,
-                show,
-                answer,
-            } => self.start_sketch(
-                key,
-                sketch,
-                directory,
-                what,
-                AskedBy::Agent { show, answer },
-            ),
             ChatRequest::ShowMedia {
                 shown,
                 from,
@@ -4594,15 +4482,8 @@ impl Daemon {
             } => {
                 answer.send(self.propose_icon(key, &file, &from, why)).ok();
             }
-            ChatRequest::ProposeProject {
-                name,
-                why,
-                sketch,
-                answer,
-            } => {
-                answer
-                    .send(self.propose_project(key, &name, why, sketch))
-                    .ok();
+            ChatRequest::ProposeProject { name, why, answer } => {
+                answer.send(self.propose_project(key, &name, why)).ok();
             }
             ChatRequest::OpenChat {
                 text,
@@ -4611,12 +4492,10 @@ impl Daemon {
                 agent,
                 model,
                 goal,
-                sketch,
                 within,
                 brief,
                 answer,
             } => {
-                let setup = Setup { sketch, ..setup };
                 match *within {
                     Within::On { machine, worktree } => {
                         // Told as it is asked for: whether the machine
@@ -4636,7 +4515,7 @@ impl Daemon {
                         self.open_away(key, asked, answer);
                     }
                     within @ Within::Here { .. } => {
-                        let asked = stock::Asked::here(setup.sketch, &within, *brief);
+                        let asked = stock::Asked::here(&within, *brief);
                         let ready = match self.ready_here(key, setup, agent.as_deref(), within) {
                             Ok(ready) => ready,
                             Err(why) => {
@@ -4655,13 +4534,13 @@ impl Daemon {
                             answer,
                         };
                         let (project, setup) = (ready.project, ready.setup);
-                        match ready.folder {
-                            Some(folder) => self.make(Making {
+                        match ready.worktree {
+                            Some(worktree) => self.make(Making {
                                 opener: key,
                                 project,
                                 setup,
-                                folder,
-                                opens: Opens::Child(Box::new(child)),
+                                worktree,
+                                child: Box::new(child),
                             }),
                             None => self.open_child(key, project, setup, child, None),
                         }
@@ -4702,14 +4581,12 @@ impl Daemon {
             }
             ChatRequest::SaveToWiki { chat } => self.save_to_wiki_of(key, chat),
             ChatRequest::WikiWritten { page } => {
-                let in_sketch = self.sketch_of(key).is_some();
                 if let Some(chat) = self.chat(key) {
                     chat.fire(
                         &crate::trigger::On::WikiWritten {
                             pages: Some(vec![page.clone()]),
                         },
                         format!("The chat's agent wrote the page {page} of the wiki."),
-                        in_sketch,
                     );
                 }
             }
@@ -4838,8 +4715,7 @@ impl Daemon {
     /// to the list if archived, and its agent started again on its session
     /// first if it is closed, as one cut off by a stop, or by coxd going,
     /// is. The chat `asking` hears its report once it ends, as it heard
-    /// the first, even if the human took the chat meanwhile; a sketch
-    /// stays the human's to end.
+    /// the first, even if the human took the chat meanwhile.
     ///
     /// A subagent at work is not cut off: the line goes into the turn it
     /// takes, when its agent takes lines so, or else is held until it
@@ -4920,16 +4796,15 @@ impl Daemon {
                 State::Closed => {
                     return Err(format!(
                         "The subagent \"{name}\" is closed and cannot start again, as when the \
-                         folder of its sketch is gone: run the work anew with agent."
+                         folder it worked in is gone: run the work anew with agent."
                     ));
                 }
                 _ => chat.told_at_work(text, now),
             }
         };
-        // Whose it is goes back to what it was opened as: a sketch stays
-        // the human's to end, its report heard by the agent too.
+        // Whose it is goes back to what it was opened as.
         if let Some(slot) = self.slot_mut(child) {
-            slot.whose = Whose::ran(asking, slot.setup.as_ref());
+            slot.whose = Whose::opened(Some(asking));
         }
         Line::Parent.record(&self.telemetry, self.role(child));
         Ok((child, name, Went::Sent(took)))
@@ -5039,11 +4914,7 @@ impl Daemon {
                  stopped with agent_stop. Ask the human to stop it."
             ));
         }
-        let sketch = slot
-            .setup
-            .as_ref()
-            .is_some_and(|setup| setup.sketch.is_some());
-        if slot.whose == Whose::Human && !sketch {
+        if slot.whose == Whose::Human {
             return Err(format!(
                 "The human took the subagent \"{name}\" over, so it is theirs to stop: ask \
                  them to."
@@ -5184,9 +5055,8 @@ impl Daemon {
         }
     }
 
-    /// Marks done each chat an agent opened, unless it is a sketch, which
-    /// the human ends, whose report reached that agent and nothing of
-    /// which runs at `now`: the pull requests it opened do not hold it
+    /// Marks done each chat an agent opened whose report reached that
+    /// agent and nothing of which runs at `now`: the pull requests it opened do not hold it
     /// open, as its project holds them (see [`pulls`]). Cox looks each
     /// time it settles, as a report may be heard while its
     /// chat still counts as at work, which only time ends (see
@@ -5237,10 +5107,6 @@ impl Daemon {
         let mut pending: Vec<(u64, Vec<u64>)> = Vec::new();
         for slot in self.chats.iter().chain(&self.archived) {
             if let Whose::Agent {
-                parent,
-                report: Report::Pending,
-            }
-            | Whose::Sketch {
                 parent,
                 report: Report::Pending,
             } = slot.whose
@@ -5341,16 +5207,14 @@ impl Daemon {
         let shown = self.shown;
         let mut news = Vec::new();
         for slot in self.chats.iter_mut().chain(&mut self.archived) {
-            let (sketch, Some((of, &mut report))) = (slot.whose.waits(), slot.whose.reports())
-            else {
+            let Some((of, &mut report)) = slot.whose.reports() else {
                 continue;
             };
             if of != parent {
                 continue;
             }
             slot.whose = Whose::Human;
-            // A sketch waited for the human already as its turn ended.
-            if sketch || report != Report::Pending || slot.resolved.is_some() {
+            if report != Report::Pending || slot.resolved.is_some() {
                 continue;
             }
             if shown != Some(slot.key) {
@@ -5384,13 +5248,11 @@ impl Daemon {
     /// this machine, is to be. It opens in the chat's project, or, for the
     /// standing thread, in the one `within` names (see
     /// [`Self::opens_in`]), set up as `setup` says, kept to what the chat
-    /// `key` may do (see [`Setup::opened_by`]). A sketch, as the setup's
-    /// `sketch` makes it, works in a folder of its own; any other chat
-    /// works where the chat that opened it does, or in the folder of the
-    /// project the standing thread named. It talks to the agent `agent`
-    /// names, or the settings do (see [`Self::subagent_agent`]). Where it
-    /// works, `within` says: a sketch of the project of one of its
-    /// directories, or a worktree Cox makes for it.
+    /// `key` may do (see [`Setup::opened_by`]). It works where the chat
+    /// that opened it does, or in the folder of the project the standing
+    /// thread named, unless `within` asks for a worktree, which Cox makes
+    /// for it. It talks to the agent `agent` names, or the settings do
+    /// (see [`Self::subagent_agent`]).
     ///
     /// # Errors
     ///
@@ -5403,46 +5265,30 @@ impl Daemon {
         within: Within,
     ) -> Result<Ready, String> {
         let agent = self.subagent_agent(agent)?;
-        let Within::Here {
-            project,
-            directory,
-            worktree,
-        } = within
-        else {
+        let Within::Here { project, worktree } = within else {
             return Err("a chat on another machine opens there".to_owned());
         };
         let project = self.opens_in(key, project.as_deref())?;
         let slot = self.slot(key).ok_or("the chat is gone")?;
         let (mut setup, withheld) = setup.opened_by(slot.setup.as_ref());
-        // The folder of a sketch the opener works in is of its own project.
+        // The folder the opener works in is of its own project.
         let works = slot
             .setup
             .as_ref()
             .filter(|_| slot.project == project)
             .and_then(|setup| setup.folder.clone());
-        let project_folder = self.projects[project].folder.clone();
-        let folder = match (setup.sketch, worktree) {
-            (Some(_), Some(_)) => {
-                return Err("a subagent works in a sketch or in a worktree, not both".to_owned());
+        let worktree = match worktree {
+            Some(_) if project == 0 => {
+                return Err(
+                    "this chat is in no project, so it has no directories to make a worktree of"
+                        .to_owned(),
+                );
             }
-            (Some(sketch), None) => {
-                let from = works.unwrap_or(project_folder);
-                Some(Folder::sketch(sketch, from, directory)?)
-            }
-            (None, Some(asked)) => {
-                if project == 0 {
-                    return Err(
-                        "this chat is in no project, so it has no directories to make a \
-                         worktree of"
-                            .to_owned(),
-                    );
-                }
-                Some(Folder::Worktree {
-                    project: project_folder,
-                    asked,
-                })
-            }
-            (None, None) => {
+            Some(asked) => Some(Worktree {
+                project: self.projects[project].folder.clone(),
+                asked,
+            }),
+            None => {
                 setup.folder = works;
                 None
             }
@@ -5452,7 +5298,7 @@ impl Daemon {
             setup,
             withheld,
             agent,
-            folder,
+            worktree,
         })
     }
 
@@ -5490,7 +5336,7 @@ impl Daemon {
         );
         let opened = opened.map(|(child, mut opened)| {
             if let Some(slot) = self.slot_mut(child) {
-                slot.whose = Whose::ran(key, slot.setup.as_ref());
+                slot.whose = Whose::opened(Some(key));
             }
             if let Some(made) = worktree
                 && let Err(error) = worktrees::claim(made, opened.number)
@@ -5573,7 +5419,6 @@ impl Daemon {
     ) -> Result<(u64, OpenedChat), String> {
         let slot = self.slot(key).ok_or("the chat is gone")?;
         let (kept, opened_by) = (slot.kept, slot.name.clone());
-        let sketch = setup.sketch;
         let opened = self.open_in(
             project,
             OpenedBy::Chat { key, kept },
@@ -5588,9 +5433,6 @@ impl Daemon {
         let told = OpenedChat {
             number,
             name: slot.name.clone(),
-            folder: sketch
-                .and(slot.setup.as_ref())
-                .and_then(|setup| setup.folder.clone()),
             withheld: Withheld::default(),
             agent: agent.map(|agent| agent.name.clone()),
         };
@@ -5718,8 +5560,7 @@ impl Daemon {
             }
         }
         self.send_guests_lines();
-        // What one chat's change does can change another, as a sketch that
-        // ends; each pass looks again, until nothing does.
+        // What one chat's change does can change another; each pass looks again, until nothing does.
         for _ in 0..4 {
             if !self.review() {
                 break;
@@ -5972,13 +5813,12 @@ impl Daemon {
     /// the plan the human left it to, tells the window, for it to tell the
     /// human unless they look at it. What waits for a chat that is not at
     /// work hears how it stands, an agent hears the reports of the chats it
-    /// opened that it did not wait for (see [`Self::tell_reports`]), and a
-    /// sketch the human ends goes on to its end. Answers whether an agent
-    /// was told or a sketch went on, which may change other chats.
+    /// opened that it did not wait for (see [`Self::tell_reports`]). Answers
+    /// whether an agent was told, which may change other chats.
     fn review(&mut self) -> bool {
         let mut news = Vec::new();
         let mut stands = Vec::new();
-        let (mut ends, mut turns) = (Vec::new(), Vec::new());
+        let mut turns = Vec::new();
         let store = Rc::clone(&self.store);
         let shown = self.shown;
         let standing = self.standing.as_ref().map(Standing::key);
@@ -6055,11 +5895,6 @@ impl Daemon {
                     body,
                 });
             }
-            if let Some((sketch_ends, _)) = &slot.ending
-                && !working(state)
-            {
-                ends.push((slot.key, *sketch_ends));
-            }
         }
         self.standing_reviewed(came, talked);
         for (key, what) in happened {
@@ -6079,17 +5914,7 @@ impl Daemon {
                 self.heard(key);
             }
         }
-        let told = self.tell_reports(Instant::now()) | self.tell_ci();
-        // A sketch the human ends is summed up once its turn ends, and
-        // ends once that is done.
-        let went_on = told || !ends.is_empty();
-        for (key, sketch_ends) in ends {
-            match sketch_ends {
-                Ends::Waiting => self.sum_up(key),
-                Ends::Summing => self.finish_sketch(key),
-            }
-        }
-        went_on
+        self.tell_reports(Instant::now()) | self.tell_ci()
     }
 }
 
@@ -6105,7 +5930,7 @@ fn happened_in(
     ended: bool,
     asked: bool,
 ) -> Option<standing::What> {
-    if let Whose::Agent { parent, .. } | Whose::Sketch { parent, .. } = whose
+    if let Whose::Agent { parent, .. } = whose
         && standing == Some(parent)
     {
         return None;
@@ -6177,12 +6002,11 @@ fn agent_of(agents: &Agents, kept: Option<ChatId>, store: &Store) -> String {
 }
 
 /// Whether a chat set up as `setup` works in the project, and not in a
-/// sketch's folder, as a sketch, which ends its own ways, or a chat a
-/// sketch opened: the human is shown what its work came to as its turn
-/// ends.
+/// folder it was set up to work in: the human is shown what its work came
+/// to as its turn ends.
 #[must_use]
 pub fn works_in_project(setup: Option<&Setup>) -> bool {
-    setup.is_none_or(|setup| setup.folder.is_none() && setup.sketch.is_none())
+    setup.is_none_or(|setup| setup.folder.is_none())
 }
 
 /// Whether the human can ask the agent of a chat that stands as `state`,
@@ -6191,27 +6015,6 @@ pub fn works_in_project(setup: Option<&Setup>) -> bool {
 #[must_use]
 pub fn saves_to_wiki(state: State, setup: Option<&Setup>) -> bool {
     !working(state) && keeps_in_wiki(setup)
-}
-
-/// The sketch a chat set up as `setup` is, what it started from and the
-/// folder it works in, while the folder is there.
-#[must_use]
-pub fn sketch_of(setup: Option<&Setup>) -> Option<(Sketch, PathBuf)> {
-    let setup = setup?;
-    let folder = setup.folder.clone().filter(|folder| folder.exists())?;
-    Some((setup.sketch?, folder))
-}
-
-/// Whether a chat set up as `setup` is a sketch that can end: its folder
-/// is there, and was not opened as a project, as `is_project` says, which
-/// the human goes on with, and it is not `ending` already.
-#[must_use]
-pub fn ends_sketch(
-    setup: Option<&Setup>,
-    ending: bool,
-    is_project: impl FnOnce(&Path) -> bool,
-) -> bool {
-    !ending && sketch_of(setup).is_some_and(|(_, folder)| !is_project(&folder))
 }
 
 /// Why a subagent titled `name` that waits for the human is sent nothing.

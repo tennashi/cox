@@ -141,13 +141,12 @@ pub enum Entry {
         gathered: Vec<Check>,
     },
     /// Cox asks the human whether to keep what a chat learned in the
-    /// wiki, at a milestone of it, as when its goal is met, or a sketch
-    /// ended.
+    /// wiki, at a milestone of it, as when its goal is met.
     Keep {
         /// The milestone, as the card says it.
         why: String,
         /// The chat whose agent is to keep it, when it is another than
-        /// this one, as the sketch that ended beside it.
+        /// this one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         chat: Option<ChatId>,
         /// Whether the human chose to keep it, once they chose.
@@ -395,12 +394,6 @@ pub enum Proposed {
     Project {
         /// The project's name, which its folder is named.
         name: String,
-        /// The folder of the sketch from nothing whose files go into the
-        /// project, as its directory, if the agent named one.
-        sketch: Option<std::path::PathBuf>,
-        /// The sketch's name, as the human's list shows it, if the agent
-        /// named one.
-        sketch_name: Option<String>,
     },
 }
 
@@ -445,10 +438,6 @@ enum Written {
     ProjectProposal {
         name: String,
         why: Option<String>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        sketch: Option<std::path::PathBuf>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        sketch_name: Option<String>,
         answer: Option<Answer>,
     },
 }
@@ -465,21 +454,9 @@ impl From<Written> for Proposal {
                 why,
                 answer,
             } => (Proposed::Icon { file, from }, why, answer),
-            Written::ProjectProposal {
-                name,
-                why,
-                sketch,
-                sketch_name,
-                answer,
-            } => (
-                Proposed::Project {
-                    name,
-                    sketch,
-                    sketch_name,
-                },
-                why,
-                answer,
-            ),
+            Written::ProjectProposal { name, why, answer } => {
+                (Proposed::Project { name }, why, answer)
+            }
         };
         Self {
             proposed,
@@ -507,17 +484,7 @@ impl From<Proposal> for Written {
                 why,
                 answer,
             },
-            Proposed::Project {
-                name,
-                sketch,
-                sketch_name,
-            } => Self::ProjectProposal {
-                name,
-                why,
-                sketch,
-                sketch_name,
-                answer,
-            },
+            Proposed::Project { name } => Self::ProjectProposal { name, why, answer },
         }
     }
 }
@@ -1820,8 +1787,24 @@ mod tests {
         r#"{"about_proposal":{"about":"A shop that sells tea.","why":null,"answer":"dismissed"}}"#,
         r#"{"icon_proposal":{"file":"icon-1.png","from":"logo.svg","why":"The teal of the shop.","answer":null}}"#,
         r#"{"project_proposal":{"name":"market","why":null,"answer":null}}"#,
-        r#"{"project_proposal":{"name":"shop","why":"We agreed.","sketch":"/home/sketches/tea","sketch_name":"tea shop","answer":"set"}}"#,
+        r#"{"project_proposal":{"name":"shop","why":"We agreed.","answer":"set"}}"#,
     ];
+
+    #[test]
+    fn a_project_proposed_of_a_sketch_by_an_older_cox_reads_as_the_project_alone() {
+        let written = r#"{"project_proposal":{"name":"shop","why":"We agreed.","sketch":"/home/sketches/tea","sketch_name":"tea shop","answer":"set"}}"#;
+        let entry: Entry = serde_json::from_str(written).unwrap();
+        assert_eq!(
+            entry,
+            Entry::Proposal(Proposal {
+                proposed: Proposed::Project {
+                    name: "shop".to_owned(),
+                },
+                why: Some("We agreed.".to_owned()),
+                answer: Some(Answer::Set),
+            })
+        );
+    }
 
     #[test]
     fn a_proposal_reads_and_writes_as_cox_has_written_it() {
@@ -1865,8 +1848,6 @@ mod tests {
             proposal(
                 Proposed::Project {
                     name: "market".to_owned(),
-                    sketch: None,
-                    sketch_name: None,
                 },
                 None,
                 None,
@@ -1874,8 +1855,6 @@ mod tests {
             proposal(
                 Proposed::Project {
                     name: "shop".to_owned(),
-                    sketch: Some("/home/sketches/tea".into()),
-                    sketch_name: Some("tea shop".to_owned()),
                 },
                 Some("We agreed."),
                 Some(Answer::Set),

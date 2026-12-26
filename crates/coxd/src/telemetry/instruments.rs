@@ -212,7 +212,6 @@ pub const ROUTE: Label = Label {
         "/stage",
         "/stage/read",
         "/stage/look",
-        "/sketch",
         "/diagram",
         "/act",
         "/picture",
@@ -265,16 +264,7 @@ pub const STATUS: Label = Label {
 pub const ASK: Label = Label {
     key: "ask",
     values: Values::Listed(&[
-        "key",
-        "standing",
-        "tabs",
-        "content",
-        "entries",
-        "folder",
-        "sketching",
-        "map",
-        "activity",
-        "pulse",
+        "key", "standing", "tabs", "content", "entries", "folder", "map", "activity", "pulse",
     ]),
 };
 
@@ -316,7 +306,6 @@ pub const EVENT: Label = Label {
         "pulse",
         "tabs",
         "look",
-        "sketching",
         "push",
         "phone_made",
         "quit",
@@ -568,13 +557,6 @@ pub const WHERE: Label = Label {
     values: Values::Listed(&["here", "machine"]),
 };
 
-/// What a subagent that is a sketch starts from: `none` for one that is
-/// no sketch.
-pub const SKETCH: Label = Label {
-    key: "sketch",
-    values: Values::Listed(&["none", "project", "empty"]),
-};
-
 /// Whether Cox made a worktree for a subagent to work in.
 pub const WORKTREE: Label = Label {
     key: "worktree",
@@ -601,7 +583,6 @@ pub const ON: Label = Label {
         "turn.end",
         "goal.met",
         "wiki.written",
-        "sketch.end",
         "chat.open",
         "plan.changed",
         "permission.asked",
@@ -1273,7 +1254,7 @@ instruments! {
         StartFailures = "cox.agent.start.failures", Things("{failure}"), [PROJECT];
         /// How often an agent asked for a subagent.
         SubagentOpens = "cox.subagent.opens", Things("{subagent}"),
-            [PROJECT, WHERE, SKETCH, WORKTREE, OPENING];
+            [PROJECT, WHERE, WORKTREE, OPENING];
         /// How often an agent asked for a subagent with `agent`, by who
         /// the chat that asked is.
         Handovers = "cox.subagent.handovers", Things("{handover}"), [ROLE];

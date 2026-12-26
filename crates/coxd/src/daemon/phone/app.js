@@ -29,12 +29,6 @@ const compose = {
   changesButton: document.getElementById("changes-button"),
   mapButton: document.getElementById("map-button"),
   stageButton: document.getElementById("stage-button"),
-  sketch: document.getElementById("sketch-form"),
-  sketchLabel: document.getElementById("sketch-label"),
-  sketchLine: document.getElementById("sketch-line"),
-  sketchFrom: document.getElementById("sketch-from"),
-  sketchEndings: document.getElementById("sketch-endings"),
-  sketchButton: document.getElementById("sketch-button"),
   changesCount: document.getElementById("changes-count"),
   failed: document.getElementById("failed"),
   pick: document.getElementById("pick"),
@@ -81,22 +75,14 @@ function sideOf(hash) {
 // The side of the top that shows, or showed last, as the address has it.
 // A chat goes back to it.
 let side = /^#kept\//.test(location.hash) ? "activity" : sideOf(location.hash);
-// The pages the chat shown has for the human to try, the mocks of the
-// sketch it works in and the pages of its stage served on the Mac's own
-// address: { key, asked, told: { pages: [{ name, port, path }] } }, as
+// The pages the chat shown has for the human to try, those of its stage
+// served on the Mac's own address: { key, asked, told: { pages: [{ name, port, path }] } }, as
 // coxd lists them.
 let pages = null;
 // What changed where the chat shown works, as the window's "Changes" tab
 // shows it: { key, asked, told: { since, files } or { error } }, as coxd
 // tells it.
 let changes = null;
-// What the human may do of sketches in the chat shown, as the window's
-// menu offers it: { key, asked, told: { start } or { endings } or {} },
-// as coxd tells it.
-let sketching = null;
-// What a sketch the human starts beside the chat starts from, "project"
-// or "empty", as the input's chip has it.
-let sketchFrom = "project";
 // The conversation shown: a chat's, or, `thread`, the standing thread's.
 let chat = null; // { thread, kept, key, entries, unread, from, state, steers, title, goal, settings, commands }
 let events = null;
@@ -582,8 +568,6 @@ function hear(told) {
     } else if (chat) {
       chat.key = keyOf(chat.kept);
     }
-    // A sketch opened as a project, or on its way to an end, ends no more.
-    if (sketching) sketching.asked = false;
     // A wake of the thread went, or was booked or taken back.
     askPulse();
     showOpened();
@@ -612,13 +596,10 @@ function hear(told) {
     // Of a long conversation, coxd tells the last entries first, from
     // `from`, and those before them as the human reads back to them.
     if (patch.from !== undefined) chat.from = patch.from;
-    // A turn that ended may have made the sketch's pages, or opened one
-    // on the stage.
+    // A turn that ended may have opened a page on the stage.
     if (working(chat.state) && !working(patch.state) && pages) pages.asked = false;
     // And changed the files.
     if (working(chat.state) && !working(patch.state) && changes) changes.asked = false;
-    // And ended a sketch.
-    if (working(chat.state) && !working(patch.state) && sketching) sketching.asked = false;
     // And, in the thread, a wake's turn, which came to something.
     if (chat.thread && chat.state !== patch.state) askPulse();
     chat.state = patch.state;
@@ -724,14 +705,13 @@ function square(index) {
 }
 
 // The row of a chat, as the window's list draws it: a dot of how it
-// stands, its name, and whether it is a sketch and has a goal; in the
+// stands, its name, and whether it has a goal; in the
 // shelf of those that wait, its project too. In a list of trees, `tree`
 // is its row there: the row stands in by its depth, after the mark that
 // folds the chats under it, if it has any, and, folded, tells of them
 // at its right.
 function chatRow(row, opts) {
   const stands = standing(row);
-  const sketch = row.setup && row.setup.sketch;
   const tree = opts.tree;
   const folded = tree && tree.fold !== null && tree.fold !== "open";
   const item = el("li", { class: [row.open ? null : "closed", waits(row) ? "waits" : null].filter(Boolean).join(" ") || null },
@@ -739,7 +719,6 @@ function chatRow(row, opts) {
     el("a", { href: row.kept === null ? null : `#kept/${row.kept}`, title: stands.words },
       el("span", { class: `dot ${stands.dot}` }),
       el("span", { class: "name" }, row.name),
-      sketch ? el("span", { class: "small" }, "sketch") : null,
       row.goal ? el("span", { class: "small" }, "◎") : null,
       folded ? rollUp(tree.fold.below) : null,
       opts.project ? el("span", { class: "project" }, projectName(row.project)) : null));
@@ -798,9 +777,8 @@ async function newProject(button) {
 }
 
 function showOpened() {
-  // A chat opened from the list shows from the list; a sketch, from the
-  // chat it was opened beside.
-  if (!opening || (chat && chat.key !== opening.from)) return;
+  // A chat opened from the list shows from the list.
+  if (!opening || chat) return;
   const inProject = (row) => opening.folders
     ? !opening.folders.has(listing.projects[row.project].folder)
     : row.project === opening.project;
@@ -1599,7 +1577,7 @@ function archivedGroup() {
 
 // The map of the project at `index`, on its shelf: a button that opens it
 // over the list. It is asked by the project, not by one of its chats,
-// as a chat may work in a folder of its own, a sketch's or a worktree's,
+// as a chat may work in a folder of its own, as a worktree's,
 // whose map is of another commit than the project's.
 function projectMap(index) {
   const project = listing.projects[index];
@@ -1629,8 +1607,6 @@ function drawHome() {
   compose.changesButton.hidden = true;
   compose.mapButton.hidden = true;
   compose.stageButton.hidden = true;
-  compose.sketchButton.hidden = true;
-  compose.sketch.hidden = true;
   drawMore(null);
   drawHead(null);
   document.title = APP;
@@ -1691,7 +1667,7 @@ function drawHome() {
 
 function drawChat() {
   const row = rowOfShown();
-  // A piece of work has a goal, changes, sketches and a map; the
+  // A piece of work has a goal, changes and a map; the
   // standing thread, which is none, has a conversation alone.
   const work = row && !chat.thread ? row : null;
   drawHead(row);
@@ -1704,8 +1680,6 @@ function drawChat() {
   compose.stageButton.hidden = !work || work.kept === null;
   if (work) findChanges(work);
   drawChangesButton();
-  if (work) findSketching(work);
-  drawSketchButton();
   drawMore(work);
   if (row) drawCompose(row);
   if (listing && !row) {
@@ -1783,8 +1757,7 @@ function drawMore(row) {
 }
 
 // What the menu offers, as `chatActions` tells it: a tap does it, or,
-// of one that takes two, the second within a few seconds, as a sketch's
-// ending.
+// of one that takes two, the second within a few seconds.
 function actionButton(action) {
   const button = el("button", { type: "button", role: "menuitem" }, action.name);
   let armed = null;
@@ -1878,9 +1851,9 @@ function progress(steps) {
 }
 
 // Whether the agent of the chat `row` works in the project, and not in
-// a sketch's folder: a sketch ends its own ways.
+// a folder it was set up to work in.
 function worksInProject(row) {
-  return !(row.setup && (row.setup.folder || row.setup.sketch));
+  return !(row.setup && row.setup.folder);
 }
 
 // When the chat waits for the human after the work their last line left
@@ -1957,88 +1930,6 @@ function findChanges(row) {
       if (chat && chat.key === asked.key) draw();
       drawChanges();
     });
-}
-
-// Asks coxd what the human may do of sketches in the chat of `row`, as
-// the window's menu offers it, unless it asked already.
-function findSketching(row) {
-  if (sketching && sketching.key === row.key && sketching.asked) return;
-  sketching = { key: row.key, asked: true, told: sketching && sketching.key === row.key ? sketching.told : null };
-  const asked = sketching;
-  fetch(`/sketch?kept=${row.kept}`)
-    .then((answer) => (answer.ok ? answer.json() : null))
-    .catch(() => null)
-    .then((told) => {
-      if (sketching !== asked) return;
-      const before = JSON.stringify(asked.told);
-      asked.told = told;
-      if (JSON.stringify(told) === before) return;
-      if (told && told.start && compose.sketch.hidden) sketchFrom = told.start;
-      drawSketchButton();
-      if (!compose.sketch.hidden) drawSketch();
-    });
-}
-
-// What coxd last told of sketches in the chat shown.
-function sketchingTold() {
-  return sketching && chat && sketching.key === chat.key ? sketching.told : null;
-}
-
-// The head's button for sketches, as the window's menu has "Start
-// sketch…" and the ways a sketch ends: there while the chat can start one,
-// or end.
-function drawSketchButton() {
-  const told = sketchingTold();
-  const starts = Boolean(told && told.start);
-  const ends = Boolean(told && told.endings && told.endings.length);
-  compose.sketchButton.hidden = !starts && !ends;
-  compose.sketchButton.setAttribute("aria-label", ends ? "End the sketch" : "Start a sketch");
-  if (!starts && !ends) compose.sketch.hidden = true;
-}
-
-// Above the input, as the window's: for a chat, what a sketch beside it is
-// to try, and what it starts from, which Enter opens; for a sketch, the
-// ways it ends, each tapped twice, as the window's menu offers them.
-function drawSketch() {
-  const told = sketchingTold() || {};
-  const ends = told.endings && told.endings.length ? told.endings : null;
-  compose.sketchLine.hidden = Boolean(ends);
-  compose.sketchFrom.hidden = Boolean(ends);
-  compose.sketchLabel.textContent = ends ? "END THE SKETCH" : "SKETCH · WHAT IT TRIES · ENTER STARTS IT";
-  compose.sketchFrom.textContent = sketchFrom === "project" ? "from the project" : "from nothing";
-  compose.sketchEndings.replaceChildren(...(ends || []).map(endingButton));
-  compose.sketchEndings.hidden = !ends;
-}
-
-// A way the sketch ends, as the window's menu offers it: a second tap
-// ends it so, since what the sketch made may go with it.
-function endingButton(ending) {
-  const button = el("button", { type: "button" }, ending.name);
-  let armed = null;
-  button.addEventListener("click", async () => {
-    if (!armed) {
-      button.textContent = `Tap again: ${ending.name}`;
-      button.classList.add("armed");
-      armed = setTimeout(() => {
-        armed = null;
-        button.textContent = ending.name;
-        button.classList.remove("armed");
-      }, 4000);
-      return;
-    }
-    clearTimeout(armed);
-    button.disabled = true;
-    if (await act({ EndSketch: { key: chat.key, ending } })) {
-      compose.sketch.hidden = true;
-      if (sketching) sketching.asked = false;
-    } else {
-      armed = null;
-      button.disabled = false;
-      button.textContent = ending.name;
-      button.classList.remove("armed");
-    }
-  });
-  return button;
 }
 
 // How many files changed where the chat shown works, as coxd last told.
@@ -3950,7 +3841,6 @@ function projectProposal(proposed, index) {
     cardHead("✦", "Proposed project", "this chat moves into it"),
     el("div", {}, proposed.name),
     proposed.why ? el("div", { class: "why" }, proposed.why) : null,
-    proposed.sketch_name ? el("div", { class: "why" }, `The files of the sketch \u201c${proposed.sketch_name}\u201d go into it, as its directory.`) : null,
     buttons([
       ["Make project", { AnswerProposal: { key: chat.key, index, answer: "set" } }, true],
       ["Dismiss", { AnswerProposal: { key: chat.key, index, answer: "dismissed" } }],
@@ -4358,7 +4248,6 @@ compose.stop.addEventListener("click", () => {
 });
 compose.goalButton.addEventListener("click", () => {
   if (!chat) return;
-  compose.sketch.hidden = true;
   compose.goal.hidden = !compose.goal.hidden;
   if (!compose.goal.hidden) {
     compose.goalLine.value = goalText(chat.goal) || "";
@@ -4369,38 +4258,6 @@ compose.goal.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (chat && await act({ SetGoal: { key: chat.key, goal: goalOf(compose.goalLine.value) } })) {
     compose.goal.hidden = true;
-  }
-});
-compose.sketchButton.addEventListener("click", () => {
-  if (!chat) return;
-  compose.goal.hidden = true;
-  compose.sketch.hidden = !compose.sketch.hidden;
-  if (compose.sketch.hidden) return;
-  const told = sketchingTold();
-  if (told && told.start) sketchFrom = told.start;
-  compose.sketchLine.value = "";
-  drawSketch();
-  if (!compose.sketchLine.hidden) compose.sketchLine.focus();
-});
-compose.sketchFrom.addEventListener("click", () => {
-  sketchFrom = sketchFrom === "project" ? "empty" : "project";
-  drawSketch();
-  compose.sketchLine.focus();
-});
-compose.sketch.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const what = compose.sketchLine.value.trim();
-  if (!chat || !what || compose.sketchLine.hidden) return;
-  const row = listing && listing.chats.find((one) => one.key === chat.key);
-  const known = new Set(listing ? listing.chats.map((one) => one.key) : []);
-  if (await act({ StartSketch: { key: chat.key, sketch: sketchFrom, what } })) {
-    compose.sketch.hidden = true;
-    // The sketch opens in the chat's project, and shows, as the window
-    // shows it.
-    if (row) {
-      opening = { project: row.project, known, from: chat.key };
-      showOpened();
-    }
   }
 });
 // The line grows with what is written in it, up to a few lines.
@@ -4853,7 +4710,7 @@ function chatCard(chat) {
   const folded = subsFolded.has(chat.key);
   const busy = busyUnder(chat);
   const yours = under.filter((sub) => badgeOf(sub).group === "yours").length;
-  const where = [chat.where, chat.sketch ? "sketch" : null].filter(Boolean).join(" · ");
+  const where = [chat.where, chat.apart ? "apart" : null].filter(Boolean).join(" · ");
   return el("div", { class: `acard tree ${treeGroup(chat)}${cut ? " failed" : ""}` },
     el(chatHref(chat) ? "a" : "div", { class: "abody", href: chatHref(chat) },
       el("span", { class: "l1" },
@@ -5290,7 +5147,6 @@ function leave() {
   handing = nothingHanded();
   drawHanding();
   compose.goal.hidden = true;
-  compose.sketch.hidden = true;
   compose.failed.hidden = true;
   closeMore();
   say("");

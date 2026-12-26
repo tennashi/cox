@@ -562,7 +562,7 @@ fn add(project: &Path, planned: &Planned<'_>, chat: Option<i64>) -> Result<PathB
 /// of the worktree too, for nothing to be in the way of the next one made
 /// there. A record Git had of a worktree there before stays: it is of one
 /// moved by hand, which works by it.
-pub(crate) fn whole_or_none(
+fn whole_or_none(
     repository: &Path,
     folder: &Path,
     make: impl FnOnce() -> Result<(), String>,

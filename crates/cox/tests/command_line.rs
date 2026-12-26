@@ -394,8 +394,8 @@ fn the_daemon_ends_well_once_its_socket_is_taken_away() {
 }
 
 /// A port for the phone's page that no one listens on, nor on the two
-/// after it, where coxd relays to the phone and serves the sketches'
-/// mocks, below the ports the system hands out, and apart from those
+/// after it, where coxd relays to the phone and serves the
+/// folders the agents have it serve, below the ports the system hands out, and apart from those
 /// another test of these was given. It asks by connecting: a socket that
 /// listened here, even for a moment, could pass to a `cox` another test
 /// starts just then, as macOS marks a socket to close in a child only
