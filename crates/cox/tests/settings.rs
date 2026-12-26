@@ -4,7 +4,9 @@
 //! again, and taken out of the file as it is emptied. The agents and the
 //! language servers are each a list beside it and the detail of the one
 //! chosen there: whether Cox uses it, and which of its programs on this
-//! machine runs it.
+//! machine runs it. The tools are such a list too, of which only what
+//! runs is chosen, and the other machines one the human adds to, changes
+//! and takes from.
 
 #[expect(dead_code, reason = "these tests use only part of the fake agent")]
 mod fake_agent;
@@ -13,8 +15,9 @@ mod fake_daemon;
 use coxd::testing::scratch;
 use coxd::testing::waits;
 
+use std::collections::HashMap;
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use cox::settings::view::SettingsView;
 use cox::settings::window::AppAgents;
@@ -142,8 +145,11 @@ fn each_item_of_the_list_shows_its_pane_and_hides_the_others(cx: &mut TestAppCon
             "translation-language",
         ),
         ("settings-nav-servers", "Language servers", "servers-filter"),
+        ("settings-nav-tools", "Tools", "tools-rescan"),
         ("settings-nav-keys", "Keys & search", "vim-switch"),
         ("settings-nav-phone", "Phone", "phone-switch"),
+        ("settings-nav-android", "Android", "android-sdk-rescan"),
+        ("settings-nav-machines", "Machines", "machines-add"),
     ];
     // What a frame drew stays among the bounds a test reads, so a pane
     // is told hidden while it was never shown yet: the list is gone down
@@ -866,4 +872,627 @@ fn the_servers_pane_turns_a_server_off_and_keeps_adds_and_removes_one_of_the_hum
     assert_eq!(servers_kept(), json!({}));
     let said = servers_said(cx, &settings);
     assert!(!said.iter().any(|line| line.contains("zls")), "{said:#?}");
+}
+
+/// What the Tools pane says of itself.
+fn tools_said(cx: &mut VisualTestContext, settings: &Entity<SettingsView>) -> Vec<String> {
+    let said = described(cx, settings);
+    let of_tools = said.into_iter().filter(|line| line.starts_with("Tool"));
+    of_tools.collect()
+}
+
+/// Has the tools looked for, from now on, on a machine of the test's own
+/// that has nothing but the folders of `bin` named `on_path`, on its
+/// `PATH`, and what `variables` its environment sets.
+fn machine(bin: &Path, on_path: &[&str], variables: &[(&str, &Path)]) {
+    let own = scratch::made("settings-tools-machine");
+    let path = std::env::join_paths(on_path.iter().map(|folder| bin.join(folder))).unwrap();
+    let variables: HashMap<String, OsString> = variables
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), value.into()))
+        .collect();
+    coxd::tools::look_on_this_thread(Some(coxd::tools::Around {
+        path: Some(path),
+        home: Some(own.join("home")),
+        root: own.join("root"),
+        variables,
+    }));
+}
+
+/// The `quint` that runs, as what tries a model would start it.
+fn quint_that_runs() -> Option<PathBuf> {
+    let binary = coxd::tools::Tool::Quint.here();
+    binary.running().map(|runs| runs.path.clone())
+}
+
+/// Three `quint`s in a folder of the test's own, the first two on the
+/// `PATH` of the machine the tools are looked for on from now on.
+fn quints() -> [PathBuf; 3] {
+    let bin = scratch::made("settings-tools-bin");
+    let quints = ["first", "second", "third"].map(|at| bin.join(at).join("quint"));
+    for (quint, says) in quints.iter().zip(["0.26.0", "quint 0.30.0", "0.31.0"]) {
+        program(quint, says);
+    }
+    machine(&bin, &["first", "second"], &[]);
+    quints
+}
+
+#[gpui::test]
+fn the_tools_pane_lists_every_one_found_of_a_tool_and_runs_the_one_chosen(cx: &mut TestAppContext) {
+    let [first, second, _] = quints();
+    let (workspace, cx) = open_window(cx, &json!({}));
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-tools");
+
+    // The five tools, each with how it stands on this machine, in a list
+    // that turns nothing on or off and takes none of the human's own.
+    let [at_first, at_second] = [&first, &second].map(|file| shortened(file));
+    let said = tools_said(cx, &settings);
+    let listed: Vec<&String> = said
+        .iter()
+        .filter(|line| line.contains(" TOOLS: "))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            "Tool \"ael\" TOOLS: Not installed",
+            "Tool \"kcl\" TOOLS: Not installed",
+            &format!("Tool \"quint\" TOOLS: PATH, runs {at_first}"),
+            "Tool \"apalache.jar\" TOOLS: quint, runs Fetched as it runs",
+            "Tool \"java\" TOOLS: Not installed",
+        ]
+    );
+    assert_eq!(line(&said, "Tool shown"), "Tool shown: \"ael\", 0 found");
+    for (control, there) in [
+        ("tools-rescan", true),
+        ("tools-install", true),
+        ("tools-filter", false),
+        ("tools-custom", false),
+        ("tools-switch-quint", false),
+    ] {
+        assert_eq!(drawn(cx, control), there, "{control}");
+    }
+    let (nav, list) = (
+        cx.debug_bounds("settings-nav").unwrap(),
+        cx.debug_bounds("tools-list").unwrap(),
+    );
+    assert_eq!((nav.right(), list.size.width), (list.left(), px(310.)));
+
+    // Quint: what npm has, then every one on the PATH, the first in use.
+    click(cx, &workspace, "tools-item-quint");
+    let said = tools_said(cx, &settings);
+    assert_eq!(line(&said, "Tool shown"), "Tool shown: \"quint\", 2 found");
+    let candidates = |said: &[String]| -> Vec<String> {
+        let candidates = said
+            .iter()
+            .filter(|line| line.starts_with("Tool candidate"));
+        candidates.cloned().collect()
+    };
+    assert_eq!(
+        candidates(&said),
+        [
+            "Tool candidate 0: npx Fetched as it runs".to_owned(),
+            format!("Tool candidate 1: PATH 0.26.0 {at_first} (in use)"),
+            format!("Tool candidate 2: PATH 0.30.0 {at_second}"),
+        ]
+    );
+    assert_eq!(quint_that_runs(), Some(first.clone()));
+
+    // A click on another has it run from then on.
+    click(cx, &workspace, "tools-candidate-2");
+    assert_eq!(
+        kept(),
+        json!({"binaries": {"tools": {"quint": second.to_str().unwrap()}}})
+    );
+    let said = tools_said(cx, &settings);
+    assert_eq!(
+        line(&said, "Tool candidate 2:"),
+        format!("Tool candidate 2: PATH 0.30.0 {at_second} (in use)")
+    );
+    assert_eq!(
+        line(&said, "Tool \"quint\""),
+        format!("Tool \"quint\" TOOLS: PATH, runs {at_second}")
+    );
+    assert_eq!(quint_that_runs(), Some(second.clone()));
+
+    click(cx, &workspace, "tools-candidate-0");
+    assert_eq!(kept(), json!({"binaries": {"tools": {"quint": "managed"}}}));
+    let said = tools_said(cx, &settings);
+    assert_eq!(
+        line(&said, "Tool \"quint\""),
+        "Tool \"quint\" TOOLS: npx, runs Fetched as it runs"
+    );
+    assert_eq!(quint_that_runs(), None);
+}
+
+#[gpui::test]
+fn a_path_under_override_runs_a_tool_until_it_is_emptied(cx: &mut TestAppContext) {
+    let [first, _, third] = quints();
+    let [at_first, at_third] = [&first, &third].map(|file| shortened(file));
+    let (workspace, cx) = open_window(cx, &json!({}));
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-tools");
+    click(cx, &workspace, "tools-item-quint");
+
+    // The path of one found nowhere is kept, and it is listed with the
+    // others, in use.
+    click(cx, &workspace, "tools-override");
+    fill(cx, &workspace, "tool-path", third.to_str().unwrap());
+    assert_eq!(
+        kept(),
+        json!({"binaries": {"tools": {"quint": third.to_str().unwrap()}}})
+    );
+    let said = tools_said(cx, &settings);
+    assert_eq!(line(&said, "Tool shown"), "Tool shown: \"quint\", 3 found");
+    assert_eq!(
+        line(&said, "Tool candidate 3:"),
+        format!("Tool candidate 3: Chosen 0.31.0 {at_third} (in use)")
+    );
+    assert_eq!(
+        line(&said, "Tool override"),
+        format!("Tool override: {at_third:?}")
+    );
+    assert_eq!(
+        line(&said, "Tool \"quint\""),
+        format!("Tool \"quint\" TOOLS: Found, runs {at_third}")
+    );
+    assert_eq!(quint_that_runs(), Some(third.clone()));
+
+    // What is no program is not kept, and the row says so.
+    let gone = third.with_file_name("gone");
+    fill(cx, &workspace, "tool-path", gone.to_str().unwrap());
+    let said = tools_said(cx, &settings);
+    assert_eq!(line(&said, "Tool told"), "Tool told: No program is there.");
+    assert_eq!(quint_that_runs(), Some(third));
+
+    // Emptied, the choice goes from the file, and the first runs again.
+    fill(cx, &workspace, "tool-path", "");
+    assert_eq!(kept(), json!({}));
+    let said = tools_said(cx, &settings);
+    assert_eq!(line(&said, "Tool shown"), "Tool shown: \"quint\", 2 found");
+    assert_eq!(
+        line(&said, "Tool candidate 1:"),
+        format!("Tool candidate 1: PATH 0.26.0 {at_first} (in use)")
+    );
+    assert_eq!(quint_that_runs(), Some(first));
+}
+
+#[gpui::test]
+fn the_one_an_environment_variable_names_runs_whatever_is_clicked(cx: &mut TestAppContext) {
+    let bin = scratch::made("settings-tools-named");
+    let [named, found] = ["named", "found"].map(|at| bin.join(at).join("ael"));
+    program(&named, "ael 0.3.1");
+    program(&found, "ael 0.3.0");
+    machine(&bin, &["found"], &[("COX_AEL_BIN", &named)]);
+    let (workspace, cx) = open_window(cx, &json!({}));
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-tools");
+
+    let shown = |cx: &mut VisualTestContext| {
+        let said = tools_said(cx, &settings);
+        assert_eq!(
+            line(&said, "Tool \"ael\""),
+            format!(
+                "Tool \"ael\" TOOLS: COX_AEL_BIN, runs {}",
+                shortened(&named)
+            )
+        );
+        assert_eq!(
+            line(&said, "Tool candidate 0:"),
+            format!(
+                "Tool candidate 0: COX_AEL_BIN 0.3.1 {} (in use)",
+                shortened(&named)
+            )
+        );
+        assert_eq!(
+            line(&said, "Tool candidate 1:"),
+            format!("Tool candidate 1: PATH 0.3.0 {}", shortened(&found))
+        );
+    };
+    shown(cx);
+    click(cx, &workspace, "tools-candidate-1");
+    shown(cx);
+    assert_eq!(kept(), json!({}));
+}
+
+/// What the Android pane says of itself.
+fn android_said(cx: &mut VisualTestContext, settings: &Entity<SettingsView>) -> Vec<String> {
+    let said = described(cx, settings);
+    let of_android = said.into_iter().filter(|line| line.starts_with("Android"));
+    of_android.collect()
+}
+
+/// A machine of the test's own, for Android's folders to be looked for
+/// on from now on: its folder, with nothing of Android in it yet, the
+/// human's home in `home` of it, what `variables` its environment sets
+/// beside, and `brewed` of it as where Homebrew puts an SDK.
+fn android_machine(variables: &[(&str, &Path)]) -> PathBuf {
+    let machine = scratch::made("settings-android-machine");
+    let home = machine.join("home");
+    let mut variables: HashMap<String, OsString> = variables
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), value.into()))
+        .collect();
+    variables.insert("HOME".to_owned(), home.clone().into());
+    variables.insert("XDG_RUNTIME_DIR".to_owned(), home.into());
+    cox::stage::sdk::look_on_this_thread(Some(cox::stage::sdk::Around {
+        variables,
+        homebrew: vec![machine.join("brewed")],
+    }));
+    machine
+}
+
+/// Where Android Studio puts the SDK on the machine `machine`.
+fn studio_sdk(machine: &Path) -> PathBuf {
+    if cfg!(target_os = "macos") {
+        machine.join("home/Library/Android/sdk")
+    } else {
+        machine.join("home/Android/Sdk")
+    }
+}
+
+/// Writes the program `name` of `version` in the SDK in `root`, as
+/// `emulator/emulator`, and gives where it is.
+fn sdk_program(root: &Path, name: &str, version: &str) -> PathBuf {
+    let file = root.join(name);
+    program(&file, version);
+    std::fs::write(
+        file.with_file_name("source.properties"),
+        format!("Pkg.Revision={version}\n"),
+    )
+    .unwrap();
+    file
+}
+
+#[gpui::test]
+fn the_android_pane_lists_the_sdks_and_the_devices_and_uses_the_one_clicked(
+    cx: &mut TestAppContext,
+) {
+    let machine = android_machine(&[]);
+    let (studio, brewed) = (studio_sdk(&machine), machine.join("brewed"));
+    let emulator = sdk_program(&studio, "emulator/emulator", "36.2.12");
+    let adb = sdk_program(&studio, "platform-tools/adb", "36.0.0");
+    std::fs::create_dir_all(brewed.join("cmdline-tools")).unwrap();
+    let (devices, work) = (machine.join("home/.android/avd"), machine.join("work"));
+    let pixel = "avd.ini.displayname=Pixel 9\nhw.device.name=pixel_9\n\
+                 image.sysdir.1=system-images/android-35/google_apis/arm64-v8a/\n";
+    cox_android::avd::write(&devices, "Pixel_9", pixel).unwrap();
+    cox_android::avd::write(&devices, "Tablet", "").unwrap();
+    cox_android::avd::write(&work, "Work", "hw.device.name=pixel_8\n").unwrap();
+    let running = cox_android::running::Running {
+        pid: i32::try_from(std::process::id()).unwrap(),
+        device: "Pixel_9".to_owned(),
+        port: 8554,
+        token: None,
+        serial: Some(5554),
+    };
+    let home = machine.join("home");
+    let folders = cox_android::running::folders_from(|_| Some(home.clone().into()));
+    let _written = cox_android::running::write(&folders[0], &running).unwrap();
+    let [at_studio, at_brewed, at_devices, at_work] =
+        [&studio, &brewed, &devices, &work].map(|folder| shortened(folder));
+
+    let chosen = |folder: &Path| folder.to_str().unwrap().to_owned();
+    let (workspace, cx) = open_window(cx, &json!({"android": {"avd": chosen(&work)}}));
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-android");
+
+    // Every SDK and devices' folder there is, the one in use marked, the
+    // programs Cox runs, and the devices of the folder in use.
+    assert_eq!(
+        android_said(cx, &settings),
+        [
+            "Android SDKs: 2 found".to_owned(),
+            format!(
+                "Android SDK candidate 0: Default emulator 36.2.12 · adb 36.0.0 {at_studio} \
+                 (in use)"
+            ),
+            format!("Android SDK candidate 1: Homebrew [no emulator] {at_brewed}"),
+            format!("Android emulator: {}", shortened(&emulator)),
+            format!("Android adb: {}", shortened(&adb)),
+            "Android AVD folders: 2 found".to_owned(),
+            format!("Android AVD folder candidate 0: Chosen 1 AVD {at_work} (in use)"),
+            format!("Android AVD folder candidate 1: Default 2 AVDs {at_devices}"),
+            "Android AVD \"Work\": pixel_8, Stopped".to_owned(),
+        ]
+    );
+    assert!(!drawn(cx, "settings-nav-android-dot"));
+    for control in ["android-sdk-choose", "android-avd-rescan", "android-avd-0"] {
+        assert!(drawn(cx, control), "{control}");
+    }
+    let started = cox::stage::sdk::emulator();
+    assert_eq!(started.program, Some(emulator.clone()));
+    assert_eq!(started.avds, Some(work.clone()), "the emulator is told");
+
+    // A click on an SDK keeps it and marks it, though it has no program:
+    // those Cox runs are still the default's.
+    click(cx, &workspace, "android-sdk-candidate-1");
+    assert_eq!(kept()["android"]["sdk"], json!(chosen(&brewed)));
+    let said = android_said(cx, &settings);
+    assert_eq!(
+        said[1..5],
+        [
+            format!("Android SDK candidate 0: Chosen [no emulator] {at_brewed} (in use)"),
+            format!("Android SDK candidate 1: Default emulator 36.2.12 · adb 36.0.0 {at_studio}"),
+            format!("Android emulator: {}", shortened(&emulator)),
+            format!("Android adb: {}", shortened(&adb)),
+        ]
+    );
+
+    // A click on the default's takes the choice away.
+    click(cx, &workspace, "android-sdk-candidate-1");
+    assert_eq!(kept(), json!({"android": {"avd": chosen(&work)}}));
+    let said = android_said(cx, &settings);
+    assert!(said[1].ends_with("(in use)") && said[1].contains("Default"));
+    assert_eq!(cox::stage::sdk::adb(), Some(adb));
+    click(cx, &workspace, "android-avd-candidate-1");
+    assert_eq!(kept(), json!({}));
+    let said = android_said(cx, &settings);
+    assert_eq!(
+        said[5..],
+        [
+            "Android AVD folders: 2 found".to_owned(),
+            format!("Android AVD folder candidate 0: Default 2 AVDs {at_devices} (in use)"),
+            format!("Android AVD folder candidate 1: Chosen 1 AVD {at_work}"),
+            "Android AVD \"Pixel 9\": Android API 35 · pixel_9, Running · emulator-5554".to_owned(),
+            "Android AVD \"Tablet\": Stopped".to_owned(),
+        ]
+    );
+    assert_eq!(cox::stage::sdk::emulator().avds, None);
+
+    // The folder chosen before stays listed, to go back to.
+    click(cx, &workspace, "android-avd-candidate-1");
+    assert_eq!(kept(), json!({"android": {"avd": chosen(&work)}}));
+    assert_eq!(cox::stage::sdk::avd_home(), Some(work));
+
+    click(cx, &workspace, "android-sdk-rescan");
+    let said = android_said(cx, &settings);
+    assert_eq!(said[0], "Android SDKs: 2 found · just now");
+    assert_eq!(
+        line(&said, "Android AVD folders"),
+        "Android AVD folders: 2 found"
+    );
+}
+
+#[gpui::test]
+fn the_sdk_an_environment_variable_names_is_used_whatever_is_clicked(cx: &mut TestAppContext) {
+    let named = scratch::made("settings-android-named");
+    let machine = android_machine(&[("ANDROID_HOME", &named)]);
+    let emulator = sdk_program(&named, "emulator/emulator", "35.1.4");
+    sdk_program(&studio_sdk(&machine), "emulator/emulator", "36.2.12");
+    let (workspace, cx) = open_window(cx, &json!({}));
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-android");
+
+    let shown = |cx: &mut VisualTestContext| {
+        let said = android_said(cx, &settings);
+        assert_eq!(
+            said[..4],
+            [
+                "Android SDKs: 2 found".to_owned(),
+                format!(
+                    "Android SDK candidate 0: ANDROID_HOME emulator 35.1.4 {} (in use)",
+                    shortened(&named)
+                ),
+                format!(
+                    "Android SDK candidate 1: Default emulator 36.2.12 {}",
+                    shortened(&studio_sdk(&machine))
+                ),
+                format!("Android emulator: {}", shortened(&emulator)),
+            ]
+        );
+    };
+    shown(cx);
+    click(cx, &workspace, "android-sdk-candidate-1");
+    shown(cx);
+    assert_eq!(kept(), json!({}));
+}
+
+#[gpui::test]
+fn a_machine_with_no_sdk_says_so_and_marks_the_pane(cx: &mut TestAppContext) {
+    let machine = android_machine(&[]);
+    let (workspace, cx) = open_window(cx, &json!({}));
+    let settings = open_settings(cx, &workspace);
+    assert!(drawn(cx, "settings-nav-android-dot"));
+    click(cx, &workspace, "settings-nav-android");
+    assert_eq!(
+        android_said(cx, &settings),
+        [
+            "Android SDKs: 0 found".to_owned(),
+            "Android emulator: Not found".to_owned(),
+            "Android adb: Not found".to_owned(),
+            "Android AVD folders: 1 found".to_owned(),
+            format!(
+                "Android AVD folder candidate 0: Default 0 AVDs {} (in use)",
+                shortened(&machine.join("home/.android/avd"))
+            ),
+        ]
+    );
+    assert!(drawn(cx, "android-no-avds"));
+}
+
+/// What the Machines pane says of itself.
+fn machines_said(cx: &mut VisualTestContext, settings: &Entity<SettingsView>) -> Vec<String> {
+    let said = described(cx, settings);
+    let of_machines = said.into_iter().filter(|line| line.starts_with("Machine"));
+    of_machines.collect()
+}
+
+#[gpui::test]
+fn the_machines_pane_lists_the_machines_and_keeps_what_is_typed_of_one(cx: &mut TestAppContext) {
+    // An entry that is no machine, and a key Cox does not know, are the
+    // human's, and stay whatever the pane changes.
+    let wrong = json!({"name": "-wrong"});
+    let sub = json!({"name": "sub", "ssh": "mac-mini", "note": "in the hall"});
+    let builder = json!({"name": "builder", "permissions": "acceptEdits", "data": "/srv/cox"});
+    let (workspace, cx) = open_window(cx, &json!({"vim": true, "machines": [sub, wrong, builder]}));
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-machines");
+    assert_eq!(
+        machines_said(cx, &settings),
+        [
+            "Machine \"sub\": ssh mac-mini",
+            "Machine \"builder\": ssh builder, permissions acceptEdits, data /srv/cox",
+            "Machine shown: \"sub\"",
+            "Machines: 1 entry of \"machines\" is not a machine.",
+        ]
+    );
+    assert!(drawn(cx, "machines-left-out"));
+    let (nav, list) = (
+        cx.debug_bounds("settings-nav").unwrap(),
+        cx.debug_bounds("machines-list").unwrap(),
+    );
+    assert_eq!(nav.right(), list.left());
+    assert!(list.contains(&cx.debug_bounds("machines-add").unwrap().center()));
+    assert!(list.right() <= cx.debug_bounds("machine-remove").unwrap().left());
+    assert!(!drawn(cx, "settings-nav-machines-dot"));
+
+    // What is typed is kept on Enter, each as its key of the entry.
+    let entry = |at: usize| kept()["machines"][at].clone();
+    fill(cx, &workspace, "machine-ssh", "mini.tail1.ts.net");
+    fill(cx, &workspace, "machine-permissions", "acceptEdits");
+    assert!(!drawn(cx, "machine-cox"));
+    click(cx, &workspace, "machines-override");
+    fill(cx, &workspace, "machine-cox", "~/.local/bin/cox");
+    fill(cx, &workspace, "machine-data", "~/.local/share/cox");
+    assert_eq!(
+        entry(0),
+        json!({"name": "sub", "ssh": "mini.tail1.ts.net", "note": "in the hall",
+            "permissions": "acceptEdits", "cox": "~/.local/bin/cox",
+            "data": "~/.local/share/cox"})
+    );
+    let said = machines_said(cx, &settings);
+    assert_eq!(
+        said[0],
+        "Machine \"sub\": ssh mini.tail1.ts.net, permissions acceptEdits, \
+         cox ~/.local/bin/cox, data ~/.local/share/cox"
+    );
+    assert_eq!(
+        coxd::settings::Saved::read().machines[0].ssh,
+        "mini.tail1.ts.net"
+    );
+
+    // What would have Cox leave the machine out is said, and not written.
+    let before = kept();
+    fill(cx, &workspace, "machine-ssh", "-oProxyCommand=sh");
+    let said = machines_said(cx, &settings);
+    assert_eq!(
+        said.last().unwrap(),
+        "Machine told: Give a host, as ssh takes it, with no space in it."
+    );
+    fill(cx, &workspace, "machine-data", "data");
+    let said = machines_said(cx, &settings);
+    assert_eq!(
+        said.last().unwrap(),
+        "Machine told: Give the whole path there, from / or from ~/."
+    );
+    assert_eq!(kept(), before);
+
+    // Emptied, or given as what holds without it, a key goes.
+    fill(cx, &workspace, "machine-ssh", "sub");
+    fill(cx, &workspace, "machine-permissions", "");
+    fill(cx, &workspace, "machine-cox", "");
+    fill(cx, &workspace, "machine-data", "");
+    assert_eq!(entry(0), json!({"name": "sub", "note": "in the hall"}));
+    let said = machines_said(cx, &settings);
+    assert_eq!(said[0], "Machine \"sub\": ssh sub");
+    assert!(!said.iter().any(|line| line.starts_with("Machine told")));
+
+    // What is typed and not kept yet is kept as the screen closes, of
+    // the machine it was typed of.
+    click(cx, &workspace, "machines-item-builder");
+    click(cx, &workspace, "machine-ssh");
+    cx.simulate_input("builder.tail1.ts.net");
+    close_settings(cx, &workspace);
+    assert_eq!(
+        kept(),
+        json!({"vim": true, "machines": [
+            {"name": "sub", "note": "in the hall"},
+            wrong,
+            {"name": "builder", "permissions": "acceptEdits", "data": "/srv/cox",
+                "ssh": "builder.tail1.ts.net"},
+        ]})
+    );
+}
+
+#[gpui::test]
+fn the_machines_pane_adds_a_machine_and_removes_it(cx: &mut TestAppContext) {
+    let (workspace, cx) = open_window(cx, &json!({"vim": true}));
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-machines");
+    assert!(drawn(cx, "machines-none"));
+    assert_eq!(machines_said(cx, &settings), Vec::<String>::new());
+
+    // A name Cox would leave out is said, and nothing is written.
+    click(cx, &workspace, "machines-add");
+    assert_eq!(machines_said(cx, &settings), ["Machine shown: Add"]);
+    click(cx, &workspace, "machines-add-name");
+    cx.simulate_input("my mac");
+    click(cx, &workspace, "machines-custom-add");
+    assert_eq!(
+        machines_said(cx, &settings),
+        [
+            "Machine shown: Add",
+            "Machine told: Name it in letters, digits, - and _, from a letter or a digit.",
+        ]
+    );
+    assert_eq!(kept(), json!({"vim": true}));
+
+    // Added by its name alone, ssh reaches it as that, and it is shown.
+    fill(cx, &workspace, "machines-add-name", "sub");
+    assert_eq!(kept()["machines"], json!([{"name": "sub"}]));
+    assert_eq!(
+        machines_said(cx, &settings),
+        ["Machine \"sub\": ssh sub", "Machine shown: \"sub\""]
+    );
+    assert!(drawn(cx, "machines-item-sub"));
+
+    // One of a name that is listed is not added again.
+    click(cx, &workspace, "machines-add");
+    click(cx, &workspace, "machines-add-name");
+    cx.simulate_input("sub");
+    click(cx, &workspace, "machines-add-ssh");
+    cx.simulate_input("mac-mini");
+    click(cx, &workspace, "machines-custom-add");
+    let said = machines_said(cx, &settings);
+    assert_eq!(
+        said.last().unwrap(),
+        "Machine told: A machine has that name already."
+    );
+    assert_eq!(kept()["machines"], json!([{"name": "sub"}]));
+
+    // What `Cancel` leaves is not added as the screen closes.
+    click(cx, &workspace, "machines-custom-cancel");
+    click(cx, &workspace, "machines-add");
+    click(cx, &workspace, "machines-add-name");
+    cx.simulate_input("builder");
+    click(cx, &workspace, "machines-add-ssh");
+    cx.simulate_input("ci@10.0.4.12");
+    click(cx, &workspace, "machines-custom-add");
+    assert_eq!(
+        kept()["machines"],
+        json!([{"name": "sub"}, {"name": "builder", "ssh": "ci@10.0.4.12"}])
+    );
+    assert_eq!(
+        machines_said(cx, &settings),
+        [
+            "Machine \"sub\": ssh sub",
+            "Machine \"builder\": ssh ci@10.0.4.12",
+            "Machine shown: \"builder\"",
+        ]
+    );
+
+    // Removed, the machine goes from the file, and the last takes the
+    // list with it.
+    click(cx, &workspace, "machine-remove");
+    assert_eq!(kept()["machines"], json!([{"name": "sub"}]));
+    assert_eq!(
+        machines_said(cx, &settings),
+        ["Machine \"sub\": ssh sub", "Machine shown: \"sub\""]
+    );
+    click(cx, &workspace, "machine-remove");
+    assert_eq!(kept(), json!({"vim": true}));
+    assert_eq!(machines_said(cx, &settings), Vec::<String>::new());
+    close_settings(cx, &workspace);
+    assert_eq!(kept(), json!({"vim": true}));
 }

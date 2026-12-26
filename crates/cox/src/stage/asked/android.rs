@@ -72,7 +72,7 @@ impl Stage {
                 .detach();
             return;
         };
-        if !cox_android::avd::all().iter().any(|avd| avd.name == name) {
+        if !crate::stage::sdk::avds().iter().any(|avd| avd.name == name) {
             let _ = answer.send(Err(format!(
                 "No Android device is named {name:?}: list them with android_devices."
             )));
@@ -261,7 +261,7 @@ async fn adb_of(name: &str, cx: &mut AsyncApp) -> Result<Adb, String> {
         .spawn(async move {
             let running = cox_android::running::of(&name)
                 .ok_or_else(|| format!("{name} does not run yet: look at it first."))?;
-            Adb::of(&running)
+            Adb::of(&running, crate::stage::sdk::adb())
         })
         .await
 }
@@ -444,7 +444,7 @@ async fn seen(tab: &WeakEntity<Android>, cx: &mut AsyncApp) -> Result<Seen, Stri
 
 /// The devices, as the agent is told of them.
 fn told_devices() -> String {
-    let avds = cox_android::avd::all();
+    let avds = crate::stage::sdk::avds();
     if avds.is_empty() {
         return "No Android virtual device is made: Android Studio's Device Manager makes \
                 one."

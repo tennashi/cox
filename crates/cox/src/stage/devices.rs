@@ -10,6 +10,7 @@
 //! A look from away from the window, as from the human's phone, is told
 //! the devices as lines (see [`crate::stage::look::Tells`]).
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use cox_android::avd::Avd;
@@ -23,6 +24,7 @@ use gpui::{
 
 use crate::stage::heading::{INSET, body, card, heading, note, parted};
 use crate::stage::look::{Tellings, Tells};
+use crate::stage::sdk;
 use crate::stage::tab::Shows;
 use crate::ui::button::{self, Kind};
 use crate::vim::hints::Hinted as _;
@@ -40,13 +42,15 @@ pub const TITLE: &str = "Android devices";
 
 /// What the tab says where no SDK's emulator is found.
 const NO_EMULATOR: &str = "No Android SDK's emulator is found: install it from Android Studio, \
-                           or name the SDK with ANDROID_HOME.";
+                           or name the SDK on the Settings' Android pane or with ANDROID_HOME.";
 
 pub struct Devices {
     avds: Vec<Avd>,
     running: Vec<Running>,
     /// Whether the SDK's emulator was found.
     emulator: bool,
+    /// The folder the devices are read from.
+    home: Option<PathBuf>,
     /// Whether the tab read the devices yet.
     read: bool,
     /// Who looks at the list from away from the window.
@@ -71,13 +75,14 @@ impl Devices {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let reading = cx.spawn(async move |this, cx| {
             loop {
-                let (avds, running, emulator) = cx
+                let (avds, running, emulator, home) = cx
                     .background_executor()
                     .spawn(async {
                         (
-                            cox_android::avd::all(),
+                            sdk::avds(),
                             cox_android::running::all(),
-                            cox_android::sdk::emulator().is_some(),
+                            sdk::emulator().program.is_some(),
+                            sdk::avd_home(),
                         )
                     })
                     .await;
@@ -86,10 +91,12 @@ impl Devices {
                         || devices.avds != avds
                         || devices.running != running
                         || devices.emulator != emulator
+                        || devices.home != home
                     {
                         devices.avds = avds;
                         devices.running = running;
                         devices.emulator = emulator;
+                        devices.home = home;
                         devices.read = true;
                         devices.read_anew(cx);
                         cx.notify();
@@ -105,6 +112,7 @@ impl Devices {
             avds: Vec::new(),
             running: Vec::new(),
             emulator: true,
+            home: None,
             read: false,
             tellings: Tellings::starting(),
             wiping: None,
@@ -310,8 +318,10 @@ impl Render for Devices {
             .enumerate()
             .map(|(index, avd)| self.render_device(index, avd, cx).into_any_element())
             .collect();
-        let home = cox_android::avd::home()
-            .map_or_else(|| "~/.android/avd".to_owned(), |home| shortened(&home));
+        let home = self
+            .home
+            .as_deref()
+            .map_or_else(|| "~/.android/avd".to_owned(), shortened);
         let running = self
             .avds
             .iter()

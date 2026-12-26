@@ -4,7 +4,8 @@
 //! touches and keys, with no window of the emulator's own.
 //!
 //! - [`sdk`] finds the emulator's program, and [`avd`] the virtual
-//!   devices it runs, and what each is.
+//!   devices it runs, and what each is, going by the environment and by
+//!   the [`places`] the settings name.
 //! - [`running`] finds the emulators running, by the files each writes
 //!   of itself as it starts.
 //! - [`device`] starts or reaches one emulator, streams its display and
@@ -18,6 +19,7 @@
 pub mod adb;
 pub mod avd;
 pub mod device;
+pub mod places;
 pub mod running;
 pub mod sdk;
 pub mod settle;

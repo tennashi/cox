@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use cox_android::device::{Boot, Device, Event, Frame, Input, Status};
+use cox_android::device::{Boot, Device, Emulator, Event, Frame, Input, Status};
 use cox_android::running;
 use scratch::Scratch;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -54,18 +54,30 @@ impl Fake {
     /// A device named after `label`, started on the fake with its clock
     /// still, and its file written in a home of its own.
     fn open(label: &str) -> Self {
+        Self::open_told(label, None)
+    }
+
+    /// The same, the emulator told of the AVDs' folder `avds`, which it
+    /// writes in `told` in its home as it starts.
+    fn open_told(label: &str, avds: Option<PathBuf>) -> Self {
         let home = Scratch::new(&format!("fake-{label}"));
         let program = home.path().join("emulator");
         write_program(
             &program,
             &format!(
-                "#!/bin/sh\nexport HOME='{home}' XDG_RUNTIME_DIR='{home}'\nexec '{fake}' --still \"$@\"\n",
+                "#!/bin/sh\nexport HOME='{home}' XDG_RUNTIME_DIR='{home}'\n\
+                 printf %s \"$ANDROID_AVD_HOME\" > '{home}/told'\n\
+                 exec '{fake}' --still \"$@\"\n",
                 home = home.path().display(),
                 fake = env!("CARGO_BIN_EXE_cox-fake-emulator"),
             ),
         );
         let name = format!("Test_{label}_{}", std::process::id());
-        let (device, events) = Device::open(Some(program), &name, Boot::default());
+        let emulator = Emulator {
+            program: Some(program),
+            avds,
+        };
+        let (device, events) = Device::open(emulator, &name, Boot::default());
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()
@@ -215,6 +227,20 @@ fn a_device_cox_starts_shows_its_display() {
         "the display's own size"
     );
     assert_eq!(color(&frame, (500, 80)), TEAL, "the fake's app bar");
+}
+
+#[test]
+fn the_emulator_cox_starts_is_told_of_the_avds_folder_it_is_given() {
+    let told = |fake: &Fake| std::fs::read_to_string(fake.home.path().join("told")).unwrap();
+    let mut given = Fake::open_told("told", Some(PathBuf::from("/set/avd")));
+    given.showing();
+    assert_eq!(told(&given), "/set/avd");
+
+    // Given none, its environment is Cox's own.
+    let mut left = Fake::open("untold");
+    left.showing();
+    let own = std::env::var("ANDROID_AVD_HOME").unwrap_or_default();
+    assert_eq!(told(&left), own);
 }
 
 #[test]

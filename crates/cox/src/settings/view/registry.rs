@@ -13,6 +13,12 @@
 //! `Custom…` shows the fields of one of their own in place of the
 //! detail ([`Selection`]).
 //!
+//! A pane of things that are neither turned on nor the human's own, as
+//! the tools are, has a plain list ([`Registry::plain`]): no filter, no
+//! `Custom…` and no switches, all of them under one heading. Where the
+//! human adds to such a list, as the machines, the heading has the button
+//! that shows the fields of a new one ([`Registry::adding`]).
+//!
 //! A pane owns its items and what a click does to them ([`Registered`]),
 //! and holds a [`Registry`] for what every such pane keeps: what is
 //! chosen, what was found, and what is being installed. Looking for
@@ -25,8 +31,8 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 
 use gpui::{
-    AnyElement, App, Context, Div, Entity, Focusable as _, FontWeight, Rgba, SharedString,
-    Stateful, Subscription, Window, div, prelude::*, px, rgb, rgba,
+    AnyElement, App, ClickEvent, Context, Div, Entity, Focusable as _, FontWeight, Rgba,
+    SharedString, Stateful, Subscription, Window, div, prelude::*, px, rgb, rgba,
 };
 
 use super::form::{self, Tone};
@@ -61,6 +67,10 @@ pub enum State {
     Fetched(String),
     /// A program on the `PATH` runs it.
     Path,
+    /// The one this environment variable names runs it.
+    Named(&'static str),
+    /// One found somewhere else on this machine runs it.
+    Found,
     /// The program Cox downloaded runs it.
     Installed,
 }
@@ -71,13 +81,14 @@ impl State {
     #[must_use]
     pub fn of(binary: &Binary, failed: bool) -> Self {
         let runs = match (binary.runs, &binary.managed) {
-            (Runs::At(at), _) => binary.candidates.get(at).map(|candidate| {
-                if candidate.source == Source::Managed {
-                    Self::Installed
-                } else {
-                    Self::Path
-                }
-            }),
+            (Runs::At(at), _) => {
+                (binary.candidates.get(at)).map(|candidate| match candidate.source {
+                    Source::Managed => Self::Installed,
+                    Source::Variable(variable) => Self::Named(variable),
+                    Source::Other(_) => Self::Found,
+                    _ => Self::Path,
+                })
+            }
             (
                 Runs::Managed,
                 Managed::Download {
@@ -101,6 +112,8 @@ impl State {
             Self::NotInstalled => "Not installed",
             Self::Fetched(runner) => runner,
             Self::Path => "PATH",
+            Self::Named(variable) => variable,
+            Self::Found => "Found",
             Self::Installed => "Installed",
         }
     }
@@ -109,7 +122,9 @@ impl State {
         match self {
             Self::DownloadFailed => Tone::Failed,
             Self::NotInstalled => Tone::Asks,
-            Self::Fetched(_) | Self::Path | Self::Installed => Tone::Well,
+            Self::Fetched(_) | Self::Path | Self::Named(_) | Self::Found | Self::Installed => {
+                Tone::Well
+            }
         }
     }
 }
@@ -160,22 +175,26 @@ pub trait Registered: Sized + 'static {
     /// Shows `selection` in the detail.
     fn show(&mut self, selection: Selection, window: &mut Window, cx: &mut Context<Self>);
 
-    /// Turns the item of `key` on, or off.
-    fn switch(&mut self, key: &str, on: bool, cx: &mut Context<Self>);
+    /// Turns the item of `key` on, or off. A pane whose list is plain
+    /// has no switches, and leaves it.
+    fn switch(&mut self, _key: &str, _on: bool, _cx: &mut Context<Self>) {}
 
-    /// Has `choice` run the item of `key` from now on.
-    fn choose(&mut self, key: &str, choice: Choice, cx: &mut Context<Self>);
+    /// Has `choice` run the item of `key` from now on. A pane whose
+    /// items no program runs, as the machines, draws no
+    /// [`Registry::programs`], and leaves it, as it does the two below.
+    fn choose(&mut self, _key: &str, _choice: Choice, _cx: &mut Context<Self>) {}
 
     /// Looks again for the programs of every item, off the window's
     /// thread, and hands what it finds to [`Registry::take`].
-    fn look(&mut self, cx: &mut Context<Self>);
+    fn look(&mut self, _cx: &mut Context<Self>) {}
 
     /// Downloads the program of the item of `key` (see
     /// [`Registry::install`]).
-    fn install(&mut self, key: &str, cx: &mut Context<Self>);
+    fn install(&mut self, _key: &str, _cx: &mut Context<Self>) {}
 
-    /// Adds the item the fields of `Custom` describe.
-    fn add(&mut self, cx: &mut Context<Self>);
+    /// Adds the item the fields of `Custom` describe. A pane whose list
+    /// is plain has no `Custom…`, and leaves it.
+    fn add(&mut self, _cx: &mut Context<Self>) {}
 }
 
 /// What a pane keeps of its list and its detail.
@@ -185,6 +204,12 @@ pub struct Registry {
     /// What an item is called in what the pane tells of itself, as
     /// `Agent`.
     noun: &'static str,
+    /// What the one group of a plain list is called, when the list is
+    /// plain.
+    plain: Option<&'static str>,
+    /// What the button of a plain list that shows the fields of a new
+    /// item says, when the human adds to the list.
+    adds: Option<&'static str>,
     filter: Entity<LineInput>,
     /// What the detail shows: the first item, until the human chooses.
     selection: Option<Selection>,
@@ -220,6 +245,8 @@ impl Registry {
         Self {
             prefix,
             noun,
+            plain: None,
+            adds: None,
             filter,
             selection: None,
             back: None,
@@ -230,6 +257,23 @@ impl Registry {
             overriding: false,
             _filtered: filtered,
         }
+    }
+
+    /// The same, with a plain list: no filter, no `Custom…` and no
+    /// switches, every item under the one heading `group`.
+    #[must_use]
+    pub fn plain(mut self, group: &'static str) -> Self {
+        self.plain = Some(group);
+        self
+    }
+
+    /// The same, with a button at the right of the heading of a plain
+    /// list, which says `label`, as `Add machine…`, and shows the fields
+    /// of a new item in place of the detail, as `Custom…` does.
+    #[must_use]
+    pub fn adding(mut self, label: &'static str) -> Self {
+        self.adds = Some(label);
+        self
     }
 
     /// What the detail shows of `items`: what the human chose, while it
@@ -370,13 +414,15 @@ impl Registry {
     }
 
     /// `items` as the list groups them: those Cox uses, then the rest,
-    /// each with what its group is called.
-    fn groups<'a>(&self, items: &'a [Item], cx: &App) -> [(&'static str, Vec<&'a Item>); 2] {
-        let (enabled, available) = items
-            .iter()
-            .filter(|item| self.shows(item, cx))
-            .partition(|item| item.switch != Switch::Off);
-        [("ENABLED", enabled), ("AVAILABLE", available)]
+    /// each with what its group is called, or all of them as the one
+    /// group of a plain list.
+    fn groups<'a>(&self, items: &'a [Item], cx: &App) -> Vec<(&'static str, Vec<&'a Item>)> {
+        let shown = items.iter().filter(|item| self.shows(item, cx));
+        if let Some(group) = self.plain {
+            return vec![(group, shown.collect())];
+        }
+        let (enabled, available) = shown.partition(|item| item.switch != Switch::Off);
+        vec![("ENABLED", enabled), ("AVAILABLE", available)]
     }
 
     /// A selector of the pane's, as `agents-filter`.
@@ -384,17 +430,11 @@ impl Registry {
         format!("{}-{what}", self.prefix).into()
     }
 
-    /// The list: the filter and `Custom…` over `items`, by group, the
-    /// one the detail shows lit.
-    pub fn list<S: Registered>(
-        &self,
-        items: &[Item],
-        window: &Window,
-        cx: &mut Context<S>,
-    ) -> AnyElement {
+    /// The filter and `Custom…`, over the list.
+    fn above<S: Registered>(&self, window: &Window, cx: &mut Context<S>) -> Div {
         let focused = self.filter.focus_handle(cx).is_focused(window);
         let filter = self.id("filter");
-        let head = div()
+        div()
             .flex_shrink_0()
             .pl_4()
             .pr_3()
@@ -420,7 +460,18 @@ impl Registry {
                 .on_hint_click(cx.listener(|owner, _, window, cx| {
                     owner.show(Selection::Custom, window, cx);
                 })),
-            );
+            )
+    }
+
+    /// The list: the filter and `Custom…`, unless it is plain, over
+    /// `items`, by group, the one the detail shows lit.
+    pub fn list<S: Registered>(
+        &self,
+        items: &[Item],
+        window: &Window,
+        cx: &mut Context<S>,
+    ) -> AnyElement {
+        let head = self.plain.is_none().then(|| self.above(window, cx));
         let shown = self.selection(items);
         let mut rows = div()
             .id(self.id("items"))
@@ -429,6 +480,7 @@ impl Registry {
             .overflow_y_scroll()
             .px_2()
             .pb(px(10.))
+            .when(head.is_none(), |rows| rows.pt(px(10.)))
             .flex()
             .flex_col();
         for (at, (group, items)) in self.groups(items, cx).into_iter().enumerate() {
@@ -439,6 +491,7 @@ impl Registry {
                     .pb_1()
                     .pt(px(if at == 0 { 2. } else { 12. }))
                     .flex()
+                    .items_center()
                     .gap_1()
                     .text_size(px(10.5))
                     .font_weight(FontWeight::SEMIBOLD)
@@ -449,7 +502,8 @@ impl Registry {
                             .font_weight(FontWeight::NORMAL)
                             .text_color(rgb(FAINT))
                             .child(items.len().to_string()),
-                    ),
+                    )
+                    .children(self.adds.map(|label| self.add(label, cx))),
             );
             for item in items {
                 let lit = shown == Some(Selection::Item(item.key.clone()));
@@ -466,9 +520,26 @@ impl Registry {
             .flex_col()
             .border_r_1()
             .border_color(rgb(BORDER))
-            .child(head)
+            .children(head)
             .child(rows)
             .into_any_element()
+    }
+
+    /// The button of a plain list that shows the fields of a new item,
+    /// at the right of what it is in.
+    fn add<S: Registered>(&self, label: &'static str, cx: &mut Context<S>) -> Div {
+        let label = div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(icon(Icon::Plus, 11., DIM))
+            .child(label);
+        let add = small(self.id("add"), label, Kind::Plain)
+            .font_weight(FontWeight::NORMAL)
+            .on_hint_click(cx.listener(|owner, _, window, cx| {
+                owner.show(Selection::Custom, window, cx);
+            }));
+        div().flex_1().flex().justify_end().child(add)
     }
 
     /// The row of `item` in the list, `lit` while the detail shows it.
@@ -538,7 +609,11 @@ impl Registry {
                     ),
             )
             .children(state)
-            .child(self.switch(item, "switch", cx))
+            .children(
+                self.plain
+                    .is_none()
+                    .then(|| self.switch(item, "switch", cx)),
+            )
             .on_hint_click(cx.listener(move |owner, _, window, cx| {
                 owner.show(Selection::Item(key.clone()), window, cx);
             }))
@@ -584,23 +659,22 @@ impl Registry {
         )
     }
 
-    /// The `BINARY` of the item of `key`: how many programs were found of
-    /// it, `Rescan`, and a row for each, the one that runs lit; or, with
-    /// none, that none was found, and what installs one, if Cox can.
-    pub fn programs<S: Registered>(&self, key: &str, words: &mut Part, cx: &mut Context<S>) -> Div {
+    /// The programs of the item of `key`, under `heading`, as `BINARY`:
+    /// how many were found of it, `Rescan`, and a row for each, the one
+    /// that runs lit; or, with none, that none was found, and what
+    /// installs one, if Cox can. While an environment variable says which
+    /// runs, the others are dimmed, and a click on one does nothing.
+    pub fn programs<S: Registered>(
+        &self,
+        key: &str,
+        heading: &str,
+        words: &mut Part,
+        cx: &mut Context<S>,
+    ) -> Div {
         let binary = self.binary(key);
-        let heading = words.heading("BINARY");
-        let found = binary.map(|binary| {
-            let just_now = self.rescanned.as_deref() == Some(key);
-            div()
-                .text_size(px(11.))
-                .text_color(rgb(DISABLED))
-                .child(format!(
-                    "{} found{}",
-                    found(binary),
-                    if just_now { " · just now" } else { "" }
-                ))
-        });
+        let heading = words.heading(heading);
+        let fixed = binary.is_some_and(|binary| binary.named().is_some());
+        let just_now = self.rescanned.as_deref() == Some(key);
         let rescanned = key.to_owned();
         let rescan = small(self.id("rescan"), "Rescan", Kind::Plain).on_hint_click(cx.listener(
             move |owner, _, _, cx| {
@@ -608,25 +682,11 @@ impl Registry {
                 owner.look(cx);
             },
         ));
-        let head = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(heading)
-            .child(div().flex_1())
-            .children(found)
-            .child(rescan);
+        let head = found_head(heading, binary.map(found), just_now).child(rescan);
         let rows = binary.map_or_default(rows);
-        let mut list = div()
-            .flex()
-            .flex_col()
-            .rounded(px(10.))
-            .border_1()
-            .border_color(rgb(BORDER))
-            .bg(rgb(PANE))
-            .overflow_hidden();
+        let mut list = candidates();
         for (at, row) in rows.iter().enumerate() {
-            list = list.child(self.candidate(key, at, row, words, cx));
+            list = list.child(self.candidate(key, at, row, fixed, words, cx));
         }
         if rows.is_empty() {
             list = list.child(self.none_found(key, cx));
@@ -639,86 +699,38 @@ impl Registry {
     }
 
     /// The row of `row`, the program at `at` among those of the item of
-    /// `key`, which a click has run it.
+    /// `key`, which a click has run it, unless `fixed` says that no click
+    /// changes which runs.
     fn candidate<S: Registered>(
         &self,
         key: &str,
         at: usize,
         row: &Row,
+        fixed: bool,
         words: &mut Part,
         cx: &mut Context<S>,
     ) -> Stateful<Div> {
-        let selector = self.id(&format!("candidate-{at}"));
-        let radio = div()
-            .flex_shrink_0()
-            .mt(px(5.))
-            .size(px(14.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_full()
-            .border_1()
-            .border_color(rgb(if row.runs { ACCENT } else { BORDER_STRONG }))
-            .when(row.runs, |radio| {
-                radio.child(div().size(px(6.)).rounded_full().bg(rgb(ACCENT)))
-            });
         let said = match &row.said {
             Said::At(path) => words.code(path, if row.runs { CODE } else { FAINT }),
             Said::Words(said) => words.note(said, FAINT),
         };
+        let shown = Shown {
+            source: row.source.clone(),
+            version: row.version.clone(),
+            tag: None,
+            runs: row.runs,
+        };
         let (key, choice) = (key.to_owned(), row.choice.clone());
-        div()
-            .id(selector.clone())
-            .debug_selector(move || selector.to_string())
-            .pl_3()
-            .pr(px(10.))
-            .py_2()
-            .flex()
-            .items_start()
-            .gap(px(10.))
-            .when(at > 0, |row| row.border_t_1().border_color(rgb(BORDER)))
-            .map(|line| {
-                if row.runs {
-                    line.bg(rgba(ACCENT_TINT))
-                } else {
-                    line.cursor_pointer()
-                        .hover(|style| style.bg(rgb(HOVER)))
-                        .on_hint_click(cx.listener(move |owner, _, _, cx| {
-                            owner.choose(&key, choice.clone(), cx);
-                        }))
-                }
-            })
-            .child(radio)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .min_h(px(SMALL))
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(row.source.clone()),
-                            )
-                            .children(row.version.clone().map(|version| {
-                                div()
-                                    .text_size(px(12.))
-                                    .text_color(rgb(FAINT))
-                                    .child(version)
-                            }))
-                            .when(row.runs, |line| {
-                                line.child(tagged("in use", ACCENT, rgba(ACCENT_TINT_EDGE)))
-                            }),
-                    )
-                    .child(said),
-            )
+        candidate(
+            self.id(&format!("candidate-{at}")),
+            at,
+            &shown,
+            said,
+            fixed,
+            cx.listener(move |owner, _, _, cx| {
+                owner.choose(&key, choice.clone(), cx);
+            }),
+        )
     }
 
     /// The row that says no program was found of the item of `key`, with
@@ -728,19 +740,9 @@ impl Registry {
         let said = if failed {
             form::pill(Tone::Failed, "Download failed")
         } else {
-            div()
-                .text_size(px(12.5))
-                .text_color(rgb(FAINT))
-                .child("Not found")
+            not_found()
         };
-        div()
-            .min_h(px(40.))
-            .pl_3()
-            .pr(px(10.))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .child(said)
+        none_found(said)
             .child(div().flex_1())
             .children(self.installing(key, Kind::Primary, cx))
     }
@@ -825,18 +827,20 @@ impl Registry {
         Some(form::row(Source::Managed.to_string(), control))
     }
 
-    /// The detail of `Custom`: `fields`, each what it is called, what a
-    /// test finds its input by, and its input, over `Add` and `Cancel`,
-    /// with `told`, why what they hold was not added, under them.
+    /// The detail of `Custom`, headed `title`: `fields`, each what it is
+    /// called, what a test finds its input by, and its input, over `Add`
+    /// and `Cancel`, with `told`, why what they hold was not added, under
+    /// them.
     pub fn custom<S: Registered>(
         &self,
+        title: &str,
         fields: &[(&'static str, &'static str, &Entity<LineInput>)],
         told: Option<&str>,
         words: &mut Part,
         window: &Window,
         cx: &mut Context<S>,
     ) -> Div {
-        let title = words.title("Custom");
+        let title = words.title(title);
         let rows = fields.iter().map(|&(label, selector, input)| {
             let focused = input.focus_handle(cx).is_focused(window);
             form::row(
@@ -1019,10 +1023,27 @@ fn rows(binary: &Binary) -> Vec<Row> {
 /// draws.
 #[must_use]
 pub fn versioned(binaries: Vec<(String, Binary)>) -> HashMap<String, Binary> {
+    asked(binaries, |_, binary| binary.versioned())
+}
+
+/// `binaries`, each by its key, as `ask` answers it, of its key and what
+/// it is, all asked at once: with the versions of its programs, which
+/// `ask` runs them for, so it is not for where the window draws.
+#[must_use]
+pub fn asked(
+    binaries: Vec<(String, Binary)>,
+    ask: impl Fn(&str, Binary) -> Binary + Sync,
+) -> HashMap<String, Binary> {
+    let ask = &ask;
     std::thread::scope(|scope| {
         let asked: Vec<_> = binaries
             .into_iter()
-            .map(|(key, binary)| scope.spawn(move || (key, binary.versioned())))
+            .map(|(key, binary)| {
+                scope.spawn(move || {
+                    let binary = ask(&key, binary);
+                    (key, binary)
+                })
+            })
             .collect();
         asked
             .into_iter()
@@ -1044,6 +1065,155 @@ pub fn off_window<S: 'static, T: Send + 'static>(
         this.update(cx, |owner, cx| take(owner, found, cx)).ok();
     })
     .detach();
+}
+
+/// What a row of a list of candidates says of one, over where it is.
+pub struct Shown {
+    /// Where it is from, as `Homebrew`, or the runner that fetches it.
+    pub source: String,
+    /// What it is, after its source, as its version.
+    pub version: Option<String>,
+    /// What it lacks, in a word, beside them.
+    pub tag: Option<&'static str>,
+    /// Whether it is the one in use.
+    pub runs: bool,
+}
+
+/// The head of a list of candidates: `heading`, then at its right how
+/// many were found, when they were looked for, `just_now` as the human
+/// asked for it. The buttons of the list go after.
+pub fn found_head(heading: Div, found: Option<usize>, just_now: bool) -> Div {
+    let found = found.map(|found| {
+        div()
+            .text_size(px(11.))
+            .text_color(rgb(DISABLED))
+            .child(format!(
+                "{found} found{}",
+                if just_now { " · just now" } else { "" }
+            ))
+    });
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(heading)
+        .child(div().flex_1())
+        .children(found)
+}
+
+/// The frame of a list of candidates, which takes a row each.
+pub fn candidates() -> Div {
+    div()
+        .flex()
+        .flex_col()
+        .rounded(px(10.))
+        .border_1()
+        .border_color(rgb(BORDER))
+        .bg(rgb(PANE))
+        .overflow_hidden()
+}
+
+/// The row of a candidate, the one at `at` of its list, which a test
+/// finds by `selector`: its radio, what `shown` says of it, and under it
+/// `said`, as where it is. The one in use is lit. A click on another
+/// calls `click`, unless `fixed` says that no click changes which is in
+/// use, which dims it.
+pub fn candidate(
+    selector: SharedString,
+    at: usize,
+    shown: &Shown,
+    said: Div,
+    fixed: bool,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    let runs = shown.runs;
+    let radio = div()
+        .flex_shrink_0()
+        .mt(px(5.))
+        .size(px(14.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_1()
+        .border_color(rgb(if runs { ACCENT } else { BORDER_STRONG }))
+        .when(runs, |radio| {
+            radio.child(div().size(px(6.)).rounded_full().bg(rgb(ACCENT)))
+        });
+    div()
+        .id(selector.clone())
+        .debug_selector(move || selector.to_string())
+        .pl_3()
+        .pr(px(10.))
+        .py_2()
+        .flex()
+        .items_start()
+        .gap(px(10.))
+        .when(at > 0, |row| row.border_t_1().border_color(rgb(BORDER)))
+        .map(|line| {
+            if runs {
+                line.bg(rgba(ACCENT_TINT))
+            } else if fixed {
+                line.opacity(0.5)
+            } else {
+                line.cursor_pointer()
+                    .hover(|style| style.bg(rgb(HOVER)))
+                    .on_hint_click(click)
+            }
+        })
+        .child(radio)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .min_h(px(SMALL))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(shown.source.clone()),
+                        )
+                        .children(shown.version.clone().map(|version| {
+                            div()
+                                .text_size(px(12.))
+                                .text_color(rgb(FAINT))
+                                .child(version)
+                        }))
+                        .children(shown.tag.map(|tag| tagged(tag, FAINT, rgb(BORDER))))
+                        .when(runs, |line| {
+                            line.child(tagged("in use", ACCENT, rgba(ACCENT_TINT_EDGE)))
+                        }),
+                )
+                .child(said),
+        )
+}
+
+/// The row a list of candidates has in place of them when none was
+/// found, which says `said`.
+pub fn none_found(said: impl IntoElement) -> Div {
+    div()
+        .min_h(px(40.))
+        .pl_3()
+        .pr(px(10.))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .child(said)
+}
+
+/// That nothing was found, as [`none_found`] says it.
+pub fn not_found() -> Div {
+    div()
+        .text_size(px(12.5))
+        .text_color(rgb(FAINT))
+        .child("Not found")
 }
 
 /// A part of the detail, under the one before it.
@@ -1170,6 +1340,26 @@ mod tests {
                 false,
                 State::Installed,
             ),
+            // One an environment variable names runs it, or one found
+            // off the PATH.
+            (
+                binary(
+                    vec![candidate("/named/tool", Source::Variable("COX_TOOL"))],
+                    download(true),
+                    Runs::At(0),
+                ),
+                false,
+                State::Named("COX_TOOL"),
+            ),
+            (
+                binary(
+                    vec![candidate("/jdks/21/bin/tool", Source::Other("JDK"))],
+                    Managed::None,
+                    Runs::At(0),
+                ),
+                false,
+                State::Found,
+            ),
             // What ran is gone since.
             (
                 binary(vec![], Managed::None, Runs::At(0)),
@@ -1198,6 +1388,11 @@ mod tests {
             ("uvx".to_owned(), Tone::Well)
         );
         assert_eq!(said(State::Path), ("PATH".to_owned(), Tone::Well));
+        assert_eq!(
+            said(State::Named("JAVA_HOME")),
+            ("JAVA_HOME".to_owned(), Tone::Well)
+        );
+        assert_eq!(said(State::Found), ("Found".to_owned(), Tone::Well));
         assert_eq!(said(State::Installed), ("Installed".to_owned(), Tone::Well));
     }
 

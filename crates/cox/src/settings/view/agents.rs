@@ -895,7 +895,7 @@ impl Render for AgentsSection {
                 let head = Registry::head(item, &mut words);
                 let talks = self.render_talks(item, &mut words, cx);
                 let settings = self.registry.settings(item, &mut words, talks, cx);
-                let programs = self.registry.programs(&item.key, &mut words, cx);
+                let programs = self.registry.programs(&item.key, "BINARY", &mut words, cx);
                 let set = self.written(&known.id).is_some();
                 let fold = self.registry.fold(set, cx);
                 let over = self
@@ -913,7 +913,10 @@ impl Render for AgentsSection {
                     ("Name", "agents-custom-name", &self.custom[0]),
                     ("Command", "agents-custom-command", &self.custom[1]),
                 ];
-                detail.child(self.registry.custom(&fields, told, &mut words, window, cx))
+                detail.child(
+                    self.registry
+                        .custom("Custom", &fields, told, &mut words, window, cx),
+                )
             };
         form::rows().children(lines).child(detail)
     }

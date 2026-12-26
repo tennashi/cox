@@ -8,6 +8,8 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use crate::places::{Places, Source};
+
 /// A virtual device.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Avd {
@@ -25,32 +27,82 @@ pub struct Avd {
     pub folder: PathBuf,
 }
 
-/// The AVDs' folder, as the SDK's tools find it: `ANDROID_AVD_HOME`, or
-/// else `avd` in `ANDROID_EMULATOR_HOME`, or in `ANDROID_USER_HOME`, or
-/// else `~/.android/avd`.
+/// The AVDs' folder: the first of those `env`, the environment's
+/// variables, and `places` lead to.
 #[must_use]
-pub fn home() -> Option<PathBuf> {
-    home_from(|name| std::env::var_os(name))
+pub fn home(env: impl Fn(&str) -> Option<OsString>, places: &Places) -> Option<PathBuf> {
+    let first = homes(env, places).into_iter().next();
+    first.map(|(_, folder)| folder)
 }
 
-/// The AVDs' folder, as [`home`] finds it, with `env` saying the
-/// environment's variables.
-#[must_use]
-pub fn home_from(env: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+/// The folders the AVDs may be in, the one they are read from first,
+/// each with what names it: `ANDROID_AVD_HOME`, as the SDK's tools find
+/// it, then `avd` in `ANDROID_EMULATOR_HOME` and in `ANDROID_USER_HOME`,
+/// then the settings' ([`Places::avd`]), then `~/.android/avd`.
+fn homes(env: impl Fn(&str) -> Option<OsString>, places: &Places) -> Vec<(Source, PathBuf)> {
     let set = |name: &str| env(name).filter(|value| !value.is_empty());
-    if let Some(home) = set("ANDROID_AVD_HOME") {
-        return Some(PathBuf::from(home));
+    let named = |name: &'static str, within: &str| {
+        let folder = PathBuf::from(set(name)?);
+        Some((Source::Variable(name), folder.join(within)))
+    };
+    let home = set("HOME").map(|home| PathBuf::from(home).join(".android/avd"));
+    [
+        named("ANDROID_AVD_HOME", ""),
+        named("ANDROID_EMULATOR_HOME", "avd"),
+        named("ANDROID_USER_HOME", "avd"),
+        places.avd.clone().map(|folder| (Source::Chosen, folder)),
+        home.map(|folder| (Source::Default, folder)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// The AVDs' folder to tell the emulator Cox starts of, as its
+/// `ANDROID_AVD_HOME`: the one the settings name, while Cox reads the
+/// devices there, since the emulator reads no settings. With none, its
+/// own environment leads it to the folder Cox reads.
+#[must_use]
+pub fn for_emulator(env: impl Fn(&str) -> Option<OsString>, places: &Places) -> Option<PathBuf> {
+    match homes(env, places).into_iter().next() {
+        Some((Source::Chosen, folder)) => Some(folder),
+        _ => None,
     }
-    if let Some(user) = set("ANDROID_EMULATOR_HOME").or_else(|| set("ANDROID_USER_HOME")) {
-        return Some(PathBuf::from(user).join("avd"));
+}
+
+/// A folder the AVDs may be in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Home {
+    /// What names it.
+    pub source: Source,
+    pub folder: PathBuf,
+    /// The virtual devices in it, by name.
+    pub avds: Vec<Avd>,
+}
+
+/// The folders the AVDs may be in, of those `env` and `places` lead to,
+/// each once: first the one Cox reads them from (see [`home`]), there or
+/// not, then the others that are there.
+#[must_use]
+pub fn found(env: impl Fn(&str) -> Option<OsString>, places: &Places) -> Vec<Home> {
+    let mut found: Vec<Home> = Vec::new();
+    for (source, folder) in homes(env, places) {
+        let listed = found.iter().any(|home| home.folder == folder);
+        if !listed && (found.is_empty() || folder.is_dir()) {
+            found.push(Home {
+                source,
+                avds: in_folder(&folder),
+                folder,
+            });
+        }
     }
-    set("HOME").map(|home| PathBuf::from(home).join(".android/avd"))
+    found
 }
 
 /// The virtual devices in the AVDs' folder, by name.
 #[must_use]
-pub fn all() -> Vec<Avd> {
-    home().map_or_default(|home| in_folder(&home))
+pub fn all(env: impl Fn(&str) -> Option<OsString>, places: &Places) -> Vec<Avd> {
+    home(env, places).map_or_default(|home| in_folder(&home))
 }
 
 /// The virtual devices in `home`, by name.
@@ -97,7 +149,7 @@ fn read(name: String, home: &Path, ini: &str) -> Avd {
 }
 
 /// The value of `key` in `ini`, a `key=value` a line.
-fn value<'a>(ini: &'a str, key: &str) -> Option<&'a str> {
+pub(crate) fn value<'a>(ini: &'a str, key: &str) -> Option<&'a str> {
     ini.lines()
         .find_map(|line| {
             let (found, value) = line.split_once('=')?;
@@ -253,41 +305,125 @@ mod tests {
         assert_eq!(found.display, Some((1, 2)), "its config is read there");
     }
 
+    /// The settings naming the AVDs' folder `folder`.
+    fn chosen(folder: &str) -> Places {
+        Places {
+            sdk: None,
+            avd: Some(PathBuf::from(folder)),
+        }
+    }
+
     #[test]
     fn android_avd_home_comes_first() {
-        let found = home_from(env(&[
-            ("ANDROID_AVD_HOME", Path::new("/avds")),
-            ("ANDROID_EMULATOR_HOME", Path::new("/emulator")),
-            ("ANDROID_USER_HOME", Path::new("/user")),
-            ("HOME", Path::new("/home")),
-        ]));
+        let found = home(
+            env(&[
+                ("ANDROID_AVD_HOME", Path::new("/avds")),
+                ("ANDROID_EMULATOR_HOME", Path::new("/emulator")),
+                ("ANDROID_USER_HOME", Path::new("/user")),
+                ("HOME", Path::new("/home")),
+            ]),
+            &chosen("/set"),
+        );
         assert_eq!(found, Some(PathBuf::from("/avds")));
     }
 
     #[test]
     fn android_emulator_home_comes_before_android_user_home() {
-        let found = home_from(env(&[
-            ("ANDROID_AVD_HOME", Path::new("")),
-            ("ANDROID_EMULATOR_HOME", Path::new("/emulator")),
-            ("ANDROID_USER_HOME", Path::new("/user")),
-            ("HOME", Path::new("/home")),
-        ]));
+        let found = home(
+            env(&[
+                ("ANDROID_AVD_HOME", Path::new("")),
+                ("ANDROID_EMULATOR_HOME", Path::new("/emulator")),
+                ("ANDROID_USER_HOME", Path::new("/user")),
+                ("HOME", Path::new("/home")),
+            ]),
+            &chosen("/set"),
+        );
         assert_eq!(found, Some(PathBuf::from("/emulator/avd")));
     }
 
     #[test]
-    fn android_user_home_comes_before_home() {
-        let found = home_from(env(&[
-            ("ANDROID_USER_HOME", Path::new("/user")),
-            ("HOME", Path::new("/home")),
-        ]));
+    fn android_user_home_comes_before_the_settings_and_home() {
+        let found = home(
+            env(&[
+                ("ANDROID_USER_HOME", Path::new("/user")),
+                ("HOME", Path::new("/home")),
+            ]),
+            &chosen("/set"),
+        );
         assert_eq!(found, Some(PathBuf::from("/user/avd")));
     }
 
     #[test]
-    fn with_no_android_variable_the_devices_are_in_home() {
-        let found = home_from(env(&[("HOME", Path::new("/home"))]));
+    fn the_folder_the_settings_name_comes_before_home() {
+        let with_home = [("HOME", Path::new("/home"))];
+        assert_eq!(home(env(&with_home), &chosen("/set")), Some("/set".into()));
+        assert_eq!(home(env(&[]), &chosen("/set")), Some("/set".into()));
+    }
+
+    #[test]
+    fn with_no_android_variable_or_setting_the_devices_are_in_home() {
+        let found = home(env(&[("HOME", Path::new("/home"))]), &Places::default());
         assert_eq!(found, Some(PathBuf::from("/home/.android/avd")));
-        assert_eq!(home_from(env(&[])), None);
+        assert_eq!(home(env(&[]), &Places::default()), None);
+    }
+
+    #[test]
+    fn the_emulator_is_told_of_the_folder_only_the_settings_name() {
+        let with_home = [("HOME", Path::new("/home"))];
+        let told = for_emulator(env(&with_home), &chosen("/set"));
+        assert_eq!(told, Some("/set".into()));
+        assert_eq!(for_emulator(env(&with_home), &Places::default()), None);
+        let with_variable = [("ANDROID_USER_HOME", Path::new("/user"))];
+        assert_eq!(for_emulator(env(&with_variable), &chosen("/set")), None);
+    }
+
+    #[test]
+    fn every_folder_there_is_found_once_with_its_devices_the_one_read_first() {
+        let scratch = Scratch::new("avd-found");
+        let (set, home) = (scratch.path().join("set"), scratch.path().join("home"));
+        let default = home.join(".android/avd");
+        write(&set, "work", "").unwrap();
+        write(&default, "alpha", "").unwrap();
+        write(&default, "beta", "").unwrap();
+        let places = Places {
+            sdk: None,
+            avd: Some(set.clone()),
+        };
+        let listed = |homes: &[Home]| -> Vec<(Source, PathBuf, usize)> {
+            let listed = homes
+                .iter()
+                .map(|home| (home.source, home.folder.clone(), home.avds.len()));
+            listed.collect()
+        };
+
+        let homes = found(env(&[("HOME", &home)]), &places);
+        assert_eq!(
+            listed(&homes),
+            [
+                (Source::Chosen, set.clone(), 1),
+                (Source::Default, default.clone(), 2)
+            ]
+        );
+        assert_eq!(homes[0].avds[0].name, "work");
+
+        // The one a variable names is read though it is not there, and
+        // one that names the default's folder names it once.
+        let gone = scratch.path().join("gone");
+        let homes = found(
+            env(&[
+                ("ANDROID_AVD_HOME", &gone),
+                ("ANDROID_USER_HOME", &home.join(".android")),
+                ("HOME", &home),
+            ]),
+            &places,
+        );
+        assert_eq!(
+            listed(&homes),
+            [
+                (Source::Variable("ANDROID_AVD_HOME"), gone, 0),
+                (Source::Variable("ANDROID_USER_HOME"), default, 2),
+                (Source::Chosen, set, 1),
+            ]
+        );
     }
 }

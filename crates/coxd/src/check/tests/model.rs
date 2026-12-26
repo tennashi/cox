@@ -9,10 +9,24 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::check::model::{
-    AT_ONCE, Done, QUINTS, Quint, Simulates, Start, named, pooled, tried_by, vals_by,
+    AT_ONCE, Done, Quint, Simulates, Start, named, pooled, tried_by, vals_by,
 };
 use crate::contract::ValRan;
 use crate::testing::{TempDir, program};
+use crate::tools::{NPX, QUINT_OF_NPM};
+
+/// The ways to start Quint where the human chose none: their own, or the
+/// one npm has.
+const QUINTS: [Start<'_>; 2] = [
+    Start {
+        program: "quint",
+        before: &[],
+    },
+    Start {
+        program: NPX,
+        before: QUINT_OF_NPM,
+    },
+];
 
 const PLACE_ORDER: &str = include_str!("../../pattern/fixtures/place-order.json");
 /// Runs Quint wrote: of 6 steps, the work done twice; of 7, the answer

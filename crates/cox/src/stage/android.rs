@@ -127,7 +127,7 @@ impl Android {
     /// Starts the device's emulator as `boot` says, or reaches it if it
     /// runs.
     pub fn open(&mut self, boot: Boot, cx: &mut Context<Self>) {
-        let (device, events) = Device::open(cox_android::sdk::emulator(), &self.name, boot);
+        let (device, events) = Device::open(crate::stage::sdk::emulator(), &self.name, boot);
         self.device = Some(device);
         self.screen.ask_again();
         self.hearing = Some(Self::hear(events, cx));

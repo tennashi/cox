@@ -29,7 +29,9 @@
 //! [`Standing`]), and what the file of a run keeps of what Cox says, as
 //! `{"log": "info,cox=debug"}` (see [`crate::logs`]), and the registry
 //! Cox lists the agents of, as `{"registry":
-//! "https://mirror.example.com/registry.json"}` (see [`crate::agents`]).
+//! "https://mirror.example.com/registry.json"}` (see [`crate::agents`]),
+//! and where the Android SDK and its virtual devices are, as `{"android":
+//! {"sdk": "/opt/android-sdk", "avd": "/data/avd"}}` (see [`Android`]).
 //!
 //! The window reads the file again as it changes, as when the human
 //! edits it while Cox runs (see `cox::settings::window`).
@@ -153,50 +155,139 @@ pub const MACHINE_COX: &str = "~/Applications/Cox.app/Contents/MacOS/Cox";
 /// installed Cox keeps it on a Mac.
 pub const MACHINE_DATA: &str = "~/Library/Application Support/Cox";
 
+/// The key of `settings.json` that lists the other machines.
+pub const MACHINES: &str = "machines";
+
+/// What the settings screen changes of a machine once it is listed: a
+/// key of its entry in `settings.json`. Its name is not among them, for
+/// the chats it runs and the branches fetched from it are told by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MachineKey {
+    /// What `ssh` reaches it as.
+    Ssh,
+    /// Cox's program there.
+    Cox,
+    /// Cox's data folder there.
+    Data,
+    /// The permission mode the agents of its chats run in.
+    Permissions,
+}
+
+impl MachineKey {
+    /// The keys, in the order the settings screen shows them.
+    pub const ALL: [Self; 4] = [Self::Ssh, Self::Permissions, Self::Cox, Self::Data];
+
+    /// The key, as `settings.json` has it.
+    #[must_use]
+    pub const fn key(self) -> &'static str {
+        match self {
+            Self::Ssh => "ssh",
+            Self::Cox => "cox",
+            Self::Data => "data",
+            Self::Permissions => "permissions",
+        }
+    }
+
+    /// What holds of the machine called `name` when its entry has no such
+    /// key, where that is something to write: the agent's own permission
+    /// mode is not.
+    #[must_use]
+    pub const fn default_of(self, name: &str) -> Option<&str> {
+        match self {
+            Self::Ssh => Some(name),
+            Self::Cox => Some(MACHINE_COX),
+            Self::Data => Some(MACHINE_DATA),
+            Self::Permissions => None,
+        }
+    }
+
+    /// What `machine` has as this key, or nothing where it has the
+    /// default: what its entry needs to say.
+    #[must_use]
+    pub fn given(self, machine: &Machine) -> Option<&str> {
+        let has = match self {
+            Self::Ssh => Some(machine.ssh.as_str()),
+            Self::Cox => Some(machine.cox.as_str()),
+            Self::Data => Some(machine.data.as_str()),
+            Self::Permissions => machine.permissions.as_deref(),
+        };
+        has.filter(|has| Some(*has) != self.default_of(&machine.name))
+    }
+}
+
+/// What is wrong with a machine as `settings.json` holds it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Wrong {
+    /// Its name is not letters, digits, `-` and `_`, from a letter or a
+    /// digit.
+    Name,
+    /// What it has as this key is not what the key takes.
+    Key(MachineKey),
+}
+
+impl std::fmt::Display for Wrong {
+    /// As the log says it of an entry of the file.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Name => "its \"name\" is not letters, digits, - and _",
+            Self::Key(MachineKey::Ssh) => "its \"ssh\" is not a host",
+            Self::Key(MachineKey::Cox) => "its \"cox\" is not a path from / or ~/",
+            Self::Key(MachineKey::Data) => "its \"data\" is not a path from / or ~/",
+            Self::Key(MachineKey::Permissions) => "its \"permissions\" is not a mode",
+        })
+    }
+}
+
+/// Why an entry of `machines` is no machine of the list.
+enum LeftOut {
+    /// It is wrong.
+    Wrong(Wrong),
+    /// A machine before it has this name, its own.
+    Twice(String),
+}
+
 impl Machine {
     /// The machine `value`, as `settings.json` holds it.
     ///
     /// # Errors
     ///
-    /// What is wrong with `value`, for the human to read.
-    fn of(value: &Value) -> Result<Self, &'static str> {
-        let word = |key: &str| match value.get(key) {
+    /// What is wrong with `value`.
+    fn of(value: &Value) -> Result<Self, Wrong> {
+        let word = |key: MachineKey| match value.get(key.key()) {
             None | Some(Value::Null) => Ok(None),
             Some(Value::String(word)) if !word.trim().is_empty() => {
                 Ok(Some(word.trim().to_owned()))
             }
-            Some(_) => Err(()),
+            Some(_) => Err(Wrong::Key(key)),
         };
-        let name = word("name")
-            .ok()
-            .flatten()
+        let name = value
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
             .filter(|name| {
                 name.starts_with(|letter: char| letter.is_ascii_alphanumeric())
                     && name.chars().all(|letter| {
                         letter.is_ascii_alphanumeric() || letter == '-' || letter == '_'
                     })
             })
-            .ok_or("its \"name\" is not letters, digits, - and _")?;
+            .ok_or(Wrong::Name)?
+            .to_owned();
         // A host from `-` would be read by ssh as an option.
-        let ssh = word("ssh")
-            .map_err(|()| "its \"ssh\" is not a host")?
-            .unwrap_or_else(|| name.clone());
+        let ssh = word(MachineKey::Ssh)?.unwrap_or_else(|| name.clone());
         if ssh.starts_with('-') || ssh.contains(char::is_whitespace) {
-            return Err("its \"ssh\" is not a host");
+            return Err(Wrong::Key(MachineKey::Ssh));
         }
-        let path = |key: &str, default: &str| -> Result<String, ()> {
+        let path = |key: MachineKey, default: &str| {
             let path = word(key)?.unwrap_or_else(|| default.to_owned());
             if path.starts_with('/') || path.starts_with("~/") {
                 Ok(path)
             } else {
-                Err(())
+                Err(Wrong::Key(key))
             }
         };
-        let cox =
-            path("cox", MACHINE_COX).map_err(|()| "its \"cox\" is not a path from / or ~/")?;
-        let data =
-            path("data", MACHINE_DATA).map_err(|()| "its \"data\" is not a path from / or ~/")?;
-        let permissions = word("permissions").map_err(|()| "its \"permissions\" is not a mode")?;
+        let cox = path(MachineKey::Cox, MACHINE_COX)?;
+        let data = path(MachineKey::Data, MACHINE_DATA)?;
+        let permissions = word(MachineKey::Permissions)?;
         Ok(Self {
             name,
             ssh,
@@ -206,6 +297,21 @@ impl Machine {
         })
     }
 
+    /// Each entry of `listed` as the machine it is, or why it is none of
+    /// the list.
+    fn each(listed: &[Value]) -> Vec<Result<Self, LeftOut>> {
+        let mut names: Vec<String> = Vec::new();
+        let each = listed.iter().map(|value| {
+            let machine = Self::of(value).map_err(LeftOut::Wrong)?;
+            if names.contains(&machine.name) {
+                return Err(LeftOut::Twice(machine.name));
+            }
+            names.push(machine.name.clone());
+            Ok(machine)
+        });
+        each.collect()
+    }
+
     /// The machines `value` lists, as `settings.json` holds them: each
     /// that is wrong is said and left out, as is one named as one before.
     fn listed(value: &Value) -> Vec<Self> {
@@ -213,17 +319,14 @@ impl Machine {
             tracing::error!("\"machines\" is not a list");
             return Vec::new();
         };
-        let mut machines: Vec<Self> = Vec::new();
-        for (index, value) in listed.iter().enumerate() {
-            match Self::of(value) {
-                Ok(machine) if machines.iter().any(|before| before.name == machine.name) => {
-                    tracing::error!(
-                        "the machine \"{}\" is listed twice: the first counts",
-                        machine.name
-                    );
-                }
+        let mut machines = Vec::new();
+        for (index, machine) in Self::each(listed).into_iter().enumerate() {
+            match machine {
                 Ok(machine) => machines.push(machine),
-                Err(why) => {
+                Err(LeftOut::Twice(name)) => {
+                    tracing::error!("the machine \"{name}\" is listed twice: the first counts");
+                }
+                Err(LeftOut::Wrong(why)) => {
                     tracing::error!("machine {} of \"machines\" is left out: {why}", index + 1);
                 }
             }
@@ -625,7 +728,7 @@ impl Saved {
                 None
             }
         };
-        let machines = match value.get("machines") {
+        let machines = match value.get(MACHINES) {
             None | Some(Value::Null) => Vec::new(),
             Some(listed) => Machine::listed(listed),
         };
@@ -859,6 +962,53 @@ pub fn keep_subagent_agent(agent: Option<&str>) -> anyhow::Result<()> {
     )
 }
 
+/// The key of `settings.json` that holds where Android's folders are.
+pub const ANDROID: &str = "android";
+
+/// Where the Android SDK and its virtual devices are, as the human chose
+/// on the settings screen: `settings.json` keeps each as a whole path,
+/// or one from `~`, `sdk` and `avd` of `android`. The environment's
+/// variables that name the same, as `ANDROID_HOME` and
+/// `ANDROID_AVD_HOME`, come before them, and with neither Cox looks
+/// where Android Studio puts each.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Android {
+    /// The SDK's folder, which has `emulator` and `platform-tools`.
+    pub sdk: Option<PathBuf>,
+    /// The folder of the virtual devices.
+    pub avd: Option<PathBuf>,
+}
+
+impl Android {
+    /// The key of the SDK's folder within [`ANDROID`].
+    pub const SDK: &str = "sdk";
+
+    /// The key of the virtual devices' folder within [`ANDROID`].
+    pub const AVD: &str = "avd";
+
+    /// What `kept`, the settings' `android`, names, for a human whose
+    /// home directory is `user`: a folder that is not named by a whole
+    /// path, or one from `~`, is left out.
+    fn of(kept: Option<&Value>, user: Option<&Path>) -> Self {
+        let folder = |key: &str| {
+            let named = crate::home::expanded_in(kept?.get(key)?.as_str()?, user)?;
+            named.is_absolute().then_some(named)
+        };
+        Self {
+            sdk: folder(Self::SDK),
+            avd: folder(Self::AVD),
+        }
+    }
+}
+
+/// Where the Android SDK and its virtual devices are, as `settings.json`
+/// says now: read each time, so that a change holds without Cox starting
+/// again.
+#[must_use]
+pub fn android() -> Android {
+    Android::of(kept(ANDROID).as_ref(), crate::home::home().as_deref())
+}
+
 /// What this Cox's `settings.json` holds as `key`, as it is written, if
 /// it holds it.
 #[must_use]
@@ -929,7 +1079,26 @@ fn within(kept: Option<Value>, inner: &str, value: Option<Value>) -> Option<Valu
 /// When `file` cannot be read as an object of settings, as when the human
 /// left a mistake in it, which leaves it as it is, or it cannot be written.
 fn keep_in(file: &Path, key: &str, value: Option<Value>) -> anyhow::Result<()> {
-    let mut settings = match fs::read(file) {
+    let mut settings = read_in(file)?;
+    match value {
+        Some(value) => {
+            settings.insert(key.to_owned(), value);
+        }
+        None => {
+            settings.remove(key);
+        }
+    }
+    write_in(file, settings)
+}
+
+/// The settings `file` holds, or none when it is not there.
+///
+/// # Errors
+///
+/// When `file` cannot be read as an object of settings, as when the human
+/// left a mistake in it.
+fn read_in(file: &Path) -> anyhow::Result<Map<String, Value>> {
+    match fs::read(file) {
         Ok(bytes) => {
             let read = serde_json::from_slice(&bytes)
                 .with_context(|| format!("{} is not JSON, so it is left as it is", file.display()));
@@ -939,21 +1108,232 @@ fn keep_in(file: &Path, key: &str, value: Option<Value>) -> anyhow::Result<()> {
                     file.display()
                 );
             };
-            settings
+            Ok(settings)
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Map::new(),
-        Err(error) => return Err(error).with_context(|| format!("reading {}", file.display())),
-    };
-    match value {
-        Some(value) => {
-            settings.insert(key.to_owned(), value);
-        }
-        None => {
-            settings.remove(key);
-        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Map::new()),
+        Err(error) => Err(error).with_context(|| format!("reading {}", file.display())),
     }
+}
+
+/// Writes `settings` as what `file` holds.
+fn write_in(file: &Path, settings: Map<String, Value>) -> anyhow::Result<()> {
     crate::storage::write_json(file, &Value::Object(settings))
         .with_context(|| format!("writing {}", file.display()))
+}
+
+/// The other machines as `settings.json` lists them now, for the
+/// settings screen.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct MachineList {
+    /// The machines, in the order the human listed them.
+    pub machines: Vec<Machine>,
+    /// How many entries of the list are wrong, and so no machine. What
+    /// the file has in place of a list counts as one.
+    pub left_out: usize,
+}
+
+impl MachineList {
+    /// What `kept`, the settings' `machines`, lists.
+    fn of(kept: Option<&Value>) -> Self {
+        let listed = match kept {
+            None => return Self::default(),
+            Some(Value::Array(listed)) => listed,
+            Some(_) => {
+                return Self {
+                    machines: Vec::new(),
+                    left_out: 1,
+                };
+            }
+        };
+        let mut list = Self::default();
+        for machine in Machine::each(listed) {
+            match machine {
+                Ok(machine) => list.machines.push(machine),
+                Err(LeftOut::Wrong(_)) => list.left_out += 1,
+                Err(LeftOut::Twice(_)) => {}
+            }
+        }
+        list
+    }
+}
+
+/// The other machines as `settings.json` lists them now: read each time,
+/// so that a change holds without Cox starting again.
+#[must_use]
+pub fn machine_list() -> MachineList {
+    MachineList::of(kept(MACHINES).as_ref())
+}
+
+/// Why the machines `settings.json` lists stay as they were, for the
+/// human to read.
+#[derive(Debug)]
+pub enum Unchanged {
+    /// The machine would be one Cox leaves out.
+    Wrong(Wrong),
+    /// A machine has the name of the one to add already.
+    Listed,
+    /// No machine of the name is listed, as when another program took it
+    /// out meanwhile.
+    Unlisted,
+    /// The file cannot be read as settings that list machines, or
+    /// written.
+    NotKept(anyhow::Error),
+}
+
+impl std::fmt::Display for Unchanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Wrong(Wrong::Name) => {
+                f.write_str("Name it in letters, digits, - and _, from a letter or a digit.")
+            }
+            Self::Wrong(Wrong::Key(MachineKey::Ssh)) => {
+                f.write_str("Give a host, as ssh takes it, with no space in it.")
+            }
+            Self::Wrong(Wrong::Key(MachineKey::Cox | MachineKey::Data)) => {
+                f.write_str("Give the whole path there, from / or from ~/.")
+            }
+            Self::Wrong(Wrong::Key(MachineKey::Permissions)) => {
+                f.write_str("Give the mode as the agent names it.")
+            }
+            Self::Listed => f.write_str("A machine has that name already."),
+            Self::Unlisted => f.write_str("settings.json lists no machine of that name now."),
+            Self::NotKept(error) => write!(f, "Cox cannot keep it: {error:#}"),
+        }
+    }
+}
+
+/// Lists a machine called `name`, after the others, in this Cox's
+/// `settings.json`: one `ssh` reaches as `ssh`, or as its name with
+/// none, which is then not written.
+///
+/// # Errors
+///
+/// Why it is not listed, which leaves the file as it was.
+pub fn add_machine(name: &str, ssh: Option<&str>) -> Result<(), Unchanged> {
+    add_machine_in(&settings_file()?, name, ssh)
+}
+
+/// Keeps `value` as `key` of the machine called `name` in this Cox's
+/// `settings.json`, or takes `key` out of its entry with none, with
+/// nothing but spaces, or with what holds without it, leaving the rest of
+/// the entry, the other entries and their order as they were.
+///
+/// # Errors
+///
+/// Why it is not kept, which leaves the file as it was.
+pub fn set_machine(name: &str, key: MachineKey, value: Option<&str>) -> Result<(), Unchanged> {
+    set_machine_in(&settings_file()?, name, key, value)
+}
+
+/// Takes the machine called `name` out of this Cox's `settings.json`,
+/// with any entry after it that names it again, and `machines` with it
+/// once it lists nothing.
+///
+/// # Errors
+///
+/// Why it is not taken out, which leaves the file as it was.
+pub fn remove_machine(name: &str) -> Result<(), Unchanged> {
+    remove_machine_in(&settings_file()?, name)
+}
+
+/// Where this Cox keeps its settings, for a change of its machines.
+fn settings_file() -> Result<PathBuf, Unchanged> {
+    crate::storage::path(Kept::Settings)
+        .context("there is no place to keep the settings")
+        .map_err(Unchanged::NotKept)
+}
+
+fn add_machine_in(file: &Path, name: &str, ssh: Option<&str>) -> Result<(), Unchanged> {
+    let name = name.trim();
+    let mut entry = Map::new();
+    entry.insert("name".to_owned(), name.into());
+    let ssh = ssh.map(str::trim).filter(|ssh| !ssh.is_empty());
+    if let Some(ssh) = ssh.filter(|ssh| *ssh != name) {
+        entry.insert(MachineKey::Ssh.key().to_owned(), ssh.into());
+    }
+    let entry = Value::Object(entry);
+    Machine::of(&entry).map_err(Unchanged::Wrong)?;
+    change_machines_in(file, |listed| {
+        if place(listed, name).is_some() {
+            return Err(Unchanged::Listed);
+        }
+        listed.push(entry);
+        Ok(())
+    })
+}
+
+fn set_machine_in(
+    file: &Path,
+    name: &str,
+    key: MachineKey,
+    value: Option<&str>,
+) -> Result<(), Unchanged> {
+    let value = value
+        .map(str::trim)
+        .filter(|value| !value.is_empty() && Some(*value) != key.default_of(name));
+    change_machines_in(file, |listed| {
+        let at = place(listed, name).ok_or(Unchanged::Unlisted)?;
+        let mut entry = listed[at].clone();
+        let keys = entry.as_object_mut().ok_or(Unchanged::Unlisted)?;
+        match value {
+            Some(value) => {
+                keys.insert(key.key().to_owned(), value.into());
+            }
+            None => {
+                keys.remove(key.key());
+            }
+        }
+        Machine::of(&entry).map_err(Unchanged::Wrong)?;
+        listed[at] = entry;
+        Ok(())
+    })
+}
+
+fn remove_machine_in(file: &Path, name: &str) -> Result<(), Unchanged> {
+    change_machines_in(file, |listed| {
+        place(listed, name).ok_or(Unchanged::Unlisted)?;
+        let mut each = Machine::each(listed).into_iter();
+        listed.retain(|_| match each.next() {
+            Some(Ok(machine)) => machine.name != name,
+            Some(Err(LeftOut::Twice(twice))) => twice != name,
+            Some(Err(LeftOut::Wrong(_))) | None => true,
+        });
+        Ok(())
+    })
+}
+
+/// Where the machine called `name` is in `listed`, the entries of
+/// `machines`.
+fn place(listed: &[Value], name: &str) -> Option<usize> {
+    let each = Machine::each(listed);
+    each.iter()
+        .position(|machine| matches!(machine, Ok(machine) if machine.name == name))
+}
+
+/// Changes the entries of `machines` in `file` as `change` does, leaving
+/// the rest of what the file holds as it was, and takes `machines` out
+/// once it has no entry. A `change` that refuses leaves the file as it
+/// is, as does a `machines` that is no list.
+fn change_machines_in(
+    file: &Path,
+    change: impl FnOnce(&mut Vec<Value>) -> Result<(), Unchanged>,
+) -> Result<(), Unchanged> {
+    let mut settings = read_in(file).map_err(Unchanged::NotKept)?;
+    let mut listed = match settings.remove(MACHINES) {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(listed)) => listed,
+        Some(_) => {
+            return Err(Unchanged::NotKept(anyhow::anyhow!(
+                "\"machines\" of {} is not a list, so it is left as it is",
+                file.display()
+            )));
+        }
+    };
+    change(&mut listed)?;
+    if !listed.is_empty() {
+        settings.insert(MACHINES.to_owned(), Value::Array(listed));
+    }
+    write_in(file, settings).map_err(Unchanged::NotKept)
 }
 
 /// The folder `text` names, as the human types it on the settings screen:
@@ -987,11 +1367,35 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        By, IDLE, MACHINE_COX, MACHINE_DATA, Machine, Saved, SearchEngine, Server, Start, Style,
-        Subagents, Translation, folder_of, keep_home_in, keep_in, within,
+        Android, By, IDLE, MACHINE_COX, MACHINE_DATA, Machine, MachineKey, MachineList, Saved,
+        SearchEngine, Server, Start, Style, Subagents, Translation, Unchanged, Wrong,
+        add_machine_in, folder_of, keep_home_in, keep_in, remove_machine_in, set_machine_in,
+        within,
     };
     use crate::testing::TempDir;
     use serde_json::json;
+
+    #[test]
+    fn androids_folders_are_read_where_they_are_absolute_paths() {
+        let user = Some(Path::new("/home/me"));
+        let kept = json!({"sdk": "/opt/android-sdk", "avd": "~/avd"});
+        assert_eq!(
+            Android::of(Some(&kept), user),
+            Android {
+                sdk: Some(PathBuf::from("/opt/android-sdk")),
+                avd: Some(PathBuf::from("/home/me/avd")),
+            }
+        );
+        let only_sdk = Android {
+            sdk: Some(PathBuf::from("/opt/android-sdk")),
+            avd: None,
+        };
+        assert_eq!(Android::of(Some(&kept), None), only_sdk);
+        let kept = json!({"sdk": "android-sdk", "avd": 3});
+        assert_eq!(Android::of(Some(&kept), user), Android::default());
+        assert_eq!(Android::of(Some(&json!("/opt")), user), Android::default());
+        assert_eq!(Android::of(None, user), Android::default());
+    }
 
     #[test]
     fn the_home_is_read_and_kept_beside_what_else_the_file_holds() {
@@ -1337,6 +1741,218 @@ mod tests {
         let saved = Saved::parse(br#"{"home": "/work", "machines": {"name": "sub"}}"#).unwrap();
         assert_eq!(saved.machines, []);
         assert_eq!(saved.home, Some(PathBuf::from("/work")));
+    }
+
+    /// What `file` holds, as JSON.
+    fn held(file: &Path) -> serde_json::Value {
+        serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_machine_added_is_written_with_no_more_than_it_needs_and_is_listed() {
+        let dir = TempDir::new();
+        let file = dir.join("settings.json");
+        std::fs::write(&file, r#"{"home": "/work"}"#).unwrap();
+
+        add_machine_in(&file, " sub ", None).unwrap();
+        add_machine_in(&file, "same", Some("same")).unwrap();
+        add_machine_in(&file, "builder", Some(" ci@10.0.4.12 ")).unwrap();
+        assert_eq!(
+            held(&file),
+            json!({"home": "/work", "machines": [
+                {"name": "sub"},
+                {"name": "same"},
+                {"name": "builder", "ssh": "ci@10.0.4.12"},
+            ]})
+        );
+        let listed = Saved::read_from(&file).machines;
+        let reached: Vec<(&str, &str)> = listed
+            .iter()
+            .map(|machine| (machine.name.as_str(), machine.ssh.as_str()))
+            .collect();
+        assert_eq!(
+            reached,
+            [
+                ("sub", "sub"),
+                ("same", "same"),
+                ("builder", "ci@10.0.4.12")
+            ]
+        );
+        assert_eq!(listed[2].cox, MACHINE_COX);
+        assert_eq!(listed[2].data, MACHINE_DATA);
+    }
+
+    #[test]
+    fn a_machine_that_would_be_left_out_or_is_listed_already_is_not_added() {
+        let dir = TempDir::new();
+        let file = dir.join("settings.json");
+        let written = r#"{"machines": [{"name": "sub"}]}"#;
+        std::fs::write(&file, written).unwrap();
+
+        let refused = |name: &str, ssh: Option<&str>| {
+            let refused = add_machine_in(&file, name, ssh).unwrap_err();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
+            refused
+        };
+        assert!(matches!(refused("", None), Unchanged::Wrong(Wrong::Name)));
+        assert!(matches!(
+            refused("../sub", None),
+            Unchanged::Wrong(Wrong::Name)
+        ));
+        assert!(matches!(
+            refused("other", Some("-oProxyCommand=sh")),
+            Unchanged::Wrong(Wrong::Key(MachineKey::Ssh))
+        ));
+        assert!(matches!(
+            refused("sub", Some("mac-mini")),
+            Unchanged::Listed
+        ));
+        assert_eq!(
+            refused("other", Some("a b")).to_string(),
+            "Give a host, as ssh takes it, with no space in it."
+        );
+    }
+
+    #[test]
+    fn a_change_of_a_machine_leaves_the_rest_of_the_list_as_it_was() {
+        let dir = TempDir::new();
+        let file = dir.join("settings.json");
+        std::fs::write(
+            &file,
+            r#"{"vim": true, "machines": [
+                {"name": "first", "note": "the one in the hall"},
+                {"name": "sub", "ssh": 1},
+                "not a machine",
+                {"name": "sub", "ssh": "mac-mini", "later": {"kept": true}}
+            ]}"#,
+        )
+        .unwrap();
+        let entry = |at: usize| held(&file)["machines"][at].clone();
+
+        set_machine_in(&file, "sub", MachineKey::Ssh, Some(" mini.tail1.ts.net ")).unwrap();
+        set_machine_in(&file, "sub", MachineKey::Permissions, Some("acceptEdits")).unwrap();
+        set_machine_in(&file, "sub", MachineKey::Cox, Some("~/.local/bin/cox")).unwrap();
+        set_machine_in(&file, "sub", MachineKey::Data, Some("/srv/cox")).unwrap();
+        assert_eq!(
+            held(&file),
+            json!({"vim": true, "machines": [
+                {"name": "first", "note": "the one in the hall"},
+                {"name": "sub", "ssh": 1},
+                "not a machine",
+                {"name": "sub", "ssh": "mini.tail1.ts.net", "later": {"kept": true},
+                 "permissions": "acceptEdits", "cox": "~/.local/bin/cox", "data": "/srv/cox"}
+            ]})
+        );
+        assert_eq!(
+            Saved::read_from(&file).machines[1],
+            Machine {
+                name: "sub".to_owned(),
+                ssh: "mini.tail1.ts.net".to_owned(),
+                cox: "~/.local/bin/cox".to_owned(),
+                data: "/srv/cox".to_owned(),
+                permissions: Some("acceptEdits".to_owned()),
+            }
+        );
+
+        // Emptied, or given as what holds without it, a key goes.
+        set_machine_in(&file, "sub", MachineKey::Ssh, Some("sub")).unwrap();
+        set_machine_in(&file, "sub", MachineKey::Permissions, Some(" ")).unwrap();
+        set_machine_in(&file, "sub", MachineKey::Cox, Some(MACHINE_COX)).unwrap();
+        set_machine_in(&file, "sub", MachineKey::Data, None).unwrap();
+        assert_eq!(entry(3), json!({"name": "sub", "later": {"kept": true}}));
+        assert_eq!(
+            entry(0),
+            json!({"name": "first", "note": "the one in the hall"})
+        );
+        assert_eq!(entry(1), json!({"name": "sub", "ssh": 1}));
+    }
+
+    #[test]
+    fn a_change_that_would_have_the_machine_left_out_is_refused_and_says_why() {
+        let dir = TempDir::new();
+        let file = dir.join("settings.json");
+        let written = r#"{"machines": [{"name": "sub", "data": "/srv/cox"}]}"#;
+        std::fs::write(&file, written).unwrap();
+
+        let refused = |name: &str, key: MachineKey, value: &str| {
+            let refused = set_machine_in(&file, name, key, Some(value)).unwrap_err();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
+            refused.to_string()
+        };
+        assert_eq!(
+            refused("sub", MachineKey::Ssh, "-oProxyCommand=sh"),
+            "Give a host, as ssh takes it, with no space in it."
+        );
+        for key in [MachineKey::Cox, MachineKey::Data] {
+            assert_eq!(
+                refused("sub", key, "Cox.app"),
+                "Give the whole path there, from / or from ~/."
+            );
+        }
+        assert_eq!(
+            refused("other", MachineKey::Ssh, "mac-mini"),
+            "settings.json lists no machine of that name now."
+        );
+
+        // What the file has in place of a list is the human's to mend.
+        for written in [r#"{"machines": {"name": "sub"}}"#, "[]"] {
+            std::fs::write(&file, written).unwrap();
+            let adds = add_machine_in(&file, "other", None).unwrap_err();
+            assert!(adds.to_string().contains("settings.json"), "{adds}");
+            assert!(remove_machine_in(&file, "sub").is_err());
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), written);
+        }
+    }
+
+    #[test]
+    fn a_machine_removed_goes_with_what_names_it_again_and_the_last_takes_the_list() {
+        let dir = TempDir::new();
+        let file = dir.join("settings.json");
+        std::fs::write(
+            &file,
+            r#"{"vim": true, "machines": [
+                {"name": "sub"}, {"name": "sub", "ssh": 1}, {"name": "other"},
+                {"name": "sub", "ssh": "mac-mini"}
+            ]}"#,
+        )
+        .unwrap();
+
+        remove_machine_in(&file, "sub").unwrap();
+        assert_eq!(
+            held(&file)["machines"],
+            json!([{"name": "sub", "ssh": 1}, {"name": "other"}])
+        );
+        assert!(matches!(
+            remove_machine_in(&file, "sub"),
+            Err(Unchanged::Unlisted)
+        ));
+
+        std::fs::write(&file, r#"{"vim": true, "machines": [{"name": "other"}]}"#).unwrap();
+        remove_machine_in(&file, "other").unwrap();
+        assert_eq!(held(&file), json!({"vim": true}));
+    }
+
+    #[test]
+    fn the_list_for_the_settings_counts_the_entries_that_are_no_machine() {
+        let kept = json!([
+            {"name": "sub"}, {"name": "sub", "ssh": "again"}, {"name": "-wrong"}, 3,
+            {"name": "builder", "cox": "/opt/cox", "permissions": "acceptEdits"}
+        ]);
+        let list = MachineList::of(Some(&kept));
+        let names: Vec<&str> = (list.machines.iter())
+            .map(|machine| machine.name.as_str())
+            .collect();
+        assert_eq!(names, ["sub", "builder"]);
+        assert_eq!(list.left_out, 2);
+        let given = |key: MachineKey| key.given(&list.machines[1]);
+        assert_eq!(given(MachineKey::Ssh), None);
+        assert_eq!(given(MachineKey::Cox), Some("/opt/cox"));
+        assert_eq!(given(MachineKey::Data), None);
+        assert_eq!(given(MachineKey::Permissions), Some("acceptEdits"));
+
+        assert_eq!(MachineList::of(None), MachineList::default());
+        let no_list = MachineList::of(Some(&json!({"name": "sub"})));
+        assert_eq!((no_list.machines.len(), no_list.left_out), (0, 1));
     }
 
     #[test]

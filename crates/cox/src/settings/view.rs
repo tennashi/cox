@@ -18,10 +18,13 @@
 //! [`general`]). The other panes are the agents the human runs (see
 //! [`agents`]), the MCP servers every agent is handed (see [`mcp`]), the
 //! language they read in (see [`translation`]), the language servers of
-//! the code tabs (see [`servers`]), whether the keys work as in Vim (see
-//! [`keys`]) with the engine the stage searches with (see [`search`]),
-//! and whether coxd serves the phone its page, with the code a phone
-//! pairs with (see [`phone`]).
+//! the code tabs (see [`servers`]), the tools Cox reads a repository's
+//! map and checks a contract's model with (see [`tools`]), whether the
+//! keys work as in Vim (see [`keys`]) with the engine the stage searches
+//! with (see [`search`]), whether coxd serves the phone its page, with
+//! the code a phone pairs with (see [`phone`]), which Android SDK and
+//! virtual devices the stage runs (see [`android`]), and the other
+//! machines whose Cox may run chats for this one (see [`machines`]).
 //!
 //! Every pane's part of the screen lives while the screen is open,
 //! whichever shows, so that what the human typed on one is kept as the
@@ -35,17 +38,20 @@
 //! the inputs hold that is not kept yet.
 
 mod agents;
+mod android;
 mod folder;
 mod form;
 mod general;
 mod keys;
 #[cfg(target_os = "macos")]
 mod login;
+mod machines;
 mod mcp;
 mod phone;
 mod registry;
 mod search;
 mod servers;
+mod tools;
 mod translation;
 mod words;
 
@@ -60,18 +66,21 @@ use gpui::{
 };
 
 use self::agents::AgentsSection;
+use self::android::AndroidSection;
 use self::folder::FolderField;
 use self::form::Tone;
 use self::general::GeneralSection;
 use self::keys::KeysSection;
 #[cfg(target_os = "macos")]
 use self::login::LoginSection;
+use self::machines::MachinesSection;
 pub use self::mcp::Asked;
 use self::mcp::McpSection;
 use self::phone::PhoneSection;
 pub use self::phone::{PhoneChanged, UnpairPhones};
 use self::search::SearchSection;
 use self::servers::ServersSection;
+use self::tools::ToolsSection;
 use self::translation::TranslationSection;
 use self::words::Words;
 use crate::ui::button::{INPUT_HEIGHT, Kind, button};
@@ -122,10 +131,16 @@ pub enum Pane {
     Translation,
     /// The language servers of the code tabs.
     Servers,
+    /// The tools Cox runs beside them, as `ael` and `java`.
+    Tools,
     /// Vim's keys, and the engine the stage searches with.
     Keys,
     /// The page a phone follows the chats on.
     Phone,
+    /// The Android SDK and the virtual devices the stage runs.
+    Android,
+    /// The other machines whose Cox may run chats for this one.
+    Machines,
 }
 
 /// A pane as the list names it.
@@ -171,11 +186,18 @@ const NAV: &[(&str, &[Item])] = &[
     ),
     (
         "CODE",
-        &[Item {
-            pane: Pane::Servers,
-            id: "servers",
-            title: "Language servers",
-        }],
+        &[
+            Item {
+                pane: Pane::Servers,
+                id: "servers",
+                title: "Language servers",
+            },
+            Item {
+                pane: Pane::Tools,
+                id: "tools",
+                title: "Tools",
+            },
+        ],
     ),
     (
         "STAGE",
@@ -187,11 +209,23 @@ const NAV: &[(&str, &[Item])] = &[
     ),
     (
         "DEVICES",
-        &[Item {
-            pane: Pane::Phone,
-            id: "phone",
-            title: "Phone",
-        }],
+        &[
+            Item {
+                pane: Pane::Phone,
+                id: "phone",
+                title: "Phone",
+            },
+            Item {
+                pane: Pane::Android,
+                id: "android",
+                title: "Android",
+            },
+            Item {
+                pane: Pane::Machines,
+                id: "machines",
+                title: "Machines",
+            },
+        ],
     ),
 ];
 
@@ -240,10 +274,13 @@ pub struct SettingsView {
     agents: Entity<AgentsSection>,
     mcp: Entity<McpSection>,
     servers: Entity<ServersSection>,
+    tools: Entity<ToolsSection>,
     translation: Entity<TranslationSection>,
     keys: Entity<KeysSection>,
     search: Entity<SearchSection>,
     phone: Entity<PhoneSection>,
+    android: Entity<AndroidSection>,
+    machines: Entity<MachinesSection>,
     #[cfg(target_os = "macos")]
     login: Entity<LoginSection>,
     /// What the screen says, as the human selects it.
@@ -252,7 +289,7 @@ pub struct SettingsView {
     focus: FocusHandle,
     /// How far down the pane shown is scrolled.
     scroll: ScrollHandle,
-    _subscriptions: [Subscription; 8],
+    _subscriptions: [Subscription; 11],
 }
 
 impl SettingsView {
@@ -270,6 +307,9 @@ impl SettingsView {
         let mcp = cx.new(|cx| McpSection::new(words.clone(), cx));
         let agents = cx.new(|cx| AgentsSection::new(words.clone(), cx));
         let servers = cx.new(|cx| ServersSection::new(words.clone(), cx));
+        let tools = cx.new(|cx| ToolsSection::new(words.clone(), cx));
+        let android = cx.new(|cx| AndroidSection::new(words.clone(), cx));
+        let machines = cx.new(|cx| MachinesSection::new(words.clone(), cx));
         let subscriptions = [
             cx.subscribe_in(&input, window, |view, _, Submitted, _, cx| {
                 view.submit(cx);
@@ -282,9 +322,13 @@ impl SettingsView {
             cx.subscribe(&mcp, |_, _, Asked(ask), cx| cx.emit(Asked(ask.clone()))),
             // The list says whether the phone's page is on.
             cx.observe(&phone, |_, _, cx| cx.notify()),
+            // And whether an emulator is found.
+            cx.observe(&android, |_, _, cx| cx.notify()),
             // The screen draws the lists of these panes.
             cx.observe(&agents, |_, _, cx| cx.notify()),
             cx.observe(&servers, |_, _, cx| cx.notify()),
+            cx.observe(&tools, |_, _, cx| cx.notify()),
+            cx.observe(&machines, |_, _, cx| cx.notify()),
         ];
         let folder = |key, label, fallback, cx: &mut Context<Self>| {
             let words = words.clone();
@@ -308,10 +352,13 @@ impl SettingsView {
             agents,
             mcp,
             servers,
+            tools,
             translation: cx.new(|cx| TranslationSection::new(words.clone(), cx)),
             keys: cx.new(|_| KeysSection::new(words.clone())),
             search: cx.new(|cx| SearchSection::new(words.clone(), cx)),
             phone,
+            android,
+            machines,
             #[cfg(target_os = "macos")]
             login: cx.new(|cx| LoginSection::new(words.clone(), cx)),
             words,
@@ -381,10 +428,13 @@ impl SettingsView {
         self.agents.update(cx, AgentsSection::reread);
         self.mcp.update(cx, McpSection::reread);
         self.servers.update(cx, ServersSection::reread);
+        self.tools.update(cx, ToolsSection::reread);
         self.translation.update(cx, TranslationSection::reread);
         self.keys.update(cx, KeysSection::reread);
         self.search.update(cx, SearchSection::reread);
         self.phone.update(cx, PhoneSection::reread);
+        self.android.update(cx, AndroidSection::reread);
+        self.machines.update(cx, MachinesSection::reread);
     }
 
     /// What the screen shows past the home and the agents, a line each, for
@@ -404,10 +454,13 @@ impl SettingsView {
         lines.extend(self.general.read(cx).described(cx));
         lines.extend(self.mcp.read(cx).described(cx));
         lines.extend(self.servers.read(cx).described(cx));
+        lines.extend(self.tools.read(cx).described(cx));
         lines.push(self.translation.read(cx).described(cx));
         lines.push(self.keys.read(cx).described());
         lines.push(self.search.read(cx).described(cx));
         lines.push(self.phone.read(cx).described());
+        lines.extend(self.android.read(cx).described());
+        lines.extend(self.machines.read(cx).described());
         #[cfg(target_os = "macos")]
         lines.push(self.login.read(cx).described());
         lines
@@ -423,9 +476,11 @@ impl SettingsView {
         self.agents.update(cx, AgentsSection::save_all);
         self.mcp.update(cx, McpSection::save_all);
         self.servers.update(cx, ServersSection::save_all);
+        self.tools.update(cx, ToolsSection::save_all);
         self.translation.update(cx, TranslationSection::keep_typed);
         self.search.update(cx, SearchSection::keep_typed);
         self.phone.update(cx, PhoneSection::keep_typed);
+        self.machines.update(cx, MachinesSection::save_all);
     }
 
     /// The input of the home's folder.
@@ -584,6 +639,7 @@ impl SettingsView {
     /// The list of the panes, by group, the one shown lit.
     fn render_nav(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let phone_on = self.phone.read(cx).on();
+        let no_emulator = self.android.read(cx).lacks_emulator();
         let mut nav = div()
             .id("settings-nav")
             .debug_selector(|| "settings-nav".to_owned())
@@ -611,8 +667,14 @@ impl SettingsView {
             for item in *items {
                 let (pane, id) = (item.pane, item.id);
                 let shown = pane == self.pane;
-                let stands = (pane == Pane::Phone)
-                    .then(|| form::dot(if phone_on { Tone::Well } else { Tone::Off }));
+                let stands = match pane {
+                    Pane::Phone => Some(if phone_on { Tone::Well } else { Tone::Off }),
+                    Pane::Android if no_emulator => Some(Tone::Asks),
+                    _ => None,
+                };
+                let stands = stands.map(|tone| {
+                    form::dot(tone).debug_selector(move || format!("settings-nav-{id}-dot"))
+                });
                 nav = nav.child(
                     div()
                         .id(("settings-nav", pane as usize))
@@ -707,11 +769,14 @@ impl SettingsView {
             Pane::Mcp => self.mcp.clone().into_any_element(),
             Pane::Translation => self.translation.clone().into_any_element(),
             Pane::Servers => self.servers.clone().into_any_element(),
+            Pane::Tools => self.tools.clone().into_any_element(),
             Pane::Keys => form::rows()
                 .child(self.keys.clone())
                 .child(self.search.clone())
                 .into_any_element(),
             Pane::Phone => self.phone.clone().into_any_element(),
+            Pane::Android => self.android.clone().into_any_element(),
+            Pane::Machines => self.machines.clone().into_any_element(),
         }
     }
 }
@@ -729,7 +794,17 @@ impl Render for SettingsView {
                 self.servers
                     .update(cx, |servers, cx| servers.list(window, cx)),
             ),
-            Pane::General | Pane::Mcp | Pane::Translation | Pane::Keys | Pane::Phone => None,
+            Pane::Tools => Some(self.tools.update(cx, |tools, cx| tools.list(window, cx))),
+            Pane::Machines => Some(
+                self.machines
+                    .update(cx, |machines, cx| machines.list(window, cx)),
+            ),
+            Pane::General
+            | Pane::Mcp
+            | Pane::Translation
+            | Pane::Keys
+            | Pane::Phone
+            | Pane::Android => None,
         };
         let title = list.is_none().then(|| words.title(self.pane.title()));
         let content = self.render_pane(&mut words, window, cx);

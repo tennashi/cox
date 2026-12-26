@@ -33,10 +33,6 @@ const DEADLINE: Duration = Duration::from_mins(5);
 /// Where TLC is to write the run that breaks the property.
 const TRACE: &str = "trace.json";
 
-/// The variable that names Apalache's jar, where it is not the one Quint
-/// fetched.
-pub(super) const JAR: &str = "COX_APALACHE_JAR";
-
 /// What is asked of a module: whether `holds` holds of it.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Ask<'a> {
@@ -817,16 +813,12 @@ struct Tlc {
 }
 
 impl Tlc {
-    /// With Java, and Apalache's jar, which has TLC in it.
-    ///
+    /// With the Java, and the jar of Apalache, which has TLC in it,
+    /// that run on this machine (see [`crate::tools`]).
     fn found() -> Result<Self, String> {
-        let home = std::env::var_os("JAVA_HOME").map(PathBuf::from);
-        let java = home
-            .map(|home| home.join("bin/java"))
-            .filter(|java| java.is_file());
         Ok(Self {
-            java: java.unwrap_or_else(|| PathBuf::from("java")),
-            jar: jar()?,
+            java: crate::tools::java(),
+            jar: crate::tools::jar()?,
         })
     }
 
@@ -937,44 +929,6 @@ pub(super) fn checks(
         .transpose()
         .map_err(|error| format!("TLC's run does not read: {error}"))?;
     Ok(Checked { distinct, run })
-}
-
-/// Apalache's jar: the one [`JAR`] names, or the newest Quint fetched.
-fn jar() -> Result<PathBuf, String> {
-    if let Some(named) = std::env::var_os(JAR).map(PathBuf::from) {
-        return if named.is_file() {
-            Ok(named)
-        } else {
-            Err(format!("{JAR} is {}, which is no file", named.display()))
-        };
-    }
-    let home = std::env::var_os("QUINT_HOME").map(PathBuf::from);
-    let home = home.or_else(|| Some(PathBuf::from(std::env::var_os("HOME")?).join(".quint")));
-    let fetched = home.as_deref().map_or_default(fetched_in);
-    fetched.ok_or_else(|| {
-        format!(
-            "it needs Apalache's jar, which has TLC: Quint fetches it into ~/.quint the first \
-             time, or name one in {JAR}"
-        )
-    })
-}
-
-/// The jar of the newest Apalache in Quint's folder `home`.
-fn fetched_in(home: &Path) -> Option<PathBuf> {
-    let entries = std::fs::read_dir(home).ok()?;
-    let mut jars: Vec<PathBuf> = entries
-        .flatten()
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with("apalache-dist-")
-        })
-        .map(|entry| entry.path().join("apalache/lib/apalache.jar"))
-        .filter(|jar| jar.is_file())
-        .collect();
-    jars.sort();
-    jars.pop()
 }
 
 #[cfg(test)]
@@ -1556,21 +1510,5 @@ pub(super) mod tests {
         let skips = r#"{"counterexample": {"state": [[1, {}], [2, {}], [3, {}]],
             "action": [[[2, {}], {"name": "a"}, [3, {}]]]}}"#;
         assert_eq!(read(skips), "TLC's run goes on from state 2 after state 1");
-    }
-
-    #[test]
-    fn the_jar_is_the_newest_quint_fetched() {
-        let home = crate::testing::TempDir::new();
-        assert_eq!(fetched_in(&home), None);
-        for version in ["0.47.2", "0.62.4"] {
-            let lib = home.join(format!("apalache-dist-{version}/apalache/lib"));
-            std::fs::create_dir_all(&lib).unwrap();
-            std::fs::write(lib.join("apalache.jar"), "").unwrap();
-        }
-        std::fs::create_dir_all(home.join("apalache-dist-0.99.0")).unwrap();
-        assert_eq!(
-            fetched_in(&home),
-            Some(home.join("apalache-dist-0.62.4/apalache/lib/apalache.jar"))
-        );
     }
 }

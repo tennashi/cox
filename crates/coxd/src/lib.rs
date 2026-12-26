@@ -32,7 +32,8 @@
 //!   the human's, and the ACP Registry's.
 //! - [`binaries`] is which program on this machine runs an agent or a
 //!   language server: those found, what Cox fetches, and the human's
-//!   choice.
+//!   choice. [`tools`] is the same of the tools Cox runs beside them, as
+//!   `ael` and `java`.
 //! - [`mcp`] is the MCP servers the human lists, which every chat's
 //!   agent is handed alike.
 //! - [`settings`] is what the human sets of Cox itself.
@@ -115,6 +116,7 @@ pub mod terminal;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;
 pub mod theme;
+pub mod tools;
 pub mod trace;
 pub mod translate;
 pub mod trash;
