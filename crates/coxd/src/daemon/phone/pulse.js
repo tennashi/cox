@@ -2,8 +2,8 @@
 // in, as coxd tells them with the pulse (`busy` of /pulse, `Busy` of
 // crates/coxd/src/daemon/wire.rs): the band a stretch is on the lane of
 // the chats, the parts the band is tapped by, and which chats and which
-// wakes on the chats are of a part. It touches no page, so that Node.js
-// runs it as the phone does.
+// wakes on the chats are of a part; and whether the human folded the
+// ruler. It touches no page, so that Node.js runs it as the phone does.
 
 "use strict";
 
@@ -136,4 +136,26 @@ function partWokeIn(parts, at) {
   return parts.find((part) => wokeInPart(part, at)) || null;
 }
 
-if (typeof module !== "undefined") module.exports = { bandOf, stretchOf, partsOf, chatsIn, wakesIn, partWokeIn };
+// Whether the human folded the ruler to its top line, as the page keeps
+// it across its loads under `FOLDED` in what `storage` answers, which is
+// the page's own: open unless kept, and where the page may keep nothing.
+const FOLDED = "pulse.folded";
+function foldedIn(storage) {
+  try {
+    return storage().getItem(FOLDED) === "1";
+  } catch (_) {
+    return false;
+  }
+}
+
+// Keeps whether the ruler is `folded` in what `storage` answers.
+function keepFolded(storage, folded) {
+  try {
+    if (folded) storage().setItem(FOLDED, "1");
+    else storage().removeItem(FOLDED);
+  } catch (_) {
+    // It holds for this load of the page all the same.
+  }
+}
+
+if (typeof module !== "undefined") module.exports = { bandOf, stretchOf, partsOf, chatsIn, wakesIn, partWokeIn, foldedIn, keepFolded };

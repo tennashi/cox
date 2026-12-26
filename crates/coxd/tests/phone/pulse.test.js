@@ -1,14 +1,14 @@
 // Holds the phone's reading of the stretches chats worked in, as
 // crates/coxd/src/daemon/wire.rs tells them with the pulse: the band of
 // each on the ruler, the parts it is tapped by, and the chats and the
-// wakes that are of a part.
+// wakes that are of a part; and what it keeps of the ruler folded.
 
 "use strict";
 
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
 
-const { bandOf, stretchOf, partsOf, chatsIn, wakesIn, partWokeIn } = require("../../src/daemon/phone/pulse.js");
+const { bandOf, stretchOf, partsOf, chatsIn, wakesIn, partWokeIn, foldedIn, keepFolded } = require("../../src/daemon/phone/pulse.js");
 
 const MINUTE = 60e3;
 // The ruler shows six hours, now at three quarters of them.
@@ -227,4 +227,31 @@ test("a wake within two minutes after a stretch ended is of its last part, and o
   assert.deepEqual(parts.map((part) => wakesIn(part, wakes).map((wake) => wake.entry)), [[], [], [], [1]]);
   assert.equal(partWokeIn(parts, past(202)), parts[3]);
   assert.equal(partWokeIn(parts, past(203)), null);
+});
+
+// What a page keeps across its loads, as `localStorage` holds it.
+function storageOf() {
+  const kept = new Map();
+  return {
+    getItem: (key) => (kept.has(key) ? kept.get(key) : null),
+    setItem: (key, value) => kept.set(key, String(value)),
+    removeItem: (key) => kept.delete(key),
+  };
+}
+
+test("the ruler is open until the human folds it, and stays as they left it across the page's loads", () => {
+  const storage = storageOf();
+  assert.equal(foldedIn(() => storage), false);
+  keepFolded(() => storage, true);
+  assert.equal(foldedIn(() => storage), true);
+  keepFolded(() => storage, false);
+  assert.equal(foldedIn(() => storage), false);
+});
+
+test("a page that may keep nothing shows the ruler open, and folds it for this load", () => {
+  const refuses = () => {
+    throw new Error("The operation is insecure.");
+  };
+  assert.equal(foldedIn(refuses), false);
+  assert.doesNotThrow(() => keepFolded(refuses, true));
 });

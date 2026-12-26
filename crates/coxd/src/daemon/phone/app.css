@@ -499,6 +499,10 @@ button.pill:active { background: var(--hover); }
 .pulse-top .step:active, .pulse-top .now:active { background: var(--hover); }
 .pulse-top .chevron { width: 7px; height: 7px; border-left: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(45deg); }
 .pulse-top .chevron[data-way="later"] { transform: rotate(-135deg); }
+.pulse-top .chevron[data-way="down"] { transform: rotate(-45deg); }
+.pulse-top .fold { display: inline-flex; align-items: center; gap: 8px; height: 26px; margin-left: -6px; padding: 0 8px 0 6px; border: 0; border-radius: 6px; background: none; font: inherit; color: inherit; }
+.pulse-top .fold:active { background: var(--hover); }
+.pulse-top .fold .chevron[data-way="down"] { margin-top: -3px; }
 .pulse-top .now { height: 22px; padding: 0 8px; border: 1px solid var(--border); border-radius: 11px; background: none; font: inherit; font-size: 11px; color: var(--dim); }
 .pulse-top .spans { flex-shrink: 0; display: inline-flex; gap: 2px; margin-left: 4px; padding: 1px; border-radius: 8px; background: var(--raised); border: 1px solid var(--border); }
 .pulse-top .spans button { height: 22px; padding: 0 9px; border: 0; border-radius: 6px; background: none; font: inherit; font-size: 11px; font-weight: 500; color: var(--faint); }
