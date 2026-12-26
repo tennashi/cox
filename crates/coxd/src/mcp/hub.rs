@@ -24,8 +24,8 @@ use tokio::task::JoinSet;
 use super::flight::{self, Aborted, Flight, Listeners, Took};
 use super::grant::{Grant, Server};
 use super::http::Web;
-use super::listing::{Allowed, Entry, Flaw, Kind, Listing, Name, Redirect, Remote, Seats, Stdio};
-use super::oauth::{self, Callback, Pkce, Refused, Who};
+use super::listing::{Allowed, Client, Flaw, Kind, Listing, Name, Redirect, Remote, Seats, Stdio};
+use super::oauth::{self, Callback, Pkce, Proof, Refused, Who};
 use super::{Ask, Handed, Offer, Row, Standing, relay};
 use crate::storage::{Kept, Stamp};
 
@@ -78,8 +78,8 @@ struct Hub {
 
 /// One listed server, as the hub holds it.
 enum Listed {
-    /// A remote server, relayed.
-    Remote(Serving, Terms),
+    /// A remote server, relayed while it is on.
+    Remote(Held, Terms),
     /// A program the agents run themselves.
     Stdio(Stdio, Terms),
     /// One `mcp.json` does not say enough of, or Cox cannot serve: why.
@@ -89,38 +89,55 @@ enum Listed {
 /// What `mcp.json` says of handing a server, whatever kind it is: a
 /// change of it changes the offers alone.
 struct Terms {
+    /// Whether no agent is handed it.
+    off: bool,
     /// Which chats are handed it.
     chats: Seats,
     /// Which of its tools those chats' agents call without asking.
     allow: Allowed,
 }
 
-/// A remote server being relayed on its socket. Dropping it closes the
-/// socket and every relay on it, and gives up its authorization.
-struct Serving {
+/// A remote server the hub holds for as long as `mcp.json` lists it: its
+/// standing and its tokens, which the human connects and disconnects
+/// whether it is on or off, and its relay, which only one that is on
+/// has. Dropping it gives up its authorization.
+struct Held {
     server: Rc<Server>,
+    /// `None` while it is turned off: there is then no socket for an
+    /// agent to reach it by, so its tokens are sent nowhere.
+    relay: Option<Relay>,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.server.begin();
+    }
+}
+
+/// A server being relayed on its socket. Dropping it closes the socket
+/// and every relay on it.
+struct Relay {
     socket: PathBuf,
     /// The task that accepts the agents, and holds their relays.
     _accepting: Aborted,
 }
 
-impl Drop for Serving {
+impl Drop for Relay {
     fn drop(&mut self) {
-        self.server.begin();
         let _ = std::fs::remove_file(&self.socket);
     }
 }
 
 impl Hub {
     /// Makes the registry say what `mcp.json` says now. A remote entry
-    /// whose address and client did not change keeps its socket, its
-    /// relays and its standing, and takes in the rest of what it says; one
-    /// whose address or client changed, or that went, is dropped and made
-    /// again. Then the tokens
-    /// of servers listed no more are taken away, the offers are written,
-    /// and the rows told. A `mcp.json` that cannot be read changes
-    /// nothing: the servers stay as they were until it can. Run twice on
-    /// the same file, the second changes nothing.
+    /// whose address and client did not change keeps its relays and its
+    /// standing, and takes in the rest of what it says; one whose address
+    /// or client changed, or that went, is dropped and made again. One
+    /// turned off loses its socket and keeps its standing. Then the
+    /// tokens of servers listed no more are taken away, the offers are
+    /// written, and the rows told. A `mcp.json` that cannot be read
+    /// changes nothing: the servers stay as they were until it can. Run
+    /// twice on the same file, the second changes nothing.
     fn reread(&mut self) {
         self.seen = self.stamp();
         let listing = match Listing::read() {
@@ -141,27 +158,35 @@ impl Hub {
                     );
                     Listed::Flawed(flaw)
                 }
-                Ok(Entry {
-                    name,
-                    chats,
-                    allow,
-                    kind,
-                }) => {
-                    let terms = Terms { chats, allow };
-                    match (kind, before) {
+                Ok(entry) => {
+                    let terms = Terms {
+                        off: entry.off,
+                        chats: entry.chats,
+                        allow: entry.allow,
+                    };
+                    match (entry.kind, before) {
                         (Kind::Stdio(stdio), _) => Listed::Stdio(stdio, terms),
-                        (Kind::Remote(remote), Some(Listed::Remote(serving, _)))
-                            if serving.server.is_for(&remote) =>
+                        (Kind::Remote(remote), Some(Listed::Remote(held, _)))
+                            if held.server.is_for(&remote) =>
                         {
-                            if serving.server.entry() != remote {
-                                serving.server.update(remote);
+                            if held.server.entry() != remote {
+                                held.server.update(remote);
                             }
-                            Listed::Remote(serving, terms)
+                            self.relayed(held, terms)
                         }
                         (Kind::Remote(remote), before) => {
                             // Its socket is free before the next listens there.
                             drop(before);
-                            self.serve(name, remote, terms)
+                            let asked = self.asked.clone();
+                            let told = Box::new(move || {
+                                let _ = asked.send(Asked::Tell);
+                            });
+                            let server = Rc::new(Server::read(entry.name, remote, told));
+                            let held = Held {
+                                server,
+                                relay: None,
+                            };
+                            self.relayed(held, terms)
                         }
                     }
                 }
@@ -186,9 +211,18 @@ impl Hub {
         }
     }
 
-    /// Starts relaying the server `remote` listed as `name`, handed as
-    /// `terms` says.
-    fn serve(&self, name: Name, remote: Remote, terms: Terms) -> Listed {
+    /// `held` as `terms` says it is handed: relayed on a socket while it
+    /// is on, and on none while it is off. Run twice, the second changes
+    /// nothing.
+    fn relayed(&self, mut held: Held, terms: Terms) -> Listed {
+        if terms.off {
+            held.relay = None;
+            return Listed::Remote(held, terms);
+        }
+        if held.relay.is_some() {
+            return Listed::Remote(held, terms);
+        }
+        let name = &held.server.name;
         let socket = self.sockets.join(name.as_str());
         let listener = crate::agent::mcp::listen(&socket)
             .and_then(|bound| bound.listen().map_err(anyhow::Error::from));
@@ -199,21 +233,13 @@ impl Hub {
                 return Listed::Flawed(Flaw(format!("Cox cannot relay it: {error:#}.")));
             }
         };
-        let asked = self.asked.clone();
-        let told = Box::new(move || {
-            let _ = asked.send(Asked::Tell);
-        });
-        let server = Rc::new(Server::read(name, remote, told));
         let accepting =
-            tokio::task::spawn_local(accept(listener, Rc::clone(&server), self.web.clone()));
-        Listed::Remote(
-            Serving {
-                server,
-                socket,
-                _accepting: Aborted(accepting.abort_handle()),
-            },
-            terms,
-        )
+            tokio::task::spawn_local(accept(listener, Rc::clone(&held.server), self.web.clone()));
+        held.relay = Some(Relay {
+            socket,
+            _accepting: Aborted(accepting.abort_handle()),
+        });
+        Listed::Remote(held, terms)
     }
 
     /// Writes what the agents are handed now, whole.
@@ -223,15 +249,18 @@ impl Hub {
             .iter()
             .filter_map(|(name, listed)| {
                 let (terms, how) = match listed {
-                    Listed::Remote(serving, terms) => (
+                    Listed::Remote(held, terms) => (
                         terms,
                         Handed::Relayed {
-                            socket: serving.socket.clone(),
+                            socket: held.relay.as_ref()?.socket.clone(),
                         },
                     ),
                     Listed::Stdio(stdio, terms) => (terms, Handed::Run(stdio.clone())),
                     Listed::Flawed(_) => return None,
                 };
+                if terms.off {
+                    return None;
+                }
                 Some(Offer {
                     name: Name::parse(name).ok()?,
                     chats: terms.chats,
@@ -249,10 +278,10 @@ impl Hub {
             .servers
             .iter()
             .map(|(name, listed)| match listed {
-                Listed::Remote(serving, _) => serving.server.row(),
+                Listed::Remote(held, _) => held.server.row(),
                 Listed::Stdio(stdio, _) => Row {
                     name: name.clone(),
-                    standing: match super::program(&stdio.command, &self.path) {
+                    standing: match super::program(stdio, &super::around(&self.path)) {
                         Some(_) => Standing::Runs,
                         None => Standing::Flawed(super::no_program(&stdio.command)),
                     },
@@ -273,7 +302,7 @@ impl Hub {
     /// The remote server listed as `name`, if one is.
     fn remote(&self, name: &str) -> Option<&Rc<Server>> {
         match self.servers.get(name)? {
-            Listed::Remote(serving, _) => Some(&serving.server),
+            Listed::Remote(held, _) => Some(&held.server),
             Listed::Stdio(..) | Listed::Flawed(_) => None,
         }
     }
@@ -340,36 +369,44 @@ impl Hub {
             return;
         };
         let attempt = server.begin();
-        let Some((id, secret)) = server.client() else {
-            server.settle(Some(
-                "It has no `oauth.client_id`, and Cox cannot register itself with a server yet."
-                    .to_owned(),
-            ));
-            return;
-        };
         let (web, asked) = (self.web.clone(), self.asked.clone());
         let listeners = Rc::clone(&self.listeners);
         tokio::task::spawn_local(async move {
             let entry = server.entry();
             let found = {
-                let (url, challenge) = (entry.url.clone(), server.challenged());
-                let has_secret = secret.is_some();
-                tokio::task::spawn_blocking(move || {
-                    oauth::discover(&web, &url, challenge.as_ref(), has_secret)
-                })
-                .await
+                let (web, url, challenge) = (web.clone(), entry.url.clone(), server.challenged());
+                tokio::task::spawn_blocking(move || oauth::discover(&web, &url, challenge.as_ref()))
+                    .await
             };
             if !server.is(attempt) {
                 return;
             }
-            let prepared = found
-                .map_err(anyhow::Error::from)
-                .flatten()
-                .and_then(|endpoints| Ok((endpoints, Pkce::new()?, oauth::random(16)?)));
-            let (endpoints, pkce, state) = match prepared {
+            let found = match found.map_err(anyhow::Error::from).flatten() {
+                Ok(found) => found,
+                Err(error) => return server.settle(Some(format!("{error:#}."))),
+            };
+            let proof = match &entry.client {
+                Client::Given { secret, .. } => found.proof(secret.is_some()),
+                Client::Registers => match registered(&server, &web, &found, &entry).await {
+                    Ok(proof) => proof,
+                    Err(Unregistered::Refused(refused)) => {
+                        return server.needs_client(refused);
+                    }
+                    Err(Unregistered::ForNow(why)) => {
+                        let why = format!("Cox could not register itself as a client: {why}");
+                        return server.settle(Some(why));
+                    }
+                },
+            };
+            let (true, Some((id, _))) = (server.is(attempt), server.client()) else {
+                return;
+            };
+            let prepared = Pkce::new().and_then(|pkce| Ok((pkce, oauth::random(16)?)));
+            let (pkce, state) = match prepared {
                 Ok(prepared) => prepared,
                 Err(error) => return server.settle(Some(format!("{error:#}."))),
             };
+            let endpoints = found.proven(proof);
             let redirect = &entry.redirect;
             let scopes = entry.scopes.as_ref().unwrap_or(&endpoints.scopes);
             let authorize =
@@ -461,6 +498,10 @@ impl Hub {
                 Ok(Ok(tokens)) => server
                     .connected(Grant::of(&server.entry(), &id, &endpoints, tokens))
                     .map_err(|error| format!("Its tokens cannot be kept: {error}.")),
+                Ok(Err(Refused::NoClient(why))) => {
+                    server.forget_client();
+                    Err(format!("No tokens were given: {why}."))
+                }
                 Ok(Err(Refused::ForGood(why) | Refused::ForNow(why))) => {
                     Err(format!("No tokens were given: {why}."))
                 }
@@ -472,6 +513,64 @@ impl Hub {
         });
         Took::Code
     }
+}
+
+/// Why Cox asks as no client it registered itself as.
+enum Unregistered {
+    /// The server registers none: what it said, if it was asked.
+    Refused(Option<String>),
+    /// It could not be asked, or what it gave could not be kept.
+    ForNow(String),
+}
+
+/// How the client Cox registered itself as with `server` proves itself:
+/// the one kept, if it was registered for the redirect of `entry` and
+/// not elsewhere than `found` says, or else one registered now, and kept
+/// before it is used, so that it is the one asked as next time. The one
+/// kept is looked at first: a server that registers no more still knows
+/// the clients it registered. One registered now is kept even when the
+/// human asked for something else meanwhile, unless what they asked
+/// kept one of its own, which a flight may be asking as: then that one
+/// stays.
+async fn registered(
+    server: &Server,
+    web: &Web,
+    found: &oauth::Discovered,
+    entry: &Remote,
+) -> Result<Proof, Unregistered> {
+    let redirect = entry.redirect.url().clone();
+    if let Some(proof) = server.registered_at(found.registers.as_ref(), &redirect) {
+        return Ok(proof);
+    }
+    let Some(at) = found.registers.clone() else {
+        return Err(Unregistered::Refused(None));
+    };
+    let asked = {
+        let (web, found, at, redirect) = (web.clone(), found.clone(), at.clone(), redirect.clone());
+        let scopes = entry.scopes.clone();
+        tokio::task::spawn_blocking(move || {
+            oauth::register(&web, &found, &at, &redirect, scopes.as_deref())
+        })
+        .await
+    };
+    let registered = match asked {
+        Ok(Ok(registered)) => registered,
+        Ok(Err(oauth::Unregistered::Refused(why))) => {
+            return Err(Unregistered::Refused(Some(format!("{why}."))));
+        }
+        Ok(Err(oauth::Unregistered::ForNow(why))) => {
+            return Err(Unregistered::ForNow(format!("{why}.")));
+        }
+        Err(error) => return Err(Unregistered::ForNow(format!("{error}."))),
+    };
+    if let Some(proof) = server.registered_at(Some(&at), &redirect) {
+        return Ok(proof);
+    }
+    let proof = registered.proof;
+    server
+        .register(&at, &redirect, registered)
+        .map_err(|error| Unregistered::ForNow(format!("Its client cannot be kept: {error}.")))?;
+    Ok(proof)
 }
 
 /// Relays each agent that connects to `listener` to `server`, until

@@ -62,7 +62,7 @@ impl Challenge {
 }
 
 /// Who Cox is to an authorization server: the client the human
-/// registered there.
+/// registered there, or the one Cox registered itself as.
 #[derive(Clone, Copy, Debug)]
 pub struct Who<'a> {
     /// The client's id.
@@ -71,13 +71,59 @@ pub struct Who<'a> {
     pub secret: Option<&'a Secret>,
 }
 
+/// What a server's metadata says of authorizing, before it is known who
+/// asks: which client, proven how, is the caller's to say (see
+/// [`Discovered::proven`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Discovered {
+    resource: String,
+    authorize: url::Url,
+    token: url::Url,
+    /// Where a client registers itself (RFC 7591), when the server lets
+    /// one.
+    pub registers: Option<url::Url>,
+    /// The ways the token endpoint says a client proves itself.
+    takes: Vec<String>,
+    scopes: Vec<String>,
+}
+
+impl Discovered {
+    /// How a client the human registered proves itself: with its secret
+    /// as the server takes one, if it has one.
+    #[must_use]
+    pub fn proof(&self, has_secret: bool) -> Proof {
+        let takes = |method: &str| self.takes.iter().any(|taken| taken == method);
+        if !has_secret {
+            Proof::None
+        } else if takes("client_secret_post") {
+            Proof::Post
+        } else if self.takes.is_empty() || takes("client_secret_basic") {
+            // What RFC 8414 says a server that names none takes.
+            Proof::Basic
+        } else {
+            Proof::Post
+        }
+    }
+
+    /// Where a client that proves itself as `proof` says authorizes.
+    #[must_use]
+    pub fn proven(self, proof: Proof) -> Endpoints {
+        Endpoints {
+            resource: self.resource,
+            authorize: self.authorize,
+            token: self.token,
+            proof,
+            scopes: self.scopes,
+        }
+    }
+}
+
 /// Finds where to authorize for the server at `url`: its protected
 /// resource metadata (RFC 9728), at `challenge`'s address or the
 /// well-known ones, then its first authorization server's metadata (RFC
 /// 8414, then `OpenID`'s), refusing one that does not take S256. A server
 /// with no protected resource metadata is taken to authorize at its own
-/// origin, as MCP servers did before they had any. `has_secret` says
-/// whether the client proves itself with one.
+/// origin, as MCP servers did before they had any.
 ///
 /// What the server and its metadata name is not trusted: each address
 /// taken from them, where the metadata is, the authorization server, and
@@ -85,7 +131,8 @@ pub struct Who<'a> {
 /// Mac (see [`named`]). It need not be the server's own host, nor need
 /// the resource the metadata names be the server's address: Slack's
 /// endpoints are on `slack.com`, and its resource is the origin of its
-/// server.
+/// server. Where it registers clients is taken on the same terms, or
+/// not at all: a server whose client the human wrote needs none.
 ///
 /// # Errors
 ///
@@ -96,8 +143,7 @@ pub fn discover(
     web: &Web,
     url: &url::Url,
     challenge: Option<&Challenge>,
-    has_secret: bool,
-) -> anyhow::Result<Endpoints> {
+) -> anyhow::Result<Discovered> {
     if let Some(metadata) = challenge.and_then(|challenge| challenge.resource_metadata.as_ref()) {
         named(metadata.clone(), "its metadata")?;
     }
@@ -147,26 +193,121 @@ pub fn discover(
     if !texts(&server, "code_challenge_methods_supported").contains(&"S256".to_owned()) {
         bail!("{at} does not take PKCE with S256, which Cox proves each authorization with");
     }
-    let takes = texts(&server, "token_endpoint_auth_methods_supported");
-    let proof = if !has_secret {
-        Proof::None
-    } else if takes.iter().any(|method| method == "client_secret_post") {
-        Proof::Post
-    } else if takes.is_empty() || takes.iter().any(|method| method == "client_secret_basic") {
-        // What RFC 8414 says a server that names none takes.
-        Proof::Basic
-    } else {
-        Proof::Post
-    };
-    Ok(Endpoints {
+    Ok(Discovered {
         resource: resource
             .as_ref()
             .and_then(|resource| text(resource, "resource"))
             .unwrap_or_else(|| url.to_string()),
         authorize: endpoint("authorization_endpoint")?,
         token: endpoint("token_endpoint")?,
-        proof,
+        registers: endpoint("registration_endpoint").ok(),
+        takes: texts(&server, "token_endpoint_auth_methods_supported"),
         scopes: resource.map_or_default(|resource| texts(&resource, "scopes_supported")),
+    })
+}
+
+/// The client Cox was registered as.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Registered {
+    /// The id the server gave it.
+    pub id: String,
+    /// The secret the server gave it, if it gave one.
+    pub secret: Option<Secret>,
+    /// How it proves itself at the token endpoint.
+    pub proof: Proof,
+}
+
+/// Why a server registered no client. Which it is decides what the human
+/// is told to do.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Unregistered {
+    /// The server said no: the human registers a client there by hand.
+    Refused(String),
+    /// It could not be asked, or failed on its side: to be tried again.
+    ForNow(String),
+}
+
+/// Registers Cox as a client of the authorization server `found` is of
+/// (RFC 7591), at `at`, its registration endpoint, to be sent back to
+/// `redirect`, for `scopes` when the entry names some. A public client,
+/// proven by PKCE alone, where the server takes one; else one with a
+/// secret, as the server takes it.
+///
+/// # Errors
+///
+/// When the server registers none: see [`Unregistered`].
+pub fn register(
+    web: &Web,
+    found: &Discovered,
+    at: &url::Url,
+    redirect: &url::Url,
+    scopes: Option<&[String]>,
+) -> Result<Registered, Unregistered> {
+    let takes = |method: &str| found.takes.iter().any(|taken| taken == method);
+    let method = if found.takes.is_empty() || takes("none") {
+        "none"
+    } else if takes("client_secret_post") {
+        "client_secret_post"
+    } else {
+        "client_secret_basic"
+    };
+    let mut asked = serde_json::json!({
+        "client_name": "Cox",
+        "redirect_uris": [redirect.as_str()],
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": method,
+    });
+    if let Some(scopes) = scopes {
+        asked["scope"] = scopes.join(" ").into();
+    }
+    let (status, body) = web
+        .post_json(at, &asked)
+        .map_err(|error| Unregistered::ForNow(format!("{error:#}")))?;
+    read_registered(status, &body, found)
+}
+
+/// Reads the answer of the registration endpoint of the server `found`
+/// is of. A secret given with no word of how it is sent is sent as the
+/// server takes one: unsent, it would prove nothing. Pure.
+fn read_registered(
+    status: u16,
+    body: &str,
+    found: &Discovered,
+) -> Result<Registered, Unregistered> {
+    let answer = serde_json::from_str::<Value>(body).unwrap_or(Value::Null);
+    let text = |key: &str| answer.get(key).and_then(Value::as_str);
+    if !(200..300).contains(&status) {
+        let said = match (text("error"), text("error_description")) {
+            (Some(error), Some(description)) => format!("{error} ({description})"),
+            (Some(error), None) => error.to_owned(),
+            (None, _) => format!("{status} and no reason"),
+        };
+        // Too early, too many or too slow is no word on who may
+        // register: the same client is welcome later.
+        let for_good = (400..500).contains(&status) && ![408, 425, 429].contains(&status);
+        return Err(if for_good {
+            Unregistered::Refused(format!("the provider registers no client: {said}"))
+        } else {
+            Unregistered::ForNow(format!("the provider answered {said}"))
+        });
+    }
+    let Some(id) = text("client_id").filter(|id| !id.is_empty()) else {
+        return Err(Unregistered::ForNow(
+            "the provider answered no client id".to_owned(),
+        ));
+    };
+    let secret = text("client_secret").filter(|secret| !secret.is_empty());
+    let proof = match (secret, text("token_endpoint_auth_method")) {
+        (None, _) | (Some(_), Some("none")) => Proof::None,
+        (Some(_), Some("client_secret_post")) => Proof::Post,
+        (Some(_), Some(_)) => Proof::Basic,
+        (Some(_), None) => found.proof(true),
+    };
+    Ok(Registered {
+        id: id.to_owned(),
+        secret: secret.map(Secret::new),
+        proof,
     })
 }
 
@@ -390,9 +531,13 @@ pub struct Tokens {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Refused {
     /// The provider said, in one of the words of [`FOR_GOOD`], that it
-    /// refuses the code, the refresh token or the client itself: the
-    /// authorization is over, and the human connects again.
+    /// refuses the code or the refresh token: the authorization is over,
+    /// and the human connects again.
     ForGood(String),
+    /// The provider said, in one of the words of [`NO_CLIENT`], that it
+    /// refuses the client itself: the authorization is over, and a
+    /// client Cox registered itself as is no client any more.
+    NoClient(String),
     /// Anything else: it could not be asked, failed on its side, or
     /// answered what Cox does not know for a refusal for good, as a
     /// proxy's page. What is kept stays, to be tried again.
@@ -475,11 +620,16 @@ fn ask_for_tokens(
 /// over (RFC 6749's, and Slack's own): the only answers that end one.
 /// Tokens that last for days are not thrown away on an answer Cox does
 /// not know.
-const FOR_GOOD: [&str; 8] = [
+const FOR_GOOD: [&str; 4] = [
     "invalid_grant",
     "invalid_refresh_token",
     "token_revoked",
     "token_expired",
+];
+
+/// The errors of a token endpoint that say it does not know the client,
+/// or takes no such proof of it (RFC 6749's, and Slack's own).
+const NO_CLIENT: [&str; 4] = [
     "invalid_client",
     "invalid_client_id",
     "bad_client_secret",
@@ -500,17 +650,17 @@ fn read_tokens(status: u16, body: &str) -> Result<Tokens, Refused> {
         || answer.get("ok") == Some(&Value::Bool(false))
         || !(200..300).contains(&status);
     if refused {
-        let over = error.is_some_and(|error| FOR_GOOD.contains(&error));
+        let as_what = match error {
+            Some(error) if FOR_GOOD.contains(&error) => Refused::ForGood,
+            Some(error) if NO_CLIENT.contains(&error) => Refused::NoClient,
+            _ => Refused::ForNow,
+        };
         let error = error.map_or_else(|| format!("{status} and no reason"), str::to_owned);
         let said = match answer.get("error_description").and_then(Value::as_str) {
             Some(description) => format!("the provider refused: {error} ({description})"),
             None => format!("the provider refused: {error}"),
         };
-        return Err(if over {
-            Refused::ForGood(said)
-        } else {
-            Refused::ForNow(said)
-        });
+        return Err(as_what(said));
     }
     let held = match answer.get("authed_user") {
         Some(user) if answer.get("access_token").is_none() => user,
@@ -541,7 +691,7 @@ fn read_tokens(status: u16, body: &str) -> Result<Tokens, Refused> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::mcp::{Like, Provider, Refuses, Renews};
+    use crate::testing::mcp::{Like, Provider, Refuses, Registers, Renews};
 
     fn url(address: &str) -> url::Url {
         url::Url::parse(address).unwrap()
@@ -678,8 +828,15 @@ mod tests {
         let for_good = |status, body| matches!(read_tokens(status, body), Err(Refused::ForGood(_)));
         let for_now = |status, body| matches!(read_tokens(status, body), Err(Refused::ForNow(_)));
 
+        let no_client =
+            |status, body| matches!(read_tokens(status, body), Err(Refused::NoClient(_)));
+
         assert!(for_good(400, r#"{"error":"invalid_grant"}"#));
-        assert!(for_good(401, r#"{"error":"invalid_client"}"#));
+        assert!(no_client(401, r#"{"error":"invalid_client"}"#));
+        assert!(no_client(
+            200,
+            r#"{"ok":false,"error":"bad_client_secret"}"#
+        ));
         assert!(for_good(
             200,
             r#"{"ok":false,"error":"invalid_refresh_token"}"#
@@ -763,7 +920,8 @@ mod tests {
             id: "id",
             secret: Some(&secret),
         };
-        let endpoints = discover(&web, &provider.url, None, true).unwrap();
+        let found = discover(&web, &provider.url, None).unwrap();
+        let endpoints = found.clone().proven(found.proof(true));
         let pkce = Pkce::new().unwrap();
         let redirect = url("http://localhost:8271/callback");
         let authorize = authorize_url(&endpoints, who.id, &redirect, &pkce, "state", &[]);
@@ -823,7 +981,7 @@ mod tests {
     }
 
     #[test]
-    fn a_wrong_secret_is_refused_for_good_as_slack_says_it() {
+    fn a_wrong_secret_is_refused_as_no_client_as_slack_says_it() {
         let provider = Provider::start(
             Like {
                 refuses: Refuses::AsSlack,
@@ -837,7 +995,7 @@ mod tests {
 
         assert_eq!(
             tokens,
-            Err(Refused::ForGood(
+            Err(Refused::NoClient(
                 "the provider refused: invalid_client".to_owned()
             ))
         );
@@ -871,7 +1029,7 @@ mod tests {
     fn an_address_the_metadata_names_is_one_a_secret_can_be_sent_to() {
         let found = |like: Like, challenge: Option<&Challenge>| {
             let provider = Provider::start(like, "id", "secret");
-            let found = discover(&Web::new(), &provider.url, challenge, true);
+            let found = discover(&Web::new(), &provider.url, challenge);
             found.map_err(|error| format!("{error:#}"))
         };
         let names = |authorize, token| Like {
@@ -917,7 +1075,7 @@ mod tests {
             "secret",
         );
 
-        let found = discover(&Web::new(), &provider.url, None, true);
+        let found = discover(&Web::new(), &provider.url, None);
 
         let why = format!("{:#}", found.unwrap_err());
         assert!(
@@ -928,5 +1086,77 @@ mod tests {
             !why.contains("/mcp"),
             "only the server's host is said: {why}"
         );
+    }
+
+    /// Registers with `provider` as a client sent back to this Mac.
+    fn registered(provider: &Provider) -> Result<Registered, Unregistered> {
+        let web = Web::new();
+        let found = discover(&web, &provider.url, None).unwrap();
+        let at = found.registers.clone().expect("it registers clients");
+        register(
+            &web,
+            &found,
+            &at,
+            &url("http://localhost:8271/callback"),
+            None,
+        )
+    }
+
+    fn registering(registers: Registers) -> Provider {
+        let like = Like {
+            registers,
+            ..Like::default()
+        };
+        Provider::start(like, "id", "secret")
+    }
+
+    #[test]
+    fn a_client_is_registered_public_where_the_server_takes_one_and_with_a_secret_where_not() {
+        let public = registered(&registering(Registers::Public)).unwrap();
+        assert_eq!((public.secret, public.proof), (None, Proof::None));
+        assert_ne!(public.id, "");
+
+        let confidential = registered(&registering(Registers::WithSecret)).unwrap();
+        assert!(confidential.secret.is_some());
+        assert_eq!(confidential.proof, Proof::Post);
+    }
+
+    #[test]
+    fn a_secret_given_with_no_word_of_how_it_is_sent_is_sent_as_the_server_takes_one() {
+        let unsaid = registered(&registering(Registers::SecretUnsaid)).unwrap();
+        assert!(unsaid.secret.is_some());
+        assert_eq!(unsaid.proof, Proof::Post);
+    }
+
+    #[test]
+    fn a_server_that_says_no_to_a_client_is_told_from_one_that_fails() {
+        let refused = registered(&registering(Registers::Refusing));
+        assert!(
+            matches!(&refused, Err(Unregistered::Refused(why)) if why.contains("access_denied")),
+            "{refused:?}"
+        );
+        let provider = registering(Registers::Public);
+        let found = discover(&Web::new(), &provider.url, None).unwrap();
+        let failed = read_registered(503, "<html>Service Unavailable</html>", &found);
+        assert!(matches!(failed, Err(Unregistered::ForNow(_))), "{failed:?}");
+        let busy = registered(&registering(Registers::Busy));
+        assert!(
+            matches!(&busy, Err(Unregistered::ForNow(why)) if why.contains("slow_down")),
+            "{busy:?}"
+        );
+        let nothing = read_registered(201, "{}", &found);
+        assert!(
+            matches!(nothing, Err(Unregistered::ForNow(_))),
+            "{nothing:?}"
+        );
+    }
+
+    #[test]
+    fn a_server_that_registers_no_client_names_no_place_to() {
+        let provider = Provider::start(Like::default(), "id", "secret");
+
+        let found = discover(&Web::new(), &provider.url, None).unwrap();
+
+        assert_eq!(found.registers, None);
     }
 }

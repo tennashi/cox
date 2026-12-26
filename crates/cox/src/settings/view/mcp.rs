@@ -1,586 +1,148 @@
-//! The MCP servers on the settings screen: those the human lists in
-//! `mcp.json` (see [`coxd::mcp::listing`]), which every chat's agent is
-//! handed alike, a row each. A remote server's row has its address, the
-//! client Cox is to its provider, where the provider sends the browser
-//! back, and the scopes to ask for; a program's has its command on one
-//! line, as a shell takes it (see [`coxd::agents::line`]), and its
-//! environment as `NAME=value` words. Both say which chats get it, and
-//! which of its tools their agents call without asking, as patterns of
-//! the tools' names (see [`listing::Allowed`]). Enter
-//! keeps a row, as the keyboard leaving it does once it has a name and an
-//! address or a command; × takes it out of the list, and "Add server"
-//! adds one of either kind.
+//! The MCP servers on the settings screen, as a list and the detail of
+//! the one chosen there (see [`registry`](super::registry)): the servers
+//! `mcp.json` lists, then every server Cox knows that it does not list
+//! (see [`coxd::mcp::listing`]). A server Cox knows is turned on with its
+//! switch, and connected, with nothing typed; any other is added with
+//! `Custom…`, by its address or its command.
 //!
-//! How a server stands coxd tells (see [`coxd::mcp::Row`]), and the row
-//! says it, with what the human can ask of it now (see [`stands`]):
-//! Connect opens the provider's page in their browser, and while the
-//! provider is waited for, the row takes the address the browser ended
-//! at, pasted, for when the browser could not reach Cox.
+//! The detail says which chats get the server and which of its tools
+//! their agents call without asking. A remote server's has how its
+//! authorization stands, as coxd tells it (see [`coxd::mcp::Row`]), and
+//! what the human can ask of it now: `Connect` opens the provider's page
+//! in their browser, and where coxd does not listen for the browser to
+//! come back, the detail takes the address it ended at, pasted. A
+//! program's has the programs found of it on this machine, the one that
+//! runs lit (see [`coxd::mcp::binary`]). What an entry writes by hand of
+//! how its server is reached is folded away under `Override`.
 //!
-//! A client's secret is never shown: the row says one is kept, and what
-//! the human types in its place is cleared as it is kept. Neither it nor
-//! a program's environment is in what [`McpSection::described`] says.
+//! A client's secret is never shown: its input says one is kept, and
+//! what the human types there is cleared as it is kept. Neither it, nor a
+//! program's variables, nor the address of a server Cox knows is in what
+//! [`McpSection::described`] says.
 //!
-//! The file stays what Cox goes by: what the section keeps it writes to
-//! it at once, leaving what else it holds, and it reads it again as it
-//! changes (see [`McpSection::reread`]).
+//! The file stays what Cox goes by: each change is of one key, written at
+//! once (see [`Listing::change`]), leaving what else the file holds, and
+//! the section reads it again as it changes (see [`McpSection::reread`]).
+//! Looking at a file writes nothing.
 
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use gpui::{
-    App, Context, Entity, EventEmitter, Focusable, SharedString, Subscription, Window, div,
-    prelude::*, px, rgb,
+    AnyElement, App, Context, Div, Entity, EventEmitter, Focusable as _, Subscription, Window, div,
+    prelude::*,
 };
-use serde_json::{Map, Value, json};
 
 use super::chip;
 use super::form::{self, Tone};
+use super::registry::{self, Item, Registered, Registry, Selection, Switch};
 use super::words::{Part, Words};
-use crate::ui::button::{INPUT_HEIGHT, Kind as Look, button};
-use crate::ui::icons::{Icon, icon};
+use crate::ui::button::Kind as ButtonKind;
 use crate::ui::input::{Blurred, LineInput, Submitted};
-use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
 use coxd::agents::line;
-use coxd::mcp::listing::{self, Client, Entry, Kind, Listing, Seats};
+use coxd::binaries::Choice;
+use coxd::mcp::listing::{
+    self, Change, Client, Entry, Flaw, Key, Kind, Listing, Reach, Seats, Stdio, Written,
+};
 use coxd::mcp::{Ask, Standing, reads_as_redirected};
-use coxd::theme::{ACCENT, ASKING, BORDER, DIM, FAILED, FAINT, FOREGROUND, HOVER, LINK};
+use coxd::theme::{ASKING, FAILED, FAINT};
+use coxd::tools::Around;
 
 /// The human asked this of an MCP server, for coxd to do.
 pub struct Asked(pub Ask);
 
-/// The MCP servers `mcp.json` lists, as rows to change.
-pub struct McpSection {
-    rows: Vec<Row>,
-    /// What `mcp.json` held as the rows were made or last kept, to tell a
-    /// change of the human's to the file from Cox's own.
-    listed: Option<Listing>,
-    /// Why `mcp.json` cannot be read, when it cannot.
-    unreadable: Option<String>,
-    /// How every server stands, as coxd last told it.
-    stands: Vec<coxd::mcp::Row>,
-    /// Whether the list of the kinds of server to add is open.
-    adding: bool,
-    /// What tells the next row from the others.
-    next_key: u64,
-    words: Words,
-}
+/// What says an item is a server of the human's own.
+const CUSTOM: &str = "custom";
 
-/// One thing a row's server is told by, which the human types.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Field {
-    Url,
-    ClientId,
-    Secret,
-    Redirect,
-    Scopes,
-    Command,
-    Env,
-    Allow,
-}
+/// What the input of a client's secret shows while one is kept.
+const SECRET_KEPT: &str = "•••••••• kept";
 
-impl Field {
-    /// What a remote server is told by, down its row.
-    const REMOTE: [Self; 6] = [
-        Self::Url,
-        Self::ClientId,
-        Self::Secret,
-        Self::Redirect,
-        Self::Scopes,
-        Self::Allow,
-    ];
+/// The keys under `Override`, of a remote server then of a program.
+const KEYS: [Key; 8] = [
+    Key::Url,
+    Key::ClientId,
+    Key::ClientSecret,
+    Key::Redirect,
+    Key::Scopes,
+    Key::Command,
+    Key::Args,
+    Key::Env,
+];
 
-    /// What a program is told by, down its row.
-    const STDIO: [Self; 3] = [Self::Command, Self::Env, Self::Allow];
-
-    /// What the row calls it, beside its input.
-    fn label(self) -> &'static str {
-        match self {
-            Self::Url => "URL",
-            Self::ClientId => "Client ID",
-            Self::Secret => "Client secret",
-            Self::Redirect => "Redirect URL",
-            Self::Scopes => "Scopes",
-            Self::Command => "Command",
-            Self::Env => "Env",
-            Self::Allow => "Allow",
-        }
-    }
-
-    /// What its input shows while it is empty.
-    fn placeholder(self) -> &'static str {
-        match self {
-            Self::Url => "https://mcp.example.com/mcp",
-            Self::ClientId => "The client you registered with the provider",
-            Self::Secret => NO_SECRET,
-            Self::Redirect => listing::REDIRECT,
-            Self::Scopes => "Those the server offers",
-            Self::Command => "program arguments…",
-            Self::Env => "NAME=value",
-            Self::Allow => "read_* search_*",
-        }
-    }
-
-    /// What a test finds its input by, with the row's key after it.
-    fn selector(self) -> &'static str {
-        match self {
-            Self::Url => "mcp-url",
-            Self::ClientId => "mcp-client-id",
-            Self::Secret => "mcp-secret",
-            Self::Redirect => "mcp-redirect",
-            Self::Scopes => "mcp-scopes",
-            Self::Command => "mcp-command",
-            Self::Env => "mcp-env",
-            Self::Allow => "mcp-allow",
-        }
+/// What `Override` calls `key`, beside its input.
+fn label(key: Key) -> &'static str {
+    match key {
+        Key::Url => "URL",
+        Key::ClientId => "Client ID",
+        Key::ClientSecret => "Client secret",
+        Key::Redirect => "Redirect URL",
+        Key::Scopes => "Scopes",
+        Key::Command => "Command",
+        Key::Args => "Args",
+        Key::Env => "Env",
     }
 }
 
-/// What the secret's input shows, empty, while no secret is kept.
-const NO_SECRET: &str = "Only if the client has one";
-/// What it shows while one is kept, in place of the secret.
-const SECRET_KEPT: &str = "•••••••• kept: type another to replace it";
-/// What it shows once the human asked to forget the one kept.
-const SECRET_FORGOTTEN: &str = "Forgotten as the row is kept";
-
-/// What a row is of: the two kinds of server, or an entry of `mcp.json`
-/// Cox cannot tell the kind of.
-enum Form {
-    /// A remote server.
-    Remote {
-        secret: SecretKept,
-        /// Where the human pastes the address their browser ended at.
-        pasted: Entity<LineInput>,
-        /// Whether the human asked here to connect it, and their browser
-        /// is still to open the provider's page.
-        asked: bool,
-    },
-    /// A program the agents run.
-    Stdio,
-    /// An entry that cannot be told, and why: it is shown to take out, or
-    /// to mend in the file.
-    Untold(String),
-}
-
-/// What `mcp.json` keeps of a client's secret, as the row says it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SecretKept {
-    No,
-    Yes,
-    /// One is kept, which the human asked to forget: it goes as the row
-    /// is kept.
-    ToForget,
-}
-
-impl SecretKept {
-    fn placeholder(self) -> &'static str {
-        match self {
-            Self::No => NO_SECRET,
-            Self::Yes => SECRET_KEPT,
-            Self::ToForget => SECRET_FORGOTTEN,
-        }
+/// What a test finds the input of `key` by, after `mcp-override-`, and
+/// what the section calls it as it tells of itself.
+fn slug(key: Key) -> &'static str {
+    match key {
+        Key::Url => "url",
+        Key::ClientId => "client-id",
+        Key::ClientSecret => "client-secret",
+        Key::Redirect => "redirect",
+        Key::Scopes => "scopes",
+        Key::Command => "command",
+        Key::Args => "args",
+        Key::Env => "env",
     }
 }
 
-/// What a row's inputs hold, but the secret: what is compared to tell
-/// whether the row holds what is not kept.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// What the input of `key` shows while it is empty and nothing holds in
+/// its place.
+fn like(key: Key) -> &'static str {
+    match key {
+        Key::Url => "https://mcp.example.com/mcp",
+        Key::ClientId | Key::ClientSecret | Key::Redirect => "",
+        Key::Scopes => "Those the server offers",
+        Key::Command => "program",
+        Key::Args => "arguments…",
+        Key::Env => "NAME=value",
+    }
+}
+
+/// An input whose text is kept as the keyboard leaves it.
 struct Typed {
-    name: String,
-    /// Each field's text, in the order of the row's inputs, the
-    /// secret's always empty.
-    texts: Vec<String>,
-    chats: Seats,
+    input: Entity<LineInput>,
+    /// What it holds when nothing in it waits to be kept, to the letter:
+    /// what it was filled with from `mcp.json`, spaces around it too, or
+    /// what was last kept of it.
+    saved: String,
+}
+
+/// The input of one key of the server shown.
+struct Field {
+    key: Key,
+    typed: Typed,
 }
 
 impl Typed {
-    /// What the inputs of the row of `entry` hold when they hold what
-    /// `mcp.json` says.
-    fn of(entry: &Entry) -> Self {
-        let mut texts = match &entry.kind {
-            Kind::Remote(remote) => {
-                let id = match &remote.client {
-                    Client::Given { id, .. } => id.clone(),
-                    Client::Registers => String::new(),
-                };
-                let redirect = remote.redirect.url().as_str();
-                let shared = url::Url::parse(listing::REDIRECT)
-                    .is_ok_and(|shared| shared.as_str() == redirect);
-                vec![
-                    remote.url.to_string(),
-                    id,
-                    String::new(),
-                    if shared {
-                        String::new()
-                    } else {
-                        redirect.to_owned()
-                    },
-                    remote.scopes.as_deref().unwrap_or_default().join(" "),
-                ]
-            }
-            Kind::Stdio(stdio) => {
-                let command: Vec<String> = std::iter::once(stdio.command.clone())
-                    .chain(stdio.args.iter().cloned())
-                    .collect();
-                let env: Vec<String> = stdio
-                    .env
-                    .iter()
-                    .map(|(name, value)| format!("{name}={value}"))
-                    .collect();
-                vec![line::joined(&command), line::joined(&env)]
-            }
-        };
-        texts.push(entry.allow.patterns().join(" "));
-        Self {
-            name: entry.name.as_str().to_owned(),
-            texts,
-            chats: entry.chats,
-        }
+    fn text(&self, cx: &App) -> String {
+        self.input.read(cx).text().trim().to_owned()
     }
 
-    /// An empty row.
-    fn empty(fields: &[Field]) -> Self {
-        Self {
-            name: String::new(),
-            texts: vec![String::new(); fields.len()],
-            chats: Seats::ALL,
-        }
-    }
-}
-
-/// A server `mcp.json` lists, or one the human adds, not kept yet.
-struct Row {
-    key: u64,
-    /// Its name as `mcp.json` keeps it, if it keeps it.
-    kept: Option<String>,
-    form: Form,
-    name: Entity<LineInput>,
-    /// The input of each field of its kind, down the row.
-    inputs: Vec<(Field, Entity<LineInput>)>,
-    /// Which chats get it, as the chips say.
-    chats: Seats,
-    /// What the inputs and the chips hold when they hold what is kept.
-    saved: Typed,
-    /// What the line under the row says of what the human did, and in
-    /// which color.
-    told: Option<(String, u32)>,
-    _subscriptions: Vec<Subscription>,
-}
-
-impl Row {
-    /// What the inputs and the chips hold.
-    fn typed(&self, cx: &App) -> Typed {
-        Typed {
-            name: self.name.read(cx).text().trim().to_owned(),
-            texts: self
-                .inputs
-                .iter()
-                .map(|(field, input)| match field {
-                    Field::Secret => String::new(),
-                    _ => input.read(cx).text().trim().to_owned(),
-                })
-                .collect(),
-            chats: self.chats,
-        }
-    }
-
-    /// The secret the human typed, if they typed one.
-    fn secret_typed(&self, cx: &App) -> Option<String> {
-        let (_, input) = self
-            .inputs
-            .iter()
-            .find(|(field, _)| *field == Field::Secret)?;
-        let typed = input.read(cx).text().trim();
-        (!typed.is_empty()).then(|| typed.to_owned())
-    }
-
-    /// Whether the row holds what is not kept.
+    /// Whether the human typed in it since it was filled or kept. It is
+    /// compared as it was filled, not as it would be kept: an entry
+    /// only looked at is never written, whatever it holds.
     fn changed(&self, cx: &App) -> bool {
-        let secret = matches!(
-            self.form,
-            Form::Remote {
-                secret: SecretKept::ToForget,
-                ..
-            }
-        ) || self.secret_typed(cx).is_some();
-        match self.form {
-            Form::Untold(_) => false,
-            _ => self.kept.is_none() || secret || self.typed(cx) != self.saved,
-        }
+        self.input.read(cx).text() != self.saved
     }
 
-    /// Whether the row has what a server cannot be kept without: a name,
-    /// and an address or a command, the first of its fields.
-    fn whole(&self, cx: &App) -> bool {
-        let typed = self.typed(cx);
-        !typed.name.is_empty() && typed.texts.first().is_some_and(|first| !first.is_empty())
+    /// Takes what it holds now as kept.
+    fn kept(&mut self, cx: &App) {
+        self.saved = self.input.read(cx).text().to_owned();
     }
-
-    /// Whether it is a row of the kind of server `kind` is.
-    fn is_of(&self, kind: &Kind) -> bool {
-        matches!(
-            (&self.form, kind),
-            (Form::Remote { .. }, Kind::Remote(_)) | (Form::Stdio, Kind::Stdio(_))
-        )
-    }
-
-    /// Takes in what `mcp.json` says of its server now: inputs that hold
-    /// what was kept show what is kept now, and those the human changed
-    /// keep what they hold.
-    fn take(&mut self, entry: &Entry, cx: &mut App) {
-        let follows = !self.changed(cx);
-        let saved = Typed::of(entry);
-        if follows {
-            set_text(&self.name, &saved.name, cx);
-            for ((_, input), text) in self.inputs.iter().zip(&saved.texts) {
-                set_text(input, text, cx);
-            }
-            self.chats = saved.chats;
-        }
-        self.saved = saved;
-        let has = matches!(
-            &entry.kind,
-            Kind::Remote(listing::Remote {
-                client: Client::Given {
-                    secret: Some(_),
-                    ..
-                },
-                ..
-            })
-        );
-        if let Form::Remote { secret, .. } = &mut self.form {
-            *secret = match (*secret, has) {
-                (SecretKept::ToForget, true) => SecretKept::ToForget,
-                (_, true) => SecretKept::Yes,
-                (_, false) => SecretKept::No,
-            };
-        }
-        self.show_secret(cx);
-    }
-
-    /// Has the secret's input say, empty, what is kept of the secret.
-    fn show_secret(&self, cx: &mut App) {
-        let Form::Remote { secret, .. } = &self.form else {
-            return;
-        };
-        let placeholder = secret.placeholder();
-        for (field, input) in &self.inputs {
-            if *field == Field::Secret {
-                input.update(cx, |input, cx| input.set_placeholder(placeholder, cx));
-            }
-        }
-    }
-}
-
-/// Has `input` hold `text`, unless it does.
-fn set_text(input: &Entity<LineInput>, text: &str, cx: &mut App) {
-    if input.read(cx).text() != text {
-        input.update(cx, |input, cx| input.set_text(text, cx));
-    }
-}
-
-/// What a row says of how its server stands, and what it offers the
-/// human to ask of it.
-#[derive(Debug, PartialEq, Eq)]
-struct Stands {
-    /// How it stands, in a word or two, for the row's pill; none for a
-    /// program, which the row calls one already.
-    pill: Option<&'static str>,
-    /// How it stands, in full: the row shows it under the pill only
-    /// while it asks the human or says what failed, and `cox --inspect
-    /// state` tells it always.
-    words: String,
-    color: u32,
-    offers: &'static [Offer],
-    /// What the row says over the field the human pastes the address
-    /// their browser ended at into, while it shows one.
-    paste: Option<&'static str>,
-}
-
-/// What the human can ask of a server from its row.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Offer {
-    Connect,
-    /// To connect a connected server anew, as for more scopes: its
-    /// tokens stay until the new ones come.
-    Reconnect,
-    Cancel,
-    Disconnect,
-}
-
-impl Offer {
-    fn label(self) -> &'static str {
-        match self {
-            Self::Connect => "Connect",
-            Self::Reconnect => "Connect again",
-            Self::Cancel => "Cancel",
-            Self::Disconnect => "Disconnect",
-        }
-    }
-
-    /// What a test finds its button by, with the row's key after it.
-    fn selector(self) -> &'static str {
-        match self {
-            Self::Connect => "mcp-connect",
-            Self::Reconnect => "mcp-reconnect",
-            Self::Cancel => "mcp-cancel",
-            Self::Disconnect => "mcp-disconnect",
-        }
-    }
-
-    fn look(self) -> Look {
-        match self {
-            Self::Connect => Look::Plain,
-            Self::Reconnect | Self::Cancel | Self::Disconnect => Look::Quiet,
-        }
-    }
-
-    /// What it asks coxd of the server named `server`.
-    fn ask(self, server: String) -> Ask {
-        match self {
-            Self::Connect | Self::Reconnect => Ask::Connect { server },
-            Self::Cancel => Ask::Cancel { server },
-            Self::Disconnect => Ask::Disconnect { server },
-        }
-    }
-}
-
-/// What a row whose server stands as `standing` says, in which color, and
-/// what it offers: every state the row shows is read off here.
-fn stands(standing: &Standing) -> Stands {
-    let pill = match standing {
-        Standing::Flawed(_) => Some("Flawed"),
-        Standing::Runs => None,
-        Standing::Open => Some("No token"),
-        Standing::Unconnected { .. } => Some("Not connected"),
-        Standing::Awaiting { .. } => Some("Waiting"),
-        Standing::Exchanging => Some("Connecting"),
-        Standing::Connected { .. } => Some("Connected"),
-    };
-    let (words, color, offers, paste): (String, u32, &'static [Offer], Option<&'static str>) =
-        match standing {
-            Standing::Flawed(why) => (why.clone(), FAILED, &[], None),
-            Standing::Runs => ("The agents run it themselves.".to_owned(), DIM, &[], None),
-            Standing::Open => (
-                "Relayed with no token so far: connect it if the server asks for one.".to_owned(),
-                DIM,
-                &[Offer::Connect],
-                None,
-            ),
-            Standing::Unconnected { why: None } => (
-                "Not connected: the agents are told to ask you to connect it.".to_owned(),
-                ASKING,
-                &[Offer::Connect],
-                None,
-            ),
-            Standing::Unconnected { why: Some(why) } => (
-                format!("Not connected: {why}"),
-                FAILED,
-                &[Offer::Connect],
-                None,
-            ),
-            Standing::Awaiting {
-                authorize,
-                redirect,
-                listening,
-            } => (
-                format!(
-                    "Waiting for you to allow Cox in your browser. The provider sends the \
-                     browser back to {redirect}: register it there as a redirect URL. If \
-                     the browser did not open, open {authorize}"
-                ),
-                ASKING,
-                &[Offer::Cancel],
-                Some(if *listening {
-                    "If the browser cannot reach Cox there, paste the address it ended at, \
-                     and press Enter."
-                } else {
-                    "Cox does not listen there, so the only way is to paste the address \
-                     the browser ended at, and press Enter."
-                }),
-            ),
-            Standing::Exchanging => (
-                "Getting the tokens…".to_owned(),
-                DIM,
-                &[Offer::Cancel],
-                None,
-            ),
-            Standing::Connected {
-                expires,
-                scopes,
-                failed,
-            } => {
-                let mut words = match expires {
-                    Some(expires) => format!(
-                        "Connected: the token runs out at {}, and Cox renews it before then.",
-                        at(*expires)
-                    ),
-                    None => "Connected: the token does not run out.".to_owned(),
-                };
-                if !scopes.is_empty() {
-                    words.push_str(" Scopes: ");
-                    words.push_str(&scopes.join(", "));
-                    words.push('.');
-                }
-                let color = match failed {
-                    Some(why) => {
-                        words.push_str(" Connecting it again failed, so these tokens stay: ");
-                        words.push_str(why);
-                        ASKING
-                    }
-                    None => ACCENT,
-                };
-                (words, color, &[Offer::Reconnect, Offer::Disconnect], None)
-            }
-        };
-    Stands {
-        pill,
-        words,
-        color,
-        offers,
-        paste,
-    }
-}
-
-/// What the row of a server told as `told` says of it, and in which
-/// color: how it stands, how many agents are connected to it, and why
-/// its last session could not be opened, in the color of what failed
-/// however the server stands.
-fn says(told: &coxd::mcp::Row) -> (String, u32) {
-    let shown = stands(&told.standing);
-    let mut said = shown.words;
-    if told.sessions > 0 {
-        let _ = write!(said, " Agents connected to it now: {}.", told.sessions);
-    }
-    match &told.unopened {
-        Some(why) => {
-            said.push_str(&unopened(why));
-            (said, FAILED)
-        }
-        None => (said, shown.color),
-    }
-}
-
-/// What a row says, after how its server stands, of a session that could
-/// not be opened for `why`.
-fn unopened(why: &str) -> String {
-    format!(" Its last session could not be opened: {why}")
-}
-
-/// `seconds` since the epoch as the day and the time of the human's
-/// clock.
-fn at(seconds: u64) -> String {
-    i64::try_from(seconds)
-        .ok()
-        .and_then(|seconds| jiff::Timestamp::from_second(seconds).ok())
-        .map_or_else(
-            || "a time Cox cannot tell".to_owned(),
-            |time| {
-                time.to_zoned(jiff::tz::TimeZone::system())
-                    .strftime("%m/%d %H:%M")
-                    .to_string()
-            },
-        )
 }
 
 /// One of the chips that say which chats get a server.
@@ -604,7 +166,7 @@ impl Chats {
         }
     }
 
-    /// What a test finds its chip by, with the row's key after it.
+    /// What a test finds its chip by.
     fn selector(self) -> &'static str {
         match self {
             Self::All => "mcp-chats-all",
@@ -647,1065 +209,1203 @@ impl Chats {
     }
 }
 
-/// `seats` as `chats` of an entry of `mcp.json` says them.
-fn chats_written(seats: Seats) -> Value {
-    if seats == Seats::ALL {
-        return json!("all");
-    }
-    let listed: Vec<&str> = [
-        (seats.project, "project"),
-        (seats.home, "home"),
-        (seats.standing, "standing"),
-    ]
-    .into_iter()
-    .filter_map(|(has, seat)| has.then_some(seat))
-    .collect();
-    json!(listed)
+/// What the human can ask of a remote server's authorization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Offer {
+    Connect,
+    Reconnect,
+    Cancel,
+    Disconnect,
 }
 
-/// The entry of `mcp.json` a row of `fields` that holds `typed` says,
-/// with `secret` as its client's when it has one.
-///
-/// # Errors
-///
-/// When what it holds is no server, in the human's words.
-fn entry(fields: &[Field], typed: &Typed, secret: Option<&str>) -> Result<Entry, String> {
-    let text = |field: Field| {
-        fields
-            .iter()
-            .zip(&typed.texts)
-            .find_map(|(of, text)| (*of == field).then_some(text.as_str()))
-            .unwrap_or_default()
+impl Offer {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Connect => "Connect",
+            Self::Reconnect => "Reconnect",
+            Self::Cancel => "Cancel",
+            Self::Disconnect => "Disconnect",
+        }
+    }
+
+    /// What a test finds its button by.
+    fn selector(self) -> &'static str {
+        match self {
+            Self::Connect => "mcp-connect",
+            Self::Reconnect => "mcp-reconnect",
+            Self::Cancel => "mcp-cancel",
+            Self::Disconnect => "mcp-disconnect",
+        }
+    }
+
+    fn kind(self) -> ButtonKind {
+        match self {
+            Self::Connect => ButtonKind::Primary,
+            Self::Reconnect | Self::Cancel => ButtonKind::Plain,
+            Self::Disconnect => ButtonKind::Quiet,
+        }
+    }
+}
+
+/// How a remote server's authorization stands, as the detail shows it:
+/// every state of it is read off here.
+struct Stands {
+    /// The word the list and the pill say it in.
+    word: &'static str,
+    tone: Tone,
+    offers: &'static [Offer],
+    /// The one line under the pill, when the human must act or something
+    /// failed.
+    line: Option<String>,
+    /// Whether the browser is awaited where coxd does not listen, so that
+    /// the human pastes the address it ended at.
+    pastes: bool,
+}
+
+/// How the remote server of `entry` stands, which coxd told as `told`,
+/// if it told of it: a server Cox knows that `mcp.json` does not list is
+/// none of coxd's yet.
+fn stands(entry: &Entry, client: &Client, told: Option<&coxd::mcp::Row>) -> Stands {
+    let known = match entry.reach {
+        Reach::Catalog(known) => Some(known),
+        Reach::Overridden(_) | Reach::Own => None,
     };
-    let mut said = Map::new();
-    said.insert("chats".to_owned(), chats_written(typed.chats));
-    let allow: Vec<&str> = text(Field::Allow)
-        .split([' ', ','])
-        .filter(|pattern| !pattern.is_empty())
-        .collect();
-    said.insert("allow".to_owned(), json!(allow));
-    if fields.contains(&Field::Url) {
-        let mut oauth = Map::new();
-        for (key, field) in [
-            ("client_id", Field::ClientId),
-            ("redirect", Field::Redirect),
-        ] {
-            if !text(field).is_empty() {
-                oauth.insert(key.to_owned(), json!(text(field)));
-            }
+    let no_client = "Write a client ID under Override.";
+    let by_hand = known.is_some_and(|known| known.needs_client) && *client == Client::Registers;
+    let plain = |word, tone, offers, line: Option<&String>| Stands {
+        word,
+        tone,
+        offers,
+        line: line.cloned(),
+        pastes: false,
+    };
+    let connect: &[Offer] = &[Offer::Connect];
+    let mut stands = match told.map(|told| &told.standing) {
+        None | Some(Standing::Open | Standing::Runs) if by_hand => plain(
+            "Needs client ID",
+            Tone::Asks,
+            connect,
+            Some(&no_client.to_owned()),
+        ),
+        None | Some(Standing::Runs) => plain("Not connected", Tone::Plain, connect, None),
+        Some(Standing::Open) if known.is_some() => {
+            plain("Not connected", Tone::Plain, connect, None)
         }
-        if let Some(secret) = secret {
-            oauth.insert("client_secret".to_owned(), json!(secret));
+        Some(Standing::Open) => plain("No token", Tone::Plain, connect, None),
+        Some(Standing::Flawed(why)) => plain("Failed", Tone::Failed, &[], Some(why)),
+        Some(Standing::Unconnected { why: None }) => {
+            plain("Not connected", Tone::Asks, connect, None)
         }
-        let scopes: Vec<&str> = text(Field::Scopes)
-            .split([' ', ','])
-            .filter(|scope| !scope.is_empty())
-            .collect();
-        if !scopes.is_empty() {
-            oauth.insert("scopes".to_owned(), json!(scopes));
+        Some(Standing::Unconnected { why }) => {
+            plain("Not connected", Tone::Failed, connect, why.as_ref())
         }
-        said.insert("url".to_owned(), json!(text(Field::Url)));
-        said.insert("oauth".to_owned(), Value::Object(oauth));
-    } else {
-        let command = line::split(text(Field::Command))?;
-        let Some((program, args)) = command.split_first() else {
-            return Err("Give the program the agents run.".to_owned());
-        };
-        let mut env = Map::new();
-        for word in line::split(text(Field::Env))? {
-            let assigned = word.split_once('=').filter(|(name, _)| {
-                !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-            });
-            let Some((name, value)) = assigned else {
-                return Err(format!(
-                    "{word} in the environment is not written NAME=value."
-                ));
-            };
-            env.insert(name.to_owned(), json!(value));
-        }
-        said.insert("command".to_owned(), json!(program));
-        said.insert("args".to_owned(), json!(args));
-        said.insert("env".to_owned(), Value::Object(env));
+        Some(Standing::Expired { why }) => plain("Token expired", Tone::Asks, connect, Some(why)),
+        Some(Standing::NeedsClient { refused }) => plain(
+            "Needs client ID",
+            Tone::Asks,
+            connect,
+            Some(refused.as_ref().unwrap_or(&no_client.to_owned())),
+        ),
+        Some(Standing::Awaiting { listening, .. }) => Stands {
+            word: "Waiting",
+            tone: Tone::Asks,
+            offers: &[Offer::Cancel],
+            line: (!listening).then(|| "Paste the address the browser ended at.".to_owned()),
+            pastes: !listening,
+        },
+        Some(Standing::Exchanging) => plain("Connecting", Tone::Plain, &[Offer::Cancel], None),
+        Some(Standing::Connected { failed, .. }) => plain(
+            "Connected",
+            Tone::Well,
+            &[Offer::Reconnect, Offer::Disconnect],
+            failed.as_ref(),
+        ),
+    };
+    // A session that could not be opened is said however the server
+    // stands: one that takes no token, or whose tokens are kept, can
+    // refuse a session all the same.
+    if let Some(why) = told.and_then(|told| told.unopened.as_ref()) {
+        stands.tone = Tone::Failed;
+        stands.line = Some(why.clone());
     }
-    Entry::parse(&typed.name, &Value::Object(said)).map_err(|flaw| flaw.0)
+    stands
 }
 
-/// The secret `listing` keeps of the client of the server named `name`,
-/// if it keeps one.
-fn secret_kept(listing: &Listing, name: &str) -> Option<String> {
-    let (_, entry) = listing
-        .entries()
-        .into_iter()
-        .find(|(listed, _)| listed == name)?;
-    match entry.ok()?.kind {
-        Kind::Remote(listing::Remote {
-            client:
-                Client::Given {
-                    secret: Some(secret),
-                    ..
-                },
-            ..
-        }) => Some(secret.expose().to_owned()),
-        Kind::Remote(_) | Kind::Stdio(_) => None,
+/// `address`, where a browser is sent to authorize, without what it is
+/// asked with there: the client, the `state` and the proof are not for
+/// what the section tells of itself.
+fn without_query(address: &str) -> String {
+    let end = address.find(['?', '#']).unwrap_or(address.len());
+    address[..end].to_owned()
+}
+
+/// What `typed`, the line of an `Env`, sets, by the names alone. The
+/// line is split as it is when kept, so that no part of a value with a
+/// space in it reads as a name; one that does not read as variables is
+/// said to be that, and none of it shown.
+fn variables(typed: &str) -> String {
+    let names = line::split(typed).ok().and_then(|words| {
+        let names = words.iter().map(|word| match word.split_once('=') {
+            Some((name, _)) if !name.is_empty() => Some(name.to_owned()),
+            _ => None,
+        });
+        names.collect::<Option<Vec<String>>>()
+    });
+    match names {
+        Some(names) => format!("sets {}", names.join(" ")),
+        None => "not read".to_owned(),
     }
 }
+
+/// The MCP servers, to turn on, connect and change.
+pub struct McpSection {
+    registry: Registry,
+    /// What `mcp.json` held as the section read it last.
+    listed: Listing,
+    /// Why `mcp.json` cannot be read, when it cannot.
+    unreadable: Option<String>,
+    /// How every server stands, as coxd last told it.
+    stands: Vec<coxd::mcp::Row>,
+    /// The server the human asked here to connect, until coxd says where
+    /// their browser is to go.
+    asked: Option<String>,
+    allow: Typed,
+    /// The address the browser ended at, to paste.
+    pasted: Entity<LineInput>,
+    /// The inputs under `Override` of the server shown.
+    fields: [Field; 8],
+    /// The server the inputs were last filled for.
+    filled: Option<String>,
+    /// The name, and the address or the command, of a server to add.
+    adding: [Entity<LineInput>; 2],
+    /// What the line over the detail says, and in which color.
+    told: Option<(String, u32)>,
+    words: Words,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl EventEmitter<Asked> for McpSection {}
 
 impl McpSection {
-    /// The section, with the servers `mcp.json` lists now, writing what
-    /// it says in `words`.
+    /// The section, as `mcp.json` lists the servers now, writing what it
+    /// says in `words`.
     pub fn new(words: Words, cx: &mut Context<Self>) -> Self {
+        let input = |like: &'static str, cx: &mut Context<Self>| {
+            cx.new(|cx| {
+                let mut input = LineInput::new(cx);
+                input.set_placeholder(like, cx);
+                input
+            })
+        };
+        let typed = |like, cx: &mut Context<Self>| Typed {
+            input: input(like, cx),
+            saved: String::new(),
+        };
+        let allow = typed("read_* search_*", cx);
+        let pasted = input("https://…?code=…&state=…", cx);
+        let fields = KEYS.map(|key| Field {
+            key,
+            typed: typed(like(key), cx),
+        });
+        let adding = [
+            input("my-server", cx),
+            input("https://mcp.example.com/mcp, or npx -y my-server", cx),
+        ];
+        let mut subscriptions = vec![
+            cx.subscribe(&allow.input, |section, _, Submitted, cx| {
+                section.keep_allow(cx);
+            }),
+            cx.subscribe(&allow.input, |section, _, Blurred, cx| {
+                section.keep_allow(cx);
+            }),
+            cx.subscribe(&pasted, |section, _, Submitted, cx| section.finish(cx)),
+        ];
+        for field in &fields {
+            let key = field.key;
+            subscriptions.extend([
+                cx.subscribe(&field.typed.input, move |section, _, Submitted, cx| {
+                    section.save(key, cx);
+                }),
+                cx.subscribe(&field.typed.input, move |section, _, Blurred, cx| {
+                    section.keep_typed(key, cx);
+                }),
+            ]);
+        }
+        for input in &adding {
+            subscriptions.push(cx.subscribe(input, |section, _, Submitted, cx| section.add(cx)));
+        }
         let mut section = Self {
-            rows: Vec::new(),
-            listed: None,
+            registry: Registry::new("mcp", "MCP server", cx),
+            listed: Listing::default(),
             unreadable: None,
             stands: Vec::new(),
-            adding: false,
-            next_key: 0,
+            asked: None,
+            allow,
+            pasted,
+            fields,
+            filled: None,
+            adding,
+            told: None,
             words,
+            _subscriptions: subscriptions,
         };
-        section.reread(cx);
+        section.read(true, cx);
         section
     }
 
-    /// Reads `mcp.json` again, as it changed, and shows its servers as
-    /// it has them when another program changed it, as when the human
-    /// edits the file: a row the human changed and did not keep keeps
-    /// what it holds, and a row being added stays.
+    /// Shows what `mcp.json` holds now, when it changed since the section
+    /// read it; an input changed and not kept stays as the human left it.
     pub fn reread(&mut self, cx: &mut Context<Self>) {
-        match Listing::read() {
+        self.read(false, cx);
+    }
+
+    /// Reads `mcp.json`, and, when it changed since it was read, or
+    /// `first`, shows it and looks for the programs of its servers.
+    fn read(&mut self, first: bool, cx: &mut Context<Self>) {
+        let listing = match Listing::read() {
             Ok(listing) => {
                 self.unreadable = None;
-                if self.listed.as_ref() != Some(&listing) {
-                    self.fill(listing, cx);
-                }
+                listing
             }
             Err(error) => {
                 self.unreadable = Some(format!("{error:#}"));
-                self.rows.clear();
-                self.listed = None;
+                Listing::default()
             }
+        };
+        if first || listing != self.listed {
+            self.take(listing, first, cx);
         }
+        cx.notify();
+    }
+
+    /// Shows `listing`, what `mcp.json` holds now, and looks for the
+    /// programs of its servers, reading the version each says when
+    /// `versions`.
+    fn take(&mut self, listing: Listing, versions: bool, cx: &mut Context<Self>) {
+        self.listed = listing;
+        self.fill(false, cx);
+        self.say();
+        self.look_at(versions, cx);
         cx.notify();
     }
 
     /// Takes in how every server stands, as coxd tells it, and opens the
-    /// provider's page in the human's browser for each server they asked
+    /// provider's page in the human's browser for the server they asked
     /// here to connect, once coxd says where it is.
     pub fn stand(&mut self, stands: Vec<coxd::mcp::Row>, cx: &mut Context<Self>) {
         self.stands = stands;
-        for row in &mut self.rows {
-            let Form::Remote { asked, .. } = &mut row.form else {
+        let awaited = self.asked.as_ref().and_then(|asked| {
+            let told = self.stands.iter().find(|told| told.name == *asked)?;
+            match &told.standing {
+                Standing::Awaiting { authorize, .. } => Some(authorize.clone()),
+                _ => None,
+            }
+        });
+        if let Some(authorize) = awaited {
+            self.asked = None;
+            cx.open_url(&authorize);
+        }
+        self.say();
+        cx.notify();
+    }
+
+    /// Every server the list shows, by its name, as `mcp.json` reads.
+    fn servers(&self) -> Vec<(String, Result<Entry, Flaw>)> {
+        self.listed.catalog()
+    }
+
+    /// What coxd told of the server listed as `name`, if it told of it.
+    fn told_of(&self, name: &str) -> Option<&coxd::mcp::Row> {
+        self.stands.iter().find(|told| told.name == name)
+    }
+
+    /// Has the list say how each remote server, and each entry that
+    /// cannot be read, stands; a program's programs say how it does.
+    fn say(&mut self) {
+        let mut said = HashMap::new();
+        for (name, entry) in self.servers() {
+            match entry.as_ref().map(|entry| (entry, &entry.kind)) {
+                Ok((entry, Kind::Remote(remote))) => {
+                    let stands = stands(entry, &remote.client, self.told_of(&name));
+                    said.insert(name, (stands.word.to_owned(), stands.tone));
+                }
+                Ok((_, Kind::Stdio(_))) => {}
+                Err(_) => {
+                    said.insert(name, ("Not read".to_owned(), Tone::Failed));
+                }
+            }
+        }
+        self.registry.say(said);
+    }
+
+    /// Looks for the programs of every server the agents run, off the
+    /// window's thread, and shows what it finds. With `versions`, each
+    /// program of a server Cox knows is asked its version: a runner, as
+    /// `npx`. A program the human named is not run to ask.
+    fn look_at(&self, versions: bool, cx: &mut Context<Self>) {
+        let around = Around::here();
+        let mut known = HashSet::new();
+        let mut programs: Vec<(String, Stdio)> = Vec::new();
+        for (name, entry) in self.servers() {
+            let Ok(entry) = entry else {
                 continue;
             };
-            let standing = self
-                .stands
-                .iter()
-                .find(|stands| Some(&stands.name) == row.kept.as_ref())
-                .map(|stands| &stands.standing);
-            if let (true, Some(Standing::Awaiting { authorize, .. })) = (*asked, standing) {
-                *asked = false;
-                cx.open_url(authorize);
+            if let Kind::Stdio(stdio) = entry.kind {
+                if versions && matches!(entry.reach, Reach::Catalog(_)) {
+                    known.insert(name.clone());
+                }
+                programs.push((name, stdio));
             }
         }
-        cx.notify();
+        registry::off_window(
+            move || {
+                let found = programs
+                    .iter()
+                    .map(|(name, stdio)| (name.clone(), coxd::mcp::binary(stdio, &around)))
+                    .collect();
+                registry::asked(found, |name, binary| {
+                    if known.contains(name) {
+                        binary.versioned()
+                    } else {
+                        binary
+                    }
+                })
+            },
+            |section: &mut Self, found, cx| {
+                section.registry.take(found);
+                cx.notify();
+            },
+            cx,
+        );
     }
 
-    /// Keeps each row that holds what is not kept, and all a server
-    /// needs, as when the screen closes.
-    pub fn save_all(&mut self, cx: &mut Context<Self>) {
-        let changed: Vec<u64> = self
-            .rows
-            .iter()
-            .filter(|row| row.changed(cx) && row.whole(cx))
-            .map(|row| row.key)
-            .collect();
-        for key in changed {
-            self.save(key, cx);
-        }
-    }
-
-    /// Shows the servers as `listing`, which `mcp.json` holds now, has
-    /// them, in its order, each in the row it had when it had one of its
-    /// kind, then the rows being added.
-    fn fill(&mut self, listing: Listing, cx: &mut Context<Self>) {
-        let mut before = std::mem::take(&mut self.rows);
-        let mut rows = Vec::new();
-        for (name, entry) in listing.entries() {
-            let had = before
-                .iter()
-                .position(|row| row.kept.as_deref() == Some(&name))
-                .map(|at| before.remove(at));
-            rows.push(match (entry, had) {
-                (Ok(entry), Some(mut row)) if row.is_of(&entry.kind) => {
-                    row.take(&entry, cx);
-                    row
-                }
-                (Ok(entry), had) => {
-                    let fields: &[Field] = match entry.kind {
-                        Kind::Remote(_) => &Field::REMOTE,
-                        Kind::Stdio(_) => &Field::STDIO,
-                    };
-                    let mut row = self.row(Some(name), fields, cx);
-                    row.take(&entry, cx);
-                    row.told = had.and_then(|had| had.told);
-                    row
-                }
-                (Err(flaw), _) => {
-                    let mut row = self.row(Some(name), &[], cx);
-                    row.form = Form::Untold(flaw.0);
-                    row
-                }
-            });
-        }
-        rows.extend(before.into_iter().filter(|row| row.kept.is_none()));
-        self.rows = rows;
-        self.listed = Some(listing);
-        cx.notify();
-    }
-
-    /// An empty row of a server told by `fields`, those of a remote
-    /// server or of a program, kept as `kept` if it is.
-    fn row(&mut self, kept: Option<String>, fields: &[Field], cx: &mut Context<Self>) -> Row {
-        let key = self.next_key;
-        self.next_key += 1;
-        let line_input = |placeholder: &'static str, wraps: bool, cx: &mut Context<Self>| {
-            cx.new(|cx| {
-                let mut input = if wraps {
-                    LineInput::wrapping(cx)
+    /// The servers as the list shows them: one Cox knows by what the
+    /// catalog calls it, one of the human's own by its name over where
+    /// it is reached.
+    fn items(&self) -> Vec<Item> {
+        let item = |name: String, entry: Result<Entry, Flaw>| {
+            let known = match &entry {
+                Ok(entry) => entry.reach.known(),
+                Err(_) => listing::Known::named(&name),
+            };
+            let sub = match (&entry, known) {
+                (_, Some(known)) => known.sub.to_owned(),
+                (Ok(entry), None) => match &entry.kind {
+                    Kind::Remote(remote) => remote.url.host_str().unwrap_or_default().to_owned(),
+                    Kind::Stdio(stdio) => stdio.command.clone(),
+                },
+                (Err(_), None) => "mcp.json".to_owned(),
+            };
+            let off = match &entry {
+                Ok(entry) => entry.off,
+                Err(_) => self.listed.turned_off(&name),
+            };
+            Item {
+                name: known.map_or_else(|| name.clone(), |known| known.title.to_owned()),
+                key: name,
+                sub,
+                tags: if known.is_none() {
+                    vec![CUSTOM]
                 } else {
-                    LineInput::new(cx)
-                };
-                input.set_placeholder(placeholder, cx);
-                input
-            })
+                    Vec::new()
+                },
+                switch: if off { Switch::Off } else { Switch::On },
+            }
         };
-        let name = line_input("Name", false, cx);
-        if let Some(kept) = &kept {
-            name.update(cx, |input, cx| input.set_text(kept, cx));
-        }
-        let inputs: Vec<(Field, Entity<LineInput>)> = fields
+        let servers = self.servers().into_iter();
+        servers.map(|(name, entry)| item(name, entry)).collect()
+    }
+
+    /// The server the detail shows, by its name, as `mcp.json` reads,
+    /// unless it shows the fields of a server to add.
+    fn shown(&self) -> Option<(String, Result<Entry, Flaw>)> {
+        let items = self.items();
+        let name = &self.registry.selected(&items)?.key;
+        let mut servers = self.servers().into_iter();
+        servers.find(|(listed, _)| listed == name)
+    }
+
+    /// Whether a server that is turned on needs the human before the
+    /// agents get it, which the list of the panes marks.
+    #[must_use]
+    pub fn asks(&self) -> bool {
+        self.items()
             .iter()
-            .map(|field| {
-                let wraps = matches!(
-                    field,
-                    Field::Command | Field::Env | Field::Scopes | Field::Allow
-                );
-                (*field, line_input(field.placeholder(), wraps, cx))
+            .filter(|item| item.switch != Switch::Off)
+            .any(|item| {
+                let stands = self.registry.stands(&item.key);
+                stands.is_some_and(|(_, tone)| matches!(tone, Tone::Asks | Tone::Failed))
             })
-            .collect();
-        let mut subscriptions = Vec::new();
-        for input in std::iter::once(&name).chain(inputs.iter().map(|(_, input)| input)) {
-            subscriptions.push(cx.subscribe(input, move |section, _, Submitted, cx| {
-                section.save(key, cx);
-            }));
-            subscriptions.push(cx.subscribe(input, move |section, _, Blurred, cx| {
-                section.keep_typed(key, cx);
-            }));
-        }
-        let form = if fields.contains(&Field::Url) {
-            let pasted = line_input("The address your browser ended at", true, cx);
-            subscriptions.push(cx.subscribe(&pasted, move |section, _, Submitted, cx| {
-                section.finish(key, cx);
-            }));
-            Form::Remote {
-                secret: SecretKept::No,
-                pasted,
-                asked: false,
-            }
-        } else {
-            Form::Stdio
-        };
-        let mut saved = Typed::empty(fields);
-        saved.name = kept.clone().unwrap_or_default();
-        Row {
-            key,
-            kept,
-            form,
-            name,
-            inputs,
-            chats: Seats::ALL,
-            saved,
-            told: None,
-            _subscriptions: subscriptions,
-        }
     }
 
-    fn at(&mut self, key: u64) -> Option<&mut Row> {
-        self.rows.iter_mut().find(|row| row.key == key)
-    }
-
-    /// Says `told` under the row of `key`, in `color`.
-    fn tell(&mut self, key: u64, told: impl Into<String>, color: u32, cx: &mut Context<Self>) {
-        if let Some(row) = self.at(key) {
-            row.told = Some((told.into(), color));
-        }
-        cx.notify();
-    }
-
-    /// How coxd says the server of `row` stands, once it told of it.
-    fn standing(&self, row: &Row) -> Option<&coxd::mcp::Row> {
-        let kept = row.kept.as_ref()?;
-        self.stands.iter().find(|stands| &stands.name == kept)
-    }
-
-    /// Keeps the row of `key` when it holds what is not kept, and all a
-    /// server needs, as when the keyboard leaves one of its inputs: a
-    /// row half written waits for the rest.
-    fn keep_typed(&mut self, key: u64, cx: &mut Context<Self>) {
-        let Some(row) = self.rows.iter().find(|row| row.key == key) else {
-            return;
-        };
-        if row.changed(cx) && row.whole(cx) {
-            self.save(key, cx);
-        }
-    }
-
-    /// Keeps the row of `key` in `mcp.json`, as its inputs and chips say.
-    fn save(&mut self, key: u64, cx: &mut Context<Self>) {
-        let Some(row) = self.rows.iter().find(|row| row.key == key) else {
-            return;
-        };
-        let forgets = match row.form {
-            Form::Remote { secret, .. } => secret == SecretKept::ToForget,
-            Form::Stdio => false,
-            Form::Untold(_) => return,
-        };
-        let typed = row.typed(cx);
-        if typed.name.is_empty() {
-            return self.tell(key, "Name the server.", FAILED, cx);
-        }
-        let fields: Vec<Field> = row.inputs.iter().map(|(field, _)| *field).collect();
-        let secret_typed = row.secret_typed(cx);
-        let was = row.kept.clone();
-        let kept = Listing::read().and_then(|mut listing| {
-            let secret = secret_typed.or_else(|| {
-                was.as_deref()
-                    .filter(|_| !forgets)
-                    .and_then(|was| secret_kept(&listing, was))
-            });
-            let entry = entry(&fields, &typed, secret.as_deref()).map_err(anyhow::Error::msg)?;
-            listing.set(was.as_deref(), &entry)?;
-            listing.keep()?;
-            Ok(listing)
-        });
-        let listing = match kept {
-            Ok(listing) => listing,
-            Err(error) => return self.tell(key, format!("{error:#}"), FAILED, cx),
-        };
-        let name = typed.name.clone();
-        if let Some(row) = self.at(key) {
-            row.kept = Some(name.clone());
-            // The row holds what is kept now, so it takes what the file
-            // says, as the address written whole.
-            row.saved = typed;
-            if let Form::Remote { secret, .. } = &mut row.form {
-                *secret = SecretKept::No;
-            }
-            for (field, input) in &row.inputs {
-                if *field == Field::Secret {
-                    input.update(cx, |input, cx| input.set_text("", cx));
+    /// Shows in the inputs what the entry of the server shown holds: in
+    /// every input when `anew`, or when another server is shown than
+    /// they were filled for, or else in those that hold nothing that
+    /// waits to be kept.
+    fn fill(&mut self, anew: bool, cx: &mut Context<Self>) {
+        let shown = self.shown();
+        let name = shown.as_ref().map(|(name, _)| name.clone());
+        let anew = anew || self.filled != name;
+        let written = name
+            .as_ref()
+            .map_or_default(|name| self.listed.fields(name));
+        for field in &mut self.fields {
+            let written = written.iter().find(|written| written.key == field.key);
+            let (held, like) = match written {
+                Some(written) => {
+                    let like = match (&written.written, &written.default) {
+                        (Written::Secret, _) => SECRET_KEPT.to_owned(),
+                        (_, Some(default)) => default.clone(),
+                        (_, None) => like(field.key).to_owned(),
+                    };
+                    let held = match &written.written {
+                        Written::Text(text) => text.clone(),
+                        Written::Nothing | Written::Secret => String::new(),
+                    };
+                    (held, like)
                 }
+                None => (String::new(), like(field.key).to_owned()),
+            };
+            field
+                .typed
+                .input
+                .update(cx, |input, cx| input.set_placeholder(like, cx));
+            if !anew && field.typed.changed(cx) {
+                continue;
             }
-            row.told = None;
+            field
+                .typed
+                .input
+                .update(cx, |input, cx| input.set_text(&held, cx));
+            field.typed.saved = held;
         }
-        self.fill(listing, cx);
+        let allowed = match &shown {
+            Some((_, Ok(entry))) => entry.allow.patterns().join(" "),
+            _ => String::new(),
+        };
+        if anew || !self.allow.changed(cx) {
+            self.allow
+                .input
+                .update(cx, |input, cx| input.set_text(&allowed, cx));
+            self.allow.saved = allowed;
+        }
+        if anew {
+            self.pasted.update(cx, |input, cx| input.set_text("", cx));
+        }
+        self.filled = name;
     }
 
-    /// Takes the server of the row of `key` out of `mcp.json`; a row
-    /// being added goes.
-    fn remove(&mut self, key: u64, cx: &mut Context<Self>) {
-        let Some(at) = self.rows.iter().position(|row| row.key == key) else {
-            return;
-        };
-        if let Some(name) = self.rows[at].kept.clone() {
-            let kept = Listing::read().and_then(|mut listing| {
-                listing.remove(&name);
-                listing.keep()?;
+    /// Changes the server listed as `name` as `change` says, and shows
+    /// `mcp.json` as it then is, or says why it stays as it was.
+    fn apply(&mut self, name: &str, change: Change, cx: &mut Context<Self>) -> bool {
+        let kept = Listing::read()
+            .map_err(|error| format!("{error:#}"))
+            .and_then(|mut listing| {
+                listing
+                    .change(name, change)
+                    .map_err(|why| why.to_string())?;
+                listing.keep().map_err(|error| {
+                    tracing::error!("mcp.json is not kept: {error:#}");
+                    format!("Cox cannot keep it: {error:#}")
+                })?;
                 Ok(listing)
             });
-            match kept {
-                Ok(listing) => self.listed = Some(listing),
-                Err(error) => return self.tell(key, format!("{error:#}"), FAILED, cx),
+        match kept {
+            Ok(listing) => {
+                self.told = None;
+                self.unreadable = None;
+                self.take(listing, false, cx);
+                true
+            }
+            Err(why) => {
+                self.told = Some((why, FAILED));
+                cx.notify();
+                false
             }
         }
-        self.rows.remove(at);
-        cx.notify();
     }
 
-    /// Has the chats `chip` says get the server of the row of `key`,
-    /// keeping it if the row is whole.
-    fn choose_chats(&mut self, key: u64, chip: Chats, cx: &mut Context<Self>) {
-        if let Some(row) = self.at(key) {
-            row.chats = chip.clicked(row.chats);
-        }
-        self.keep_typed(key, cx);
-        cx.notify();
-    }
-
-    /// Has the secret `mcp.json` keeps for the row of `key` go as the
-    /// row is kept, which it is at once if it is whole.
-    fn forget_secret(&mut self, key: u64, cx: &mut Context<Self>) {
-        let Some(row) = self.at(key) else {
+    /// Keeps the patterns the input of `Allow` holds, when they are not
+    /// those kept.
+    fn keep_allow(&mut self, cx: &mut Context<Self>) {
+        let Some((name, Ok(_))) = self.shown() else {
             return;
         };
-        if let Form::Remote { secret, .. } = &mut row.form {
-            *secret = SecretKept::ToForget;
+        if !self.allow.changed(cx) {
+            return;
         }
-        row.show_secret(cx);
-        self.keep_typed(key, cx);
-        cx.notify();
+        let typed = self.allow.text(cx);
+        let patterns = typed.split_whitespace().map(str::to_owned).collect();
+        self.allow.kept(cx);
+        if !self.apply(&name, Change::Allow(patterns), cx) {
+            self.allow.saved = String::new();
+        }
     }
 
-    /// Asks coxd what `offer` says of the server of the row of `key`,
-    /// once the row holds nothing that is not kept.
-    fn ask(&mut self, key: u64, offer: Offer, cx: &mut Context<Self>) {
-        let Some(row) = self.rows.iter().find(|row| row.key == key) else {
+    /// Keeps what the input of `key` holds, when it is not kept, as when
+    /// the keyboard leaves it.
+    fn keep_typed(&mut self, key: Key, cx: &mut Context<Self>) {
+        let changed = |field: &Field| field.key == key && field.typed.changed(cx);
+        if self.fields.iter().any(changed) {
+            self.save(key, cx);
+        }
+    }
+
+    /// Keeps what every input of the detail holds that is not kept.
+    fn keep_inputs(&mut self, cx: &mut Context<Self>) {
+        self.keep_allow(cx);
+        for key in KEYS {
+            self.keep_typed(key, cx);
+        }
+    }
+
+    /// Keeps what the screen holds that is not kept yet, as it closes.
+    pub fn save_all(&mut self, cx: &mut Context<Self>) {
+        self.keep_inputs(cx);
+        let [name, what] = &self.adding;
+        let whole = |input: &Entity<LineInput>| !input.read(cx).text().trim().is_empty();
+        if whole(name) && whole(what) {
+            self.add(cx);
+        }
+    }
+
+    /// Keeps what the input of `key` holds as that key of the server
+    /// shown; emptied, the key goes from its entry. A secret typed is
+    /// cleared from its input as it is kept, and an empty input leaves
+    /// the one kept.
+    fn save(&mut self, key: Key, cx: &mut Context<Self>) {
+        let Some((name, _)) = self.shown() else {
             return;
         };
-        let (Some(server), false) = (row.kept.clone(), row.changed(cx)) else {
-            return self.tell(key, "Keep it first, with Enter.", ASKING, cx);
+        let Some(at) = self.fields.iter().position(|field| field.key == key) else {
+            return;
         };
-        let ask = offer.ask(server);
-        if let Some(row) = self.at(key) {
-            if let Form::Remote { asked, .. } = &mut row.form {
-                *asked = matches!(ask, Ask::Connect { .. });
+        let typed = self.fields[at].typed.text(cx);
+        let secret = key == Key::ClientSecret;
+        if secret && typed.is_empty() {
+            return;
+        }
+        self.fields[at].typed.kept(cx);
+        let kept = self.apply(&name, Change::Set(key, typed), cx);
+        if !kept {
+            self.fields[at].typed.saved = String::new();
+        } else if secret {
+            let field = &mut self.fields[at];
+            field
+                .typed
+                .input
+                .update(cx, |input, cx| input.set_text("", cx));
+            field.typed.saved = String::new();
+        }
+    }
+
+    /// Asks coxd what `offer` says of the server listed as `name`. A
+    /// server Cox knows that `mcp.json` does not list is listed first,
+    /// turned off: connecting it hands it to no agent.
+    fn ask(&mut self, name: &str, offer: Offer, cx: &mut Context<Self>) {
+        self.keep_inputs(cx);
+        let server = name.to_owned();
+        let ask = match offer {
+            Offer::Connect | Offer::Reconnect => {
+                if !self.listed.lists(name) && !self.apply(name, Change::Enable(false), cx) {
+                    return;
+                }
+                self.asked = Some(server.clone());
+                Ask::Connect { server }
             }
-            row.told = None;
-        }
+            Offer::Cancel => {
+                self.asked = None;
+                Ask::Cancel { server }
+            }
+            Offer::Disconnect => Ask::Disconnect { server },
+        };
+        self.told = None;
         cx.emit(Asked(ask));
         cx.notify();
     }
 
-    /// Finishes the authorization of the row of `key` with the address
+    /// Finishes the authorization of the server shown with the address
     /// the human pasted, if it reads as one a provider sends a browser
     /// back to.
-    fn finish(&mut self, key: u64, cx: &mut Context<Self>) {
-        let Some(row) = self.rows.iter().find(|row| row.key == key) else {
+    fn finish(&mut self, cx: &mut Context<Self>) {
+        let Some((server, _)) = self.shown() else {
             return;
         };
-        let (Form::Remote { pasted, .. }, Some(server)) = (&row.form, row.kept.clone()) else {
-            return;
-        };
-        let pasted = pasted.clone();
-        let redirected = pasted.read(cx).text().trim().to_owned();
+        let redirected = self.pasted.read(cx).text().trim().to_owned();
         if let Err(why) = reads_as_redirected(&redirected) {
-            return self.tell(key, why, FAILED, cx);
+            self.told = Some((why, FAILED));
+            return cx.notify();
         }
-        pasted.update(cx, |input, cx| input.set_text("", cx));
-        if let Some(row) = self.at(key) {
-            row.told = None;
-        }
+        self.pasted.update(cx, |input, cx| input.set_text("", cx));
+        self.told = None;
         cx.emit(Asked(Ask::Finish { server, redirected }));
         cx.notify();
     }
 
-    /// Adds an empty row of a remote server, or of a program, with the
-    /// keyboard in its name.
-    fn add(&mut self, fields: &[Field], window: &mut Window, cx: &mut Context<Self>) {
-        self.adding = false;
-        let row = self.row(None, fields, cx);
-        window.focus(&row.name.focus_handle(cx));
-        self.rows.push(row);
-        cx.notify();
+    /// Empties the fields of the server to add.
+    fn empty_adding(&self, cx: &mut Context<Self>) {
+        for input in &self.adding {
+            input.update(cx, |input, cx| input.set_text("", cx));
+        }
     }
 
-    /// What the section shows, a line each, for `cox --inspect state`:
-    /// never a client's secret, nor what a program's environment sets.
+    /// What the section shows, a line each, for `cox --inspect state`.
     #[must_use]
     pub fn described(&self, cx: &App) -> Vec<String> {
-        let mut lines: Vec<String> = self
-            .rows
-            .iter()
-            .map(|row| self.described_row(row, cx))
-            .collect();
+        let mut lines = Vec::new();
         if let Some(why) = &self.unreadable {
-            lines.push(format!("mcp.json cannot be read: {why}"));
+            lines.push(format!("MCP servers: {why}"));
         }
-        if self.adding {
-            lines.push("The kinds of MCP server to add are listed".to_owned());
+        let items = self.items();
+        lines.extend(self.registry.described(&items, cx));
+        match self.shown() {
+            Some((name, Ok(entry))) => {
+                let chats: Vec<&str> = Chats::EACH
+                    .into_iter()
+                    .filter(|chip| chip.chosen(entry.chats))
+                    .map(Chats::label)
+                    .collect();
+                lines.push(format!("MCP server chats: {}", chats.join(", ")));
+                lines.push(format!("MCP server allow: {:?}", self.allow.text(cx)));
+                match &entry.kind {
+                    Kind::Remote(remote) => {
+                        lines.push(self.described_auth(&name, &entry, &remote.client));
+                    }
+                    Kind::Stdio(Stdio {
+                        binary: Some(_), ..
+                    }) => lines.push("MCP server binary: chosen [Use first found]".to_owned()),
+                    Kind::Stdio(_) => {}
+                }
+                lines.extend(self.described_overrides(&name, cx));
+            }
+            Some((name, Err(flaw))) => {
+                lines.push(format!("MCP server not read: {flaw}"));
+                lines.extend(self.described_overrides(&name, cx));
+            }
+            None => {}
+        }
+        if let Some((told, _)) = &self.told {
+            lines.push(format!("MCP server told: {told}"));
         }
         lines
     }
 
-    fn described_row(&self, row: &Row, cx: &App) -> String {
-        let name = row.name.read(cx).text().trim().to_owned();
-        let (kind, secret) = match &row.form {
-            Form::Remote { secret, .. } => ("remote", Some(*secret)),
-            Form::Stdio => ("program", None),
-            Form::Untold(why) => return format!("MCP server {name:?}: {why}"),
-        };
-        let mut line = format!("MCP server {name:?} ({kind})");
-        for (field, input) in &row.inputs {
-            let text = input.read(cx).text().trim();
-            let said = match field {
-                Field::Secret => match (text.is_empty(), secret) {
-                    (false, _) => "typed, not shown".to_owned(),
-                    (true, Some(SecretKept::Yes)) => "kept, not shown".to_owned(),
-                    (true, Some(SecretKept::ToForget)) => "to forget".to_owned(),
-                    (true, _) => "none".to_owned(),
-                },
-                Field::Env => {
-                    let names: Vec<String> = line::split(text)
-                        .unwrap_or_default()
-                        .iter()
-                        .map(|word| word.split_once('=').map_or(word.as_str(), |(name, _)| name))
-                        .map(|name| format!("{name}=…"))
-                        .collect();
-                    format!("{:?}", names.join(" "))
-                }
-                _ => format!("{text:?}"),
-            };
-            let _ = write!(line, "; {} {said}", field.label());
+    /// How the authorization of the remote server listed as `name`
+    /// stands, and what it offers, in a line.
+    fn described_auth(&self, name: &str, entry: &Entry, client: &Client) -> String {
+        let told = self.told_of(name);
+        let stands = stands(entry, client, told);
+        let mut line = format!("MCP server auth: {}", stands.word);
+        if let Some(Standing::Awaiting {
+            authorize,
+            redirect,
+            listening,
+        }) = told.map(|told| &told.standing)
+        {
+            let comes = if *listening { "heard" } else { "pasted" };
+            let authorize = without_query(authorize);
+            let _ = write!(line, ", at {authorize}, back to {redirect}, {comes}");
         }
-        let chats: Vec<&str> = Chats::EACH
-            .into_iter()
-            .filter(|chip| chip.chosen(row.chats))
-            .map(Chats::label)
-            .collect();
-        let _ = write!(line, "; for {}", chats.join(", "));
-        if row.changed(cx) {
-            line.push_str(" (not kept)");
+        if let Some(why) = &stands.line {
+            let _ = write!(line, " — {why}");
         }
-        if let Some(told) = self.standing(row) {
-            let shown = stands(&told.standing);
-            let _ = write!(line, "; {}", shown.words);
-            if let Some(how) = shown.paste {
-                let _ = write!(line, " A field takes the address pasted: {how}");
-            }
-            if told.sessions > 0 {
-                let _ = write!(line, " Agents connected: {}.", told.sessions);
-            }
-            let offers: Vec<&str> = shown.offers.iter().map(|offer| offer.label()).collect();
-            if !offers.is_empty() {
-                let _ = write!(line, " Offers {}.", offers.join(", "));
-            }
-            if let Some(why) = &told.unopened {
-                line.push_str(&unopened(why));
-            }
-        }
-        if let Some((told, _)) = &row.told {
-            line.push_str(" — ");
-            line.push_str(told);
+        let offers: Vec<&str> = stands.offers.iter().map(|offer| offer.label()).collect();
+        if !offers.is_empty() {
+            let _ = write!(line, " [{}]", offers.join(", "));
         }
         line
     }
 
-    /// The row's name, what kind of server it is, and the × that takes
-    /// it out.
-    fn render_head(row: &Row, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let key = row.key;
-        let changed = row.changed(cx);
-        let kind = match row.form {
-            Form::Remote { .. } => "Remote server, relayed by Cox",
-            Form::Stdio => "Program the agents run",
-            Form::Untold(_) => "Cox cannot tell what it is",
-        };
-        let remove = div()
-            .id(("mcp-remove", key))
-            .debug_selector(move || format!("mcp-remove-{key}"))
-            .flex_shrink_0()
-            .size(px(32.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(10.))
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(HOVER)))
-            .child(icon(Icon::Close, 13., FAINT))
-            .tooltip(tip("Take it out of mcp.json"))
-            .on_hint_click(cx.listener(move |section, _, _, cx| section.remove(key, cx)));
+    /// What `Override` holds of the server listed as `name`, a line for
+    /// each key the entry writes, and, while it is unfolded, for each it
+    /// does not: never a secret, a variable's value, or the address of a
+    /// server Cox knows.
+    fn described_overrides(&self, name: &str, cx: &App) -> Vec<String> {
+        let mut lines = Vec::new();
+        for written in self.listed.fields(name) {
+            let Some(field) = self.fields.iter().find(|field| field.key == written.key) else {
+                continue;
+            };
+            let key = slug(field.key);
+            let typed = field.typed.text(cx);
+            let said = match (field.key, &written.written) {
+                (Key::ClientSecret, Written::Nothing) if typed.is_empty() => None,
+                (Key::ClientSecret, Written::Nothing) => Some("typed, not kept".to_owned()),
+                (Key::ClientSecret, _) => Some("kept, not shown".to_owned()),
+                (Key::Env, _) if !typed.is_empty() => Some(variables(&typed)),
+                (_, _) if !typed.is_empty() => Some(format!("{typed:?}")),
+                (..) => None,
+            };
+            match said {
+                Some(said) => lines.push(format!("MCP server override {key}: {said}")),
+                None if self.registry.overriding() => {
+                    lines.push(format!("MCP server override {key}: empty"));
+                }
+                None => {}
+            }
+        }
+        lines
+    }
+
+    /// The list of the servers, for the middle of the screen.
+    pub fn list(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let items = self.items();
+        self.registry.list(&items, window, cx)
+    }
+
+    /// The head of the detail of `item`: its name over its faint line,
+    /// then `Remove` where `removes`.
+    fn render_head(item: &Item, removes: bool, words: &mut Part, cx: &mut Context<Self>) -> Div {
+        let name = item.key.clone();
+        let remove = removes.then(|| {
+            registry::small("mcp-remove".into(), "Remove", ButtonKind::Quiet).on_hint_click(
+                cx.listener(move |section, _, _, cx| {
+                    section.apply(&name, Change::Remove, cx);
+                }),
+            )
+        });
         div()
             .flex()
             .items_center()
             .gap_2()
-            .child(
-                framed(&row.name, changed)
-                    .debug_selector(move || format!("mcp-name-{key}"))
-                    .w(px(180.))
-                    .flex_shrink_0(),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(px(12.))
-                    .text_color(rgb(FAINT))
-                    .child(kind),
-            )
-            .child(remove)
+            .child(div().flex_1().min_w_0().child(Registry::head(item, words)))
+            .children(remove)
     }
 
-    /// One field of the row: what it is called, and its input, with the
-    /// button that forgets the secret beside the secret's while one is
-    /// kept.
-    fn render_field(
-        row: &Row,
-        field: Field,
-        input: &Entity<LineInput>,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let key = row.key;
-        let selector = field.selector();
-        let forget = matches!(
-            (field, &row.form),
-            (
-                Field::Secret,
-                Form::Remote {
-                    secret: SecretKept::Yes,
-                    ..
-                }
-            )
-        )
-        .then(|| {
-            button(("mcp-secret-forget", key), "Forget", Look::Quiet)
-                .h(px(INPUT_HEIGHT))
-                .on_hint_click(cx.listener(move |section, _, _, cx| section.forget_secret(key, cx)))
-        });
-        labelled(field.label())
-            .child(
-                framed(input, row.changed(cx))
-                    .debug_selector(move || format!("{selector}-{key}"))
-                    .flex_1()
-                    .min_w_0(),
-            )
-            .children(forget)
-    }
-
-    /// The chips that say which chats get the row's server.
-    fn render_chats(row: &Row, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let key = row.key;
-        labelled("Chats").children(Chats::EACH.map(|chats| {
+    /// The chips that say which chats get the server listed as `name`,
+    /// `seats` now.
+    fn render_chats(name: &str, seats: Seats, cx: &mut Context<Self>) -> Div {
+        let chips = Chats::EACH.map(|chats| {
+            let name = name.to_owned();
             chip(
-                format!("{}-{key}", chats.selector()),
+                chats.selector().to_owned(),
                 chats.label().to_owned(),
-                chats.chosen(row.chats),
+                chats.chosen(seats),
             )
-            .cursor_pointer()
             .on_hint_click(cx.listener(move |section, _, _, cx| {
-                section.choose_chats(key, chats, cx);
+                section.apply(&name, Change::Chats(chats.clicked(seats)), cx);
             }))
-        }))
+        });
+        div().flex().flex_wrap().gap_2().children(chips)
     }
 
-    /// How the row's server stands, with what the human can ask of it,
-    /// and, while the provider is waited for, the field that takes the
-    /// address their browser ended at.
-    fn render_standing(
+    /// How the authorization of the remote server of `entry` stands,
+    /// and what the human can ask of it.
+    fn render_auth(
         &self,
-        row: &Row,
+        entry: &Entry,
+        client: &Client,
         words: &mut Part,
+        window: &Window,
         cx: &mut Context<Self>,
-    ) -> Option<gpui::Div> {
-        let key = row.key;
-        let told = self.standing(row)?;
-        let shown = stands(&told.standing);
-        let (said, color) = says(told);
-        let offers = shown.offers.iter().map(|offer| {
-            let offer = *offer;
-            button((offer.selector(), key), offer.label(), offer.look())
-                .on_hint_click(cx.listener(move |section, _, _, cx| section.ask(key, offer, cx)))
+    ) -> Div {
+        let name = entry.name.as_str();
+        let stands = stands(entry, client, self.told_of(name));
+        let offers = stands.offers.iter().map(|&offer| {
+            let name = name.to_owned();
+            registry::small(offer.selector().into(), offer.label(), offer.kind())
+                .on_hint_click(cx.listener(move |section, _, _, cx| section.ask(&name, offer, cx)))
         });
-        let tone = match color {
-            ACCENT => Tone::Well,
-            ASKING => Tone::Asks,
-            FAILED => Tone::Failed,
-            _ => Tone::Plain,
+        // The browser opened as coxd said where: this opens it again, for
+        // one that was closed, or never came.
+        let awaited = match self.told_of(name).map(|told| &told.standing) {
+            Some(Standing::Awaiting { authorize, .. }) => Some(authorize.clone()),
+            _ => None,
         };
-        let asks = matches!(tone, Tone::Asks | Tone::Failed).then(|| {
-            words
-                .note(&said, color)
-                .debug_selector(move || format!("mcp-standing-{key}"))
+        let open = awaited.map(|authorize| {
+            registry::small("mcp-open".into(), "Open browser", ButtonKind::Plain)
+                .on_hint_click(cx.listener(move |_, _, _, cx| cx.open_url(&authorize)))
         });
         let line = div()
             .flex()
             .items_center()
             .gap_2()
-            .children(shown.pill.map(|pill| {
-                form::pill(tone, pill).debug_selector(move || format!("mcp-pill-{key}"))
-            }))
+            .child(form::pill(stands.tone, stands.word).debug_selector(|| "mcp-pill".to_owned()))
             .child(div().flex_1())
+            .children(open)
             .children(offers);
-        let paste = match (&row.form, shown.paste) {
-            (Form::Remote { pasted, .. }, Some(how)) => Some(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .child(words.note(how, FAINT))
-                    .child(
-                        framed(pasted, false).debug_selector(move || format!("mcp-pasted-{key}")),
-                    ),
-            ),
-            _ => None,
+        let color = match stands.tone {
+            Tone::Failed => FAILED,
+            Tone::Asks => ASKING,
+            Tone::Plain | Tone::Well | Tone::Off => FAINT,
         };
-        let stands = shown.pill.is_some() || !shown.offers.is_empty();
-        (stands || asks.is_some() || paste.is_some()).then(|| {
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .children(stands.then_some(line))
-                .children(asks)
-                .children(paste)
-        })
+        let said = stands.line.as_ref().map(|said| {
+            words
+                .note(said, color)
+                .debug_selector(|| "mcp-auth-line".to_owned())
+        });
+        let pasted = stands.pastes.then(|| {
+            let focused = self.pasted.focus_handle(cx).is_focused(window);
+            form::framed(&self.pasted, focused).debug_selector(|| "mcp-pasted".to_owned())
+        });
+        registry::section()
+            .child(words.heading("AUTH"))
+            .child(line)
+            .children(said)
+            .children(pasted)
     }
 
-    fn render_row(
+    /// What `Override` holds of the server listed as `name`, while it is
+    /// unfolded: what its entry writes by hand of how it is reached.
+    fn render_override(&self, name: &str, window: &Window, cx: &mut Context<Self>) -> Div {
+        let mut rows = form::rows();
+        for written in self.listed.fields(name) {
+            let Some(field) = self.fields.iter().find(|field| field.key == written.key) else {
+                continue;
+            };
+            let key = field.key;
+            let focused = field.typed.input.focus_handle(cx).is_focused(window);
+            let input = form::framed(&field.typed.input, focused)
+                .debug_selector(move || format!("mcp-override-{}", slug(key)));
+            rows = rows.child(form::row(label(key), input));
+        }
+        rows
+    }
+
+    /// The fold of `Override` of the server listed as `name`, and what
+    /// is under it while it is unfolded.
+    fn render_fold(&self, name: &str, window: &Window, cx: &mut Context<Self>) -> Div {
+        let fields = self.listed.fields(name);
+        let set = (fields.iter()).any(|field| field.written != Written::Nothing);
+        let fold = self.registry.fold(set, cx);
+        let over = self
+            .registry
+            .overriding()
+            .then(|| self.render_override(name, window, cx));
+        registry::section().child(fold).children(over)
+    }
+
+    /// The detail of `item`, the server `mcp.json` reads as `entry`.
+    fn render_server(
         &self,
-        row: &Row,
+        item: &Item,
+        entry: &Result<Entry, Flaw>,
         words: &mut Part,
+        window: &Window,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let head = Self::render_head(row, cx);
-        let fields: Vec<_> = row
-            .inputs
-            .iter()
-            .map(|(field, input)| Self::render_field(row, *field, input, cx))
-            .collect();
-        let untold = match &row.form {
-            Form::Untold(why) => Some(words.note(why, FAILED)),
-            Form::Remote { .. } | Form::Stdio => None,
+    ) -> Div {
+        let detail = div().flex().flex_col().gap(gpui::px(22.));
+        let name = item.key.as_str();
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(flaw) => {
+                let why = format!("mcp.json: {flaw}");
+                return detail
+                    .child(Self::render_head(item, true, words, cx))
+                    .child(
+                        words
+                            .note(&why, FAILED)
+                            .debug_selector(|| "mcp-flaw".to_owned()),
+                    )
+                    .child(self.render_fold(name, window, cx));
+            }
         };
-        let chats = untold.is_none().then(|| Self::render_chats(row, cx));
-        // What mcp.json does not tell, coxd calls flawed in the same
-        // words.
-        let standing = match untold {
-            Some(_) => None,
-            None => self.render_standing(row, words, cx),
+        let removes = self.listed.lists(name) && !matches!(entry.reach, Reach::Catalog(_));
+        let head = Self::render_head(item, removes, words, cx);
+        let focused = self.allow.input.focus_handle(cx).is_focused(window);
+        let allow =
+            form::framed(&self.allow.input, focused).debug_selector(|| "mcp-allow".to_owned());
+        let rest = [
+            form::row("Chats", Self::render_chats(name, entry.chats, cx)).into_any_element(),
+            form::row("Allow", allow).into_any_element(),
+        ];
+        let settings = self.registry.settings(item, words, rest, cx);
+        let reached = match &entry.kind {
+            Kind::Remote(remote) => self.render_auth(entry, &remote.client, words, window, cx),
+            Kind::Stdio(stdio) => {
+                // The one way back from a choice: the others make one.
+                let first = stdio.binary.is_some().then(|| {
+                    let name = name.to_owned();
+                    let first = registry::small(
+                        "mcp-first-found".into(),
+                        "Use first found",
+                        ButtonKind::Plain,
+                    )
+                    .on_hint_click(cx.listener(move |section, _, _, cx| {
+                        section.apply(&name, Change::Binary(None), cx);
+                    }));
+                    div().flex().child(first)
+                });
+                self.registry
+                    .programs(name, "BINARY", words, cx)
+                    .children(first)
+            }
         };
-        let told = row
-            .told
-            .as_ref()
-            .map(|(told, color)| words.note(told, *color));
-        div()
-            .p_3()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .rounded(px(12.))
-            .border_1()
-            .border_color(rgb(BORDER))
+        detail
             .child(head)
-            .children(fields)
-            .children(chats)
-            .children(untold)
-            .children(standing)
-            .children(told)
+            .child(settings)
+            .child(reached)
+            .child(self.render_fold(name, window, cx))
     }
 
-    /// The kinds of server to add, under "Add server" while it is open.
-    fn render_adding(cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let add = |fields: &'static [Field]| {
-            cx.listener(move |section: &mut Self, _, window, cx| section.add(fields, window, cx))
-        };
-        div()
-            .p_1()
-            .flex()
-            .flex_col()
-            .rounded(px(12.))
-            .bg(rgb(coxd::theme::RAISED))
-            .border_1()
-            .border_color(rgb(BORDER))
-            .child(
-                choice(
-                    "add-mcp-remote".into(),
-                    "A remote server".to_owned(),
-                    "Its address, which Cox relays to every agent, connecting with OAuth"
-                        .to_owned(),
-                )
-                .on_hint_click(add(&Field::REMOTE)),
-            )
-            .child(
-                choice(
-                    "add-mcp-program".into(),
-                    "A program".to_owned(),
-                    "The command of a server the agents run themselves, over stdio".to_owned(),
-                )
-                .on_hint_click(add(&Field::STDIO)),
-            )
+    /// The fields of a server to add.
+    fn render_adding(&self, words: &mut Part, window: &Window, cx: &mut Context<Self>) -> Div {
+        let [name, what] = &self.adding;
+        let fields = [
+            ("Name", "mcp-custom-name", name),
+            ("URL or command", "mcp-custom-what", what),
+        ];
+        let told = self.told.as_ref().map(|(told, _)| told.as_str());
+        self.registry
+            .custom("Custom server", &fields, told, words, window, cx)
     }
 }
 
-impl EventEmitter<Asked> for McpSection {}
+impl Registered for McpSection {
+    fn registry(&mut self) -> &mut Registry {
+        &mut self.registry
+    }
 
-/// A line of a row that starts with what it holds is called.
-fn labelled(label: &'static str) -> gpui::Div {
-    div().flex().items_center().gap_2().child(
-        div()
-            .w(px(96.))
-            .flex_shrink_0()
-            .text_size(px(12.))
-            .text_color(rgb(DIM))
-            .child(label),
-    )
-}
+    fn show(&mut self, selection: Selection, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_inputs(cx);
+        if selection == Selection::Custom {
+            window.focus(&self.adding[0].focus_handle(cx));
+        } else {
+            // `Cancel` leaves nothing for the closing screen to add.
+            self.empty_adding(cx);
+        }
+        self.registry.select(selection);
+        self.told = None;
+        self.fill(true, cx);
+        cx.notify();
+    }
 
-/// `input` in its frame, marked when its row holds what is not kept.
-fn framed(input: &Entity<LineInput>, changed: bool) -> gpui::Div {
-    div()
-        .min_h(px(INPUT_HEIGHT))
-        .px_2()
-        .py(px(4.))
-        .flex()
-        .items_center()
-        .border_1()
-        .border_color(rgb(if changed { LINK } else { BORDER }))
-        .rounded(px(10.))
-        .text_size(px(13.))
-        .text_color(rgb(FOREGROUND))
-        .child(input.clone())
+    fn switch(&mut self, key: &str, on: bool, cx: &mut Context<Self>) {
+        // Off is what a server Cox knows is while nothing lists it.
+        if on || self.listed.lists(key) {
+            self.apply(key, Change::Enable(on), cx);
+        }
+    }
+
+    fn choose(&mut self, key: &str, choice: Choice, cx: &mut Context<Self>) {
+        if let Choice::At(path) = choice {
+            self.apply(key, Change::Binary(Some(path)), cx);
+        }
+    }
+
+    fn look(&mut self, cx: &mut Context<Self>) {
+        self.look_at(true, cx);
+    }
+
+    fn add(&mut self, cx: &mut Context<Self>) {
+        let text = |input: &Entity<LineInput>| input.read(cx).text().trim().to_owned();
+        let [name, what] = &self.adding;
+        let (name, what) = (text(name), text(what));
+        if self.apply(&name, Change::Add { what }, cx) {
+            self.empty_adding(cx);
+            self.registry.select(Selection::Item(name));
+            self.fill(true, cx);
+        }
+    }
 }
 
 impl Render for McpSection {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut words = self.words.part();
-        // The words are numbered as they are written, so the line over
-        // the rows goes first.
+        let items = self.items();
+        let selection = self.registry.selection(&items);
+        // The words are numbered as they are written, so the lines over
+        // the detail go first.
         let unreadable = self.unreadable.as_ref().map(|why| {
-            words.note(
-                &format!("mcp.json cannot be read, so it is left as it is: {why}"),
-                FAILED,
-            )
+            words
+                .note(why, FAILED)
+                .debug_selector(|| "mcp-unreadable".to_owned())
         });
-        let rows: Vec<_> = self
-            .rows
-            .iter()
-            .map(|row| self.render_row(row, &mut words, cx))
-            .collect();
-        let adding = self.adding;
-        div()
-            .flex()
-            .flex_col()
-            .gap_2()
+        let told = (selection != Some(Selection::Custom))
+            .then_some(self.told.as_ref())
+            .flatten()
+            .map(|(told, color)| {
+                words
+                    .note(told, *color)
+                    .debug_selector(|| "mcp-told".to_owned())
+            });
+        let detail = match (selection, self.registry.selected(&items)) {
+            (Some(Selection::Custom), _) => self.render_adding(&mut words, window, cx),
+            (_, Some(item)) => match self.shown() {
+                Some((_, entry)) => self.render_server(item, &entry, &mut words, window, cx),
+                None => div(),
+            },
+            _ => div(),
+        };
+        form::rows()
             .children(unreadable)
-            .child(div().mt_1().flex().flex_col().gap_3().children(rows))
-            .when(self.unreadable.is_none(), |section| {
-                section
-                    .child(
-                        div().mt_1().flex().items_center().gap_3().child(
-                            button(
-                                "add-mcp-server",
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap_2()
-                                    .child(icon(Icon::Plus, 14., DIM))
-                                    .child("Add server"),
-                                Look::Plain,
-                            )
-                            .h(px(INPUT_HEIGHT))
-                            .on_hint_click(cx.listener(
-                                |section, _, _, cx| {
-                                    section.adding = !section.adding;
-                                    cx.notify();
-                                },
-                            )),
-                        ),
-                    )
-                    .when(adding, |section| section.child(Self::render_adding(cx)))
-            })
+            .children(told)
+            .child(detail)
     }
-}
-
-/// A choice of the list "Add server" opens, which says `name`, and `said`
-/// under it, and a test finds by `id`.
-fn choice(id: SharedString, name: String, said: String) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id.clone())
-        .debug_selector(move || id.to_string())
-        .px_3()
-        .py(px(6.))
-        .flex()
-        .flex_col()
-        .rounded(px(8.))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(HOVER)))
-        .child(div().text_size(px(13.)).child(name))
-        .child(
-            div()
-                .text_size(px(11.))
-                .text_color(rgb(FAINT))
-                .truncate()
-                .child(said),
-        )
 }
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
-    fn offered(standing: &Standing) -> (&'static [Offer], bool) {
-        let shown = stands(standing);
-        (shown.offers, shown.paste.is_some())
+    fn told(standing: Standing) -> coxd::mcp::Row {
+        coxd::mcp::Row {
+            name: "server".to_owned(),
+            standing,
+            sessions: 0,
+            unopened: None,
+        }
+    }
+
+    /// How a server of the human's own stands once coxd tells `standing`
+    /// of it.
+    fn stood(standing: Standing) -> Stands {
+        let entry = Entry::parse("server", &json!({ "url": "https://example.com/mcp" })).unwrap();
+        stands(&entry, &Client::Registers, Some(&told(standing)))
     }
 
     #[test]
-    fn each_standing_offers_what_the_human_can_ask_of_it() {
+    fn each_standing_says_its_word_and_offers_what_the_human_can_ask_of_it() {
         let awaiting = |listening| Standing::Awaiting {
             authorize: "https://provider.example/authorize?state=s".to_owned(),
             redirect: listing::REDIRECT.to_owned(),
             listening,
         };
+        let said = |standing| {
+            let stands = stood(standing);
+            (stands.word, stands.offers, stands.pastes)
+        };
+        let connect = &[Offer::Connect][..];
 
+        assert_eq!(said(Standing::Open), ("No token", connect, false));
         assert_eq!(
-            offered(&Standing::Flawed("why".to_owned())),
-            (&[][..], false)
-        );
-        assert_eq!(offered(&Standing::Runs), (&[][..], false));
-        assert_eq!(offered(&Standing::Open), (&[Offer::Connect][..], false));
-        assert_eq!(
-            offered(&Standing::Unconnected { why: None }),
-            (&[Offer::Connect][..], false)
+            said(Standing::Unconnected { why: None }),
+            ("Not connected", connect, false)
         );
         assert_eq!(
-            offered(&Standing::Unconnected {
-                why: Some("refused".to_owned())
+            said(Standing::Expired {
+                why: "revoked".to_owned()
             }),
-            (&[Offer::Connect][..], false)
-        );
-        assert_eq!(offered(&awaiting(true)), (&[Offer::Cancel][..], true));
-        assert_eq!(offered(&awaiting(false)), (&[Offer::Cancel][..], true));
-        assert_eq!(
-            offered(&Standing::Exchanging),
-            (&[Offer::Cancel][..], false)
+            ("Token expired", connect, false)
         );
         assert_eq!(
-            offered(&Standing::Connected {
+            said(Standing::NeedsClient { refused: None }),
+            ("Needs client ID", connect, false)
+        );
+        assert_eq!(
+            said(awaiting(true)),
+            ("Waiting", &[Offer::Cancel][..], false)
+        );
+        assert_eq!(
+            said(awaiting(false)),
+            ("Waiting", &[Offer::Cancel][..], true)
+        );
+        assert_eq!(
+            said(Standing::Exchanging),
+            ("Connecting", &[Offer::Cancel][..], false)
+        );
+        assert_eq!(
+            said(Standing::Connected {
                 expires: None,
                 scopes: Vec::new(),
                 failed: None,
             }),
-            (&[Offer::Reconnect, Offer::Disconnect][..], false)
+            (
+                "Connected",
+                &[Offer::Reconnect, Offer::Disconnect][..],
+                false
+            )
         );
         assert_eq!(
-            offered(&Standing::Connected {
-                expires: None,
-                scopes: Vec::new(),
-                failed: Some("access_denied".to_owned()),
-            }),
-            (&[Offer::Reconnect, Offer::Disconnect][..], false)
+            said(Standing::Flawed("no relay".to_owned())),
+            ("Failed", &[][..], false)
         );
     }
 
     #[test]
-    fn a_redirect_cox_does_not_listen_on_is_said_to_leave_only_pasting() {
-        let said = |listening| {
-            stands(&Standing::Awaiting {
-                authorize: "https://provider.example/authorize".to_owned(),
-                redirect: "https://example.com/back".to_owned(),
-                listening,
-            })
+    fn a_line_is_said_only_when_the_human_must_act_or_something_failed() {
+        let line = |standing| stood(standing).line;
+
+        assert_eq!(line(Standing::Open), None);
+        assert_eq!(line(Standing::Unconnected { why: None }), None);
+        assert_eq!(line(Standing::Exchanging), None);
+        let connected = |failed: Option<&str>| Standing::Connected {
+            expires: Some(1),
+            scopes: vec!["read".to_owned()],
+            failed: failed.map(str::to_owned),
         };
-
-        assert!(said(false).paste.unwrap().contains("the only way"));
-        assert!(!said(true).paste.unwrap().contains("the only way"));
-        assert!(said(false).words.contains("https://example.com/back"));
-        assert!(
-            said(false)
-                .words
-                .ends_with("open https://provider.example/authorize")
-        );
-    }
-
-    #[test]
-    fn why_a_server_is_not_connected_and_what_its_tokens_are_for_are_said() {
-        let refused = stands(&Standing::Unconnected {
-            why: Some("the provider said invalid_client".to_owned()),
-        });
-        let connected = stands(&Standing::Connected {
-            expires: Some(1_797_000_000),
-            scopes: vec!["echo:read".to_owned(), "echo:write".to_owned()],
-            failed: None,
-        });
-        let reconnect_failed = stands(&Standing::Connected {
-            expires: None,
-            scopes: Vec::new(),
-            failed: Some("The provider said no: access_denied.".to_owned()),
-        });
-
-        assert!(refused.words.contains("the provider said invalid_client"));
-        assert_eq!(refused.color, FAILED);
-        assert!(connected.words.contains("runs out at"));
-        assert!(connected.words.contains("echo:read, echo:write"));
-        assert_eq!(connected.color, ACCENT);
-        assert!(reconnect_failed.words.starts_with("Connected: "));
-        assert!(
-            reconnect_failed
-                .words
-                .contains("Connecting it again failed, so these tokens stay: The provider said no")
-        );
-        assert_eq!(reconnect_failed.color, ASKING);
-    }
-
-    #[test]
-    fn why_a_session_could_not_be_opened_is_said_after_how_the_server_stands() {
-        let told = |unopened: Option<&str>| coxd::mcp::Row {
-            name: "slack".to_owned(),
-            standing: Standing::Connected {
-                expires: None,
-                scopes: Vec::new(),
-                failed: None,
-            },
-            sessions: 1,
-            unopened: unopened.map(str::to_owned),
+        assert_eq!(line(connected(None)), None);
+        assert_eq!(line(connected(Some("denied"))), Some("denied".to_owned()));
+        let refused = Standing::Unconnected {
+            why: Some("refused".to_owned()),
         };
+        assert_eq!(line(refused), Some("refused".to_owned()));
+        let needs = line(Standing::NeedsClient { refused: None }).unwrap();
+        assert!(needs.contains("client ID"), "{needs}");
 
-        let refused = says(&told(Some("the server answered 400: App is not enabled.")));
-        let open = says(&told(None));
-
-        assert_eq!(
-            refused.0,
-            "Connected: the token does not run out. Agents connected to it now: 1. Its last \
-             session could not be opened: the server answered 400: App is not enabled."
-        );
-        assert_eq!(refused.1, FAILED);
-        assert_eq!(
-            open.0,
-            "Connected: the token does not run out. Agents connected to it now: 1."
-        );
-        assert_eq!(open.1, ACCENT);
+        // Why a session could not be opened is said however it stands.
+        let entry = Entry::parse("server", &json!({ "url": "https://example.com/mcp" })).unwrap();
+        let unopened = coxd::mcp::Row {
+            unopened: Some("not enabled".to_owned()),
+            ..told(connected(None))
+        };
+        let stands = stands(&entry, &Client::Registers, Some(&unopened));
+        assert_eq!(stands.line, Some("not enabled".to_owned()));
+        assert_eq!(stands.tone, Tone::Failed);
     }
 
     #[test]
-    fn a_name_of_capitals_is_refused_as_it_is_kept() {
-        let typed = |name: &str| Typed {
-            name: name.to_owned(),
-            texts: vec!["/bin/echo".to_owned(), String::new(), String::new()],
-            chats: Seats::ALL,
+    fn a_server_whose_provider_registers_no_client_says_so_before_it_is_asked() {
+        let slack = Entry::parse("slack", &json!({ "off": true })).unwrap();
+        let Kind::Remote(remote) = &slack.kind else {
+            panic!("slack is remote");
         };
+        assert_eq!(stands(&slack, &remote.client, None).word, "Needs client ID");
 
-        let refused = entry(&Field::STDIO, &typed("Slack"), None).unwrap_err();
+        let with_client = json!({ "oauth": { "client_id": "1.2" } });
+        let slack = Entry::parse("slack", &with_client).unwrap();
+        let Kind::Remote(remote) = &slack.kind else {
+            panic!("slack is remote");
+        };
+        assert_eq!(stands(&slack, &remote.client, None).word, "Not connected");
 
-        assert!(refused.contains("lowercase"), "{refused}");
-        assert!(entry(&Field::STDIO, &typed("slack"), None).is_ok());
+        let notion = Entry::parse("notion", &json!({})).unwrap();
+        let Kind::Remote(remote) = &notion.kind else {
+            panic!("notion is remote");
+        };
+        assert_eq!(stands(&notion, &remote.client, None).word, "Not connected");
     }
 
     #[test]
     fn the_chips_turn_the_seats_and_never_leave_no_chat() {
-        let only = |standing, home, project| Seats {
+        let only = |project, home, standing| Seats {
             project,
             home,
             standing,
         };
 
         assert_eq!(
-            Chats::Standing.clicked(Seats::ALL),
-            only(true, false, false)
+            Chats::Home.clicked(Seats::ALL),
+            only(false, true, false),
+            "from all, a seat's chip starts from none"
         );
         assert_eq!(
-            Chats::Home.clicked(only(true, false, false)),
+            Chats::Project.clicked(only(false, true, false)),
             only(true, true, false)
         );
-        assert_eq!(Chats::Project.clicked(only(true, true, false)), Seats::ALL);
         assert_eq!(
-            Chats::Standing.clicked(only(true, false, false)),
-            only(true, false, false),
+            Chats::Home.clicked(only(false, true, false)),
+            only(false, true, false),
             "the last seat stays"
         );
         assert_eq!(Chats::All.clicked(only(false, true, false)), Seats::ALL);
         assert!(Chats::All.chosen(Seats::ALL));
-        assert!(!Chats::Standing.chosen(Seats::ALL));
-        assert!(Chats::Standing.chosen(only(true, false, false)));
+        assert!(!Chats::Home.chosen(Seats::ALL));
+        assert!(Chats::Home.chosen(only(false, true, false)));
+    }
+
+    #[test]
+    fn what_the_section_tells_of_itself_holds_no_query_and_no_value() {
+        assert_eq!(
+            without_query("https://provider.example/authorize?client_id=c&state=s"),
+            "https://provider.example/authorize"
+        );
+        assert_eq!(variables("TOKEN=t0ps3cret OTHER=x=y"), "sets TOKEN OTHER");
+        assert_eq!(variables("AUTH='Bearer s3cret' B=\"x y\""), "sets AUTH B");
+        for unread in ["AUTH='Bearer s3cret", "s3cret", "=s3cret"] {
+            assert_eq!(variables(unread), "not read");
+        }
     }
 }

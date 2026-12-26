@@ -77,8 +77,8 @@ Cox keeps what lasts across runs in a data folder:
 A Cox is being built when it is a debug build, or when it is in a folder
 that Cargo builds into. Any other Cox is installed, wherever it is.
 
-You write `settings.json`, `agents.json` and `servers.json` at its top,
-or change them on the settings screen. The rest is Cox's; [`storage.rs`](../crates/coxd/src/storage.rs) lists all of it.
+You write `settings.json`, `agents.json`, `servers.json` and `mcp.json`
+at its top, or change them on the settings screen. The rest is Cox's; [`storage.rs`](../crates/coxd/src/storage.rs) lists all of it.
 
 ## The widths of the window's parts
 
@@ -1133,6 +1133,109 @@ A chat can also switch to an agent of the
 [ACP Registry](https://agentclientprotocol.com/get-started/registry)
 without it being listed here. `COX_REGISTRY` names another registry to
 use, such as a mirror.
+
+## `mcp.json`
+
+The MCP servers your agents are handed, each by a name of lowercase
+letters, digits, `-` and `_`. The **MCP servers** pane of the settings
+card lists them, then every server Cox knows that the file does not
+list. Each change there is of one key, and what else the file holds
+stays as you wrote it.
+
+```json
+{ "mcpServers": {
+    "notion": {},
+    "linear": { "off": true, "chats": ["project"] },
+    "slack": { "oauth": { "client_id": "123.456", "client_secret": "…" },
+               "allow": ["slack_read_*", "slack_search_*"] },
+    "playwright": { "binary": "/opt/homebrew/bin/npx" },
+    "in-house": { "url": "https://mcp.example.com/mcp" },
+    "files": { "command": "npx", "args": ["-y", "files-mcp"],
+               "env": { "FILES_TOKEN": "…" } } } }
+```
+
+An entry with `url` is a remote server, and one with `command` is a
+program your agents run. An entry with neither, named as a server Cox
+knows, is reached as Cox knows to reach it, and holds only what you
+chose of it: turning such a server on in the pane writes `{}`.
+`Custom…` adds any other server, by its address or its command.
+
+| Key | What it says |
+| --- | --- |
+| `off` | `true` hands the server to no agent, and keeps the entry, with its tokens. |
+| `chats` | Which chats get it: `"all"`, as when left out, or a list of `"project"`, `"home"` and `"standing"`. |
+| `allow` | The tools its agents call without asking, as patterns of their names, where `*` stands for any run of characters. |
+| `url` | A remote server's address: `https`, or `http` to this machine. |
+| `oauth` | Of a remote server: `client_id` and `client_secret`, a client you made with its provider; `redirect`, where the provider sends the browser back, by default `http://localhost:8271/callback`; `scopes`, by default those the server offers. |
+| `command`, `args`, `env` | A program's name on the `PATH`, or its whole path, what it is run with, and the variables set for it. |
+| `binary` | The whole path of the program that runs as `command`, of those this machine has, with the same name. Left out, the first found runs, as after `Use first found` in the pane. A change of `command` to another program in the pane takes it out. |
+
+The servers Cox knows:
+
+| Name | Server | Reached as |
+| --- | --- | --- |
+| `notion` | Notion | `https://mcp.notion.com/mcp` |
+| `linear` | Linear | `https://mcp.linear.app/mcp` |
+| `slack` | Slack | `https://mcp.slack.com/mcp`, with a client ID of yours |
+| `github` | GitHub | `https://api.githubcopilot.com/mcp/`, with a client ID of yours |
+| `sentry` | Sentry | `https://mcp.sentry.dev/mcp` |
+| `atlassian` | Jira & Confluence | `https://mcp.atlassian.com/v1/mcp` |
+| `stripe` | Stripe | `https://mcp.stripe.com` |
+| `vercel` | Vercel | `https://mcp.vercel.com` |
+| `intercom` | Intercom | `https://mcp.intercom.com/mcp` |
+| `huggingface` | Hugging Face | `https://huggingface.co/mcp` |
+| `context7` | Context7 | `https://mcp.context7.com/mcp` |
+| `neon` | Neon | `https://mcp.neon.tech/mcp` |
+| `supabase` | Supabase | `https://mcp.supabase.com/mcp` |
+| `canva` | Canva | `https://mcp.canva.com/mcp` |
+| `monday` | monday.com | `https://mcp.monday.com/mcp` |
+| `paypal` | PayPal | `https://mcp.paypal.com/mcp` |
+| `webflow` | Webflow | `https://mcp.webflow.com/mcp` |
+| `cloudflare` | Cloudflare | `https://mcp.cloudflare.com/mcp` |
+| `honeycomb` | Honeycomb | `https://mcp.honeycomb.io/mcp` |
+| `posthog` | PostHog | `https://mcp.posthog.com/mcp` |
+| `grafana` | Grafana | `https://mcp.grafana.com/mcp` |
+| `granola` | Granola | `https://mcp.granola.ai/mcp` |
+| `clickup` | ClickUp | `https://mcp.clickup.com/mcp` |
+| `playwright` | Playwright | `npx -y @playwright/mcp@latest` |
+| `chrome-devtools` | Chrome DevTools | `npx -y chrome-devtools-mcp@latest` |
+| `memory` | Memory | `npx -y @modelcontextprotocol/server-memory` |
+| `sequential-thinking` | Sequential Thinking | `npx -y @modelcontextprotocol/server-sequential-thinking` |
+| `fetch` | Fetch | `uvx mcp-server-fetch` |
+| `git` | Git | `uvx mcp-server-git` |
+| `time` | Time | `uvx mcp-server-time` |
+
+An entry of one of these names that writes `url` or `command` itself is
+reached as it says. One that writes `args` alone runs the known program
+with those.
+
+### Connecting a remote server
+
+`Connect` in the pane opens the provider's page in your browser. Cox
+listens at `redirect` for the browser to come back; where it is not an
+address of this machine, the pane takes the address the browser ended
+at, pasted. `Open browser` opens the page again while Cox waits.
+Connecting does not turn a server on, and a server that is
+off stays connected.
+
+With no `oauth.client_id`, Cox registers itself as a client with the
+server's provider ([RFC 7591](https://www.rfc-editor.org/rfc/rfc7591))
+the first time you connect, and asks as that client from then on. A
+provider that registers no client, as Slack's and GitHub's, needs one
+you made there: the pane says `Needs client ID`, and takes the id, and
+the secret if it has one, under `Override`. A client you wrote is
+always the one used.
+
+Cox keeps a server's tokens in `state/mcp/<name>.json` and the client it
+registered itself as in `state/mcp/<name>.client.json`, both in the data
+folder and readable by you alone. `Disconnect` forgets the tokens and
+keeps the client. Taking the entry out of `mcp.json` forgets both.
+
+`mcp.json` may hold a secret, so Cox keeps it readable by you alone
+(mode 0600), as it does `agents.json`. The settings screen never shows
+a client's secret, and shows what `env` sets only in its input under
+`Override`. Neither is in Cox's logs, nor in what `cox --inspect state`
+says.
 
 ## The workflow folder
 

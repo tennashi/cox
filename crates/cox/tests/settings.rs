@@ -138,7 +138,7 @@ fn each_item_of_the_list_shows_its_pane_and_hides_the_others(cx: &mut TestAppCon
     let panes = [
         ("settings-nav-general", "General", "home-input"),
         ("settings-nav-agents", "Agents", "agents-filter"),
-        ("settings-nav-mcp", "MCP servers", "add-mcp-server"),
+        ("settings-nav-mcp", "MCP servers", "mcp-filter"),
         (
             "settings-nav-translation",
             "Translation",
