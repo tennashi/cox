@@ -66,7 +66,7 @@
    "place": "outside",
    "icon": "braces",
    "kind": "outside",
-   "code": "LSP servers, rust-analyzer scip"
+   "code": "LSP servers, SCIP indexers, ael, kcl, quint"
   },
   "git": {
    "name": "Git and GitHub",
@@ -94,7 +94,7 @@
    "place": "outside",
    "icon": "globe",
    "kind": "outside",
-   "code": "pages, ACP Registry, Web Push"
+   "code": "pages, ACP Registry, MCP servers, downloads, Web Push"
   },
   "folders": {
    "name": "Project folders",
@@ -173,7 +173,7 @@
   "groundwork": {
    "name": "Groundwork",
    "icon": "layers",
-   "code": "coxd: logs, paths, processes",
+   "code": "coxd: logs, paths, processes, sockets",
    "claims": [
     "coxd/scratch",
     "coxd/trash",
@@ -188,7 +188,10 @@
     "coxd/tree",
     "coxd/telemetry",
     "coxd/telemetry/instruments",
-    "coxd/telemetry/traces"
+    "coxd/telemetry/traces",
+    "coxd/awake",
+    "coxd/secret",
+    "coxd/socket"
    ],
    "files": [
     "crates/coxd/src/lib.rs"
@@ -252,7 +255,9 @@
     "cox/login_item",
     "cox/notices",
     "cox/busy",
-    "cox/hang"
+    "cox/hang",
+    "cox/checkouts",
+    "cox/telemetry"
    ],
    "files": [
     "crates/cox/src/lib.rs",
@@ -332,6 +337,7 @@
     "cox-android/adb",
     "cox-android/avd",
     "cox-android/device",
+    "cox-android/places",
     "cox-android/proto",
     "cox-android/running",
     "cox-android/scratch",
@@ -407,7 +413,7 @@
   "maps": {
    "name": "Map maker",
    "icon": "search",
-   "code": "coxd/map, cox-editor/map"
+   "code": "coxd/map, coxd/ael, cox-editor/map"
   },
   "knowledge": {
    "name": "Wiki and sources",
@@ -633,7 +639,8 @@
    "claims": [
     "coxd/chat/conversation",
     "coxd/chat/mention",
-    "coxd/chat/spent"
+    "coxd/chat/spent",
+    "coxd/needs"
    ],
    "many": true
   },
@@ -883,6 +890,69 @@
    "icon": "clock",
    "claims": [
     "coxd/testing"
+   ]
+  },
+  "contracts": {
+   "name": "Contracts and checks",
+   "icon": "check",
+   "code": "coxd/contract, coxd/check, coxd/trace"
+  },
+  "contractfiles": {
+   "name": "Contracts",
+   "icon": "doc",
+   "claims": [
+    "coxd/contract",
+    "coxd/shelf",
+    "coxd/named",
+    "coxd/refs"
+   ]
+  },
+  "checker": {
+   "name": "Checker",
+   "icon": "check",
+   "code": "coxd/check, as cox-check runs it",
+   "claims": [
+    "coxd/check"
+   ]
+  },
+  "traces": {
+   "name": "Traces",
+   "icon": "branch",
+   "claims": [
+    "coxd/trace"
+   ]
+  },
+  "patterns": {
+   "name": "Patterns",
+   "icon": "cycle",
+   "claims": [
+    "coxd/pattern",
+    "coxd/japanese"
+   ]
+  },
+  "programs": {
+   "name": "Programs and tools",
+   "icon": "download",
+   "code": "coxd/binaries, coxd/tools",
+   "claims": [
+    "coxd/binaries",
+    "coxd/tools"
+   ]
+  },
+  "declared": {
+   "name": "Declared maps",
+   "icon": "doc",
+   "code": "coxd/ael (.ael/, .cox/)",
+   "claims": [
+    "coxd/ael"
+   ]
+  },
+  "drafter": {
+   "name": "Map drafter",
+   "icon": "run",
+   "code": "coxd/ael/draft (draft_map)",
+   "claims": [
+    "coxd/ael/draft"
    ]
   }
  },
@@ -1582,7 +1652,7 @@
     0,
     0,
     1340,
-    420
+    620
    ],
    "parts": {
     "server": [
@@ -1612,6 +1682,14 @@
     "translation": [
      700,
      280
+    ],
+    "contracts": [
+     1020,
+     280
+    ],
+    "programs": [
+     60,
+     480
     ]
    },
    "lines": [
@@ -1682,6 +1760,21 @@
     {
      "from": "agentlink",
      "to": "store",
+     "both": true
+    },
+    {
+     "from": "contracts",
+     "to": "folders",
+     "both": true
+    },
+    {
+     "from": "contracts",
+     "to": "codetools",
+     "both": true
+    },
+    {
+     "from": "programs",
+     "to": "web",
      "both": true
     }
    ]
@@ -1942,7 +2035,7 @@
     0,
     0,
     1020,
-    420
+    620
    ],
    "parts": {
     "indexrunner": [
@@ -1964,6 +2057,14 @@
     "drawn": [
      380,
      280
+    ],
+    "declared": [
+     700,
+     280
+    ],
+    "drafter": [
+     60,
+     480
     ]
    },
    "lines": [
@@ -1974,6 +2075,21 @@
     },
     {
      "from": "vocab",
+     "to": "folders",
+     "both": true
+    },
+    {
+     "from": "declared",
+     "to": "codetools",
+     "both": true
+    },
+    {
+     "from": "declared",
+     "to": "folders",
+     "both": true
+    },
+    {
+     "from": "drafter",
      "to": "folders",
      "both": true
     }
@@ -2042,6 +2158,49 @@
      "both": true
     }
    ]
+  },
+  "contracts": {
+   "box": [
+    0,
+    0,
+    700,
+    420
+   ],
+   "parts": {
+    "contractfiles": [
+     60,
+     80
+    ],
+    "checker": [
+     380,
+     80
+    ],
+    "traces": [
+     60,
+     280
+    ],
+    "patterns": [
+     380,
+     280
+    ]
+   },
+   "lines": [
+    {
+     "from": "contractfiles",
+     "to": "folders",
+     "both": true
+    },
+    {
+     "from": "traces",
+     "to": "folders",
+     "both": true
+    },
+    {
+     "from": "checker",
+     "to": "codetools",
+     "both": true
+    }
+   ]
   }
  },
  "states": {
@@ -2069,7 +2228,11 @@
     "storage/write_json"
    ],
    "writers": [
-    "settingsview"
+    "settingsview",
+    "catalog",
+    "programs",
+    "translation",
+    "phoneserver"
    ]
   }
  }
