@@ -119,6 +119,56 @@ impl Project {
         self.own.clone()
     }
 
+    /// Where an agent of a chat there is to write the AEL of the
+    /// repository it works in, or, from the project's folder, of each
+    /// repository, by absolute path: the one text that says it, which
+    /// follows whatever tells an agent how a specification is written.
+    pub fn ael_told(&self) -> String {
+        let of_repositories = || {
+            let places = self.places.iter();
+            places.filter_map(|place| Some((place.repository.as_deref()?, &place.ael)))
+        };
+        let own = (self.directory.as_deref(), &self.own);
+        let all: Vec<(Option<&str>, &Workspace)> = match own {
+            (Some(_), _) => vec![own],
+            (None, _) if of_repositories().next().is_none() => vec![own],
+            (None, _) => of_repositories()
+                .map(|(name, ael)| (Some(name), ael))
+                .collect(),
+        };
+        let each = |folder: fn(&Workspace) -> &Path| {
+            let told = all.iter().map(|(name, ael)| {
+                let folder = folder(ael).display();
+                match name {
+                    Some(name) if all.len() > 1 => format!("`{folder}/` for `{name}`"),
+                    _ => format!("`{folder}/`"),
+                }
+            });
+            told.collect::<Vec<_>>().join(", ")
+        };
+        if all.iter().any(|(_, ael)| ael.is_apart()) {
+            format!(
+                "This project keeps the specification of a repository in the project's folder, \
+                 outside every checkout: `.ael/` and `.cox/` are in {}, and the folder of a \
+                 contract's Quint file is named from there too. Where the text above speaks of \
+                 the repository's root for these, it means that folder, and none of them is \
+                 written in a checkout. Globs, and the code a contract names, are still from \
+                 the repository's root, {}. Git does not keep that folder, so there is nothing \
+                 of it to see with `git status`.",
+                each(Workspace::spec),
+                each(Workspace::code)
+            )
+        } else {
+            format!(
+                "`.ael/` and `.cox/` are at the repository's root, {}, and the folder of a \
+                 contract's Quint file is named from there too. See with `git status` that Git \
+                 would keep `.ael/` and `.cox/`: where a rule of `.gitignore` leaves one out, \
+                 tell the human, and do not change `.gitignore`.",
+                each(Workspace::code)
+            )
+        }
+    }
+
     /// The project's name: its folder's.
     pub fn name(&self) -> String {
         self.root.file_name().map_or_else(

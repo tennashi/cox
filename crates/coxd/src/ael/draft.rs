@@ -16,6 +16,7 @@ mod write;
 mod tests;
 
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Value, json};
 
@@ -37,7 +38,15 @@ pub(crate) struct Drafted {
 /// `.cox/`, a specification somebody committed or staged; or one of the
 /// two folders is there and is no earlier draft's (see
 /// [`write::foreign`]). A draft Git does not track yet is drafted again.
+///
+/// Of a specification the project keeps, the last alone: Git keeps none
+/// of that folder, and an `.ael/` the checkout has is neither read nor
+/// written.
 pub(crate) fn refused(of: &Workspace) -> Option<String> {
+    if of.is_apart() {
+        let within = format!("`{}`, where the project keeps it", of.spec().display());
+        return write::foreign(of.spec(), &within);
+    }
     let root = of.code();
     let asked = ["ls-files", "-z", "--cached", "--", AEL, COX];
     let tracked = match cox_git::git::bytes(root, &asked) {
@@ -51,7 +60,7 @@ pub(crate) fn refused(of: &Workspace) -> Option<String> {
     };
     let first = tracked.split(|byte| *byte == 0).next().unwrap_or_default();
     if first.is_empty() {
-        return write::foreign(root);
+        return write::foreign(root, "the repository");
     }
     Some(format!(
         "Git tracks files of `{AEL}/` or `{COX}/` in the repository, as `{}`, and `draft_map` \
@@ -91,6 +100,10 @@ pub(crate) fn planned(
 /// what is wrong with the meaning, with nothing written then, or why
 /// the files were not all written.
 pub(crate) fn drafted(of: &Workspace, meaning: &Value, defaults: bool) -> Result<Drafted, String> {
+    // The chats of a repository's worktrees draft into the one folder
+    // their project keeps, and a draft is staged under names of its own.
+    static DRAFTING: Mutex<()> = Mutex::new(());
+    let _one = DRAFTING.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(why) = refused(of) {
         return Err(why);
     }

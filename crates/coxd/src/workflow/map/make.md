@@ -75,7 +75,6 @@ Work in these steps, and tell me briefly what you found and decided at each.
 8. Show the map and fix what it finds. Call `show_map` with the map `ael`, then with `at` the system's id, then with each container that has parts.
    - It answers what `ael check` found and what Cox left out. Fix each, and show the map again, until it finds nothing wrong.
    - A file with no owner: give it to the component it belongs to, or to `ignore` when it is left out. A glob that matches nothing: correct it or take it out.
-   - See with `git status` that Git would keep `.ael/` and `.cox/`. Where a rule of `.gitignore` leaves one out, tell me, and do not change `.gitignore`.
 
 9. Check the map against what each depth holds, and tell me the result of each.
    - The top has exactly one system of ours, and every other node there is a person or an outside system.

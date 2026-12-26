@@ -115,7 +115,7 @@ esac
 /// Programs in `root` that answer as `ael` and `kcl` did of the shop,
 /// writing each run in a log there, which this thread reads with from
 /// now on.
-pub(super) fn programs(root: &Path) {
+pub(crate) fn programs(root: &Path) {
     let tools = Tools {
         ael: root.join("bin/ael"),
         kcl: Some(root.join("bin/kcl")),

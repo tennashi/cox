@@ -162,24 +162,47 @@ pub(super) fn prompt() -> Value {
 /// The prompt `make_map`, as `prompts/get` answers it, with its
 /// `arguments` filled in, and how the files of a C4 map are written
 /// after it.
-pub(super) fn make_map(arguments: &Value) -> Result<Value, String> {
-    make_map_in(Some(crate::settings::workflow().as_path()), arguments)
+pub(super) fn make_map(arguments: &Value, cwd: &Path) -> Result<Value, String> {
+    make_map_in(Some(crate::settings::workflow().as_path()), arguments, cwd)
 }
 
 /// As [`make_map`], with the human's workflow in `workflow`.
-pub(super) fn make_map_in(workflow: Option<&Path>, arguments: &Value) -> Result<Value, String> {
+pub(super) fn make_map_in(
+    workflow: Option<&Path>,
+    arguments: &Value,
+    cwd: &Path,
+) -> Result<Value, String> {
     let around = super::argument(arguments, "around", TO_SETTLE)?;
     let text = workflow::MAP_MAKE.say_in(workflow, &[("around", around)]);
+    let text = format!(
+        "{}\n\n{}\n\n{}",
+        text.trim_end(),
+        C4_FORMAT.trim_end(),
+        ael_told(cwd)
+    );
     Ok(json!({
         "description": "Make the C4 map of the repository",
         "messages": [{
             "role": "user",
-            "content": {
-                "type": "text",
-                "text": format!("{}\n\n{}", text.trim_end(), C4_FORMAT.trim_end()),
-            },
+            "content": { "type": "text", "text": text },
         }],
     }))
+}
+
+/// Where the AEL of the repository a chat in `cwd` works in is, or, of a
+/// chat in a project's folder, of each of its repositories (see
+/// [`crate::named::Project::ael_told`]). It is said after the texts that
+/// tell how a specification is written, and never in them, so that it
+/// holds under a text the human keeps in their place.
+pub(super) fn ael_told(cwd: &Path) -> String {
+    let repositories = crate::repositories::of(cwd);
+    let of_a_project = repositories.iter().any(|(name, _)| name.is_some());
+    let folder = if of_a_project {
+        cwd
+    } else {
+        draft::repository(cwd).unwrap_or(cwd)
+    };
+    crate::named::Project::of(folder).ael_told()
 }
 
 /// How many places in the code an item of drift is told with, at most.
@@ -301,7 +324,7 @@ pub(super) async fn show_map(
     let told = drawn
         .await
         .map_err(|_| "the chat closed before the map was drawn".to_owned())??;
-    let (at, text) = told_at(&told, name.as_deref(), driver.as_deref(), &at)?;
+    let (at, text) = told_at(&told, name.as_deref(), driver.as_deref(), &at, cwd)?;
     ask(requests, ToolRequest::ShowMap { map: name, at })?;
     Ok(text)
 }
@@ -434,6 +457,7 @@ fn told_at(
     name: Option<&str>,
     driver: Option<&str>,
     at: &[String],
+    cwd: &Path,
 ) -> Result<(Vec<String>, String), String> {
     let (Some(named), Some(file)) = (&told.name, &told.file) else {
         if let Some(name) = name
@@ -466,7 +490,7 @@ fn told_at(
     let Some(map) = told.map.as_ref().filter(|_| told.state != State::Invalid) else {
         return Ok((
             Vec::new(),
-            unread(&which, &file.to_string(), declared, &told.problems),
+            unread(&which, &file.to_string(), declared, &told.problems, cwd),
         ));
     };
     let viewed = viewed(map, driver, at)?;
@@ -1371,14 +1395,15 @@ fn callers(uses: &[Use]) -> String {
     }
 }
 
-/// What an agent is told of the map `which` names, whose file `file`
-/// does not read for `problems`: `declared` of one an AEL repository
-/// declares.
-fn unread(which: &str, file: &str, declared: bool, problems: &[String]) -> String {
+/// What an agent of a chat in `cwd` is told of the map `which` names,
+/// whose file `file` does not read for `problems`: `declared` of one an
+/// AEL repository declares.
+fn unread(which: &str, file: &str, declared: bool, problems: &[String], cwd: &Path) -> String {
     let (what, format) = if declared {
-        ("the specification it is drawn from", DECLARED)
+        let format = format!("{DECLARED} {}", ael_told(cwd));
+        ("the specification it is drawn from", format)
     } else {
-        ("its vocabulary", MAP_FORMAT)
+        ("its vocabulary", MAP_FORMAT.to_owned())
     };
     format!(
         "{which} is on the stage, but {what}, {file}, does not read, as the Map tab says too:\n\

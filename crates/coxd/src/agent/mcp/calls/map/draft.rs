@@ -77,29 +77,31 @@ pub(in crate::agent::mcp::calls) fn prompt() -> Value {
 
 /// The prompt `draft_map`, as `prompts/get` answers it, with its
 /// `arguments` filled in.
-pub(in crate::agent::mcp::calls) fn asked(arguments: &Value) -> Result<Value, String> {
-    asked_in(Some(crate::settings::workflow().as_path()), arguments)
+pub(in crate::agent::mcp::calls) fn asked(arguments: &Value, cwd: &Path) -> Result<Value, String> {
+    asked_in(Some(crate::settings::workflow().as_path()), arguments, cwd)
 }
 
 /// As [`asked`], with the human's workflow in `workflow`.
 pub(in crate::agent::mcp::calls) fn asked_in(
     workflow: Option<&Path>,
     arguments: &Value,
+    cwd: &Path,
 ) -> Result<Value, String> {
     let around = super::super::argument(arguments, "around", TO_SETTLE)?;
     let text = workflow::MAP_DRAFT.say_in(workflow, &[("around", around)]);
+    let text = format!("{}\n\n{}", text.trim_end(), super::ael_told(cwd));
     Ok(json!({
         "description": "Draft the C4 map from the repository's facts",
         "messages": [{
             "role": "user",
-            "content": { "type": "text", "text": text.trim_end() },
+            "content": { "type": "text", "text": text },
         }],
     }))
 }
 
 /// The repository the folder `cwd` is in: the nearest folder at or
 /// above it with `.git`.
-fn repository(cwd: &Path) -> Result<&Path, String> {
+pub(super) fn repository(cwd: &Path) -> Result<&Path, String> {
     let found = cwd.ancestors().find(|folder| folder.join(".git").exists());
     found.ok_or_else(|| {
         format!(
@@ -137,16 +139,18 @@ fn checked(of: &Workspace) -> String {
 /// meaning lacks.
 fn drafted(root: &Path, meaning: Option<&Value>, defaults: bool) -> Result<String, String> {
     use crate::ael::draft;
-    let of = Project::of(root).own_ael();
+    let project = Project::of(root);
+    let of = project.own_ael();
     if let Some(why) = draft::refused(&of) {
         return Err(why);
     }
+    let placed = project.ael_told();
     let Some(meaning) = meaning else {
-        return Ok(draft::asked(&of));
+        return Ok(format!("{}\n\n{placed}", draft::asked(&of)));
     };
     let drafted = draft::drafted(&of, meaning, defaults)?;
     Ok(format!(
-        "{}{}",
+        "{}{}\n\n{placed}",
         draft::told::written(&drafted),
         checked(&of)
     ))

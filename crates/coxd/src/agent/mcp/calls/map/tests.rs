@@ -881,7 +881,12 @@ async fn a_declared_map_is_told_with_what_cox_left_out_of_it() {
 /// The text of the prompt `make_map` with `arguments`, with the human's
 /// workflow in `workflow`.
 fn make_map_says(workflow: Option<&Path>, arguments: &serde_json::Value) -> String {
-    let got = make_map_in(workflow, arguments).unwrap();
+    make_map_says_in(workflow, arguments, Path::new(ROOT))
+}
+
+/// As [`make_map_says`], for a chat that works in `cwd`.
+fn make_map_says_in(workflow: Option<&Path>, arguments: &serde_json::Value, cwd: &Path) -> String {
+    let got = make_map_in(workflow, arguments, cwd).unwrap();
     got["messages"][0]["content"]["text"]
         .as_str()
         .unwrap()
@@ -914,7 +919,13 @@ fn the_map_prompt_is_filled_with_its_argument_or_its_default() {
         .find("Check the map against what each depth holds")
         .unwrap();
     assert!(sorts < settles && settles < writes && writes < checks);
-    assert!(given.ends_with(C4_FORMAT.trim_end()), "the format");
+    let (before, placed) = given.rsplit_once("\n\n").unwrap();
+    assert!(before.ends_with(C4_FORMAT.trim_end()), "the format");
+    assert!(
+        placed.starts_with("`.ael/` and `.cox/` are at the repository's root, `/work/shop/`"),
+        "{placed}"
+    );
+    assert!(placed.contains("`git status`"), "{placed}");
     assert!(!given.contains(MAP_FORMAT), "a vocabulary's format");
 
     let defaulted = make_map_says(None, &json!({}));
@@ -927,7 +938,7 @@ fn the_map_prompt_is_filled_with_its_argument_or_its_default() {
     );
     assert_eq!(make_map_says(None, &json!({ "around": " " })), defaulted);
     assert_eq!(
-        make_map_in(None, &json!({ "around": 3 })).unwrap_err(),
+        make_map_in(None, &json!({ "around": 3 }), Path::new(ROOT)).unwrap_err(),
         "around is to be a string"
     );
 }
@@ -965,11 +976,67 @@ fn the_map_prompt_is_the_humans_once_they_keep_one_with_the_format_still_after_i
     )
     .unwrap();
 
+    let placed = crate::named::Project::of(Path::new(ROOT)).ael_told();
     assert_eq!(
         make_map_says(Some(workflow.path()), &arguments),
-        format!("Draw the system for buyers.\n\n{}", C4_FORMAT.trim_end())
+        format!(
+            "Draw the system for buyers.\n\n{}\n\n{placed}",
+            C4_FORMAT.trim_end()
+        )
     );
 
     std::fs::remove_file(workflow.path().join("map/make.md")).unwrap();
     assert_eq!(make_map_says(Some(workflow.path()), &arguments), own);
+}
+
+#[test]
+fn a_map_prompt_the_human_keeps_still_ends_with_where_the_project_keeps_the_specification() {
+    let workflow = crate::testing::TempDir::new();
+    std::fs::create_dir_all(workflow.path().join("map")).unwrap();
+    std::fs::write(
+        workflow.path().join("map/make.md"),
+        "Write `.ael/` at the repository's root.\n",
+    )
+    .unwrap();
+    let project = crate::testing::TempDir::new();
+    let root = project.path();
+    let worktree = root.join("worktrees/shop/fix-retry");
+    for checkout in [&root.join("directories/shop"), &worktree] {
+        std::fs::create_dir_all(checkout.join(".git")).unwrap();
+        std::fs::create_dir_all(checkout.join("apps/core")).unwrap();
+    }
+    let says = |cwd: &Path| make_map_says_in(Some(workflow.path()), &json!({}), cwd);
+    let ends = |text: &str| text.rsplit_once("\n\n").unwrap().1.to_owned();
+
+    crate::placement::Placement::Project.keep(root).unwrap();
+    let spec = format!("`{}/`", root.join("ael/shop").display());
+    // From a folder of the worktree too: it is of the repository.
+    for cwd in [&worktree, &worktree.join("apps/core")] {
+        let placed = ends(&says(cwd));
+        assert!(
+            placed.contains(&format!("`.ael/` and `.cox/` are in {spec}")),
+            "{placed}"
+        );
+        assert!(
+            placed.contains(&format!("`{}/`", worktree.display())),
+            "{placed}"
+        );
+        assert!(placed.contains("written in a checkout"), "{placed}");
+        assert!(placed.contains("nothing of it to see with `git status`"));
+    }
+    // A chat in the project's folder is told of each repository.
+    let placed = ends(&says(root));
+    assert!(placed.contains(&spec), "{placed}");
+
+    crate::placement::Placement::Repository.keep(root).unwrap();
+    let placed = ends(&says(&worktree));
+    assert!(
+        placed.starts_with(&format!(
+            "`.ael/` and `.cox/` are at the repository's root, `{}/`",
+            worktree.display()
+        )),
+        "{placed}"
+    );
+    assert!(!placed.contains(&spec), "{placed}");
+    assert!(placed.contains("See with `git status`"), "{placed}");
 }

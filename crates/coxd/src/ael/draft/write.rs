@@ -325,16 +325,22 @@ pub(crate) fn files(facts: &Facts, plan: &Plan) -> BTreeMap<String, String> {
 /// The folder of the parts' files, from the repository's root.
 const PARTS: &str = ".ael/parts";
 
-/// What is in the way of a draft at `at`, `path` from the repository's
-/// root, a folder of a map or one under it: a symbolic link, which
-/// would lead what is written or removed out of the folder, or a `.k`
-/// file that does not start with [`MARK`], which is somebody's work.
-/// `marked` counts the files that do. What `ael` generates is its own.
-fn foreign_in(at: &Path, path: &str, marked: &mut usize) -> std::io::Result<Option<String>> {
+/// What is in the way of a draft at `at`, `path` from the folder of the
+/// specification, which the agent knows as `within`, a folder of a map
+/// or one under it: a symbolic link, which would lead what is written or
+/// removed out of the folder, or a `.k` file that does not start with
+/// [`MARK`], which is somebody's work. `marked` counts the files that
+/// do. What `ael` generates is its own.
+fn foreign_in(
+    at: &Path,
+    path: &str,
+    within: &str,
+    marked: &mut usize,
+) -> std::io::Result<Option<String>> {
     let link = |path: &str| {
         format!(
             "`{path}` is a symbolic link, and `draft_map` writes and removes files only in \
-             folders of the repository itself, never where a link leads: put the folder it \
+             folders of {within} itself, never where a link leads: put the folder it \
              stands for in its place, or take it away, and call again"
         )
     };
@@ -364,7 +370,7 @@ fn foreign_in(at: &Path, path: &str, marked: &mut usize) -> std::io::Result<Opti
             let found = if generated {
                 None
             } else {
-                foreign_in(&file, &below, marked)?
+                foreign_in(&file, &below, within, marked)?
             };
             if found.is_some() {
                 return Ok(found);
@@ -392,11 +398,12 @@ fn kcl(name: &str) -> bool {
     Path::new(name).extension().is_some_and(|ext| ext == "k")
 }
 
-/// Why the folders of a map in `root` are not a draft's to write over:
-/// see [`foreign_in`], and a folder that is there with no file a draft
-/// wrote is somebody's too. None for folders that are not there yet,
-/// and for those an earlier draft wrote.
-pub(crate) fn foreign(root: &Path) -> Option<String> {
+/// Why the folders of a map in `root`, which the agent knows as
+/// `within`, are not a draft's to write over: see [`foreign_in`], and a
+/// folder that is there with no file a draft wrote is somebody's too.
+/// None for folders that are not there yet, and for those an earlier
+/// draft wrote.
+pub(crate) fn foreign(root: &Path, within: &str) -> Option<String> {
     for path in [AEL, COX] {
         let at = root.join(path);
         if matches!(std::fs::symlink_metadata(&at), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
@@ -404,11 +411,11 @@ pub(crate) fn foreign(root: &Path) -> Option<String> {
             continue;
         }
         let mut marked = 0;
-        match foreign_in(&at, path, &mut marked) {
+        match foreign_in(&at, path, within, &mut marked) {
             Ok(None) if marked > 0 => {}
             Ok(None) => {
                 return Some(format!(
-                    "`{path}/` is in the repository and holds no file `draft_map` wrote: \
+                    "`{path}/` is in {within} and holds no file `draft_map` wrote: \
                      somebody made it, and a draft would write over their work, which Git \
                      does not track and could not bring back. Change that specification with \
                      the prompt `make_map`; or, when the human says it is to go, move \
