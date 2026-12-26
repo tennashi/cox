@@ -496,7 +496,7 @@ impl Render for ServersSection {
             if let (Some(item), Some(shown)) = (self.registry.selected(&items), self.shown()) {
                 let head = Registry::head(item, &mut words);
                 let settings = self.registry.settings(item, &mut words, None, cx);
-                let programs = self.registry.programs(&item.key, &mut words, cx);
+                let programs = self.registry.programs(&item.key, "BINARY", &mut words, cx);
                 let set = shown.command.is_some();
                 let fold = self.registry.fold(set, cx);
                 let over = self

@@ -18,10 +18,11 @@
 //! [`general`]). The other panes are the agents the human runs (see
 //! [`agents`]), the MCP servers every agent is handed (see [`mcp`]), the
 //! language they read in (see [`translation`]), the language servers of
-//! the code tabs (see [`servers`]), whether the keys work as in Vim (see
-//! [`keys`]) with the engine the stage searches with (see [`search`]),
-//! and whether coxd serves the phone its page, with the code a phone
-//! pairs with (see [`phone`]).
+//! the code tabs (see [`servers`]), the tools Cox reads a repository's
+//! map and checks a contract's model with (see [`tools`]), whether the
+//! keys work as in Vim (see [`keys`]) with the engine the stage searches
+//! with (see [`search`]), and whether coxd serves the phone its page,
+//! with the code a phone pairs with (see [`phone`]).
 //!
 //! Every pane's part of the screen lives while the screen is open,
 //! whichever shows, so that what the human typed on one is kept as the
@@ -46,6 +47,7 @@ mod phone;
 mod registry;
 mod search;
 mod servers;
+mod tools;
 mod translation;
 mod words;
 
@@ -72,6 +74,7 @@ use self::phone::PhoneSection;
 pub use self::phone::{PhoneChanged, UnpairPhones};
 use self::search::SearchSection;
 use self::servers::ServersSection;
+use self::tools::ToolsSection;
 use self::translation::TranslationSection;
 use self::words::Words;
 use crate::ui::button::{INPUT_HEIGHT, Kind, button};
@@ -122,6 +125,8 @@ pub enum Pane {
     Translation,
     /// The language servers of the code tabs.
     Servers,
+    /// The tools Cox runs beside them, as `ael` and `java`.
+    Tools,
     /// Vim's keys, and the engine the stage searches with.
     Keys,
     /// The page a phone follows the chats on.
@@ -171,11 +176,18 @@ const NAV: &[(&str, &[Item])] = &[
     ),
     (
         "CODE",
-        &[Item {
-            pane: Pane::Servers,
-            id: "servers",
-            title: "Language servers",
-        }],
+        &[
+            Item {
+                pane: Pane::Servers,
+                id: "servers",
+                title: "Language servers",
+            },
+            Item {
+                pane: Pane::Tools,
+                id: "tools",
+                title: "Tools",
+            },
+        ],
     ),
     (
         "STAGE",
@@ -240,6 +252,7 @@ pub struct SettingsView {
     agents: Entity<AgentsSection>,
     mcp: Entity<McpSection>,
     servers: Entity<ServersSection>,
+    tools: Entity<ToolsSection>,
     translation: Entity<TranslationSection>,
     keys: Entity<KeysSection>,
     search: Entity<SearchSection>,
@@ -252,7 +265,7 @@ pub struct SettingsView {
     focus: FocusHandle,
     /// How far down the pane shown is scrolled.
     scroll: ScrollHandle,
-    _subscriptions: [Subscription; 8],
+    _subscriptions: [Subscription; 9],
 }
 
 impl SettingsView {
@@ -270,6 +283,7 @@ impl SettingsView {
         let mcp = cx.new(|cx| McpSection::new(words.clone(), cx));
         let agents = cx.new(|cx| AgentsSection::new(words.clone(), cx));
         let servers = cx.new(|cx| ServersSection::new(words.clone(), cx));
+        let tools = cx.new(|cx| ToolsSection::new(words.clone(), cx));
         let subscriptions = [
             cx.subscribe_in(&input, window, |view, _, Submitted, _, cx| {
                 view.submit(cx);
@@ -285,6 +299,7 @@ impl SettingsView {
             // The screen draws the lists of these panes.
             cx.observe(&agents, |_, _, cx| cx.notify()),
             cx.observe(&servers, |_, _, cx| cx.notify()),
+            cx.observe(&tools, |_, _, cx| cx.notify()),
         ];
         let folder = |key, label, fallback, cx: &mut Context<Self>| {
             let words = words.clone();
@@ -308,6 +323,7 @@ impl SettingsView {
             agents,
             mcp,
             servers,
+            tools,
             translation: cx.new(|cx| TranslationSection::new(words.clone(), cx)),
             keys: cx.new(|_| KeysSection::new(words.clone())),
             search: cx.new(|cx| SearchSection::new(words.clone(), cx)),
@@ -381,6 +397,7 @@ impl SettingsView {
         self.agents.update(cx, AgentsSection::reread);
         self.mcp.update(cx, McpSection::reread);
         self.servers.update(cx, ServersSection::reread);
+        self.tools.update(cx, ToolsSection::reread);
         self.translation.update(cx, TranslationSection::reread);
         self.keys.update(cx, KeysSection::reread);
         self.search.update(cx, SearchSection::reread);
@@ -404,6 +421,7 @@ impl SettingsView {
         lines.extend(self.general.read(cx).described(cx));
         lines.extend(self.mcp.read(cx).described(cx));
         lines.extend(self.servers.read(cx).described(cx));
+        lines.extend(self.tools.read(cx).described(cx));
         lines.push(self.translation.read(cx).described(cx));
         lines.push(self.keys.read(cx).described());
         lines.push(self.search.read(cx).described(cx));
@@ -423,6 +441,7 @@ impl SettingsView {
         self.agents.update(cx, AgentsSection::save_all);
         self.mcp.update(cx, McpSection::save_all);
         self.servers.update(cx, ServersSection::save_all);
+        self.tools.update(cx, ToolsSection::save_all);
         self.translation.update(cx, TranslationSection::keep_typed);
         self.search.update(cx, SearchSection::keep_typed);
         self.phone.update(cx, PhoneSection::keep_typed);
@@ -707,6 +726,7 @@ impl SettingsView {
             Pane::Mcp => self.mcp.clone().into_any_element(),
             Pane::Translation => self.translation.clone().into_any_element(),
             Pane::Servers => self.servers.clone().into_any_element(),
+            Pane::Tools => self.tools.clone().into_any_element(),
             Pane::Keys => form::rows()
                 .child(self.keys.clone())
                 .child(self.search.clone())
@@ -729,6 +749,7 @@ impl Render for SettingsView {
                 self.servers
                     .update(cx, |servers, cx| servers.list(window, cx)),
             ),
+            Pane::Tools => Some(self.tools.update(cx, |tools, cx| tools.list(window, cx))),
             Pane::General | Pane::Mcp | Pane::Translation | Pane::Keys | Pane::Phone => None,
         };
         let title = list.is_none().then(|| words.title(self.pane.title()));

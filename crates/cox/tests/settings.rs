@@ -4,7 +4,8 @@
 //! again, and taken out of the file as it is emptied. The agents and the
 //! language servers are each a list beside it and the detail of the one
 //! chosen there: whether Cox uses it, and which of its programs on this
-//! machine runs it.
+//! machine runs it. The tools are such a list too, of which only what
+//! runs is chosen.
 
 #[expect(dead_code, reason = "these tests use only part of the fake agent")]
 mod fake_agent;
@@ -13,8 +14,9 @@ mod fake_daemon;
 use coxd::testing::scratch;
 use coxd::testing::waits;
 
+use std::collections::HashMap;
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use cox::settings::view::SettingsView;
 use cox::settings::window::AppAgents;
@@ -142,6 +144,7 @@ fn each_item_of_the_list_shows_its_pane_and_hides_the_others(cx: &mut TestAppCon
             "translation-language",
         ),
         ("settings-nav-servers", "Language servers", "servers-filter"),
+        ("settings-nav-tools", "Tools", "tools-rescan"),
         ("settings-nav-keys", "Keys & search", "vim-switch"),
         ("settings-nav-phone", "Phone", "phone-switch"),
     ];
@@ -866,4 +869,225 @@ fn the_servers_pane_turns_a_server_off_and_keeps_adds_and_removes_one_of_the_hum
     assert_eq!(servers_kept(), json!({}));
     let said = servers_said(cx, &settings);
     assert!(!said.iter().any(|line| line.contains("zls")), "{said:#?}");
+}
+
+/// What the Tools pane says of itself.
+fn tools_said(cx: &mut VisualTestContext, settings: &Entity<SettingsView>) -> Vec<String> {
+    let said = described(cx, settings);
+    let of_tools = said.into_iter().filter(|line| line.starts_with("Tool"));
+    of_tools.collect()
+}
+
+/// Has the tools looked for, from now on, on a machine of the test's own
+/// that has nothing but the folders of `bin` named `on_path`, on its
+/// `PATH`, and what `variables` its environment sets.
+fn machine(bin: &Path, on_path: &[&str], variables: &[(&str, &Path)]) {
+    let own = scratch::made("settings-tools-machine");
+    let path = std::env::join_paths(on_path.iter().map(|folder| bin.join(folder))).unwrap();
+    let variables: HashMap<String, OsString> = variables
+        .iter()
+        .map(|(name, value)| ((*name).to_owned(), value.into()))
+        .collect();
+    coxd::tools::look_on_this_thread(Some(coxd::tools::Around {
+        path: Some(path),
+        home: Some(own.join("home")),
+        root: own.join("root"),
+        variables,
+    }));
+}
+
+/// The `quint` that runs, as what tries a model would start it.
+fn quint_that_runs() -> Option<PathBuf> {
+    let binary = coxd::tools::Tool::Quint.here();
+    binary.running().map(|runs| runs.path.clone())
+}
+
+/// Three `quint`s in a folder of the test's own, the first two on the
+/// `PATH` of the machine the tools are looked for on from now on.
+fn quints() -> [PathBuf; 3] {
+    let bin = scratch::made("settings-tools-bin");
+    let quints = ["first", "second", "third"].map(|at| bin.join(at).join("quint"));
+    for (quint, says) in quints.iter().zip(["0.26.0", "quint 0.30.0", "0.31.0"]) {
+        program(quint, says);
+    }
+    machine(&bin, &["first", "second"], &[]);
+    quints
+}
+
+#[gpui::test]
+fn the_tools_pane_lists_every_one_found_of_a_tool_and_runs_the_one_chosen(cx: &mut TestAppContext) {
+    let [first, second, _] = quints();
+    let (workspace, cx) = open_window(cx, &json!({}));
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-tools");
+
+    // The five tools, each with how it stands on this machine, in a list
+    // that turns nothing on or off and takes none of the human's own.
+    let [at_first, at_second] = [&first, &second].map(|file| shortened(file));
+    let said = tools_said(cx, &settings);
+    let listed: Vec<&String> = said
+        .iter()
+        .filter(|line| line.contains(" TOOLS: "))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            "Tool \"ael\" TOOLS: Not installed",
+            "Tool \"kcl\" TOOLS: Not installed",
+            &format!("Tool \"quint\" TOOLS: PATH, runs {at_first}"),
+            "Tool \"apalache.jar\" TOOLS: quint, runs Fetched as it runs",
+            "Tool \"java\" TOOLS: Not installed",
+        ]
+    );
+    assert_eq!(line(&said, "Tool shown"), "Tool shown: \"ael\", 0 found");
+    for (control, there) in [
+        ("tools-rescan", true),
+        ("tools-install", true),
+        ("tools-filter", false),
+        ("tools-custom", false),
+        ("tools-switch-quint", false),
+    ] {
+        assert_eq!(drawn(cx, control), there, "{control}");
+    }
+    let (nav, list) = (
+        cx.debug_bounds("settings-nav").unwrap(),
+        cx.debug_bounds("tools-list").unwrap(),
+    );
+    assert_eq!((nav.right(), list.size.width), (list.left(), px(310.)));
+
+    // Quint: what npm has, then every one on the PATH, the first in use.
+    click(cx, &workspace, "tools-item-quint");
+    let said = tools_said(cx, &settings);
+    assert_eq!(line(&said, "Tool shown"), "Tool shown: \"quint\", 2 found");
+    let candidates = |said: &[String]| -> Vec<String> {
+        let candidates = said
+            .iter()
+            .filter(|line| line.starts_with("Tool candidate"));
+        candidates.cloned().collect()
+    };
+    assert_eq!(
+        candidates(&said),
+        [
+            "Tool candidate 0: npx Fetched as it runs".to_owned(),
+            format!("Tool candidate 1: PATH 0.26.0 {at_first} (in use)"),
+            format!("Tool candidate 2: PATH 0.30.0 {at_second}"),
+        ]
+    );
+    assert_eq!(quint_that_runs(), Some(first.clone()));
+
+    // A click on another has it run from then on.
+    click(cx, &workspace, "tools-candidate-2");
+    assert_eq!(
+        kept(),
+        json!({"binaries": {"tools": {"quint": second.to_str().unwrap()}}})
+    );
+    let said = tools_said(cx, &settings);
+    assert_eq!(
+        line(&said, "Tool candidate 2:"),
+        format!("Tool candidate 2: PATH 0.30.0 {at_second} (in use)")
+    );
+    assert_eq!(
+        line(&said, "Tool \"quint\""),
+        format!("Tool \"quint\" TOOLS: PATH, runs {at_second}")
+    );
+    assert_eq!(quint_that_runs(), Some(second.clone()));
+
+    click(cx, &workspace, "tools-candidate-0");
+    assert_eq!(kept(), json!({"binaries": {"tools": {"quint": "managed"}}}));
+    let said = tools_said(cx, &settings);
+    assert_eq!(
+        line(&said, "Tool \"quint\""),
+        "Tool \"quint\" TOOLS: npx, runs Fetched as it runs"
+    );
+    assert_eq!(quint_that_runs(), None);
+}
+
+#[gpui::test]
+fn a_path_under_override_runs_a_tool_until_it_is_emptied(cx: &mut TestAppContext) {
+    let [first, _, third] = quints();
+    let [at_first, at_third] = [&first, &third].map(|file| shortened(file));
+    let (workspace, cx) = open_window(cx, &json!({}));
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-tools");
+    click(cx, &workspace, "tools-item-quint");
+
+    // The path of one found nowhere is kept, and it is listed with the
+    // others, in use.
+    click(cx, &workspace, "tools-override");
+    fill(cx, &workspace, "tool-path", third.to_str().unwrap());
+    assert_eq!(
+        kept(),
+        json!({"binaries": {"tools": {"quint": third.to_str().unwrap()}}})
+    );
+    let said = tools_said(cx, &settings);
+    assert_eq!(line(&said, "Tool shown"), "Tool shown: \"quint\", 3 found");
+    assert_eq!(
+        line(&said, "Tool candidate 3:"),
+        format!("Tool candidate 3: Chosen 0.31.0 {at_third} (in use)")
+    );
+    assert_eq!(
+        line(&said, "Tool override"),
+        format!("Tool override: {at_third:?}")
+    );
+    assert_eq!(
+        line(&said, "Tool \"quint\""),
+        format!("Tool \"quint\" TOOLS: Found, runs {at_third}")
+    );
+    assert_eq!(quint_that_runs(), Some(third.clone()));
+
+    // What is no program is not kept, and the row says so.
+    let gone = third.with_file_name("gone");
+    fill(cx, &workspace, "tool-path", gone.to_str().unwrap());
+    let said = tools_said(cx, &settings);
+    assert_eq!(line(&said, "Tool told"), "Tool told: No program is there.");
+    assert_eq!(quint_that_runs(), Some(third));
+
+    // Emptied, the choice goes from the file, and the first runs again.
+    fill(cx, &workspace, "tool-path", "");
+    assert_eq!(kept(), json!({}));
+    let said = tools_said(cx, &settings);
+    assert_eq!(line(&said, "Tool shown"), "Tool shown: \"quint\", 2 found");
+    assert_eq!(
+        line(&said, "Tool candidate 1:"),
+        format!("Tool candidate 1: PATH 0.26.0 {at_first} (in use)")
+    );
+    assert_eq!(quint_that_runs(), Some(first));
+}
+
+#[gpui::test]
+fn the_one_an_environment_variable_names_runs_whatever_is_clicked(cx: &mut TestAppContext) {
+    let bin = scratch::made("settings-tools-named");
+    let [named, found] = ["named", "found"].map(|at| bin.join(at).join("ael"));
+    program(&named, "ael 0.3.1");
+    program(&found, "ael 0.3.0");
+    machine(&bin, &["found"], &[("COX_AEL_BIN", &named)]);
+    let (workspace, cx) = open_window(cx, &json!({}));
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-tools");
+
+    let shown = |cx: &mut VisualTestContext| {
+        let said = tools_said(cx, &settings);
+        assert_eq!(
+            line(&said, "Tool \"ael\""),
+            format!(
+                "Tool \"ael\" TOOLS: COX_AEL_BIN, runs {}",
+                shortened(&named)
+            )
+        );
+        assert_eq!(
+            line(&said, "Tool candidate 0:"),
+            format!(
+                "Tool candidate 0: COX_AEL_BIN 0.3.1 {} (in use)",
+                shortened(&named)
+            )
+        );
+        assert_eq!(
+            line(&said, "Tool candidate 1:"),
+            format!("Tool candidate 1: PATH 0.3.0 {}", shortened(&found))
+        );
+    };
+    shown(cx);
+    click(cx, &workspace, "tools-candidate-1");
+    shown(cx);
+    assert_eq!(kept(), json!({}));
 }

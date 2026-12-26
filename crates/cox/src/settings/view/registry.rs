@@ -13,6 +13,10 @@
 //! `Custom…` shows the fields of one of their own in place of the
 //! detail ([`Selection`]).
 //!
+//! A pane of things that are neither turned on nor the human's own, as
+//! the tools are, has a plain list ([`Registry::plain`]): no filter, no
+//! `Custom…` and no switches, all of them under one heading.
+//!
 //! A pane owns its items and what a click does to them ([`Registered`]),
 //! and holds a [`Registry`] for what every such pane keeps: what is
 //! chosen, what was found, and what is being installed. Looking for
@@ -61,6 +65,10 @@ pub enum State {
     Fetched(String),
     /// A program on the `PATH` runs it.
     Path,
+    /// The one this environment variable names runs it.
+    Named(&'static str),
+    /// One found somewhere else on this machine runs it.
+    Found,
     /// The program Cox downloaded runs it.
     Installed,
 }
@@ -71,13 +79,14 @@ impl State {
     #[must_use]
     pub fn of(binary: &Binary, failed: bool) -> Self {
         let runs = match (binary.runs, &binary.managed) {
-            (Runs::At(at), _) => binary.candidates.get(at).map(|candidate| {
-                if candidate.source == Source::Managed {
-                    Self::Installed
-                } else {
-                    Self::Path
-                }
-            }),
+            (Runs::At(at), _) => {
+                (binary.candidates.get(at)).map(|candidate| match candidate.source {
+                    Source::Managed => Self::Installed,
+                    Source::Variable(variable) => Self::Named(variable),
+                    Source::Other(_) => Self::Found,
+                    _ => Self::Path,
+                })
+            }
             (
                 Runs::Managed,
                 Managed::Download {
@@ -101,6 +110,8 @@ impl State {
             Self::NotInstalled => "Not installed",
             Self::Fetched(runner) => runner,
             Self::Path => "PATH",
+            Self::Named(variable) => variable,
+            Self::Found => "Found",
             Self::Installed => "Installed",
         }
     }
@@ -109,7 +120,9 @@ impl State {
         match self {
             Self::DownloadFailed => Tone::Failed,
             Self::NotInstalled => Tone::Asks,
-            Self::Fetched(_) | Self::Path | Self::Installed => Tone::Well,
+            Self::Fetched(_) | Self::Path | Self::Named(_) | Self::Found | Self::Installed => {
+                Tone::Well
+            }
         }
     }
 }
@@ -160,8 +173,9 @@ pub trait Registered: Sized + 'static {
     /// Shows `selection` in the detail.
     fn show(&mut self, selection: Selection, window: &mut Window, cx: &mut Context<Self>);
 
-    /// Turns the item of `key` on, or off.
-    fn switch(&mut self, key: &str, on: bool, cx: &mut Context<Self>);
+    /// Turns the item of `key` on, or off. A pane whose list is plain
+    /// has no switches, and leaves it.
+    fn switch(&mut self, _key: &str, _on: bool, _cx: &mut Context<Self>) {}
 
     /// Has `choice` run the item of `key` from now on.
     fn choose(&mut self, key: &str, choice: Choice, cx: &mut Context<Self>);
@@ -174,8 +188,9 @@ pub trait Registered: Sized + 'static {
     /// [`Registry::install`]).
     fn install(&mut self, key: &str, cx: &mut Context<Self>);
 
-    /// Adds the item the fields of `Custom` describe.
-    fn add(&mut self, cx: &mut Context<Self>);
+    /// Adds the item the fields of `Custom` describe. A pane whose list
+    /// is plain has no `Custom…`, and leaves it.
+    fn add(&mut self, _cx: &mut Context<Self>) {}
 }
 
 /// What a pane keeps of its list and its detail.
@@ -185,6 +200,9 @@ pub struct Registry {
     /// What an item is called in what the pane tells of itself, as
     /// `Agent`.
     noun: &'static str,
+    /// What the one group of a plain list is called, when the list is
+    /// plain.
+    plain: Option<&'static str>,
     filter: Entity<LineInput>,
     /// What the detail shows: the first item, until the human chooses.
     selection: Option<Selection>,
@@ -220,6 +238,7 @@ impl Registry {
         Self {
             prefix,
             noun,
+            plain: None,
             filter,
             selection: None,
             back: None,
@@ -230,6 +249,14 @@ impl Registry {
             overriding: false,
             _filtered: filtered,
         }
+    }
+
+    /// The same, with a plain list: no filter, no `Custom…` and no
+    /// switches, every item under the one heading `group`.
+    #[must_use]
+    pub fn plain(mut self, group: &'static str) -> Self {
+        self.plain = Some(group);
+        self
     }
 
     /// What the detail shows of `items`: what the human chose, while it
@@ -370,13 +397,15 @@ impl Registry {
     }
 
     /// `items` as the list groups them: those Cox uses, then the rest,
-    /// each with what its group is called.
-    fn groups<'a>(&self, items: &'a [Item], cx: &App) -> [(&'static str, Vec<&'a Item>); 2] {
-        let (enabled, available) = items
-            .iter()
-            .filter(|item| self.shows(item, cx))
-            .partition(|item| item.switch != Switch::Off);
-        [("ENABLED", enabled), ("AVAILABLE", available)]
+    /// each with what its group is called, or all of them as the one
+    /// group of a plain list.
+    fn groups<'a>(&self, items: &'a [Item], cx: &App) -> Vec<(&'static str, Vec<&'a Item>)> {
+        let shown = items.iter().filter(|item| self.shows(item, cx));
+        if let Some(group) = self.plain {
+            return vec![(group, shown.collect())];
+        }
+        let (enabled, available) = shown.partition(|item| item.switch != Switch::Off);
+        vec![("ENABLED", enabled), ("AVAILABLE", available)]
     }
 
     /// A selector of the pane's, as `agents-filter`.
@@ -384,17 +413,11 @@ impl Registry {
         format!("{}-{what}", self.prefix).into()
     }
 
-    /// The list: the filter and `Custom…` over `items`, by group, the
-    /// one the detail shows lit.
-    pub fn list<S: Registered>(
-        &self,
-        items: &[Item],
-        window: &Window,
-        cx: &mut Context<S>,
-    ) -> AnyElement {
+    /// The filter and `Custom…`, over the list.
+    fn above<S: Registered>(&self, window: &Window, cx: &mut Context<S>) -> Div {
         let focused = self.filter.focus_handle(cx).is_focused(window);
         let filter = self.id("filter");
-        let head = div()
+        div()
             .flex_shrink_0()
             .pl_4()
             .pr_3()
@@ -420,7 +443,18 @@ impl Registry {
                 .on_hint_click(cx.listener(|owner, _, window, cx| {
                     owner.show(Selection::Custom, window, cx);
                 })),
-            );
+            )
+    }
+
+    /// The list: the filter and `Custom…`, unless it is plain, over
+    /// `items`, by group, the one the detail shows lit.
+    pub fn list<S: Registered>(
+        &self,
+        items: &[Item],
+        window: &Window,
+        cx: &mut Context<S>,
+    ) -> AnyElement {
+        let head = self.plain.is_none().then(|| self.above(window, cx));
         let shown = self.selection(items);
         let mut rows = div()
             .id(self.id("items"))
@@ -429,6 +463,7 @@ impl Registry {
             .overflow_y_scroll()
             .px_2()
             .pb(px(10.))
+            .when(head.is_none(), |rows| rows.pt(px(10.)))
             .flex()
             .flex_col();
         for (at, (group, items)) in self.groups(items, cx).into_iter().enumerate() {
@@ -466,7 +501,7 @@ impl Registry {
             .flex_col()
             .border_r_1()
             .border_color(rgb(BORDER))
-            .child(head)
+            .children(head)
             .child(rows)
             .into_any_element()
     }
@@ -538,7 +573,11 @@ impl Registry {
                     ),
             )
             .children(state)
-            .child(self.switch(item, "switch", cx))
+            .children(
+                self.plain
+                    .is_none()
+                    .then(|| self.switch(item, "switch", cx)),
+            )
             .on_hint_click(cx.listener(move |owner, _, window, cx| {
                 owner.show(Selection::Item(key.clone()), window, cx);
             }))
@@ -584,12 +623,21 @@ impl Registry {
         )
     }
 
-    /// The `BINARY` of the item of `key`: how many programs were found of
-    /// it, `Rescan`, and a row for each, the one that runs lit; or, with
-    /// none, that none was found, and what installs one, if Cox can.
-    pub fn programs<S: Registered>(&self, key: &str, words: &mut Part, cx: &mut Context<S>) -> Div {
+    /// The programs of the item of `key`, under `heading`, as `BINARY`:
+    /// how many were found of it, `Rescan`, and a row for each, the one
+    /// that runs lit; or, with none, that none was found, and what
+    /// installs one, if Cox can. While an environment variable says which
+    /// runs, the others are dimmed, and a click on one does nothing.
+    pub fn programs<S: Registered>(
+        &self,
+        key: &str,
+        heading: &str,
+        words: &mut Part,
+        cx: &mut Context<S>,
+    ) -> Div {
         let binary = self.binary(key);
-        let heading = words.heading("BINARY");
+        let heading = words.heading(heading);
+        let fixed = binary.is_some_and(|binary| binary.named().is_some());
         let found = binary.map(|binary| {
             let just_now = self.rescanned.as_deref() == Some(key);
             div()
@@ -626,7 +674,7 @@ impl Registry {
             .bg(rgb(PANE))
             .overflow_hidden();
         for (at, row) in rows.iter().enumerate() {
-            list = list.child(self.candidate(key, at, row, words, cx));
+            list = list.child(self.candidate(key, at, row, fixed, words, cx));
         }
         if rows.is_empty() {
             list = list.child(self.none_found(key, cx));
@@ -639,12 +687,14 @@ impl Registry {
     }
 
     /// The row of `row`, the program at `at` among those of the item of
-    /// `key`, which a click has run it.
+    /// `key`, which a click has run it, unless `fixed` says that no click
+    /// changes which runs.
     fn candidate<S: Registered>(
         &self,
         key: &str,
         at: usize,
         row: &Row,
+        fixed: bool,
         words: &mut Part,
         cx: &mut Context<S>,
     ) -> Stateful<Div> {
@@ -680,6 +730,8 @@ impl Registry {
             .map(|line| {
                 if row.runs {
                     line.bg(rgba(ACCENT_TINT))
+                } else if fixed {
+                    line.opacity(0.5)
                 } else {
                     line.cursor_pointer()
                         .hover(|style| style.bg(rgb(HOVER)))
@@ -1019,10 +1071,27 @@ fn rows(binary: &Binary) -> Vec<Row> {
 /// draws.
 #[must_use]
 pub fn versioned(binaries: Vec<(String, Binary)>) -> HashMap<String, Binary> {
+    asked(binaries, |_, binary| binary.versioned())
+}
+
+/// `binaries`, each by its key, as `ask` answers it, of its key and what
+/// it is, all asked at once: with the versions of its programs, which
+/// `ask` runs them for, so it is not for where the window draws.
+#[must_use]
+pub fn asked(
+    binaries: Vec<(String, Binary)>,
+    ask: impl Fn(&str, Binary) -> Binary + Sync,
+) -> HashMap<String, Binary> {
+    let ask = &ask;
     std::thread::scope(|scope| {
         let asked: Vec<_> = binaries
             .into_iter()
-            .map(|(key, binary)| scope.spawn(move || (key, binary.versioned())))
+            .map(|(key, binary)| {
+                scope.spawn(move || {
+                    let binary = ask(&key, binary);
+                    (key, binary)
+                })
+            })
             .collect();
         asked
             .into_iter()
@@ -1170,6 +1239,26 @@ mod tests {
                 false,
                 State::Installed,
             ),
+            // One an environment variable names runs it, or one found
+            // off the PATH.
+            (
+                binary(
+                    vec![candidate("/named/tool", Source::Variable("COX_TOOL"))],
+                    download(true),
+                    Runs::At(0),
+                ),
+                false,
+                State::Named("COX_TOOL"),
+            ),
+            (
+                binary(
+                    vec![candidate("/jdks/21/bin/tool", Source::Other("JDK"))],
+                    Managed::None,
+                    Runs::At(0),
+                ),
+                false,
+                State::Found,
+            ),
             // What ran is gone since.
             (
                 binary(vec![], Managed::None, Runs::At(0)),
@@ -1198,6 +1287,11 @@ mod tests {
             ("uvx".to_owned(), Tone::Well)
         );
         assert_eq!(said(State::Path), ("PATH".to_owned(), Tone::Well));
+        assert_eq!(
+            said(State::Named("JAVA_HOME")),
+            ("JAVA_HOME".to_owned(), Tone::Well)
+        );
+        assert_eq!(said(State::Found), ("Found".to_owned(), Tone::Well));
         assert_eq!(said(State::Installed), ("Installed".to_owned(), Tone::Well));
     }
 
