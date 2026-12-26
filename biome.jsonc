@@ -44,6 +44,7 @@
         "globals": [
           "askOf",
           "asksNow",
+          "closeHabits",
           "detailsOf",
           "entriesOf",
           "gathers",
@@ -59,7 +60,7 @@
     },
     {
       "includes": ["crates/coxd/src/daemon/phone/habits.js"],
-      "javascript": { "globals": ["act", "el", "settle", "thread"] }
+      "javascript": { "globals": ["act", "draw", "el", "openSheet", "settle", "shut", "thread"] }
     },
     // Cox's own tabs are classic scripts too: each takes `follow` from
     // the `poll.js` its page loads before it, which no script of that

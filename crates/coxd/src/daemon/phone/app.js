@@ -64,6 +64,7 @@ const head = {
   seg: document.getElementById("seg"),
   plan: document.getElementById("plan"),
   pulse: document.getElementById("pulse"),
+  controls: document.getElementById("controls"),
   lost: document.getElementById("lost"),
   more: document.getElementById("more-button"),
   moreMenu: document.getElementById("more-menu"),
@@ -137,9 +138,12 @@ let details = null;
 // take is said. A card stays while its entry is the same, so that what
 // the human picked and wrote on it outlasts the page drawing again.
 let queue = null;
-// The pills over the conversation, as last drawn: they stay while they
+// The pills under the head's bar, as last drawn: they stay while they
 // say the same (see `samePills`).
 let pillsDrawn = null;
+// The sheet of the wakes the standing thread booked, while it is open:
+// its node, the wake whose row is lit, if one is, and what it drew.
+let wakes = null;
 // How long until the page reads again an entry a trigger still gathers
 // for, in milliseconds.
 const GATHERS_EVERY = 2000;
@@ -521,12 +525,10 @@ function connect(again = false) {
       entries: [], unread: [], from: 0, tag: null, state: null, steers: false, title: null, goal: null, settings: [], commands: [], came: false,
     };
     contents.clear();
-    closeDetails();
-    closeQueue();
+    closeSheets();
     drawnPlaces = PLACES;
     shownQuiet.clear();
     pulse.sel = null;
-    pulse.lit = null;
     askPulse();
   }
   // Of the entries before those coxd tells first, the page asks for no
@@ -649,6 +651,7 @@ function draw() {
   else drawHome();
   drawDetails();
   drawQueue();
+  drawWakes();
   drawCommands();
   telemetry.drew(chat ? "chat" : "home", from, chat !== null && chat.came);
 }
@@ -824,13 +827,13 @@ function pillWords(row) {
   }
 }
 
-// The wakes the standing thread booked for itself, `wakes`, the one due
+// The wakes the standing thread booked for itself, `booked`, the one due
 // first first: a row each, when it is due, what for, and `Remove`, which
-// takes it back, so that it does not go.
-function bookedWakes(wakes) {
-  return el("div", { class: "booked" }, ...wakes.map((wake) => el("div", {
-    class: pulse.lit === wake.id ? "booked-wake lit" : "booked-wake",
-    "data-booked": wake.id,
+// takes it back, so that it does not go. The row of the wake `lit` is
+// lit.
+function bookedWakes(booked, lit) {
+  return el("div", { class: "booked" }, ...booked.map((wake) => el("div", {
+    class: lit === wake.id ? "booked-wake lit" : "booked-wake",
   },
     el("span", { class: "source" }, "Booked"),
     el("span", { class: "time" }, clock(wake.at)),
@@ -852,9 +855,9 @@ function bookedWakes(wakes) {
 // span shown, `told`, as the page asks, `asked`, read by when they woke,
 // however long the conversation is; the wakes booked are the thread's
 // row's. `sel` is the mark the human tapped, by its key, said in a strip
-// under the lanes; `lit` the wake booked whose row is lit; `jump` the
-// entry the conversation goes to once it is drawn.
-const pulse = { span: 24, pan: 0, told: null, asked: null, sel: null, lit: null, jump: null };
+// under the lanes; `jump` the entry the conversation goes to once it is
+// drawn.
+const pulse = { span: 24, pan: 0, told: null, asked: null, sel: null, jump: null };
 const HOUR = 3600e3;
 const LANES = ["Schedule", "Booked", "Chats"];
 const CAME = { found: "Found", quiet: "Nothing found", due: "Due", works: "At work" };
@@ -917,25 +920,19 @@ function pulseMarks(row, now) {
   return marks.sort((a, b) => a.at - b.at);
 }
 
-// Goes where `mark` goes: the turn of a wake that found something, in
-// the conversation; the run of quiet wakes one that found nothing is of,
-// opened there; the row of a wake booked, lit.
+// Goes where `mark` goes in the conversation: the turn of a wake that
+// found something; the run of quiet wakes one that found nothing is of,
+// opened there.
 async function pulseGo(mark) {
-  pulse.lit = null;
-  if (mark.booked !== undefined) {
-    pulse.lit = mark.booked;
-    pulse.jump = { booked: mark.booked };
-  } else if (mark.entry !== undefined) {
-    // Of a long conversation, the page holds the last entries: it reads
-    // back to the wake's.
-    const reading = chat;
-    while (chat === reading && reading.from > mark.entry) {
-      if (!(await readEarlier())) break;
-    }
-    if (chat !== reading) return;
-    if (mark.came === "quiet") shownQuiet.add(mark.entry);
-    pulse.jump = { entry: mark.entry };
+  // Of a long conversation, the page holds the last entries: it reads
+  // back to the wake's.
+  const reading = chat;
+  while (chat === reading && reading.from > mark.entry) {
+    if (!(await readEarlier())) break;
   }
+  if (chat !== reading) return;
+  if (mark.came === "quiet") shownQuiet.add(mark.entry);
+  pulse.jump = { entry: mark.entry };
   draw();
 }
 
@@ -953,7 +950,7 @@ function pulseDetail(mark) {
       el("span", { class: "line" }, mark.line || ""),
       mark.entry !== undefined
         ? el("button", { type: "button", class: "pulse-chip", onclick: () => pulseGo(mark) }, "Show") : null,
-      el("button", { type: "button", class: "pulse-chip", onclick: () => { pulse.sel = null; pulse.lit = null; draw(); } }, "Hide")));
+      el("button", { type: "button", class: "pulse-chip", onclick: () => { pulse.sel = null; draw(); } }, "Hide")));
 }
 
 // `node`, with `value` as the `side` of its style it is placed by: the
@@ -1018,9 +1015,9 @@ function drawPulse(row) {
       "aria-label": `${clock(mark.at)} ${mark.lane} ${CAME[mark.came]}`,
       onclick: () => {
         pulse.sel = mark.key;
-        pulse.lit = null;
-        // A wake booked lights its row at once: what a tap on it is for.
-        if (mark.booked !== undefined) pulseGo(mark);
+        // A wake booked opens the wakes booked at once, its row lit: what
+        // a tap on it is for.
+        if (mark.booked !== undefined) openWakes(mark.booked);
         else draw();
       },
     }, el("i", {})), "left", along(mark.at))),
@@ -1042,14 +1039,12 @@ function drawPulse(row) {
 
 // Once the conversation is drawn, goes where the ruler was asked to: to
 // the row of a wake, or of a run of quiet wakes, by the place of its
-// entry, or to the row of a wake booked, which it marks a moment.
+// entry, which it marks a moment.
 function pulseJump() {
   const jump = pulse.jump;
   if (!jump) return;
   pulse.jump = null;
-  const to = jump.booked !== undefined
-    ? main.querySelector(`[data-booked="${jump.booked}"]`)
-    : main.querySelector(`[data-wake="${jump.entry}"]`) || main.querySelector(`[data-run~="${jump.entry}"]`);
+  const to = main.querySelector(`[data-wake="${jump.entry}"]`) || main.querySelector(`[data-run~="${jump.entry}"]`);
   if (!to) return;
   const under = document.getElementById("head").offsetHeight;
   window.scrollTo(0, window.scrollY + to.getBoundingClientRect().top - under - 10);
@@ -1069,6 +1064,7 @@ function clock(at) {
 
 function drawHead(row) {
   drawPulse(chat && chat.thread ? row : null);
+  drawControls(chat ? row : null);
   // The top's head shows over each of its sides, the thread's too.
   const top = !chat || chat.thread;
   const listed = thread();
@@ -1129,19 +1125,55 @@ function drawHead(row) {
   drawPlan();
 }
 
+// The pills under the head's bar, of the conversation of `row`, or none
+// where no conversation shows. They stay there while the conversation
+// scrolls, as the window keeps them in its head: at its end, where the
+// human reads, as at its start. Of the standing thread: how it stands,
+// which opens the wakes it booked; its queue, while chats are in it; and
+// the human's habits. Of each conversation: its agent and session.
+function drawControls(row) {
+  const pills = [];
+  if (row && chat.thread) {
+    pills.push(standsControl(row));
+    const queued = queueOf(row);
+    if (queued.length) pills.push(queueControl(queued));
+  }
+  // The habits are the thread's: they close where it shows no more.
+  const kept = habits(row && chat.thread ? row : null);
+  if (kept) pills.push(kept);
+  // Before the chats are listed there is no pill: nothing stands for it.
+  const session = row ? pill(row) : null;
+  if (session) pills.push(session);
+  head.controls.hidden = !pills.length;
+  settle(head.controls, pills.length ? [samePills(el("div", { class: "pills" }, pills))] : []);
+}
+
 // The agent the chat talks to and what its session is set to, as the
 // window's pill names them.
 function pill(row) {
-  const agent = row && listing.agents && listing.agents[row.agent];
+  const agent = listing.agents && listing.agents[row.agent];
   const set = chat.settings.map((setting) => {
     const choice = setting.choices.find((one) => one.id === setting.value);
     return choice ? choice.name : setting.value;
   });
   if (!agent && !set.length) return null;
   const said = [agent, ...set].filter(Boolean).join(" · ");
-  if (!chat.settings.length) return el("div", { class: "pills" }, el("span", { class: "pill" }, said));
-  return el("div", { class: "pills" },
-    el("button", { type: "button", class: "pill", "aria-label": `Session: ${said}`, onclick: () => openSettings(agent) }, said));
+  if (!chat.settings.length) return el("span", { class: "pill session" }, said);
+  return el("button", { type: "button", class: "pill session", "aria-label": `Session: ${said}`, onclick: () => openSettings(agent) }, said);
+}
+
+// How the standing thread of `row` stands: when it wakes next. While it
+// has wakes booked, it counts them, and opens them.
+function standsControl(row) {
+  const booked = (row.wakes || []).length;
+  if (!booked) return el("span", { class: "pill stands" }, pillWords(row));
+  return el("button", {
+    type: "button",
+    class: "pill stands",
+    "aria-haspopup": "dialog",
+    "aria-label": `${pillWords(row)} · ${booked} booked`,
+    onclick: () => openWakes(null),
+  }, pillWords(row), el("span", { class: "count" }, String(booked)));
 }
 
 // What the agent lets the human choose of the chat's session, as the
@@ -1518,22 +1550,7 @@ function drawChat() {
   }
   const atEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 40;
   const agent = (row && listing.agents && listing.agents[row.agent]) || "Agent";
-  // Before the chats are listed there is no pill: nothing stands for it.
-  let pills = pill(row);
-  // How the standing thread stands, before its agent, whose pill gives
-  // way to it: when it wakes next.
-  if (chat.thread && row) {
-    const stands = el("span", { class: "pill stands" }, pillWords(row));
-    if (pills) pills.prepend(stands);
-    else pills = el("div", { class: "pills" }, stands);
-    const queued = queueOf(row);
-    if (queued.length) stands.after(queueControl(queued));
-  }
-  const nodes = pills ? [samePills(pills)] : [];
-  // The wakes the thread booked that did not go yet, each with what takes
-  // it back.
-  if (chat.thread && row && row.wakes && row.wakes.length) nodes.push(bookedWakes(row.wakes));
-  if (chat.thread && row) nodes.push(habits(row));
+  const nodes = [];
   const goal = goalBar(chat.goal);
   if (goal) nodes.push(goal);
   if (!chat.came) nodes.push(el("p", { class: "empty" }, "Reading the conversation…"));
@@ -2316,9 +2333,11 @@ function openSheet(id, label) {
 function closeSheets() {
   closeDetails();
   closeQueue();
+  closeHabits();
+  closeWakes();
 }
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || !(details || queue)) return;
+  if (event.key !== "Escape" || !document.querySelector(".foot-sheet")) return;
   closeSheets();
   redraw();
 });
@@ -2479,6 +2498,41 @@ function reportOf(report, ...more) {
 function samePills(pills) {
   if (!pillsDrawn || pillsDrawn.outerHTML !== pills.outerHTML) pillsDrawn = pills;
   return pillsDrawn;
+}
+
+// Opens the wakes the standing thread booked in a sheet (see
+// `openSheet`), the row of the wake `lit` lit, as a mark of the ruler
+// asks.
+function openWakes(lit) {
+  wakes = { node: openSheet("wakes", "Booked wakes"), lit, told: null };
+  draw();
+}
+
+function closeWakes() {
+  if (!wakes) return;
+  shut(wakes.node);
+  wakes = null;
+}
+
+// Draws the wakes booked that are open as coxd lists them now: they stay
+// while they say the same, as a row made anew under the finger loses the
+// tap it is half through. They close once none is booked, and when the
+// thread shows no more.
+function drawWakes() {
+  if (!wakes) return;
+  const row = chat && chat.thread ? thread() : null;
+  const booked = (row && row.wakes) || [];
+  if (!booked.length) {
+    closeWakes();
+    return;
+  }
+  wakes.node.querySelector(".words").textContent = `Booked wakes ${booked.length}`;
+  const told = JSON.stringify(booked);
+  if (wakes.told === told) return;
+  wakes.told = told;
+  wakes.node.querySelector(".body").replaceChildren(bookedWakes(booked, wakes.lit));
+  const lit = wakes.node.querySelector(".lit");
+  if (lit) lit.scrollIntoView({ block: "nearest" });
 }
 
 // The control of the standing thread's queue, beside how the thread

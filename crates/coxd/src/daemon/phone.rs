@@ -5734,6 +5734,26 @@ mod tests {
             .expect("the page answers in time");
     }
 
+    /// What a conversation is steered with, as its agent's pill and the
+    /// thread's habits, is in the head, under the ruler: the head stays
+    /// while the conversation scrolls, and the page shows a conversation
+    /// from its end.
+    #[test]
+    fn the_page_keeps_the_controls_of_a_conversation_in_its_head() {
+        let page = include_str!("phone/index.html");
+        let at = |part: &str| {
+            page.find(part)
+                .unwrap_or_else(|| panic!("the page lacks {part}"))
+        };
+
+        let head = at("<header id=\"head\">");
+        let pulse = at("<div id=\"pulse\"");
+        let controls = at("<div id=\"controls\"");
+        let end = at("</header>");
+
+        assert!(head < pulse && pulse < controls && controls < end);
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn a_phone_paired_or_not_is_told_to_put_the_page_on_its_home_screen_with_coxs_icon() {
         let local = tokio::task::LocalSet::new();

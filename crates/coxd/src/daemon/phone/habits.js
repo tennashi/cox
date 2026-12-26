@@ -3,12 +3,14 @@
 const HABITS_MOST = 30;
 const HABIT_MOST = 300;
 
-let habitsNow = { at: "closed", fresh: "" };
+let habitsNow = { at: "open", fresh: "" };
 
 let habitsReused = new Map();
 const habitsRoot = document.createElement("div");
 habitsRoot.className = "habits";
 let habitArmed = null;
+
+let habitsSheet = null;
 
 function habitsTo(at, more) {
   clearTimeout(habitArmed);
@@ -17,17 +19,47 @@ function habitsTo(at, more) {
   if (row) habits(row);
 }
 
+function habits(row) {
+  if (!row) {
+    closeHabits();
+    return null;
+  }
+  const all = row.habits || [];
+  if (habitsSheet) {
+    habitsSheet.querySelector(".words").textContent = all.length ? `Habits ${all.length}` : "Habits";
+    settle(habitsSheet.querySelector(".body"), [habitsRoot]);
+    habitList(all);
+  }
+  return el("button", {
+    type: "button",
+    class: "pill kept-habits",
+    "aria-haspopup": "dialog",
+    onclick: () => {
+      habitsSheet = openSheet("habits", "Habits");
+      draw();
+    },
+  }, "Habits", all.length ? el("span", { class: "count" }, String(all.length)) : null);
+}
+
+function closeHabits() {
+  if (!habitsSheet) return;
+  shut(habitsSheet);
+  habitsSheet = null;
+  clearTimeout(habitArmed);
+  habitsNow = { at: "open", fresh: habitsNow.fresh };
+}
+
 function habitRule(text) {
   return text.split(/\s+/).filter(Boolean).join(" ");
 }
 
-function habits(row) {
-  const all = row.habits || [];
+function habitList(all) {
   const now = habitsNow;
   const gone = (now.at === "editing" || now.at === "removing") && !all.some((habit) => habit.id === now.habit);
   if (gone) {
     habitsNow = { at: "open", fresh: now.fresh };
-    return habits(row);
+    habitList(all);
+    return;
   }
   const drawn = new Map();
   const reuse = (key, make) => {
@@ -35,34 +67,21 @@ function habits(row) {
     drawn.set(key, one);
     return one;
   };
-  const open = now.at !== "closed";
-  const nodes = [reuse(`strip ${open} ${all.length}`, () => habitStrip(open, all.length))];
-  if (open) {
-    for (const habit of all) {
-      if (now.at === "editing" && now.habit === habit.id) {
-        const form = reuse(`edit ${habit.id}`, () => habitForm(habit));
-        form.querySelector("textarea").setAttribute("aria-invalid", String(Boolean(now.duplicate)));
-        nodes.push(form);
-      } else {
-        const armed = now.at === "removing" && now.habit === habit.id;
-        nodes.push(reuse(`row ${armed} ${JSON.stringify(habit)}`, () => habitRow(habit, armed)));
-      }
+  const nodes = [];
+  for (const habit of all) {
+    if (now.at === "editing" && now.habit === habit.id) {
+      const form = reuse(`edit ${habit.id}`, () => habitForm(habit));
+      form.querySelector("textarea").setAttribute("aria-invalid", String(Boolean(now.duplicate)));
+      nodes.push(form);
+    } else {
+      const armed = now.at === "removing" && now.habit === habit.id;
+      nodes.push(reuse(`row ${armed} ${JSON.stringify(habit)}`, () => habitRow(habit, armed)));
     }
-    if (all.length < HABITS_MOST) nodes.push(reuse("fresh", () => habitForm(null)));
   }
+  if (all.length < HABITS_MOST) nodes.push(reuse("fresh", () => habitForm(null)));
   habitsReused = drawn;
   settle(habitsRoot, nodes);
   for (const text of habitsRoot.querySelectorAll("textarea")) habitGrow(text);
-  return habitsRoot;
-}
-
-function habitStrip(open, count) {
-  return el("button", {
-    type: "button",
-    class: "habits-strip",
-    "aria-expanded": String(open),
-    onclick: () => habitsTo(open ? "closed" : "open"),
-  }, "Habits", count ? el("span", { class: "count" }, String(count)) : null);
 }
 
 function habitRow(habit, armed) {
