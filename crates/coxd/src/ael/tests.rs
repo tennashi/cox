@@ -1252,7 +1252,10 @@ fn a_repository_without_ael_has_its_contracts_and_maps_as_before() {
     assert_eq!(home.local(), "contracts/order/contract.json");
     assert_eq!(home.model(), folder.path().join("contracts/order/model"));
     let declared = crate::shelf::Home {
-        at: Some("specs/quint/order".to_owned()),
+        by: crate::shelf::By::Ael {
+            spec: folder.path().to_owned(),
+            folder: "specs/quint/order".to_owned(),
+        },
         ..home
     };
     assert_eq!(declared.folder(), folder.path().join("specs/quint/order"));

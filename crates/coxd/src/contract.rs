@@ -1142,14 +1142,17 @@ fn declared_in(place: &Kept, index: usize, kept: &BTreeSet<String>) -> Vec<File>
     if !place.ael.is_backed() {
         return Vec::new();
     }
-    let file = |stem: &str, at: &str, declared| File {
+    let file = |stem: &str, folder: &str, declared| File {
         name: place.name(stem),
         home: Home {
             within: place.within.clone(),
             stem: stem.to_owned(),
-            at: Some(at.to_owned()),
+            by: shelf::By::Ael {
+                spec: place.ael.spec().to_owned(),
+                folder: folder.to_owned(),
+            },
         },
-        path: place.within.join(crate::ael::AEL),
+        path: place.ael.spec().join(crate::ael::AEL),
         before: None,
         place: index,
         declared: Some(declared),
@@ -1206,7 +1209,7 @@ pub(crate) fn stamp_all(sum: &mut Sha256, place: &Kept) {
 /// Adds the files of the contract of `home`, one of `place`, to `sum`,
 /// and the one beside it that is not read.
 fn stamp_home(sum: &mut Sha256, home: &Home, place: &Kept) {
-    if home.at.is_some() {
+    if matches!(home.by, shelf::By::Ael { .. }) {
         sum.update(place.ael.stamp());
     }
     stamp(sum, &home.folder(), |_| true);
