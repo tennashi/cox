@@ -31,9 +31,6 @@ things change often.
 - **Goals.** Give a chat a command that has to pass, such as
   `cargo xtask ci`, or a goal in words that another agent judges. The
   chat keeps working until the goal is met.
-- **Sketches.** Try an idea out in a Git worktree or an empty folder,
-  apart from the project, then keep the result, rewrite it, or throw it
-  away.
 - **Triggers and schedules.** Run checks or agents when a turn ends, when
   a goal is met, and on other events, or open a chat on a schedule.
 - **A wiki.** Agents keep what they learn in Markdown pages (an Obsidian

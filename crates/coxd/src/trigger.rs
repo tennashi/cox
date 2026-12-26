@@ -8,7 +8,6 @@
 //! on: turn.end
 //! when:
 //!   changed: "**/*.rs"
-//!   sketch: skip
 //! by: new
 //! allow: [read:*, search:*, execute:git diff*]
 //! ---
@@ -82,9 +81,6 @@ pub enum On {
         #[serde(skip_serializing_if = "Option::is_none")]
         pages: Option<Vec<String>>,
     },
-    /// A sketch ended, in the chat that goes on with it: `sketch.end`.
-    #[serde(rename = "sketch.end")]
-    SketchEnd,
     /// A chat opened: `chat.open`.
     #[serde(rename = "chat.open")]
     ChatOpen,
@@ -111,7 +107,6 @@ impl On {
             "turn.end" => Ok(Self::TurnEnd),
             "goal.met" => Ok(Self::GoalMet),
             "wiki.written" => Ok(Self::WikiWritten { pages: None }),
-            "sketch.end" => Ok(Self::SketchEnd),
             "chat.open" => Ok(Self::ChatOpen),
             "plan.changed" => Ok(Self::PlanChanged),
             "permission.asked" => Ok(Self::PermissionAsked),
@@ -120,7 +115,7 @@ impl On {
             }
             other => Err(format!(
                 "{other:?} is no event Cox knows: turn.end, goal.met, wiki.written, \
-                 sketch.end, chat.open, plan.changed, permission.asked or schedule"
+                 chat.open, plan.changed, permission.asked or schedule"
             )),
         };
         match value {
@@ -196,7 +191,6 @@ impl On {
             Self::TurnEnd => "turn.end",
             Self::GoalMet => "goal.met",
             Self::WikiWritten { .. } => "wiki.written",
-            Self::SketchEnd => "sketch.end",
             Self::ChatOpen => "chat.open",
             Self::PlanChanged => "plan.changed",
             Self::PermissionAsked => "permission.asked",
@@ -211,16 +205,6 @@ impl On {
     }
 }
 
-/// Whether a trigger runs in a sketch.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum InSketch {
-    /// Not in a sketch.
-    Skip,
-    /// In a sketch only.
-    Only,
-}
-
 /// What has to hold, besides the event, for a trigger to run.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct When {
@@ -228,8 +212,6 @@ pub struct When {
     /// globs from the folder, those that start `!` leaving files out;
     /// `None` runs it whatever changed.
     pub changed: Option<Vec<String>>,
-    /// Whether it runs in a sketch, or in either.
-    pub sketch: Option<InSketch>,
 }
 
 /// Who does what a trigger says.
@@ -367,18 +349,10 @@ impl Trigger {
                     .remove("changed")
                     .map(|changed| changed.values().map_err(|why| format!("changed {why}")))
                     .transpose()?;
-                let sketch = when
-                    .remove("sketch")
-                    .map(|sketch| match sketch.one()? {
-                        "skip" => Ok(InSketch::Skip),
-                        "only" => Ok(InSketch::Only),
-                        other => Err(format!("sketch: {other:?} is neither skip nor only")),
-                    })
-                    .transpose()?;
                 if let Some(other) = when.keys().next() {
                     return Err(format!("when: {other:?} is no condition Cox knows"));
                 }
-                When { changed, sketch }
+                When { changed }
             }
             Some(_) => return Err("when holds no conditions, as changed: \"**/*.rs\"".to_owned()),
         };
@@ -530,16 +504,10 @@ impl Trigger {
         }
     }
 
-    /// Whether it runs on `on`, in a chat that is a sketch as `sketch`
-    /// says, whatever changed.
+    /// Whether it runs on `on`, whatever changed.
     #[must_use]
-    pub fn runs_on(&self, on: &On, sketch: bool) -> bool {
+    pub fn runs_on(&self, on: &On) -> bool {
         self.on.iter().any(|mine| mine.takes(on))
-            && match self.when.sketch {
-                None => true,
-                Some(InSketch::Skip) => !sketch,
-                Some(InSketch::Only) => sketch,
-            }
     }
 
     /// Whether `files`, the paths from the folder that changed since it
@@ -837,7 +805,6 @@ fn set_up(stance: &str, text: &str, allow: &[String], reject: &[String]) -> Setu
             within: None,
         },
         folder: None,
-        sketch: None,
     }
 }
 
@@ -1048,7 +1015,6 @@ pub fn told(
                         "scope": trigger.scope,
                         "on": trigger.on,
                         "changed": trigger.when.changed,
-                        "sketch": trigger.when.sketch,
                         "by": by,
                         "allow": allow,
                         "reject": reject,
@@ -1930,7 +1896,7 @@ mod tests {
     #[test]
     fn reads_a_trigger_an_agent_runs() {
         let trigger = parse(
-            "---\non: turn.end\nwhen:\n  changed: \"**/*.rs\"\n  sketch: skip\nby: new\n\
+            "---\non: turn.end\nwhen:\n  changed: \"**/*.rs\"\nby: new\n\
              allow:\n  - read:*\n  - execute:git diff*\n---\n\nRead the diff.\n",
         )
         .unwrap();
@@ -1939,7 +1905,6 @@ mod tests {
             trigger.when,
             When {
                 changed: Some(vec!["**/*.rs".to_owned()]),
-                sketch: Some(InSketch::Skip),
             }
         );
         assert_eq!(
@@ -1996,29 +1961,35 @@ mod tests {
         let written = |page: &str| On::WikiWritten {
             pages: Some(vec![page.to_owned()]),
         };
-        assert!(wiki.runs_on(&written("research/rust"), false));
-        assert!(!wiki.runs_on(&written("research/rust/1.92"), false));
-        assert!(!wiki.runs_on(&written("gpui-layout"), false));
-        assert!(!wiki.runs_on(&On::TurnEnd, false));
+        assert!(wiki.runs_on(&written("research/rust")));
+        assert!(!wiki.runs_on(&written("research/rust/1.92")));
+        assert!(!wiki.runs_on(&written("gpui-layout")));
+        assert!(!wiki.runs_on(&On::TurnEnd));
         let any = parse(
-            "---\non: [wiki.written, sketch.end, chat.open, plan.changed, permission.asked]\nby: shell\n---\nmake\n",
+            "---\non: [wiki.written, chat.open, plan.changed, permission.asked]\nby: shell\n---\nmake\n",
         )
         .unwrap();
-        assert!(any.runs_on(&written("gpui-layout"), false));
-        assert!(any.runs_on(&On::PlanChanged, false));
-        assert!(any.runs_on(&On::PermissionAsked, false));
-        assert!(any.runs_on(&On::SketchEnd, false));
-        assert!(any.runs_on(&On::ChatOpen, false));
-        assert!(!any.runs_on(&On::GoalMet, false));
+        assert!(any.runs_on(&written("gpui-layout")));
+        assert!(any.runs_on(&On::PlanChanged));
+        assert!(any.runs_on(&On::PermissionAsked));
+        assert!(any.runs_on(&On::ChatOpen));
+        assert!(!any.runs_on(&On::GoalMet));
         assert!(
             parse("---\non: turn.end\nby: shell\n---\n\n")
                 .unwrap_err()
                 .contains("command")
         );
+        // What an older Cox ran on a sketch, and in or out of one, is no
+        // longer known, and says so as any name Cox does not know.
         assert!(
-            parse("---\non: turn.end\nwhen:\n  sketch: maybe\nby: shell\n---\nmake\n")
+            parse("---\non: sketch.end\nby: shell\n---\nmake\n")
                 .unwrap_err()
-                .contains("maybe")
+                .contains("no event Cox knows")
+        );
+        assert!(
+            parse("---\non: turn.end\nwhen:\n  sketch: skip\nby: shell\n---\nmake\n")
+                .unwrap_err()
+                .contains("no condition Cox knows")
         );
         let scheduled = |rest: &str| {
             parse(&format!(
@@ -2028,7 +1999,7 @@ mod tests {
         assert!(scheduled("by: shell\n").unwrap_err().contains("by: new"));
         assert!(scheduled("by: this\n").unwrap_err().contains("by: new"));
         assert!(
-            scheduled("when:\n  sketch: skip\n")
+            scheduled("when:\n  changed: \"**/*.rs\"\n")
                 .unwrap_err()
                 .contains("when")
         );
@@ -2089,7 +2060,7 @@ mod tests {
             trigger.works_in(Path::new("/home")),
             Path::new("/home/projects/notes")
         );
-        assert!(!trigger.runs_on(&On::TurnEnd, false));
+        assert!(!trigger.runs_on(&On::TurnEnd));
     }
 
     #[test]
@@ -2101,7 +2072,7 @@ mod tests {
         assert_eq!(trigger.by, By::Standing);
         assert_eq!(trigger.text, "Look.");
         assert_eq!(trigger.works_in(Path::new("/home")), Path::new("/home"));
-        assert!(!trigger.runs_on(&On::TurnEnd, false));
+        assert!(!trigger.runs_on(&On::TurnEnd));
     }
 
     #[test]
@@ -2152,18 +2123,6 @@ mod tests {
             refused("---\non: turn.end\nby: other\n---\nLook.\n", Scope::Global)
                 .contains("none of shell, this, new and standing")
         );
-    }
-
-    #[test]
-    fn runs_in_a_sketch_as_it_says() {
-        let skip =
-            parse("---\non: turn.end\nwhen:\n  sketch: skip\nby: shell\n---\nmake\n").unwrap();
-        assert!(skip.runs_on(&On::TurnEnd, false));
-        assert!(!skip.runs_on(&On::TurnEnd, true));
-        let only =
-            parse("---\non: turn.end\nwhen:\n  sketch: only\nby: shell\n---\nmake\n").unwrap();
-        assert!(!only.runs_on(&On::TurnEnd, false));
-        assert!(only.runs_on(&On::TurnEnd, true));
     }
 
     #[test]

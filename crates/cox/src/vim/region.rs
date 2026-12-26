@@ -21,8 +21,6 @@ pub enum Region {
     Reading,
     /// The input that sets a chat's goal.
     Goal,
-    /// The input that starts a sketch of a chat.
-    Sketch,
     /// The input that renames a chat.
     Renaming,
     Settings,
@@ -145,14 +143,13 @@ impl Props {
 
 impl Region {
     /// Every region, in the order they are declared.
-    pub const ALL: [Self; 31] = [
+    pub const ALL: [Self; 30] = [
         Self::Workspace,
         Self::Rail,
         Self::List,
         Self::Chat,
         Self::Reading,
         Self::Goal,
-        Self::Sketch,
         Self::Renaming,
         Self::Settings,
         Self::ProjectCard,
@@ -226,13 +223,6 @@ impl Region {
             },
             Self::Goal => Props {
                 context: crate::chat::view::GOAL,
-                is: &[Form, Line, Visual],
-                enters_in: INSERT,
-                hints: Some(hints::Part::Chat),
-                ..Props::NONE
-            },
-            Self::Sketch => Props {
-                context: crate::chat::view::SKETCH,
                 is: &[Form, Line, Visual],
                 enters_in: INSERT,
                 hints: Some(hints::Part::Chat),

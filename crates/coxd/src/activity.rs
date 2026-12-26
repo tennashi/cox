@@ -23,7 +23,7 @@
 //! under the step it came from, if it tells (see [`linked`]), with the
 //! chats above them though these are not listed on their own (see
 //! [`tree_of`]). The home, where Cox lands, tells of every folder. The
-//! stage of a folder a chat works in apart, as a sketch or a worktree,
+//! stage of a folder a chat works in apart, as a worktree,
 //! tells of the whole project, as the project's does, whichever of its
 //! chats the window shows (see [`project_of`]), and the chat the window
 //! shows is marked there.
@@ -98,7 +98,8 @@ pub struct Chat {
     pub name: String,
     /// Where it works.
     pub cwd: PathBuf,
-    /// The folder of its project, which a sketch's differs from.
+    /// The folder of its project, which that of a chat that works apart
+    /// differs from.
     pub project: PathBuf,
     /// Whether it asks the human something.
     pub asking: bool,
@@ -469,8 +470,7 @@ fn of_folder(told: &Told, chat: &Chat, root: &Path) -> bool {
 }
 
 /// The folder the page of the stage of `root` tells of: that of the
-/// project whose chats work in `root`, as in a sketch or a worktree of
-/// it, so that the page tells the same, of every chat of the project,
+/// project whose chats work in `root`, as in a worktree of it, so that the page tells the same, of every chat of the project,
 /// whichever of them the window shows; `root` itself when it is the
 /// folder of a project, or the home, or of none `told` knows.
 fn project_of(told: &Told, root: &Path) -> PathBuf {
@@ -1052,7 +1052,7 @@ fn waiting_in(told: &Told, root: &Path, now: &dyn Fn(u64) -> Option<commands::No
                 "cut_off": cut_off_of(chat),
                 "resume": chat.resumes(),
                 "goal": chat.goal,
-                "sketch": chat.cwd != chat.project,
+                "apart": chat.cwd != chat.project,
                 "where": where_of(told, &chat.project),
                 "active": chat.active,
             })
@@ -1202,7 +1202,7 @@ fn row_of(
         "cut_off": cut_off_of(chat),
         "resume": chat.resumes(),
         "reported": chat.reported,
-        "sketch": chat.cwd != chat.project,
+        "apart": chat.cwd != chat.project,
         "where": where_of(told, &chat.project),
         "active": chat.active,
         "said": does.said,
@@ -1610,7 +1610,7 @@ mod tests {
         asking["unread"] = json!(true);
         let mut background = row(2, 1, "Idle");
         background["parent"] = json!(1);
-        background["folder"] = json!("/work/sketch");
+        background["folder"] = json!("/work/apart");
         background["background"] = json!([{ "kind": "Command", "name": "sleep 30" }]);
         let mut reported = row(3, 0, "Closed");
         reported["resolved"] = json!({ "at": 5, "by": "agent" });
@@ -1658,7 +1658,7 @@ mod tests {
         // Its turn ended, but what it left running goes on, where it works.
         assert!(background.working && !background.asking);
         assert_eq!(background.background.len(), 1);
-        assert_eq!(background.cwd, Path::new("/work/sketch"));
+        assert_eq!(background.cwd, Path::new("/work/apart"));
         assert_eq!(background.project, Path::new("/work"));
         assert_eq!(background.parent, Some(1));
         assert!(gone.working && gone.steers);
@@ -1744,11 +1744,11 @@ mod tests {
     }
 
     #[test]
-    fn what_waits_is_of_the_folder_and_its_sketches() {
+    fn what_waits_is_of_the_folder_and_the_chats_that_work_apart_from_it() {
         let root = TempDir::new();
         let other = root.join("other");
-        let sketch = root.join("sketch");
-        let mut cut = chat(3, &sketch, &root, false, false);
+        let apart = root.join("apart");
+        let mut cut = chat(3, &apart, &root, false, false);
         cut.cut_off = Some(TurnEnd {
             at: 5,
             how: Ended::Limited,
@@ -1773,7 +1773,7 @@ mod tests {
         assert_eq!(waiting[0]["needs"], "asks");
         assert_eq!(waiting[1]["key"], 3);
         assert_eq!(waiting[1]["needs"], "cut_off");
-        assert_eq!(waiting[1]["sketch"], true);
+        assert_eq!(waiting[1]["apart"], true);
         assert_eq!(waiting[1]["where"], "app");
 
         // The home tells of what waits in every folder.
@@ -2054,8 +2054,8 @@ mod tests {
         };
         let told = Told {
             chats: vec![
-                named(1, "Fix CI", &root.join("sketch-a"), None),
-                named(2, "Fix CI", &root.join("sketch-b"), None),
+                named(1, "Fix CI", &root.join("try-a"), None),
+                named(2, "Fix CI", &root.join("try-b"), None),
                 named(3, "Lead", &root, None),
                 named(4, "Lead", &root, None),
                 named(5, "Review", &root, Some(3)),
@@ -2092,8 +2092,8 @@ mod tests {
         assert_eq!(
             hints,
             [
-                (1, "in sketch-a".to_owned()),
-                (2, "in sketch-b".to_owned()),
+                (1, "in try-a".to_owned()),
+                (2, "in try-b".to_owned()),
                 (3, at(0, "opened %H:%M")),
                 (4, at(60_000, "opened %H:%M")),
                 (5, "under Lead".to_owned()),
@@ -2110,7 +2110,7 @@ mod tests {
             .iter()
             .map(|chat| (chat["name"].as_str().unwrap(), &chat["hint"]))
             .collect();
-        assert_eq!(waiting[0], ("Fix CI", &json!("in sketch-a")));
+        assert_eq!(waiting[0], ("Fix CI", &json!("in try-a")));
         assert_eq!(waiting[6], ("Only one", &Value::Null));
     }
 
@@ -2342,11 +2342,11 @@ mod tests {
     }
 
     #[test]
-    fn the_stage_of_a_sketch_or_a_worktree_tells_of_the_whole_project_as_its_own_does() {
+    fn the_stage_of_a_folder_apart_or_a_worktree_tells_of_the_whole_project_as_its_own_does() {
         let folder = TempDir::new();
         let project = folder.join("app");
         let other = folder.join("other");
-        let sketch = folder.join("sketches").join("scratch-1");
+        let apart = folder.join("sketches").join("scratch-1");
         let worktree = project.join("worktrees").join("app").join("parser");
         let minute = 60 * 1000;
         let at = 100 * 24 * 60 * minute;
@@ -2360,13 +2360,13 @@ mod tests {
         let mut elsewhere = listed(7, &other, None);
         elsewhere.project.clone_from(&other);
         // Two chats of the project the human opened, each with subagents
-        // of its own: 1's in a sketch, with one more there, and one beside
+        // of its own: 1's in a folder apart, with one more there, and one beside
         // it, which asks the human something; 5's in a worktree.
         let told = Told {
             chats: vec![
                 listed(1, &project, None),
-                listed(2, &sketch, Some(1)),
-                listed(3, &sketch, Some(2)),
+                listed(2, &apart, Some(1)),
+                listed(3, &apart, Some(2)),
                 asking,
                 listed(5, &project, None),
                 listed(6, &worktree, Some(5)),
@@ -2425,10 +2425,10 @@ mod tests {
             .collect();
         assert_eq!(steps, [1, 2, 2]);
         assert_eq!(waiting(&told, &project), 1);
-        // The stage of the sketch, of the worktree, and of a worktree in
+        // The stage of the folder apart, of the worktree, and of a worktree in
         // the project's folder whose chats are gone, tell the same.
         let gone = project.join("worktrees").join("app").join("gone");
-        for root in [&sketch, &worktree, &gone] {
+        for root in [&apart, &worktree, &gone] {
             assert_eq!(page(root), json, "{}", root.display());
             assert_eq!(waiting(&told, root), 1, "{}", root.display());
         }

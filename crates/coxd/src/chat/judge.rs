@@ -210,7 +210,6 @@ pub fn setup(goal: &str, stance: &str) -> Setup {
             within: None,
         },
         folder: None,
-        sketch: None,
     }
 }
 

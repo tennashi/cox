@@ -449,11 +449,6 @@ fn focused(workspace: &Workspace, window: &Window, cx: &App) -> String {
         .is_some_and(|input| focused == input.focus_handle(cx))
     {
         "the goal's input".to_owned()
-    } else if shown
-        .sketch_input()
-        .is_some_and(|(input, _)| focused == input.focus_handle(cx))
-    {
-        "the sketch's input".to_owned()
     } else {
         "the stage, or a chat's name being changed".to_owned()
     }
@@ -569,9 +564,6 @@ fn row(chat: &Chat, workspace: &Workspace) -> String {
     if chat.goal().is_some() {
         row.push_str(", goal");
     }
-    if chat.is_sketch() {
-        row.push_str(", sketch");
-    }
     if let Some(parent) = chat.parent() {
         let _ = write!(row, ", opened by chat {parent}");
     }
@@ -631,14 +623,6 @@ fn tell(told: &mut String, chat: &Chat, workspace: &Workspace, cx: &App) {
     told.push_str(&handed(view));
     if let Some(input) = view.goal_input() {
         let _ = writeln!(told, "  Goal input, open: {:?}", input.read(cx).text());
-    }
-    if let Some((input, sketch)) = view.sketch_input() {
-        let _ = writeln!(
-            told,
-            "  Sketch input, open, from {}: {:?}",
-            sketch.name(),
-            input.read(cx).text()
-        );
     }
     let conversation = view.conversation();
     if let Some(goal) = conversation.goal() {
@@ -1160,7 +1144,7 @@ fn describe_proposal(
         Proposed::Name(name) => (format!("name proposal {name:?}"), "renamed"),
         Proposed::About(about) => (format!("about proposal {about:?}"), "set"),
         Proposed::Icon { file, from } => (format!("icon proposal {from:?} ({file})"), "set"),
-        Proposed::Project { name, .. } => (format!("project proposal {name:?}"), "made"),
+        Proposed::Project { name } => (format!("project proposal {name:?}"), "made"),
     };
     let answer = match (proposed, answer) {
         (_, None) => "open",
@@ -1169,15 +1153,6 @@ fn describe_proposal(
         (_, Some(Answer::Set | Answer::Changed)) => done,
     };
     let _ = write!(line, ", {answer}");
-    if let Proposed::Project {
-        sketch: Some(sketch),
-        sketch_name,
-        ..
-    } = proposed
-    {
-        let named = sketch_name.as_deref().unwrap_or_default();
-        let _ = write!(line, ", with the sketch {named:?} in {}", sketch.display());
-    }
     if let Some(why) = why {
         let _ = write!(line, ": {}", text_of(why));
     }

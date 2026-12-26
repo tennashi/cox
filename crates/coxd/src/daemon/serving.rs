@@ -2,7 +2,7 @@
 //! to: an HTML page of the Mac's files, which the stage shows the phone
 //! as a picture alone, served with its folder for the human to touch it
 //! there (see [`super::phone::mocks`]). The human's paired phone alone
-//! reaches it, through the relay, as it reaches a sketch's mock.
+//! reaches it, through the relay.
 //!
 //! A folder is served for the chat that asked, until that chat stops it,
 //! or is marked done, or coxd stops: what is served is kept in memory
@@ -12,10 +12,9 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use super::Daemon;
-use super::phone::mocks::{self, Served, Serving};
+use super::phone::mocks::{self, Serving};
 use super::wire::FromDaemon;
 use crate::agent::mcp::ServedAt;
-use crate::storage::{self, Kept};
 
 /// How a serving is told: its folder, and where it is served.
 fn told(serving: &Serving) -> String {
@@ -25,9 +24,7 @@ fn told(serving: &Serving) -> String {
 impl Daemon {
     /// Serves the HTML page at `page`, a file or a folder with an
     /// `index.html`, to the phone, for the chat `key`, with `folder`, or
-    /// else the folder it is in, and answers where the phone opens it. A
-    /// page in a sketch is served already, with its sketch, so nothing
-    /// more is served for it.
+    /// else the folder it is in, and answers where the phone opens it.
     ///
     /// # Errors
     ///
@@ -47,16 +44,6 @@ impl Daemon {
         if !page.exists() {
             return Err(format!("there is no file at {}", page.display()));
         }
-        let sketches = storage::path(Kept::Sketches);
-        if folder.is_none()
-            && let Some(path) = mocks::address(sketches.as_deref(), &Served::default(), None, page)
-        {
-            return Ok(ServedAt {
-                port: mocks.port,
-                path,
-                folder: None,
-            });
-        }
         let folder = match folder {
             Some(folder) => folder,
             None if page.is_dir() => page,
@@ -64,7 +51,7 @@ impl Daemon {
         };
         let before = mocks.served.of(key);
         let name = mocks.served.serve(key, folder)?;
-        let Some(path) = mocks::address(None, &mocks.served, Some(key), page) else {
+        let Some(path) = mocks::address(&mocks.served, Some(key), page) else {
             if before.iter().all(|serving| serving.name != name) {
                 mocks.served.stop(key, Some(&name), None);
             }
@@ -86,7 +73,7 @@ impl Daemon {
         Ok(ServedAt {
             port: mocks.port,
             path,
-            folder: Some(folder),
+            folder,
         })
     }
 

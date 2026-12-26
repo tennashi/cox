@@ -156,7 +156,6 @@ fn drawer() -> Setup {
             within: None,
         },
         folder: None,
-        sketch: None,
     }
 }
 

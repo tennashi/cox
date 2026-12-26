@@ -573,19 +573,8 @@ impl Conversation {
         self
     }
 
-    /// Asks the human, on a card, whether to keep what a chat learned in
-    /// the wiki, at the milestone `why` says: this chat's, or, given
-    /// `chat`, another's, as a sketch that ended beside it.
-    pub fn ask_to_keep(&mut self, why: String, chat: Option<ChatId>) {
-        self.push(Entry::Keep {
-            why,
-            chat,
-            kept: None,
-        });
-    }
-
-    /// Asks the human whether to keep what the chat learned, at the
-    /// milestone `why` says, when its agent can: once for a line of the
+    /// Asks the human, on a card, whether to keep what the chat learned
+    /// in the wiki, at the milestone `why` says, when its agent can: once for a line of the
     /// human's, so that the turn that keeps it, which meets the goal
     /// again, does not ask again.
     fn ask_to_keep_here(&mut self, why: &str) {
@@ -596,7 +585,11 @@ impl Conversation {
             .take_while(|entry| !matches!(entry, Entry::Human(_)))
             .any(|entry| matches!(entry, Entry::Keep { .. }));
         if self.keeps && !asked {
-            self.ask_to_keep(why.to_owned(), None);
+            self.push(Entry::Keep {
+                why: why.to_owned(),
+                chat: None,
+                kept: None,
+            });
         }
     }
 
@@ -2182,7 +2175,7 @@ impl Conversation {
                 context,
             } => {
                 // A chat with no session to go on with, as one that
-                // moved into a sketch, goes on as if it had one.
+                // moved to another folder, goes on as if it had one.
                 if lost {
                     self.push(Entry::Note(
                     "The agent could not resume its session: a new one is told the conversation so far."
@@ -2423,16 +2416,6 @@ pub fn instructions_note(path: &Path) -> String {
 #[must_use]
 pub fn context_note(context: &str) -> String {
     format!("Context: {}", context.trim())
-}
-
-/// The note that tells the human a chat works in `folder`, a sketch's,
-/// apart from the project.
-#[must_use]
-pub fn sketch_note(folder: &Path) -> String {
-    format!(
-        "Sketch: works in {}, apart from the project.",
-        folder.display()
-    )
 }
 
 /// The note that tells the human a chat works in `folder`, in place of

@@ -447,7 +447,7 @@ impl ChatView {
 
     /// Whether the chat shows what the human closes the work on: it waits
     /// for them after the work their last line left it, its agent works
-    /// in the project, and not in a sketch's folder, and the work has
+    /// in the project, and not in a folder of its own, and the work has
     /// something to close on.
     fn closes(&self) -> bool {
         let waits = match self.conversation.state() {
@@ -1983,8 +1983,7 @@ fn card_words(
 
 /// What the card of what was proposed shows: the goal as `goal` reads
 /// it, a name, what the project is, or the icon; then `why` the agent
-/// proposes it, if it said, and, of a project, the sketch whose files go
-/// into it, if any.
+/// proposes it, if it said.
 fn render_proposed(
     proposed: &Proposed,
     goal: &str,
@@ -2000,7 +1999,7 @@ fn render_proposed(
     };
     let shown = match proposed {
         Proposed::Goal(_) => writer.markdown(goal).into_any_element(),
-        Proposed::Name(name) | Proposed::Project { name, .. } => named(name),
+        Proposed::Name(name) | Proposed::Project { name } => named(name),
         Proposed::About(about) => div()
             .text_size(px(14.))
             .child(writer.markdown(about))
@@ -2026,23 +2025,7 @@ fn render_proposed(
             .child(writer.markdown(why))
             .into_any_element()
     });
-    let sketch = match proposed {
-        Proposed::Project {
-            sketch_name: Some(sketch),
-            ..
-        } => Some(
-            div()
-                .text_size(px(12.))
-                .text_color(rgb(DIM))
-                .child(SharedString::from(format!(
-                    "The files of the sketch \u{201c}{sketch}\u{201d} go into it, as its \
-                     directory."
-                )))
-                .into_any_element(),
-        ),
-        _ => None,
-    };
-    [Some(shown), why, sketch].into_iter().flatten()
+    [Some(shown), why].into_iter().flatten()
 }
 
 /// Cox's card asking the human whether to keep what a chat learned in

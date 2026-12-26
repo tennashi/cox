@@ -58,8 +58,6 @@ pub enum Does {
     /// Sets the goal of the chat shown, or with nothing after it opens the
     /// input that sets it.
     Goal,
-    /// Opens the input that starts a sketch of the chat shown.
-    Sketch,
     /// Marks the chat shown done, or reopens it once it is.
     Resolve,
     Reload,
@@ -192,13 +190,6 @@ pub const COMMANDS: &[Entry] = &[
         Takes::Text,
         Does::Goal,
         "Set the goal of the chat shown",
-    ),
-    entry(
-        "sketch",
-        2,
-        Takes::Nothing,
-        Does::Sketch,
-        "Start a sketch of the chat shown",
     ),
     entry(
         "resolve",

@@ -728,7 +728,7 @@ impl ChangesAt {
     /// the human finds every checkout's changes in one place; but not
     /// when an agent asks out of their sight, which changes nothing of
     /// what they look at, and gets a tab of its own, as any other folder
-    /// does, a sketch's too.
+    /// does.
     fn of(folder: PathBuf, stage: &Path, in_sight: bool) -> Self {
         match coxd::worktrees::project_of(&folder) {
             Some((project, directory)) if in_sight && project == stage => Self::Checkout {
@@ -797,7 +797,7 @@ mod tests {
             ChangesAt::of(worktree.to_owned(), stage, false),
             ChangesAt::Tab(worktree.to_owned())
         );
-        // The project's own folder, a sketch's, and another project's
+        // The project's own folder, one apart from it, and another project's
         // worktree each have their own tab.
         for folder in ["/shop", "/sketches/scratch-1", "/other/worktrees/app/fix"] {
             assert_eq!(

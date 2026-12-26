@@ -370,7 +370,6 @@ fn guest_setup(spec: &Spec, folder: &Path) -> Setup {
             within: Some(folder.to_owned()),
         },
         folder: Some(folder.to_owned()),
-        sketch: None,
     }
 }
 

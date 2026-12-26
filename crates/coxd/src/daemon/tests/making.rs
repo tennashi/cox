@@ -17,7 +17,7 @@ fn app_in(home: &Path) -> PathBuf {
 }
 
 /// How many worktrees Git tells of the repository of the project
-/// [`shop_with_app`] makes in `home`, the sketches of it too.
+/// [`shop_with_app`] makes in `home`.
 fn worktrees_in(home: &Path) -> usize {
     worktrees::of(&app_in(home), &home.join("shop")).len()
 }
@@ -28,11 +28,8 @@ fn no_folder_is_left(home: &Path) {
     let left = |folder: PathBuf| {
         std::fs::read_dir(folder).map_or(0, |entries| entries.filter_map(Result::ok).count())
     };
-    let sketches = storage::path(storage::Kept::Sketches).unwrap();
     until("no folder is left", || {
-        worktrees_in(home) == 0
-            && left(sketches.clone()) == 0
-            && left(home.join("shop/worktrees/app")) == 0
+        worktrees_in(home) == 0 && left(home.join("shop/worktrees/app")) == 0
     });
 }
 
@@ -93,10 +90,8 @@ fn runs_in_worktree(
             agent: None,
             model: None,
             goal: None,
-            sketch: None,
             within: Box::new(Within::Here {
                 project: None,
-                directory: None,
                 worktree: Some(worktrees::Asked {
                     directory: "app".to_owned(),
                     branch: Some(branch.to_owned()),
@@ -111,7 +106,7 @@ fn runs_in_worktree(
 }
 
 #[test]
-fn while_git_writes_a_sketch_s_folder_and_gives_no_answer_another_chat_takes_a_line() {
+fn while_git_writes_a_worktree_and_gives_no_answer_another_chat_takes_a_line() {
     on_daemon(async {
         let home = TempDir::new();
         let agents = Rc::new(PlayedAgents::default());
@@ -122,7 +117,7 @@ fn while_git_writes_a_sketch_s_folder_and_gives_no_answer_another_chat_takes_a_l
         assert_ne!(other, key);
         let git = HeldGit::of(&app_in(&home));
 
-        let mut opened = asks_for_sketch(&mut daemon, key, Sketch::Project);
+        let mut opened = runs_in_worktree(&mut daemon, key, "fix", None);
         git.holds_one();
         submit(&mut daemon, other);
         pump(&mut daemon, &mut heard).await;
@@ -132,13 +127,13 @@ fn while_git_writes_a_sketch_s_folder_and_gives_no_answer_another_chat_takes_a_l
         assert_eq!(
             opened.try_recv().unwrap_err(),
             TryRecvError::Empty,
-            "the sketch waits for its folder"
+            "the subagent waits for its worktree"
         );
 
         git.lets_go();
         made(&mut daemon, &mut heard).await;
-        let opened = opened.try_recv().unwrap().unwrap();
-        assert!(opened.folder.unwrap().join(".git").exists());
+        opened.try_recv().unwrap().unwrap();
+        assert_eq!(worktrees_in(&home), 1);
     });
 }
 
@@ -205,7 +200,7 @@ fn the_folder_of_a_chat_whose_opener_went_meanwhile_goes_and_no_chat_opens() {
         let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
         let app = app_in(&home);
         let git = HeldGit::of(&app);
-        let mut sketch = asks_for_sketch(&mut daemon, key, Sketch::Project);
+        let mut docs = runs_in_worktree(&mut daemon, key, "docs", None);
         let mut fix = runs_in_worktree(&mut daemon, key, "fix", None);
         until("Git writes both", || worktrees_in(&home) == 2);
         git.holds_one();
@@ -214,7 +209,7 @@ fn the_folder_of_a_chat_whose_opener_went_meanwhile_goes_and_no_chat_opens() {
         git.lets_go();
         made(&mut daemon, &mut heard).await;
 
-        assert_eq!(sketch.try_recv().unwrap_err(), TryRecvError::Closed);
+        assert_eq!(docs.try_recv().unwrap_err(), TryRecvError::Closed);
         assert_eq!(fix.try_recv().unwrap_err(), TryRecvError::Closed);
         assert_eq!(daemon.chats.len(), 0);
         no_folder_is_left(&home);
@@ -228,12 +223,12 @@ fn a_chat_whose_agent_gave_the_call_up_meanwhile_does_not_open() {
         let agents = Rc::new(PlayedAgents::default());
         let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
         let git = HeldGit::of(&app_in(&home));
-        let sketch = asks_for_sketch(&mut daemon, key, Sketch::Project);
+        let docs = runs_in_worktree(&mut daemon, key, "docs", None);
         let fix = runs_in_worktree(&mut daemon, key, "fix", None);
         until("Git writes both", || worktrees_in(&home) == 2);
 
         // As when the human stops the turn that asked for them.
-        drop((sketch, fix));
+        drop((docs, fix));
         git.lets_go();
         made(&mut daemon, &mut heard).await;
 
@@ -267,94 +262,17 @@ fn a_subagent_opens_under_a_chat_archived_meanwhile_whose_agent_works_on() {
 }
 
 #[test]
-fn a_sketch_the_human_asks_for_again_while_it_is_made_opens_once_and_an_agent_gets_each() {
+fn a_folder_git_does_not_make_is_told_to_the_agent() {
     on_daemon(async {
         let home = TempDir::new();
         let agents = Rc::new(PlayedAgents::default());
         let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
-        let git = HeldGit::of(&app_in(&home));
-        let asks = |daemon: &mut Daemon| {
-            daemon.act(ToDaemon::StartSketch {
-                key,
-                sketch: Sketch::Project,
-                what: "try".to_owned(),
-            });
-        };
-        asks(&mut daemon);
-        asks(&mut daemon);
-        let mut one = asks_for_sketch(&mut daemon, key, Sketch::Project);
-        let mut other = asks_for_sketch(&mut daemon, key, Sketch::Project);
-        asks(&mut daemon);
-        git.holds_one();
-        git.lets_go();
-        made(&mut daemon, &mut heard).await;
-
-        assert!(one.try_recv().unwrap().is_ok());
-        assert!(other.try_recv().unwrap().is_ok());
-        assert_eq!(daemon.chats.len(), 1 + 1 + 2);
-
-        // Once it is open, the human may have another.
-        asks(&mut daemon);
-        made(&mut daemon, &mut heard).await;
-        assert_eq!(daemon.chats.len(), 1 + 2 + 2);
-    });
-}
-
-#[test]
-fn a_sketch_beside_a_chat_archived_meanwhile_does_not_open() {
-    on_daemon(async {
-        let home = TempDir::new();
-        let agents = Rc::new(PlayedAgents::default());
-        let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
-        let git = HeldGit::of(&app_in(&home));
-        daemon.act(ToDaemon::StartSketch {
-            key,
-            sketch: Sketch::Project,
-            what: "try".to_owned(),
-        });
-        git.holds_one();
-
-        daemon.act(ToDaemon::Archive {
-            key,
-            archived: true,
-        });
-        git.lets_go();
-        made(&mut daemon, &mut heard).await;
-
-        assert_eq!(daemon.chats.len(), 0, "no sketch opens");
-        no_folder_is_left(&home);
-    });
-}
-
-#[test]
-fn a_folder_git_does_not_make_is_told_to_the_agent_and_noted_for_the_human() {
-    on_daemon(async {
-        let home = TempDir::new();
-        let agents = Rc::new(PlayedAgents::default());
-        let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
-        let app = app_in(&home);
 
         let mut opened = runs_in_worktree(&mut daemon, key, "fix", Some("nowhere"));
         made(&mut daemon, &mut heard).await;
         assert_eq!(
             opened.try_recv().unwrap().unwrap_err(),
             "the repository has no commit nowhere"
-        );
-
-        std::fs::rename(app.join(".git"), app.join("not-git")).unwrap();
-        daemon.act(ToDaemon::StartSketch {
-            key,
-            sketch: Sketch::Project,
-            what: "try".to_owned(),
-        });
-        made(&mut daemon, &mut heard).await;
-        let notes = notes_of(&mut daemon, key);
-        assert!(
-            notes
-                .last()
-                .is_some_and(|note| note.starts_with("The sketch cannot start: ")
-                    && note.contains("needs a Git repository")),
-            "{notes:?}"
         );
         assert_eq!(daemon.chats.len(), 1, "no chat opens");
     });
@@ -369,11 +287,7 @@ fn a_project_stays_where_it_is_while_git_writes_a_folder_from_it() {
         let shop = daemon.slot(key).unwrap().project;
         let project = daemon.projects[shop].id.unwrap();
         let git = HeldGit::of(&app_in(&home));
-        daemon.act(ToDaemon::StartSketch {
-            key,
-            sketch: Sketch::Project,
-            what: "try".to_owned(),
-        });
+        let mut fix = runs_in_worktree(&mut daemon, key, "fix", None);
         git.holds_one();
 
         daemon.rename_project(project, "store");
@@ -382,7 +296,7 @@ fn a_project_stays_where_it_is_while_git_writes_a_folder_from_it() {
 
         git.lets_go();
         made(&mut daemon, &mut heard).await;
-        assert_eq!(daemon.chats.len(), 2, "the sketch opens");
+        assert!(fix.try_recv().unwrap().is_ok(), "the subagent opens");
     });
 }
 

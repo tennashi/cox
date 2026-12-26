@@ -1,5 +1,5 @@
 //! The stages of the projects, one for each, wherever each of its chats
-//! works, in a checkout of the project or apart from it, as in a sketch:
+//! works, in a checkout of the project or apart from it:
 //! making them, telling them how the chats stand, and carrying out what
 //! the daemon asks of them for the chats' agents.
 

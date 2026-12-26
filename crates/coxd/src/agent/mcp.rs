@@ -49,7 +49,6 @@ use tokio::task::AbortHandle;
 
 use crate::agent::setup::{Seat, Setup};
 use crate::chat::handover::Brief;
-use crate::chat::sketch::Sketch;
 use crate::chat::waits::Wait;
 use crate::socket::Bound;
 
@@ -347,14 +346,11 @@ pub enum ChatRequest {
     },
     /// Show the human the project named `name`, proposed to be made of the
     /// chat, which is in none, for them to make, the chat moving into it,
-    /// or to let be, with `why`, if the agent said, and the files of the
-    /// sketch named `sketch`, or of the chat of that number, going into
-    /// it, if given; answer where the project is to be, or why it cannot be
-    /// proposed.
+    /// or to let be, with `why`, if the agent said; answer where the
+    /// project is to be, or why it cannot be proposed.
     ProposeProject {
         name: String,
         why: Option<String>,
-        sketch: Option<String>,
         answer: oneshot::Sender<Result<PathBuf, String>>,
     },
     /// Open a chat in the chat's project, under it in the list, or, when
@@ -377,27 +373,10 @@ pub enum ChatRequest {
         /// Boxed likewise.
         model: Option<Box<str>>,
         goal: Option<Goal>,
-        /// What the chat starts from when it is a sketch, working in a
-        /// folder of its own.
-        sketch: Option<Sketch>,
         /// Where the chat works, beside what its setup says.
         within: Box<Within>,
         /// Boxed likewise.
         brief: Box<Brief>,
-        answer: oneshot::Sender<Result<OpenedChat, String>>,
-    },
-    /// Open a sketch beside the chat, under it in the list, that starts
-    /// from `sketch`, to try out `what`, its agent set up as the chat's
-    /// and told what the chat talked through so far; show it if `show`
-    /// says to, as for the human who asked for it; answer how it goes by,
-    /// or why it cannot open.
-    StartSketch {
-        sketch: Sketch,
-        /// The project's directory a sketch from the project is a
-        /// worktree of, when the project's folder is no repository.
-        directory: Option<String>,
-        what: String,
-        show: bool,
         answer: oneshot::Sender<Result<OpenedChat, String>>,
     },
     /// Wait for the chat of the chat's project kept as `chat` to end its
@@ -453,8 +432,8 @@ pub enum ChatRequest {
         name: Option<String>,
         answer: oneshot::Sender<Result<Box<crate::map::Told>, String>>,
     },
-    /// Ask the agent of the chat, or of the chat kept as `chat`, such as
-    /// a sketch that ended beside it, to keep what it learned in the wiki,
+    /// Ask the agent of the chat, or of the chat kept as `chat`, to keep
+    /// what it learned in the wiki,
     /// as the human chose on the card that asked them: no tool asks it.
     SaveToWiki { chat: Option<ChatId> },
     /// The chat's agent wrote `page` of a wiki, which the triggers of
@@ -470,9 +449,8 @@ pub struct ServedAt {
     pub port: u16,
     /// Its path there.
     pub path: String,
-    /// The folder served for it; none for a page in a sketch, which is
-    /// served with its sketch already.
-    pub folder: Option<PathBuf>,
+    /// The folder served for it.
+    pub folder: PathBuf,
 }
 
 /// Where a chat is, as a page of the wiki its agent writes notes it.
@@ -498,9 +476,6 @@ pub enum Within {
         /// thread gives, being in none, and no other chat may: a chat's
         /// subagents work in its own project.
         project: Option<String>,
-        /// The project's directory a sketch of the project is a worktree
-        /// of, when the project's folder is no repository.
-        directory: Option<String>,
         /// The worktree Cox makes for the chat to work in, when it is to
         /// work in one.
         worktree: Option<crate::worktrees::Asked>,
@@ -518,7 +493,6 @@ impl Default for Within {
     fn default() -> Self {
         Self::Here {
             project: None,
-            directory: None,
             worktree: None,
         }
     }
@@ -646,11 +620,6 @@ pub struct Waited {
     /// How CI ended on the pull requests it opened, since the agent that
     /// opened it last heard how it stands, a line for each.
     pub ci: Vec<String>,
-    /// The number `resolve_chat` takes for it, the one its project keeps
-    /// it by, when it is a sketch that is neither done, nor at work, nor
-    /// asking the human: Cox leaves a sketch open, as the human ends it,
-    /// so the agent that opened it is told to mark it done.
-    pub sketch: Option<i64>,
     /// What came back here of its work on another machine, as its branch
     /// fetched, if it runs on one.
     pub back: Option<String>,
@@ -714,8 +683,6 @@ pub struct OpenedChat {
     pub number: i64,
     /// What the human sees it as, in the list.
     pub name: String,
-    /// The folder it works in, when it is a sketch.
-    pub folder: Option<PathBuf>,
     /// What it was not given of the setup asked for it, as more than the
     /// chat that opened it may do.
     pub withheld: crate::agent::setup::Withheld,
@@ -1444,7 +1411,7 @@ mod tests {
         let cwd = Path::new("/");
         let listed = answer_now(&ask("tools/list", &json!({})), cwd, &sent).unwrap();
         // Cox's own, the Android emulator's, and the Mac's windows' on macOS.
-        let tools = 39 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
+        let tools = 38 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
         assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), tools);
         let called = ask("tools/call", &json!({ "name": "no_such_tool" }));
         let called = answer_now(&called, cwd, &sent).unwrap();

@@ -376,10 +376,8 @@ pub struct Chat {
     /// happened, by their files, as the files had them.
     due: HashMap<PathBuf, Trigger>,
     /// Whether the chat runs the triggers of its opening once its agent
-    /// has started, in a sketch or not.
-    opens: Option<bool>,
-    /// Whether the chat worked in a sketch as its last turn ended.
-    in_sketch: bool,
+    /// has started.
+    opens: bool,
     /// The tree of the chat's folder as the last turn ended, when a
     /// trigger due runs on what changed.
     ended_at: Option<String>,
@@ -498,8 +496,7 @@ impl Chat {
             starts,
             judge: None,
             due: HashMap::new(),
-            opens: None,
-            in_sketch: false,
+            opens: false,
             ended_at: None,
             trees: HashMap::new(),
             askers: HashMap::new(),
@@ -552,7 +549,7 @@ impl Chat {
                 setup
                     .iter()
                     .filter_map(|setup| setup.folder.as_deref())
-                    .map(folder_note),
+                    .map(conversation::folder_note),
             )
             .chain(
                 setup
@@ -732,26 +729,25 @@ impl Chat {
         for command in std::mem::take(&mut self.queued) {
             self.send(command);
         }
-        if let Some(in_sketch) = self.opens.take() {
-            self.fire(&On::ChatOpen, "The chat opened.".to_owned(), in_sketch);
+        if std::mem::take(&mut self.opens) {
+            self.fire(&On::ChatOpen, "The chat opened.".to_owned());
         }
     }
 
     /// Has the chat, which just opened, run the triggers of its opening
-    /// once its agent has started, in a sketch or not.
-    pub fn opened(&mut self, in_sketch: bool) {
-        self.opens = Some(in_sketch);
+    /// once its agent has started.
+    pub fn opened(&mut self) {
+        self.opens = true;
     }
 
     /// Runs the triggers of the chat's folder that run on `on`, which
-    /// happened as `about` tells their agents, in a sketch or not, as
-    /// `in_sketch` says: as soon as the chat waits for the human. A chat
-    /// whose agent does not run runs none.
-    pub fn fire(&mut self, on: &On, about: String, in_sketch: bool) {
+    /// happened as `about` tells their agents: as soon as the chat waits
+    /// for the human. A chat whose agent does not run runs none.
+    pub fn fire(&mut self, on: &On, about: String) {
         let Some(cwd) = self.running.as_ref().map(|running| running.cwd.clone()) else {
             return;
         };
-        let due = self.due_on(&cwd, on, in_sketch);
+        let due = self.due_on(&cwd, on);
         self.conversation.run_event(
             conversation::Happened {
                 on: on.name().to_owned(),
@@ -762,10 +758,10 @@ impl Chat {
         self.after();
     }
 
-    /// The triggers of `cwd` that run on `on` there, in a sketch or not,
-    /// as `in_sketch` says, on what changed since each last ran, when it
-    /// says which files, as the conversation runs them.
-    fn due_on(&mut self, cwd: &Path, on: &On, in_sketch: bool) -> Vec<Due> {
+    /// The triggers of `cwd` that run on `on` there, on what changed since
+    /// each last ran, when it says which files, as the conversation runs
+    /// them.
+    fn due_on(&mut self, cwd: &Path, on: &On) -> Vec<Due> {
         if self.events == Events::None {
             return Vec::new();
         }
@@ -777,7 +773,7 @@ impl Chat {
         let triggers: Vec<Trigger> = Arranged::read(kept.as_deref(), cwd)
             .apply(triggers)
             .into_iter()
-            .filter(|(trigger, enabled)| *enabled && trigger.runs_on(on, in_sketch))
+            .filter(|(trigger, enabled)| *enabled && trigger.runs_on(on))
             .map(|(trigger, _)| trigger)
             .collect();
         let watches = triggers
@@ -833,12 +829,7 @@ impl Chat {
     /// wait, once the chat waits for the human.
     fn after(&mut self) {
         if self.conversation.take_goal_met() {
-            let in_sketch = self.in_sketch;
-            self.fire(
-                &On::GoalMet,
-                "The chat's goal is met.".to_owned(),
-                in_sketch,
-            );
+            self.fire(&On::GoalMet, "The chat's goal is met.".to_owned());
             return;
         }
         if self.conversation.run_waiting() {
@@ -937,7 +928,7 @@ impl Chat {
     }
 
     /// Sends `text` to the agent in the human's place, as when the chat
-    /// moves into a sketch and goes on there. A closed chat's agent is
+    /// moves to another project and goes on there. A closed chat's agent is
     /// started again first, by the daemon. Answers whether the line went:
     /// not unless the agent waits for one.
     pub fn told(&mut self, text: &str) -> bool {
@@ -1221,9 +1212,8 @@ impl Chat {
 
     /// Shows what the agent of `generation` told. A turn that ends with a
     /// goal to meet starts the goal's check, or asks its judge, and then
-    /// runs the triggers due, of the folder the chat works in, in a
-    /// sketch or not, as `in_sketch` says.
-    pub fn hear(&mut self, generation: u64, event: AgentEvent, in_sketch: bool) {
+    /// runs the triggers due, of the folder the chat works in.
+    pub fn hear(&mut self, generation: u64, event: AgentEvent) {
         if generation != self.generation {
             return;
         }
@@ -1231,8 +1221,7 @@ impl Chat {
             && self.conversation.state() == State::Busy
             && !self.conversation.steering()
         {
-            self.in_sketch = in_sketch;
-            self.find_due(in_sketch);
+            self.find_due();
         }
         if let (AgentEvent::Opened { id, .. }, Some(record)) = (&event, &self.record) {
             if let Err(error) = record.session(id) {
@@ -1269,7 +1258,7 @@ impl Chat {
         self.meter
             .cost(Microdollars(self.cost().0.saturating_sub(cost.0)));
         if let Some(about) = self.conversation.take_plan_changed() {
-            self.fire(&On::PlanChanged, about, in_sketch);
+            self.fire(&On::PlanChanged, about);
         }
         if closed {
             self.running = None;
@@ -1281,7 +1270,7 @@ impl Chat {
         }
         self.settle_gathering();
         if asks {
-            self.gather(in_sketch);
+            self.gather();
         }
         if !was_checking && self.conversation.state() == State::Checking {
             self.check_next();
@@ -1334,18 +1323,17 @@ impl Chat {
     }
 
     /// Has the triggers of the chat's folder that run as the agent asks
-    /// the human's permission, in a sketch or not, as `in_sketch` says,
-    /// gather what the human needs to answer, all at once: their
+    /// the human's permission gather what the human needs to answer, all at once: their
     /// commands run, and their agents are asked, until each said, or the
     /// time is up.
-    fn gather(&mut self, in_sketch: bool) {
+    fn gather(&mut self) {
         let (Some(about), Some(cwd)) = (
             self.conversation.asked_about(),
             self.running.as_ref().map(|running| running.cwd.clone()),
         ) else {
             return;
         };
-        let due = self.due_on(&cwd, &On::PermissionAsked, in_sketch);
+        let due = self.due_on(&cwd, &On::PermissionAsked);
         if due.is_empty() {
             return;
         }
@@ -1529,10 +1517,9 @@ impl Chat {
     }
 
     /// Hands the conversation the triggers of the chat's folder due as
-    /// the turn ends: those turned on there that run on a turn's end, in
-    /// a sketch or not, as `in_sketch` says, and on what changed since
-    /// each last ran, when it says which files.
-    fn find_due(&mut self, in_sketch: bool) {
+    /// the turn ends: those turned on there that run on a turn's end, on
+    /// what changed since each last ran, when it says which files.
+    fn find_due(&mut self) {
         let Some(cwd) = self.running.as_ref().map(|running| running.cwd.clone()) else {
             return;
         };
@@ -1542,7 +1529,7 @@ impl Chat {
         if let Err(error) = trigger::card::keep_last_turn(last.as_deref(), &cwd, said.as_deref()) {
             tracing::error!("the turn is not kept to try triggers on: {error}");
         }
-        let due = self.due_on(&cwd, &On::TurnEnd, in_sketch);
+        let due = self.due_on(&cwd, &On::TurnEnd);
         self.conversation.set_due(due);
     }
 
@@ -2031,13 +2018,6 @@ impl Chat {
         keep.then_some(chat)
     }
 
-    /// Asks the human, on a card, whether to keep what the chat kept as
-    /// `chat`, or this one, learned in the wiki, at the milestone `why`
-    /// says.
-    pub fn ask_to_keep(&mut self, why: String, chat: Option<ChatId>) {
-        self.conversation.ask_to_keep(why, chat);
-    }
-
     /// Sets the chat to work toward `goal`, or toward none, and keeps it.
     /// The judge of the goal before, if any, is let go.
     pub fn set_goal(&mut self, goal: Option<goal::Goal>) {
@@ -2059,8 +2039,8 @@ impl Chat {
         self.conversation.note(note);
     }
 
-    /// Closes the chat, as `note` says why, as when the sketch it works in
-    /// ends: its agent stops, and the chat cannot start it again.
+    /// Closes the chat, as `note` says why, as when the folder it works in
+    /// is gone: its agent stops, and the chat cannot start it again.
     pub fn close(&mut self, note: String) {
         self.stop_agent();
         self.again = None;
@@ -2228,7 +2208,7 @@ impl Chat {
             "it did not stop within {} seconds, so Cox ended it. The next line starts it again.",
             STOP_WAIT.as_secs()
         )));
-        self.hear(self.generation, closed, false);
+        self.hear(self.generation, closed);
     }
 
     /// The agent that opened the chat stopped what its agent runs in the
@@ -2245,7 +2225,7 @@ impl Chat {
              ended it. The next line starts it again."
                 .to_owned(),
         ));
-        self.hear(self.generation, closed, false);
+        self.hear(self.generation, closed);
     }
 
     fn send(&mut self, command: Command) {
@@ -2370,23 +2350,9 @@ impl Chat {
             unoffered: self.conversation.unoffered().map(str::to_owned),
             background: self.background(),
             ci: Vec::new(),
-            sketch: None,
             back: None,
             unreachable: None,
         }
-    }
-
-    /// What the chat's agent said last, as a sketch's summing up.
-    #[must_use]
-    pub fn last_reply(&self) -> Option<String> {
-        self.conversation
-            .entries()
-            .iter()
-            .rev()
-            .find_map(|entry| match entry {
-                Entry::Reply(text) => Some(text.clone()),
-                _ => None,
-            })
     }
 }
 
@@ -2439,17 +2405,6 @@ fn quoted(word: &str) -> String {
         return word.to_owned();
     }
     format!("'{}'", word.replace('\'', "'\\''"))
-}
-
-/// The note that tells the human where a chat set up to work in `folder`
-/// works: a sketch's, apart from the project, or another folder.
-fn folder_note(folder: &Path) -> String {
-    let sketches = crate::storage::path(crate::storage::Kept::Sketches);
-    if sketches.is_some_and(|sketches| folder.starts_with(sketches)) {
-        conversation::sketch_note(folder)
-    } else {
-        conversation::folder_note(folder)
-    }
 }
 
 #[cfg(test)]
@@ -2638,7 +2593,7 @@ mod tests {
         }
 
         fn hear(&mut self, event: AgentEvent) {
-            self.chat.hear(self.generation, event, false);
+            self.chat.hear(self.generation, event);
         }
 
         /// The human sends `line`, and the agent ends its turn.
@@ -2883,7 +2838,6 @@ mod tests {
             talk.chat.hear(
                 talk.generation - 1,
                 AgentEvent::TurnEnded(StopReason::EndTurn),
-                false,
             );
 
             assert_eq!(talk.state(), State::Busy);
@@ -3052,7 +3006,7 @@ mod tests {
             let cwd = TempDir::new();
             let mut talk = Talk::new(Some(again(&cwd)));
 
-            talk.chat.close("The sketch ended.".to_owned());
+            talk.chat.close("Its folder is gone.".to_owned());
 
             assert_eq!(talk.state(), State::Closed);
             assert!(talk.chat.take_again().is_none());
@@ -3237,7 +3191,7 @@ mod tests {
         on_daemon(async {
             let mut talk = Talk::starting(None);
             talk.trigger("hello", "---\non: chat.open\nby: shell\n---\necho hi\n");
-            talk.chat.opened(false);
+            talk.chat.opened();
             let (agent, mut played) = played(&talk.cwd);
             assert!(played.ran().is_none());
 
@@ -3255,8 +3209,7 @@ mod tests {
             talk.trigger("hello", "---\non: chat.open\nby: shell\n---\necho hi\n");
             let before = talk.chat.conversation().entries().len();
 
-            talk.chat
-                .fire(&On::ChatOpen, "The chat opened.".to_owned(), false);
+            talk.chat.fire(&On::ChatOpen, "The chat opened.".to_owned());
 
             assert_eq!(talk.chat.conversation().entries().len(), before);
         });

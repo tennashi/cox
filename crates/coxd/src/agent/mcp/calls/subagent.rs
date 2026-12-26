@@ -19,7 +19,6 @@ use tokio::sync::oneshot;
 use crate::agent::mcp::{ChatRequest, OpenedChat, Stopped, Subagent, Took, Waited, Went, Within};
 use crate::agent::setup::{Policy, Setup, StageUse, Withheld};
 use crate::chat::handover::Brief;
-use crate::chat::sketch::Sketch;
 use crate::chat::waits::Wait;
 
 pub(super) const AGENT: &str = crate::agent::mcp::AGENT_TOOL;
@@ -140,7 +139,7 @@ pub(super) fn agent_tool() -> Value {
             giving its title. {NOT_CLAUDES_OWN} The subagent's chat talks to the agent this chat \
             talks to, or to the one the human's settings name for subagents, unless `agent` \
             names another, as when the human asks for the work to go to one. {WORKS}, so two that change files at once may collide, unless \
-            `worktree` or `sketch` gives it a folder of its own. Beside the Agent tool's arguments, \
+            `worktree` gives it a folder of its own. Beside the Agent tool's arguments, \
             Cox's own say how the subagent is set up: `context` is told to it after the \
             project's instructions; `tools` names which of Cox's tools it gets, all of them \
             unless given; `stage` is \"look\" to keep it from driving the pages of its \
@@ -154,12 +153,7 @@ pub(super) fn agent_tool() -> Value {
             or a kind and `:*`; a chat the human set up with nothing allows nothing, and \
             the answer says what was held back. `goal` is what the subagent works until it \
             is met, as a goal the human sets: `$ ` and a shell command, which has to pass, \
-            or words, which an agent judges; `sketch` has it work in a folder of its own, \
-            apart from the project, and change and test its files there without asking the \
-            human: \"project\", a Git worktree of the project's last commit, to try a \
-            change to the project, or \"empty\", an empty Git repository, to try something \
-            from nothing; `directory` names the project's directory a sketch from the \
-            project is of, when the project has several repositories. `worktree` has Cox \
+            or words, which an agent judges. `worktree` has Cox \
             make a Git worktree of one of the project's directories, on a branch, in \
             `worktrees` in the project's folder, for the subagent to work in from the start, \
             as for work that goes on to a pull request; Cox takes it away once the subagent \
@@ -270,23 +264,11 @@ pub(super) fn agent_tool() -> Value {
                     },
                     "required": ["directory"],
                 },
-                "directory": {
-                    "type": "string",
-                    "description": "The project's directory a `sketch` from \"project\" is a \
-                        worktree of, when the project has several repositories.",
-                },
                 "machine": {
                     "type": "string",
                     "description": "The machine the subagent runs on, by its name in the \
                         human's settings, in place of this one. It needs `worktree`, with a \
                         `branch`, and has no stage.",
-                },
-                "sketch": {
-                    "type": "string",
-                    "enum": ["project", "empty"],
-                    "description": "What the subagent starts from when it tries the work out \
-                        in a folder of its own, apart from the project: the project's last \
-                        commit, or nothing.",
                 },
             },
             "required": ["description", "prompt"],
@@ -298,7 +280,7 @@ pub(super) fn agent_tool() -> Value {
 pub(super) fn agent_report_tool() -> Value {
     json!({
         "name": AGENT_REPORT,
-        "description": "Waits for a subagent you ran with agent, or a sketch you opened, to \
+        "description": "Waits for a subagent you ran with agent to \
             end its turn, or to come to ask the human, and answers what it last said, its \
             report, or what it asks. One that is not at work answers at once. Cox tells you \
             the report of a subagent you ran in the background unasked, once your turn is not \
@@ -590,7 +572,6 @@ fn setup(arguments: &Value, context: String) -> Result<Setup, String> {
             within: None,
         },
         folder: None,
-        sketch: None,
     })
 }
 
@@ -630,10 +611,17 @@ pub(super) async fn agent(
     let setup = setup(arguments, context)?;
     let goal = string(arguments, "goal")?.as_deref().and_then(Goal::parse);
     let brief = Brief::of(&prompt, said.as_deref(), goal.is_some());
-    let sketch = string(arguments, "sketch")?
-        .map(|name| Sketch::parse(&name).ok_or("`sketch` is not \"project\" or \"empty\""))
-        .transpose()?;
-    let directory = string(arguments, "directory")?;
+    // An agent that still gives it would take the project's own folder for
+    // one apart.
+    if arguments
+        .get("sketch")
+        .is_some_and(|sketch| !sketch.is_null())
+    {
+        return Err(
+            "Cox has no sketches any more: for a folder of the subagent's own, give `worktree`"
+                .to_owned(),
+        );
+    }
     let worktree = match arguments.get("worktree") {
         None | Some(Value::Null) => None,
         Some(asked @ Value::Object(_)) => Some(super::asked_worktree(asked)?),
@@ -643,17 +631,8 @@ pub(super) async fn agent(
             );
         }
     };
-    if sketch.is_some() && worktree.is_some() {
-        return Err("give `sketch` or `worktree`, not both".to_owned());
-    }
     let project = string(arguments, "project")?;
-    let within = within(
-        string(arguments, "machine")?,
-        project.clone(),
-        directory,
-        worktree,
-        sketch,
-    )?;
+    let within = within(string(arguments, "machine")?, project.clone(), worktree)?;
     let away = elsewhere(&within);
     let (answer, opened) = oneshot::channel();
     chats
@@ -664,7 +643,6 @@ pub(super) async fn agent(
             agent: string(arguments, "agent")?.map(String::into_boxed_str),
             model: model.clone().map(String::into_boxed_str),
             goal,
-            sketch,
             within: Box::new(within),
             brief: Box::new(brief),
             answer,
@@ -674,7 +652,7 @@ pub(super) async fn agent(
         .await
         .map_err(|_| "the chat closed while the subagent's opened".to_owned())??;
     let (number, name) = (opened.number, &opened.name);
-    let mut notes = notes(&opened, sketch, away.is_some());
+    let mut notes = notes(&opened, away.is_some());
     notes.extend(away);
     if background {
         let listed = project.map_or_else(
@@ -751,14 +729,12 @@ fn elsewhere(within: &Within) -> Option<String> {
 }
 
 /// Where a subagent works: on `machine`, in the worktree `worktree` makes
-/// there, or here, in the project named `project` if one is, as
-/// `directory`, `worktree` and `sketch` say.
+/// there, or here, in the project named `project` if one is, in the
+/// worktree `worktree` makes, if it makes one.
 fn within(
     machine: Option<String>,
     project: Option<String>,
-    directory: Option<String>,
     worktree: Option<crate::worktrees::Asked>,
-    sketch: Option<Sketch>,
 ) -> Result<Within, String> {
     match (machine, worktree) {
         (Some(_), _) if project.is_some() => Err(
@@ -771,21 +747,13 @@ fn within(
              the `branch` its commits come back on"
                 .to_owned(),
         ),
-        (Some(_), Some(_)) if sketch.is_some() => {
-            Err("a subagent on another machine works in a worktree, not a sketch".to_owned())
-        }
         (Some(machine), Some(worktree)) => Ok(Within::On { machine, worktree }),
-        (None, worktree) => Ok(Within::Here {
-            project,
-            directory,
-            worktree,
-        }),
+        (None, worktree) => Ok(Within::Here { project, worktree }),
     }
 }
 
 /// What the agent that waited for the subagent `name` is told once it
-/// stands as `waited`: its report, and `notes` of how it was set up, then
-/// that Cox leaves it open, if it is a sketch.
+/// stands as `waited`: its report, and `notes` of how it was set up.
 fn reported(name: &str, waited: &Waited, notes: Vec<String>) -> String {
     if let Some(unreachable) = &waited.unreachable {
         return [unreachable_told(name, unreachable)]
@@ -814,7 +782,7 @@ fn reported(name: &str, waited: &Waited, notes: Vec<String>) -> String {
         told.push_str("\n\n");
         told.push_str(&notes.join(" "));
     }
-    crate::workflow::left_open(name, waited, waited.with_ci(told))
+    waited.with_ci(told)
 }
 
 /// What the agent that waits for the subagent `name` is told when it runs
@@ -989,17 +957,11 @@ pub(super) async fn agent_stop(
 }
 
 /// What the agent is told of the subagent's chat beside its report: the
-/// agent it talks to, when it is not left to be the opener's, the folder
-/// it works in, as a sketch, and what it was not given. One that runs on
+/// agent it talks to, when it is not left to be the opener's, and what it
+/// was not given. One that runs on
 /// another machine, as `away` says, talks to that agent only where that
 /// machine's Cox knows it.
-fn notes(opened: &OpenedChat, sketch: Option<Sketch>, away: bool) -> Vec<String> {
-    let sketched = sketch.zip(opened.folder.as_ref()).map(|(sketch, folder)| {
-        crate::workflow::SKETCH_OPENED.say(&[
-            ("folder", &folder.display().to_string()),
-            ("from", sketch.what()),
-        ])
-    });
+fn notes(opened: &OpenedChat, away: bool) -> Vec<String> {
     let talks = opened.agent.as_ref().map(|agent| {
         if away {
             format!(
@@ -1012,7 +974,6 @@ fn notes(opened: &OpenedChat, sketch: Option<Sketch>, away: bool) -> Vec<String>
     });
     talks
         .into_iter()
-        .chain(sketched)
         .chain(withheld(&opened.withheld))
         .collect()
 }
@@ -1091,9 +1052,8 @@ async fn find(
 }
 
 /// Waits for the subagent's chat `arguments` name to end its turn, or to
-/// come to wait for the human, and tells how it stands, and that Cox
-/// leaves it open, if it is a sketch, or, past `most`, when given, that
-/// it is at work still.
+/// come to wait for the human, and tells how it stands, or, past `most`,
+/// when given, that it is at work still.
 pub(super) async fn agent_report(
     arguments: &Value,
     most: Option<Duration>,
@@ -1138,11 +1098,7 @@ pub(super) async fn agent_report(
         told.push_str("\n\n");
         told.push_str(unoffered);
     }
-    Ok(crate::workflow::left_open(
-        &name,
-        &waited,
-        waited.with_ci(told),
-    ))
+    Ok(waited.with_ci(told))
 }
 
 #[cfg(test)]
@@ -1184,7 +1140,6 @@ mod tests {
                         agent,
                         model,
                         goal,
-                        sketch,
                         within,
                         brief,
                         answer,
@@ -1198,7 +1153,6 @@ mod tests {
                             agent,
                             model,
                             goal,
-                            sketch,
                             within,
                             brief,
                             answer,
@@ -1264,7 +1218,6 @@ mod tests {
         OpenedChat {
             number,
             name: "Review the parser".to_owned(),
-            folder: None,
             withheld: Withheld::default(),
             agent: None,
         }
@@ -1331,7 +1284,6 @@ mod tests {
         let window = window(
             asked,
             OpenedChat {
-                folder: Some("/sketches/parser-1".into()),
                 withheld: Withheld {
                     tools: Some(vec!["show_file".to_owned()]),
                     ..Withheld::default()
@@ -1357,7 +1309,6 @@ mod tests {
                 "allow": ["read:*"],
                 "reject": ["edit:*"],
                 "goal": "$ cargo test",
-                "sketch": "project",
             }),
             project.path(),
             &chats,
@@ -1368,10 +1319,8 @@ mod tests {
         assert_eq!(
             told,
             "The subagent \"Review the parser\" reports:\n\nThe parser drops the last line.\n\nThe agent \
-             offers no model `opus`. It is a sketch, working in /sketches/parser-1, a \
-             worktree of the project's last commit, apart from the project: read what it made \
-             there, and show the human with show_changes, giving that folder. It may do no \
-             more than this chat, so it gets only Cox's tools `show_file`."
+             offers no model `opus`. It may do no more than this chat, so it gets only Cox's \
+             tools `show_file`."
         );
         drop(chats);
         let heard = window.await.unwrap();
@@ -1382,7 +1331,6 @@ mod tests {
                 setup,
                 model,
                 goal,
-                sketch,
                 ..
             },
             ChatRequest::WaitChat { chat: 7, .. },
@@ -1394,7 +1342,6 @@ mod tests {
         assert_eq!(title.as_deref(), Some("Review the parser"));
         assert_eq!(model.as_deref(), Some("opus"), "the opener's model wins");
         assert_eq!(goal, &Some(Goal::Command("cargo test".to_owned())));
-        assert_eq!(sketch, &Some(Sketch::Project));
         assert_eq!(
             setup,
             &Setup {
@@ -1408,19 +1355,18 @@ mod tests {
                 ),
                 tools: Some(["show_file", "run_command"].map(str::to_owned).to_vec()),
                 stage: StageUse::Look,
+                folder: None,
                 policy: Policy {
                     allow: vec!["read:*".to_owned()],
                     reject: vec!["edit:*".to_owned()],
                     within: None,
                 },
-                folder: None,
-                sketch: None,
             }
         );
     }
 
     #[tokio::test]
-    async fn asks_for_a_worktree_for_the_subagent_and_not_beside_a_sketch() {
+    async fn asks_for_a_worktree_for_the_subagent_and_for_no_sketch() {
         let project = TempDir::new();
         let (chats, asked) = unbounded_channel();
         let window = window(asked, opened(4), vec![Waited::default()]);
@@ -1429,7 +1375,6 @@ mod tests {
             json!({
                 "prompt": "Fix the login.",
                 "worktree": { "directory": "app", "branch": "fix/login" },
-                "directory": "app",
             }),
             project.path(),
             &chats,
@@ -1439,19 +1384,12 @@ mod tests {
         assert!(!error, "{told}");
         drop(chats);
         let heard = window.await.unwrap();
-        let [ChatRequest::OpenChat { within, sketch, .. }, ..] = &heard[..] else {
+        let [ChatRequest::OpenChat { within, .. }, ..] = &heard[..] else {
             panic!("the window was asked {} times", heard.len());
         };
-        assert_eq!(sketch, &None);
-        let Within::Here {
-            directory,
-            worktree,
-            ..
-        } = &**within
-        else {
+        let Within::Here { worktree, .. } = &**within else {
             panic!("it works on this machine");
         };
-        assert_eq!(directory.as_deref(), Some("app"));
         assert_eq!(
             worktree,
             &Some(crate::worktrees::Asked {
@@ -1464,6 +1402,7 @@ mod tests {
         let (chats, _asked) = unbounded_channel();
         for arguments in [
             json!({ "prompt": "go", "sketch": "project", "worktree": { "directory": "app" } }),
+            json!({ "prompt": "go", "sketch": "empty" }),
             json!({ "prompt": "go", "worktree": "app" }),
             json!({ "prompt": "go", "worktree": { "branch": "fix" } }),
         ] {
@@ -1629,8 +1568,6 @@ mod tests {
             json!({ "prompt": " " }),
             json!({ "prompt": "go", "stage": "fly" }),
             json!({ "prompt": "go", "allow": "Read *" }),
-            json!({ "prompt": "go", "sketch": true }),
-            json!({ "prompt": "go", "sketch": "container" }),
             json!({ "prompt": "go", "run_in_background": "yes" }),
         ] {
             let (error, _) = call(arguments.clone(), Path::new("/"), &chats).await;
@@ -2214,42 +2151,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_sketch_left_open_is_reported_with_the_number_that_marks_it_done() {
-        let (chats, asked) = unbounded_channel();
-        let stands = Waited {
-            said: Some("Tried it.".to_owned()),
-            sketch: Some(12),
-            ..Waited::default()
-        };
-        let window = window(asked, opened(7), vec![stands.clone()]);
-
-        let told = agent_report(&json!({ "title": "Review the parser" }), None, &chats)
-            .await
-            .unwrap();
-
-        let marks = "Cox leaves the chat of \"Review the parser\" open, as it is a sketch, which \
-                     the human ends. Once the human has seen what it made, as with \
-                     show_changes, what it goes on to is agreed, and you have what you need of \
-                     it, mark it done with resolve_chat, giving 12, the number the project \
-                     keeps its chat by: Cox then discards the sketch, keeping what it changed \
-                     apart from the project's branches, and what was said in it as a source, \
-                     and takes its folder away.";
-        assert_eq!(
-            told,
-            format!(
-                "The subagent \"Review the parser\" ended its turn. It last said:\n\nTried \
-                 it.\n\n{marks}"
-            )
-        );
-        assert_eq!(
-            reported("Review the parser", &stands, Vec::new()),
-            format!("The subagent \"Review the parser\" reports:\n\nTried it.\n\n{marks}")
-        );
-        drop(chats);
-        window.await.unwrap();
-    }
-
-    #[tokio::test]
     async fn reports_how_a_subagent_stands_once_it_waits() {
         let (chats, asked) = unbounded_channel();
         let window = window(
@@ -2353,7 +2254,6 @@ mod tests {
         let opened = OpenedChat {
             number: 7,
             name: "Fix the cart".to_owned(),
-            folder: None,
             withheld: crate::agent::setup::Withheld::default(),
             agent: None,
         };

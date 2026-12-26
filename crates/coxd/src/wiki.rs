@@ -13,7 +13,7 @@
 //! that a page says where it came from without the agent writing it. A
 //! page is what is made of what the agents read and the chats said, so
 //! Cox writes none that names nothing it was made from: a source kept
-//! (see [`crate::raw`]), as a sketch's once it ended, or a chat. Cox keeps `index.md`, the
+//! (see [`crate::raw`]), or a chat. Cox keeps `index.md`, the
 //! page that lists the others, unless the human wrote their own. The
 //! stage's Knowledge plugin shows the pages to the human (see [`told`]).
 //!

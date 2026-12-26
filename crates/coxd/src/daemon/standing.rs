@@ -363,8 +363,6 @@ pub(super) fn talks(message: &ToDaemon, thread: u64) -> bool {
         | ToDaemon::AnswerProposal { .. }
         | ToDaemon::ChangeProposal { .. }
         | ToDaemon::AnswerKeep { .. }
-        | ToDaemon::StartSketch { .. }
-        | ToDaemon::EndSketch { .. }
         | ToDaemon::SaveToWiki { .. }
         | ToDaemon::Float { .. }
         | ToDaemon::Unbook { .. }
@@ -557,8 +555,6 @@ pub(super) fn directly<'a>(
         | ToDaemon::AnswerProposal { .. }
         | ToDaemon::ChangeProposal { .. }
         | ToDaemon::AnswerKeep { .. }
-        | ToDaemon::StartSketch { .. }
-        | ToDaemon::EndSketch { .. }
         | ToDaemon::SaveToWiki { .. }
         // What is done to the thread alone, or to no chat.
         | ToDaemon::Float { .. }
@@ -994,9 +990,7 @@ pub(super) fn held<'a>(
     let reports = chats.iter().chain(archived).filter_map(|slot| {
         let pending = matches!(
             slot.whose,
-            Whose::Agent { parent, report: super::Report::Pending }
-            | Whose::Sketch { parent, report: super::Report::Pending }
-                if parent == thread
+            Whose::Agent { parent, report: super::Report::Pending } if parent == thread
         );
         pending.then(|| Held {
             slot,
@@ -1271,7 +1265,6 @@ impl Standing {
                 kept_report: None,
                 setup: Some(setup()),
                 folder: None,
-                ending: None,
                 pulls: pulls::Pulls::default(),
                 spent: super::spent_kept(kept.spent.as_deref()),
                 resolved: None,
@@ -1990,8 +1983,6 @@ pub(super) fn takes(message: &ToDaemon, standing: u64) -> bool {
         | ToDaemon::SetGoal { key, .. }
         | ToDaemon::AnswerProposal { key, .. }
         | ToDaemon::ChangeProposal { key, .. }
-        | ToDaemon::StartSketch { key, .. }
-        | ToDaemon::EndSketch { key, .. }
         | ToDaemon::SaveToWiki { key } => *key != standing,
     }
 }

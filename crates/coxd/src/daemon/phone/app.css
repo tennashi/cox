@@ -963,7 +963,7 @@ p.waits { display: flex; align-items: center; gap: 8px; margin: 4px 0 0; font-si
 .closing .shown img { width: 100%; height: 100%; object-fit: cover; }
 .closing .shown .video { font-size: 20px; }
 
-/* The pages of a sketch, to try, as chips, and the frame that shows one
+/* The pages of a chat, to try, as chips, and the frame that shows one
    over the chat. */
 .tries { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .tries .label { margin-right: 4px; }
@@ -1016,7 +1016,7 @@ body.trying { overflow: hidden; }
 
 /* The input, as the window's box: the line, with Stop and Send at its
    end. */
-#goal-form, #sketch-form, #compose {
+#goal-form, #compose {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1029,12 +1029,7 @@ body.trying { overflow: hidden; }
 #compose { flex-direction: row; align-items: flex-end; padding-left: 8px; }
 #goal-form { border-color: var(--offering-edge); padding: 10px 16px; border-radius: 20px; }
 #goal-form label { font-size: 11px; font-weight: 600; color: var(--faint); }
-#sketch-form { border-color: var(--offering-edge); padding: 10px 16px; border-radius: 20px; }
-#sketch-form label { font-size: 11px; font-weight: 600; color: var(--faint); }
-.sketch-row { display: flex; align-items: center; gap: 8px; }
-#sketch-from { flex-shrink: 0; font: inherit; font-size: 12px; }
-#sketch-endings { display: flex; flex-wrap: wrap; gap: 8px; }
-#line, #goal-line, #sketch-line {
+#line, #goal-line {
   flex: 1;
   width: 100%;
   min-width: 0;
@@ -1050,7 +1045,7 @@ body.trying { overflow: hidden; }
   line-height: 1.4;
   resize: none;
 }
-#line::placeholder, #goal-line::placeholder, #sketch-line::placeholder { color: var(--faint); }
+#line::placeholder, #goal-line::placeholder { color: var(--faint); }
 #line { align-self: center; }
 .compose-row { display: flex; align-items: center; gap: 6px; }
 #send, #stop, #pick {

@@ -1,6 +1,6 @@
 //! The stage: where the human and the agents of the chats of one project,
-//! wherever each works, in a checkout of it or apart from it, as in a
-//! sketch, work together, beside the conversation of the chat shown. It
+//! wherever each works, in a checkout of it or apart from it, work
+//! together, beside the conversation of the chat shown. It
 //! holds tabs, each showing a page of
 //! the browser (see [`crate::stage::page`]), a Markdown file (see
 //! [`crate::stage::document`]), a file as it is written, such as code (see

@@ -25,8 +25,7 @@
 //! project's button on the rail counts its chats that need the human.
 //! The panel folds to the window's right edge, where a dot for each chat
 //! stays, which shows it. The menu of the right button on a chat renames
-//! it, as a double click on the head does, sets or clears its goal, ends
-//! a sketch (see [`coxd::chat::sketch`]), marks it done or reopens it,
+//! it, as a double click on the head does, sets or clears its goal, marks it done or reopens it,
 //! or archives it. A chat marked done folds away under "Resolved" at the
 //! end of the list, its agent closed, until it is reopened or something
 //! arrives in it (see [`coxd::daemon`]); an archived chat leaves the list
@@ -68,7 +67,6 @@ use coxd::agent::mcp::ToolRequest;
 use coxd::agent::setup::Setup;
 use coxd::agents::Agents;
 use coxd::chat::conversation::State;
-use coxd::chat::sketch::{self, Sketch};
 use coxd::chat::spent::Spent;
 use coxd::daemon::Link;
 use coxd::daemon::wire::{
@@ -96,7 +94,6 @@ use sheet::Sheet;
 use crate::stage::{NewPage, NewTerminal, OpenFile};
 use crate::ui::input::{LineInput, Submitted};
 pub use at_work::arc_file;
-use coxd::workflow;
 pub use project_card::Gives;
 use project_card::{
     Drawing, Make, NewProjectCard, ProjectCard, Rename, SetAbout, Standing, ToIcon,
@@ -264,11 +261,8 @@ pub struct Chat {
     /// The key of the chat whose agent opened it, if an agent did and
     /// that chat is in the list or archived.
     parent: Option<u64>,
-    /// How its agent is set up, when the chat that opened it said, or
-    /// once it became a sketch.
+    /// How its agent is set up, when the chat that opened it said.
     setup: Option<Setup>,
-    /// Whether it is a sketch on its way to an end.
-    ending: bool,
     /// The id of the agent it talks to.
     agent: String,
     /// The folder it works in, when it is not its project's.
@@ -312,7 +306,6 @@ impl Chat {
             goal,
             parent,
             setup,
-            ending,
             agent,
             folder,
             background,
@@ -337,7 +330,6 @@ impl Chat {
             goal,
             parent,
             setup,
-            ending,
             agent,
             folder,
             background,
@@ -404,14 +396,6 @@ impl Chat {
     #[must_use]
     pub fn at_work(&self) -> bool {
         coxd::daemon::working(self.state) || self.in_background()
-    }
-
-    /// Whether it is a sketch, working in a folder of its own.
-    #[must_use]
-    pub fn is_sketch(&self) -> bool {
-        self.setup
-            .as_ref()
-            .is_some_and(|setup| setup.sketch.is_some())
     }
 
     /// Whether a turn ended while the chat was not shown, and it has not
@@ -1168,14 +1152,13 @@ impl Workspace {
     }
 
     /// The folder of the stage `chat` is on: its project's, wherever it
-    /// works, in a checkout of the project or apart from it, as in a
-    /// sketch.
+    /// works, in a checkout of the project or apart from it.
     fn stage_folder_of(&self, chat: &Chat) -> PathBuf {
         self.projects[chat.project].folder.clone()
     }
 
-    /// Where `chat` works, as its view shows it: the folder of its sketch
-    /// or worktree, or the folder of its project it keeps to, or its
+    /// Where `chat` works, as its view shows it: the folder of its
+    /// worktree, or another it was set up to work in, or the folder of its project it keeps to, or its
     /// project's; and its project's while Cox has taken away the worktree
     /// it works in (see [`coxd::worktrees::taken_away`]).
     fn cwd_of(&self, chat: &Chat) -> PathBuf {
@@ -2089,27 +2072,9 @@ impl Workspace {
         }
     }
 
-    /// Shows the chat at `index`, and opens the input that makes it a
-    /// sketch, of what the human says it is to try.
-    pub fn edit_sketch(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu = None;
-        if !self.starts_sketch(index) {
-            return;
-        }
-        self.show(index, window, cx);
-        let Some(chat) = self.chats.get(index) else {
-            return;
-        };
-        let from = sketch::from_at_first(&self.projects[chat.project].folder);
-        if let Some(view) = chat.view() {
-            view.update(cx, |view, cx| view.edit_sketch(from, window, cx));
-            crate::vim::came(crate::vim::Region::Sketch, window, cx);
-        }
-    }
-
     /// Shows the chat at `index`, and asks its agent, in the human's
     /// place, to keep what the chat learned in the human's wiki, as their
-    /// workflow says to (see [`workflow::WIKI_SAVE`]).
+    /// workflow says to (see [`coxd::workflow::WIKI_SAVE`]).
     pub fn save_to_wiki(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
         if !self.saves_to_wiki(index) {
@@ -2130,16 +2095,6 @@ impl Workspace {
             .is_some_and(|chat| coxd::daemon::saves_to_wiki(chat.state, chat.setup.as_ref()))
     }
 
-    /// Whether the human can open a sketch beside the chat at `index`: it
-    /// is not a sketch itself.
-    fn starts_sketch(&self, index: usize) -> bool {
-        self.chats.get(index).is_some_and(|chat| {
-            chat.setup
-                .as_ref()
-                .is_none_or(|setup| setup.sketch.is_none())
-        })
-    }
-
     /// Shows the chat at `index`, and clears its goal.
     pub fn clear_goal(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
@@ -2148,66 +2103,6 @@ impl Workspace {
             self.tell(ToDaemon::SetGoal {
                 key: chat.key,
                 goal: None,
-            });
-        }
-    }
-
-    /// The sketch the chat at `index` is, what it started from and the
-    /// folder it works in, while the folder is there.
-    fn sketch_of(&self, index: usize) -> Option<(Sketch, PathBuf)> {
-        coxd::daemon::sketch_of(self.chats.get(index)?.setup.as_ref())
-    }
-
-    /// Whether the sketch at `index` can end: its folder is there, and was
-    /// not opened as a project, which the human goes on with, and it is
-    /// not on its way to an end already.
-    fn ends_sketch(&self, index: usize) -> bool {
-        self.chats.get(index).is_some_and(|chat| {
-            coxd::daemon::ends_sketch(chat.setup.as_ref(), chat.ending, |folder| {
-                self.projects
-                    .iter()
-                    .any(|project| !project.deleted && project.folder == folder)
-            })
-        })
-    }
-
-    /// The ways the sketch at `index` can end, as the human's workflow
-    /// says them (see [`workflow::sketch`]), in the order the menu offers
-    /// them; none, unless it can end now.
-    #[must_use]
-    pub fn endings(&self, index: usize) -> Vec<workflow::Ending> {
-        let Some((from, _)) = self.sketch_of(index).filter(|_| self.ends_sketch(index)) else {
-            return Vec::new();
-        };
-        workflow::sketch()
-            .endings
-            .into_iter()
-            .filter(|ending| ending.ends(from))
-            .collect()
-    }
-
-    /// Shows the sketch at `index`, and ends it as `ending` says (see
-    /// [`coxd::daemon`]).
-    pub fn end_sketch_as(
-        &mut self,
-        index: usize,
-        ending: workflow::Ending,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.menu = None;
-        let ends = self.ends_sketch(index)
-            && self
-                .sketch_of(index)
-                .is_some_and(|(from, _)| ending.ends(from));
-        if !ends {
-            return;
-        }
-        self.show(index, window, cx);
-        if let Some(chat) = self.chats.get(index) {
-            self.tell(ToDaemon::EndSketch {
-                key: chat.key,
-                ending,
             });
         }
     }

@@ -13,7 +13,6 @@ use cox_core::store::ProjectId;
 use super::Daemon;
 use super::wire::FromDaemon;
 use crate::chat::conversation::{Entry, Proposed, State};
-use crate::chat::sketch::{self, Sketch};
 use crate::storage;
 
 impl Daemon {
@@ -270,9 +269,7 @@ impl Daemon {
                 }
             }
             Proposed::Icon { file, .. } => self.set_icon_as_proposed(key, index, &file),
-            Proposed::Project { name, sketch, .. } => {
-                self.make_project_as_proposed(key, index, &name, sketch);
-            }
+            Proposed::Project { name } => self.make_project_as_proposed(key, index, &name),
         }
     }
 
@@ -321,31 +318,18 @@ impl Daemon {
 
     /// Shows the project named `name`, which the agent of the chat `key`,
     /// in no project, proposes to make of it, on a card in the chat's
-    /// conversation, for what the sketch `sketch` names tried, if given, or
-    /// else the chat itself, when it is a sketch from nothing; and answers
-    /// where the project is to be, or why it cannot be proposed.
+    /// conversation, and answers where the project is to be, or why it
+    /// cannot be proposed.
     pub(super) fn propose_project(
         &mut self,
         key: u64,
         name: &str,
         why: Option<String>,
-        sketch: Option<String>,
     ) -> Result<PathBuf, String> {
         let name = name.trim();
         let folder = self.made_project(key, name)?;
-        let sketch = match sketch {
-            Some(sketch) => Some(self.sketch_named(key, &sketch)?),
-            // A sketch proposes a project of what it made.
-            None => self
-                .sketch_of_project(key, key)
-                .zip(self.slot(key))
-                .map(|(folder, slot)| (slot.name.clone(), folder)),
-        };
-        let (sketch_name, sketch) = sketch.unzip();
         let proposed = Proposed::Project {
             name: name.to_owned(),
-            sketch,
-            sketch_name,
         };
         self.chat(key)
             .ok_or("the chat has closed")?
@@ -409,89 +393,12 @@ impl Daemon {
         self.under(first)
     }
 
-    /// The folder of the sketch `sketch`, when it is one from nothing,
-    /// of the chats a project made of the chat `key` takes, that can end.
-    fn sketch_of_project(&self, key: u64, sketch: u64) -> Option<PathBuf> {
-        if !self.family(key).contains(&sketch) || !self.ends_sketch(sketch) {
-            return None;
-        }
-        self.sketch_of(sketch)
-            .filter(|(from, _)| *from == Sketch::Empty)
-            .map(|(_, folder)| folder)
-    }
-
-    /// The sketch from nothing of the chats a project made of the chat
-    /// `key` takes (see [`Self::family`]), that can end, that
-    /// `given` names, as the human's list shows it, or by its chat's
-    /// number, as Cox says it: its name and folder, or why there is none.
-    fn sketch_named(&self, key: u64, given: &str) -> Result<(String, PathBuf), String> {
-        let sketches: Vec<(u64, &str, PathBuf)> = self
-            .family(key)
-            .into_iter()
-            .filter_map(|sketch| {
-                let folder = self.sketch_of_project(key, sketch)?;
-                Some((sketch, self.slot(sketch)?.name.as_str(), folder))
-            })
-            .collect();
-        let number = given.trim_start_matches("chat ").parse::<u64>().ok();
-        sketches
-            .iter()
-            .find(|(_, name, _)| name.trim() == given)
-            .or_else(|| {
-                sketches
-                    .iter()
-                    .find(|(sketch, _, _)| Some(*sketch) == number)
-            })
-            .map(|(_, name, folder)| ((*name).to_owned(), folder.clone()))
-            .ok_or_else(|| {
-                let names: Vec<String> = sketches
-                    .iter()
-                    .map(|(_, name, _)| format!("\"{name}\""))
-                    .collect();
-                if names.is_empty() {
-                    "No sketch from nothing of this chat's can go into the project: give no \
-                     sketch."
-                        .to_owned()
-                } else {
-                    format!(
-                        "No sketch from nothing of this chat's is named \"{given}\"; those \
-                         that can go into the project: {}.",
-                        names.join(", ")
-                    )
-                }
-            })
-    }
-
     /// Makes the project named `name` proposed at `index` in the chat
-    /// `key`, for the sketch in `sketch`, if any, the chats it takes moving
-    /// into it (see [`Self::family`]); or, when it cannot be made, notes
-    /// why, the card staying for the human to answer.
-    fn make_project_as_proposed(
-        &mut self,
-        key: u64,
-        index: usize,
-        name: &str,
-        sketch: Option<PathBuf>,
-    ) {
+    /// `key`, the chats it takes moving into it (see [`Self::family`]); or,
+    /// when it cannot be made, notes why, the card staying for the human
+    /// to answer.
+    fn make_project_as_proposed(&mut self, key: u64, index: usize, name: &str) {
         let made = self.made_project(key, name).and_then(|folder| {
-            let sketch = match sketch {
-                None => None,
-                Some(folder) => Some(
-                    self.chats
-                        .iter()
-                        .find(|slot| {
-                            slot.setup
-                                .as_ref()
-                                .is_some_and(|setup| setup.folder.as_ref() == Some(&folder))
-                        })
-                        .map(|slot| slot.key)
-                        .filter(|&sketch| {
-                            self.sketch_of_project(key, sketch).as_ref() == Some(&folder)
-                        })
-                        .map(|sketch| (sketch, folder))
-                        .ok_or("the sketch has ended")?,
-                ),
-            };
             let at_work = self.family(key).into_iter().any(|key| {
                 self.makes_for(key)
                     || self
@@ -504,9 +411,9 @@ impl Daemon {
                         .to_owned(),
                 );
             }
-            Ok((folder, sketch))
+            Ok(folder)
         });
-        let (folder, sketch) = match made {
+        let folder = match made {
             Ok(made) => made,
             Err(why) => {
                 if let Some(chat) = self.chat(key) {
@@ -518,7 +425,7 @@ impl Daemon {
         if let Some(chat) = self.chat(key) {
             chat.answer_proposal(index, Answer::Set);
         }
-        if let Err(why) = self.make_project_of(key, name, &folder, sketch)
+        if let Err(why) = self.make_project_of(key, name, &folder)
             && let Some(chat) = self.chat(key)
         {
             chat.note(format!("The project {name} is not made: {why}"));
@@ -526,52 +433,12 @@ impl Daemon {
     }
 
     /// Makes the project named `name` in `folder` of the chat `key`, in no
-    /// project, for what the sketch `sketch`, its key and folder, tried, if
-    /// given, what it made kept apart (see [`Self::keep_apart`]), and the
-    /// sketch ending; the chats it takes (see [`Self::family`]) move into
-    /// the project, each
-    /// closed, its agent stopped, to go on there from the next line sent,
-    /// with the conversation so far.
-    fn make_project_of(
-        &mut self,
-        key: u64,
-        name: &str,
-        folder: &Path,
-        sketch: Option<(u64, PathBuf)>,
-    ) -> Result<(), String> {
+    /// project; the chats it takes (see [`Self::family`]) move into the
+    /// project, each closed, its agent stopped, to go on there from the
+    /// next line sent, with the conversation so far.
+    fn make_project_of(&mut self, key: u64, name: &str, folder: &Path) -> Result<(), String> {
         std::fs::create_dir_all(folder)
             .map_err(|error| format!("Cox cannot make {}: {error}", folder.display()))?;
-        // The chats the sketch ends are told so as it ends.
-        let mut told = Vec::new();
-        if let Some((sketch, from)) = sketch {
-            told = self
-                .chats
-                .iter()
-                .chain(&self.archived)
-                .filter(|slot| {
-                    slot.setup
-                        .as_ref()
-                        .and_then(|setup| setup.folder.as_ref())
-                        .is_some_and(|works| works.starts_with(&from))
-                })
-                .map(|slot| slot.key)
-                .collect();
-            let kept = self.keep_apart(sketch, &from).map_err(|error| {
-                let _ = std::fs::remove_dir_all(folder);
-                format!("Cox cannot keep what the sketch made: {error}")
-            })?;
-            let (note, _) = self.with_sketch_kept(
-                sketch,
-                &folder.join(crate::raw::PROJECT_RAW),
-                Some(name),
-                &format!(
-                    "The sketch moved into the project {name}, to make there what it tried; what \
-                     it made is not the project's.{}",
-                    kept.where_kept()
-                ),
-            );
-            self.end_sketch(sketch, &from, Ok(note));
-        }
         let index = self.project(folder.to_owned());
         let project = self.projects[index].id;
         let note = format!(
@@ -598,19 +465,16 @@ impl Daemon {
                     tracing::error!("the chat's folder is not kept: {error:#}");
                 }
                 // The agent's session was of the folder it worked in; a
-                // sketch's goes on working in its own.
-                let sketch = slot
+                // chat set up to work in a folder of its own goes on there.
+                let apart = slot
                     .setup
                     .as_ref()
                     .is_some_and(|setup| setup.folder.is_some());
-                if !sketch && let Err(error) = store.forget_session(kept) {
+                if !apart && let Err(error) = store.forget_session(kept) {
                     tracing::error!("the chat's session is not forgotten: {error:#}");
                 }
             }
             slot.state = State::Closed;
-            if told.contains(&slot.key) {
-                continue;
-            }
             if let Some(chat) = &mut slot.chat {
                 chat.close(note.clone());
             } else if let Some(kept) = slot.kept {
@@ -685,7 +549,6 @@ impl Daemon {
             folder.display()
         );
         let mut moving = Vec::new();
-        let mut sketches = Vec::new();
         let store = Rc::clone(&self.store);
         for slot in self.chats.iter_mut().chain(&mut self.archived) {
             // A chat that keeps to another folder of the project stays
@@ -693,15 +556,12 @@ impl Daemon {
             if slot.project != index || slot.folder.is_some() {
                 continue;
             }
-            // A chat of a sketch works in the sketch's folder, which
-            // stays where it is; a sketch from the project is a worktree
-            // of its repository, which Git is told moved.
-            if let Some(setup) = &slot.setup
-                && let Some(works) = &setup.folder
+            // A chat set up to work in a folder of its own stays there.
+            if slot
+                .setup
+                .as_ref()
+                .is_some_and(|setup| setup.folder.is_some())
             {
-                if setup.sketch == Some(Sketch::Project) && works.exists() {
-                    sketches.push(works.clone());
-                }
                 continue;
             }
             if let Some(kept) = slot.kept {
@@ -722,9 +582,6 @@ impl Daemon {
             }
             slot.state = State::Closed;
             moving.push(slot.key);
-        }
-        if !sketches.is_empty() {
-            sketch::repair(folder, &sketches);
         }
         // The window hears where the project is before it hears the
         // chats again, with the tabs of its stage there.

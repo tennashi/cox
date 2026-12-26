@@ -5,7 +5,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Arranged, By, Change, InSketch, Scope, Trigger};
+use super::{Arranged, By, Change, Scope, Trigger};
 
 /// What the card of a trigger says, field by field, as the page edits it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -15,8 +15,8 @@ pub struct Draft {
     /// Where it is kept: the project's, or the human's.
     pub scope: Option<Scope>,
     /// The event it runs on, as `on` names it: `turn.end`, `goal.met`,
-    /// `wiki.written`, `sketch.end`, `chat.open`, `plan.changed`,
-    /// `permission.asked` or `schedule`.
+    /// `wiki.written`, `chat.open`, `plan.changed`, `permission.asked` or
+    /// `schedule`.
     pub on: String,
     /// The globs of the pages whose writing runs it, on `wiki.written`,
     /// or, empty, any.
@@ -32,9 +32,6 @@ pub struct Draft {
     /// The globs whose files, changed, run it, or, empty, anything.
     #[serde(default)]
     pub changed: Vec<String>,
-    /// Whether it runs in a sketch, or, `None`, in either.
-    #[serde(default)]
-    pub sketch: Option<InSketch>,
     /// Who runs it: `shell` or `new`.
     pub by: String,
     #[serde(default)]
@@ -80,7 +77,6 @@ impl Draft {
             cron,
             project: project.unwrap_or_default(),
             changed: trigger.when.changed.clone().unwrap_or_default(),
-            sketch: trigger.when.sketch,
             by: by.to_owned(),
             allow,
             reject,
@@ -115,16 +111,9 @@ impl Draft {
             .iter()
             .filter(|glob| !glob.trim().is_empty())
             .collect();
-        if !changed.is_empty() || self.sketch.is_some() {
+        if !changed.is_empty() {
             lines.push("when:".to_owned());
-            if !changed.is_empty() {
-                lines.push(format!("  changed: {}", listed(&changed)));
-            }
-            match self.sketch {
-                Some(InSketch::Skip) => lines.push("  sketch: skip".to_owned()),
-                Some(InSketch::Only) => lines.push("  sketch: only".to_owned()),
-                None => {}
-            }
+            lines.push(format!("  changed: {}", listed(&changed)));
         }
         lines.push(format!("by: {}", self.by.trim()));
         if !self.project.trim().is_empty() {
@@ -296,7 +285,7 @@ mod tests {
 
     #[test]
     fn a_card_writes_the_trigger_it_reads() {
-        let text = "---\non: turn.end\nwhen:\n  changed: [\"**/*.rs\", \"!target/**\"]\n  sketch: skip\nby: new\nallow: [\"read:*\", \"execute:git diff*\"]\n---\n\nRead the diff.\n";
+        let text = "---\non: turn.end\nwhen:\n  changed: [\"**/*.rs\", \"!target/**\"]\nby: new\nallow: [\"read:*\", \"execute:git diff*\"]\n---\n\nRead the diff.\n";
         let trigger =
             Trigger::parse("simplify", Path::new("/p/s.md"), Scope::Global, text).unwrap();
         let draft = Draft::of(&trigger);

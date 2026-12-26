@@ -11,7 +11,6 @@ use super::chat::GOES_ON_QUIET;
 use super::wire::Version;
 use super::*;
 use crate::agent::mcp::{Gives, Relayed};
-use crate::chat::sketch;
 use crate::chat::waits::Wait;
 use crate::telemetry::testing::{Collector, Held, Series, Spanned, labels};
 use crate::testing::TempDir;
@@ -286,7 +285,7 @@ fn stage_told(daemon: &mut Daemon, of: WhoseFolder) -> Option<Staged> {
 #[test]
 fn the_phone_is_told_the_stage_of_a_folder_as_the_window_kept_it_while_no_window_runs_too() {
     let folder = TempDir::new();
-    let sketch = TempDir::new();
+    let apart = TempDir::new();
     let (store, chat) = one_chat(&folder);
     let project = kept_chat(&store, chat).project.unwrap();
     let home = TempDir::new();
@@ -343,15 +342,15 @@ fn the_phone_is_told_the_stage_of_a_folder_as_the_window_kept_it_while_no_window
     assert_eq!(within.folder, folder.path());
     assert_eq!(within.tabs, staged.tabs);
 
-    // A chat that works apart from the project, as in a sketch, is on
+    // A chat that works apart from the project is on
     // the project's stage too, which takes in the chat's tabs that the
     // stage of that folder kept before, and not the tabs of no chat.
     daemon.slot_mut(key).unwrap().setup = Some(Setup {
-        folder: Some(sketch.to_path_buf()),
+        folder: Some(apart.to_path_buf()),
         ..Setup::default()
     });
     daemon.act(ToDaemon::Tabs {
-        folder: sketch.to_path_buf(),
+        folder: apart.to_path_buf(),
         tabs: KeptTabs {
             tabs: vec![terminal("first"), terminal("mock")],
             shown: 1,
@@ -962,49 +961,6 @@ fn the_window_is_told_the_tabs_a_folders_stage_had_as_they_were_kept() {
 }
 
 #[test]
-fn a_chat_in_a_folder_of_its_own_or_a_sketch_does_not_work_in_the_project() {
-    let in_folder = Setup {
-        folder: Some(PathBuf::from("/elsewhere")),
-        ..Setup::default()
-    };
-    let in_sketch = Setup {
-        sketch: Some(Sketch::Empty),
-        ..Setup::default()
-    };
-
-    assert!(works_in_project(None));
-    assert!(works_in_project(Some(&Setup::default())));
-    assert!(!works_in_project(Some(&in_folder)));
-    assert!(!works_in_project(Some(&in_sketch)));
-}
-
-#[test]
-fn a_sketch_ends_while_its_folder_is_there_and_no_projects() {
-    let home = TempDir::new();
-    let sketch = Setup {
-        folder: Some(home.to_path_buf()),
-        sketch: Some(Sketch::Empty),
-        ..Setup::default()
-    };
-    let gone = Setup {
-        folder: Some(home.join("gone")),
-        ..sketch.clone()
-    };
-    let opened_by_a_sketch = Setup {
-        sketch: None,
-        ..sketch.clone()
-    };
-    let no_project = |_: &Path| false;
-
-    assert!(ends_sketch(Some(&sketch), false, no_project));
-    assert!(!ends_sketch(Some(&sketch), true, no_project));
-    assert!(!ends_sketch(Some(&sketch), false, |folder| folder == &*home));
-    assert!(!ends_sketch(Some(&gone), false, no_project));
-    assert!(!ends_sketch(Some(&opened_by_a_sketch), false, no_project));
-    assert!(!ends_sketch(None, false, no_project));
-}
-
-#[test]
 fn a_chat_saves_to_the_wiki_while_it_waits_with_the_tool() {
     let without = Setup {
         tools: Some(vec!["show_file".to_owned()]),
@@ -1216,27 +1172,6 @@ async fn made(daemon: &mut Daemon, heard: &mut UnboundedReceiver<Internal>) {
     .await
     .expect("Cox made the folders");
     pump(daemon, heard).await;
-}
-
-/// Has the agent of the chat `key` ask for a sketch beside it that starts
-/// from `sketch`; answers where it hears how the sketch opened.
-fn asks_for_sketch(
-    daemon: &mut Daemon,
-    key: u64,
-    sketch: Sketch,
-) -> oneshot::Receiver<Result<OpenedChat, String>> {
-    let (answer, opened) = oneshot::channel();
-    daemon.asked(
-        key,
-        ChatRequest::StartSketch {
-            sketch,
-            directory: None,
-            what: "try".to_owned(),
-            show: false,
-            answer,
-        },
-    );
-    opened
 }
 
 /// A window of `version` comes as the connection `id`, and is answered.
@@ -1699,7 +1634,6 @@ impl Opener {
                     agent: None,
                     model: None,
                     goal: None,
-                    sketch: None,
                     within: Box::default(),
                     brief: Box::default(),
                     answer,
@@ -1812,10 +1746,8 @@ fn a_subagent_given_a_worktree_works_in_one_cox_makes_marked_as_its_own() {
                 agent: None,
                 model: None,
                 goal: None,
-                sketch: None,
                 within: Box::new(Within::Here {
                     project: None,
-                    directory: None,
                     worktree: Some(worktrees::Asked {
                         directory: "app".to_owned(),
                         branch: Some("fix".to_owned()),
@@ -1859,10 +1791,8 @@ fn the_worktree_made_for_a_subagent_goes_once_it_is_done_and_it_is_told() {
                 agent: None,
                 model: None,
                 goal: None,
-                sketch: None,
                 within: Box::new(Within::Here {
                     project: None,
-                    directory: None,
                     worktree: Some(worktrees::Asked {
                         directory: "app".to_owned(),
                         branch: Some("look".to_owned()),
@@ -2097,10 +2027,8 @@ async fn looks_in_a_worktree(
             agent: None,
             model: None,
             goal: None,
-            sketch: None,
             within: Box::new(Within::Here {
                 project: None,
-                directory: None,
                 worktree: Some(worktrees::Asked {
                     directory: "app".to_owned(),
                     branch: Some("look".to_owned()),
@@ -2349,25 +2277,6 @@ fn a_subagent_whose_worktree_cannot_be_made_again_does_not_start_and_says_why() 
     });
 }
 
-#[test]
-fn a_sketch_of_a_project_whose_folder_is_no_repository_is_of_its_one_repository() {
-    on_daemon(async {
-        let home = TempDir::new();
-        let agents = Rc::new(PlayedAgents::default());
-        let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
-
-        let mut opened = asks_for_sketch(&mut daemon, key, Sketch::Project);
-        made(&mut daemon, &mut heard).await;
-
-        let folder = opened.try_recv().unwrap().unwrap().folder.unwrap();
-        assert!(
-            crate::testing::run_git(&folder, &["rev-parse", "HEAD"]).is_ok(),
-            "{}",
-            folder.display()
-        );
-    });
-}
-
 /// The lines the agent `index` of those `agents` plays was sent since
 /// last asked.
 fn prompts_of(agents: &PlayedAgents, index: usize) -> Vec<String> {
@@ -2389,97 +2298,6 @@ fn turn_ends(agents: &PlayedAgents, index: usize, said: Option<&str>) {
         .into_iter()
         .chain([AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn)]);
     tells(&agents.0.borrow()[index], events);
-}
-
-#[test]
-fn a_sketch_an_agent_ran_reports_to_it_once_and_stays_open_for_it_to_mark_done() {
-    on_daemon(async {
-        let home = TempDir::new();
-        let agents = Rc::new(PlayedAgents::default());
-        let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
-        let (answer, mut opened) = oneshot::channel();
-        daemon.asked(
-            key,
-            ChatRequest::OpenChat {
-                text: "try".to_owned(),
-                title: Some("Try".to_owned()),
-                setup: Setup::default(),
-                agent: None,
-                model: None,
-                goal: None,
-                sketch: Some(Sketch::Empty),
-                within: Box::default(),
-                brief: Box::default(),
-                answer,
-            },
-        );
-        made(&mut daemon, &mut heard).await;
-        let opened = opened.try_recv().unwrap().unwrap();
-        let (sketch, folder) = (keyed(&daemon, opened.number), opened.folder.unwrap());
-        pump(&mut daemon, &mut heard).await;
-        prompts_of(&agents, 0);
-        let stands = |daemon: &mut Daemon| {
-            let (answer, mut waited) = oneshot::channel();
-            daemon.wait_chat(key, opened.number, answer);
-            waited.try_recv().ok().map(|waited| waited.unwrap().sketch)
-        };
-        assert_eq!(stands(&mut daemon), None, "at work, it waits");
-
-        turn_ends(&agents, 1, Some("Tried it."));
-        pump(&mut daemon, &mut heard).await;
-
-        // Its report is told to the agent that ran it, with the number
-        // that marks it done, and it waits for the human too.
-        let number = daemon.slot(sketch).unwrap().kept.unwrap().number();
-        let told = prompts_of(&agents, 0);
-        assert_eq!(told.len(), 1, "{told:?}");
-        assert!(
-            told[0]
-                .starts_with("The subagent \"Try\" ended its turn. It last said:\n\nTried it.\n\n"),
-            "{told:?}"
-        );
-        assert!(
-            told[0].contains(&format!("mark it done with resolve_chat, giving {number},")),
-            "{told:?}"
-        );
-        assert_eq!(resolved(&daemon, sketch), None, "the human ends it");
-        assert!(
-            daemon.slot(sketch).unwrap().unread,
-            "it waits for the human"
-        );
-        assert_eq!(stands(&mut daemon), Some(Some(number)));
-        turn_ends(&agents, 0, None);
-        pump(&mut daemon, &mut heard).await;
-        assert_eq!(prompts_of(&agents, 0), Vec::<String>::new(), "told once");
-
-        // Once the human talks with it, it is theirs: what it comes to
-        // is not told to the agent.
-        submit(&mut daemon, sketch);
-        pump(&mut daemon, &mut heard).await;
-        turn_ends(&agents, 1, Some("Changed it."));
-        pump(&mut daemon, &mut heard).await;
-        assert_eq!(prompts_of(&agents, 0), Vec::<String>::new(), "the human's");
-
-        let (answer, mut marked) = oneshot::channel();
-        daemon.asked(
-            key,
-            ChatRequest::ResolveChat {
-                chat: number,
-                answer,
-            },
-        );
-        marked.try_recv().unwrap().unwrap();
-        pump(&mut daemon, &mut heard).await;
-
-        assert_eq!(resolved(&daemon, sketch), Some(ResolvedBy::Agent));
-        assert!(folder.is_dir(), "its folder stays");
-        assert!(daemon.ends_sketch(sketch), "for the human to end yet");
-        assert_eq!(
-            stands(&mut daemon),
-            Some(None),
-            "done, it is not said again"
-        );
-    });
 }
 
 #[test]
@@ -2564,150 +2382,6 @@ async fn tidied(daemon: &mut Daemon, heard: &mut UnboundedReceiver<Internal>) {
     .await
     .expect("Cox looked what it may take away");
     daemon.settle();
-}
-
-#[test]
-fn a_sketch_an_agent_ran_is_discarded_once_done_and_what_it_left_uncommitted_is_kept() {
-    on_daemon(async {
-        let home = TempDir::new();
-        let agents = Rc::new(PlayedAgents::default());
-        let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
-        let app = home
-            .join("shop")
-            .join(crate::settings::DIRECTORIES)
-            .join("app");
-        std::fs::write(app.join("list.txt"), "one\n").unwrap();
-        crate::testing::run_git(&app, &["add", "list.txt"]).unwrap();
-        crate::testing::run_git(&app, &["commit", "--quiet", "-m", "list"]).unwrap();
-        let (answer, mut opened) = oneshot::channel();
-        daemon.asked(
-            key,
-            ChatRequest::OpenChat {
-                text: "try".to_owned(),
-                title: Some("Try".to_owned()),
-                setup: Setup::default(),
-                agent: None,
-                model: None,
-                goal: None,
-                sketch: Some(Sketch::Project),
-                within: Box::default(),
-                brief: Box::default(),
-                answer,
-            },
-        );
-        made(&mut daemon, &mut heard).await;
-        let opened = opened.try_recv().unwrap().unwrap();
-        let (sketch, folder) = (keyed(&daemon, opened.number), opened.folder.unwrap());
-        pump(&mut daemon, &mut heard).await;
-        // Neither committed: a file changed, and one made.
-        std::fs::write(folder.join("list.txt"), "one\ntwo\n").unwrap();
-        std::fs::write(folder.join("notes.txt"), "what it found\n").unwrap();
-        turn_ends(&agents, 1, Some("Tried it: two fits."));
-        pump(&mut daemon, &mut heard).await;
-        tidied(&mut daemon, &mut heard).await;
-        assert!(folder.is_dir(), "open, its folder stays for the human");
-        prompts_of(&agents, 0);
-
-        let (answer, mut marked) = oneshot::channel();
-        daemon.asked(
-            key,
-            ChatRequest::ResolveChat {
-                chat: opened.number,
-                answer,
-            },
-        );
-        marked.try_recv().unwrap().unwrap();
-        tidied(&mut daemon, &mut heard).await;
-
-        assert!(!folder.exists(), "its folder is gone");
-        assert!(!daemon.ends_sketch(sketch), "it ended");
-        let kept = crate::testing::run_git(
-            &app,
-            &["for-each-ref", "--format=%(refname)", "refs/cox/discarded"],
-        )
-        .unwrap();
-        let kept = kept.trim();
-        assert!(!kept.is_empty(), "what it changed is kept as a ref");
-        let shows =
-            |file: &str| crate::testing::run_git(&app, &["show", &format!("{kept}:{file}")]);
-        assert_eq!(shows("list.txt").unwrap(), "one\ntwo\n");
-        assert_eq!(shows("notes.txt").unwrap(), "what it found\n");
-        let sources = home
-            .join("shop")
-            .join(crate::raw::PROJECT_RAW)
-            .join(sketch::SOURCES);
-        let source: Vec<String> = std::fs::read_dir(&sources)
-            .unwrap()
-            .filter_map(|file| std::fs::read_to_string(file.unwrap().path()).ok())
-            .collect();
-        assert_eq!(source.len(), 1, "{source:?}");
-        assert!(source[0].contains("Tried it: two fits."), "{source:?}");
-        assert!(source[0].contains(kept), "{source:?}");
-        let ended = format!("The sketch \"Try\" (chat {}) ended: ", opened.number);
-        assert!(
-            notes_of(&mut daemon, key)
-                .iter()
-                .any(|note| note.starts_with(&ended) && note.contains(kept)),
-            "the chat that ran it is told where it is kept"
-        );
-        assert_eq!(resolved(&daemon, sketch), Some(ResolvedBy::Agent));
-        assert_eq!(
-            prompts_of(&agents, 0),
-            Vec::<String>::new(),
-            "no agent is asked anything"
-        );
-
-        // Looked at again, there is nothing left to end.
-        daemon.tidy_worktrees(Instant::now(), true);
-        tidied(&mut daemon, &mut heard).await;
-        assert_eq!(std::fs::read_dir(&sources).unwrap().count(), 1);
-    });
-}
-
-#[test]
-fn a_sketch_started_beside_a_chat_stays_once_done_for_the_human_to_end() {
-    on_daemon(async {
-        let home = TempDir::new();
-        let agents = Rc::new(PlayedAgents::default());
-        let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
-        let mut opened = asks_for_sketch(&mut daemon, key, Sketch::Empty);
-        made(&mut daemon, &mut heard).await;
-        let sketch = keyed(&daemon, opened.try_recv().unwrap().unwrap().number);
-        pump(&mut daemon, &mut heard).await;
-        let folder = daemon.sketch_of(sketch).unwrap().1;
-        turn_ends(&agents, 1, Some("Tried it."));
-        pump(&mut daemon, &mut heard).await;
-
-        daemon.resolve(sketch, ResolvedBy::Human);
-        tidied(&mut daemon, &mut heard).await;
-
-        assert!(folder.is_dir(), "its folder stays");
-        assert!(daemon.ends_sketch(sketch), "for the human to end");
-    });
-}
-
-#[test]
-fn a_sketch_started_beside_a_chat_is_the_human_s_and_reports_to_no_agent() {
-    on_daemon(async {
-        let home = TempDir::new();
-        let agents = Rc::new(PlayedAgents::default());
-        let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
-        let mut opened = asks_for_sketch(&mut daemon, key, Sketch::Empty);
-        made(&mut daemon, &mut heard).await;
-        let sketch = keyed(&daemon, opened.try_recv().unwrap().unwrap().number);
-        pump(&mut daemon, &mut heard).await;
-        prompts_of(&agents, 0);
-
-        turn_ends(&agents, 1, Some("Tried it."));
-        pump(&mut daemon, &mut heard).await;
-
-        assert_eq!(prompts_of(&agents, 0), Vec::<String>::new());
-        assert_eq!(resolved(&daemon, sketch), None);
-        assert!(
-            daemon.slot(sketch).unwrap().unread,
-            "it waits for the human"
-        );
-    });
 }
 
 #[test]
@@ -3541,7 +3215,7 @@ fn a_subagent_not_at_work_or_not_the_openers_own_or_the_humans_is_not_stopped() 
 
         opener.ends(0, "Found it.");
         opener.pump().await;
-        opener.daemon.slot_mut(look).unwrap().whose = Whose::opened(Some(opener.key), None);
+        opener.daemon.slot_mut(look).unwrap().whose = Whose::opened(Some(opener.key));
         assert_eq!(
             opener.stops(Subagent::Title("Look".to_owned()), Some("Enough.")),
             Ok((opener.number(look), "Look".to_owned(), Stopped::Nothing))
@@ -3900,10 +3574,8 @@ async fn shop_that_ships(worktree: bool) -> (Opener, ProjectId) {
             agent: None,
             model: None,
             goal: None,
-            sketch: None,
             within: Box::new(Within::Here {
                 project: None,
-                directory: None,
                 worktree: worktree.then(|| worktrees::Asked {
                     directory: "app".to_owned(),
                     branch: Some("ship".to_owned()),
@@ -5214,6 +4886,54 @@ fn started_again(
     (again, heard)
 }
 
+#[test]
+fn a_chat_an_older_cox_kept_as_a_sketch_reads_as_one_set_up_to_work_in_its_folder() {
+    on_daemon(async {
+        let home = TempDir::new();
+        let agents = Rc::new(PlayedAgents::default());
+        let (daemon, _heard, key) = shop_with_app(&home, &agents).await;
+        let parent = daemon.slot(key).unwrap().kept.unwrap();
+        let project = daemon.projects[daemon.slot(key).unwrap().project].id;
+        let sketches = storage::path(storage::Kept::Sketches).unwrap();
+        let there = sketches.join("shop-1");
+        std::fs::create_dir_all(&there).unwrap();
+        let gone = sketches.join("scratch-1");
+        // As a Cox that had sketches kept them: what each started from,
+        // its folder, and the calls kept to it.
+        for (name, started, folder) in [("Tried", "project", &there), ("Mocked", "empty", &gone)] {
+            let setup = serde_json::json!({
+                "sketch": started,
+                "folder": folder,
+                "policy": { "allow": ["edit:*"], "reject": [], "within": folder },
+            });
+            daemon
+                .store
+                .add_chat_under(parent, project, name, Some(&setup.to_string()), None)
+                .unwrap();
+        }
+
+        let (mut again, mut heard) = started_again(&daemon, &agents);
+        pump(&mut again, &mut heard).await;
+
+        for (name, folder) in [("Tried", &there), ("Mocked", &gone)] {
+            let slot = again.slot(named(&again, name)).unwrap();
+            assert_eq!(&again.cwd(slot), folder, "{name}");
+            let setup = slot.setup.as_ref().unwrap();
+            assert_eq!(setup.policy.within.as_ref(), Some(folder), "{name}");
+            let row = serde_json::to_value(again.row(slot, &again.spawns.agents())).unwrap();
+            assert_eq!(row["setup"]["folder"], serde_json::json!(folder), "{name}");
+            assert_eq!(row["setup"].get("sketch"), None, "{name}");
+        }
+        // Its folder is on disk still: Cox takes away nothing of a sketch.
+        again.tidy_worktrees(Instant::now(), true);
+        while again.tidying_now() {
+            let event = heard.recv().await.expect("the daemon's events go on");
+            again.hear(event);
+        }
+        assert!(there.is_dir());
+    });
+}
+
 /// The key of the chat named `name`.
 fn named(daemon: &Daemon, name: &str) -> u64 {
     let slot = daemon.chats.iter().chain(&daemon.archived);
@@ -5251,7 +4971,6 @@ fn the_number_agent_answered_names_the_same_chat_to_each_tool_once_coxd_starts_a
                     agent: None,
                     model: None,
                     goal: None,
-                    sketch: None,
                     within: Box::default(),
                     brief: Box::default(),
                     answer,
@@ -5353,57 +5072,6 @@ fn a_subagent_s_report_left_pending_as_coxd_went_is_told_once_coxd_starts_again(
             started + 1,
             "no agent starts to hear it again"
         );
-    });
-}
-
-#[test]
-fn a_sketch_s_report_left_pending_as_coxd_went_is_told_and_the_sketch_stays_the_human_s() {
-    on_daemon(async {
-        let home = TempDir::new();
-        let agents = Rc::new(PlayedAgents::default());
-        let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
-        let (answer, mut opened) = oneshot::channel();
-        daemon.asked(
-            key,
-            ChatRequest::OpenChat {
-                text: "try".to_owned(),
-                title: Some("Try".to_owned()),
-                setup: Setup::default(),
-                agent: None,
-                model: None,
-                goal: None,
-                sketch: Some(Sketch::Empty),
-                within: Box::default(),
-                brief: Box::default(),
-                answer,
-            },
-        );
-        made(&mut daemon, &mut heard).await;
-        opened.try_recv().unwrap().unwrap();
-        pump(&mut daemon, &mut heard).await;
-        // Its opener at work, the report waits for its turn to end.
-        submit(&mut daemon, key);
-        turn_ends(&agents, 1, Some("Tried it."));
-        pump(&mut daemon, &mut heard).await;
-
-        let (mut again, mut heard) = started_again(&daemon, &agents);
-        pump(&mut again, &mut heard).await;
-        pump(&mut again, &mut heard).await;
-
-        let sketch = named(&again, "Try");
-        let number = again.slot(sketch).unwrap().kept.unwrap().number();
-        let told = last_prompts(&agents);
-        assert_eq!(told.len(), 1, "{told:?}");
-        assert!(
-            told[0]
-                .starts_with("The subagent \"Try\" ended its turn. It last said:\n\nTried it.\n\n"),
-            "{told:?}"
-        );
-        assert!(
-            told[0].contains(&format!("mark it done with resolve_chat, giving {number},")),
-            "{told:?}"
-        );
-        assert_eq!(resolved(&again, sketch), None, "the human ends it");
     });
 }
 
@@ -6077,7 +5745,7 @@ fn a_copy_whose_line_was_taken_but_set_nothing_to_work_is_reported_to_its_opener
         daemon.order_away(key, &line);
         let opener = keyed(&daemon, parent.number());
         if let Some(slot) = daemon.slot_mut(key) {
-            slot.whose = Whose::ran(opener, None);
+            slot.whose = Whose::opened(Some(opener));
         }
         daemon.settle();
         assert!(daemon.slot(key).unwrap().at_work(Instant::now()));
@@ -6289,7 +5957,7 @@ fn a_branch_away_whose_fetch_failed_is_reported_with_why_and_fetched_again_later
         let copy = keyed(&daemon, away.chat().number());
         let opener = keyed(&daemon, parent.number());
         if let Some(slot) = daemon.slot_mut(copy) {
-            slot.whose = Whose::ran(opener, None);
+            slot.whose = Whose::opened(Some(opener));
         }
         daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
             away,
@@ -6353,7 +6021,7 @@ fn a_copy_gone_where_it_ran_is_marked_done_and_reported_to_its_opener_once() {
         let copy = keyed(&daemon, away.chat().number());
         let opener = keyed(&daemon, parent.number());
         if let Some(slot) = daemon.slot_mut(copy) {
-            slot.whose = Whose::ran(opener, None);
+            slot.whose = Whose::opened(Some(opener));
         }
         for _ in 0..2 {
             daemon.hear_machine(crate::machines::MachineSaid::Gone { away });
@@ -6397,7 +6065,6 @@ fn a_copy_whose_opening_never_reached_its_machine_is_not_kept() {
     let opened = crate::agent::mcp::OpenedChat {
         number: away.chat().number(),
         name: "Copy".to_owned(),
-        folder: None,
         withheld: crate::agent::setup::Withheld::default(),
         agent: None,
     };
@@ -6945,10 +6612,8 @@ fn runs_look(daemon: &mut Daemon, key: u64, project: Option<&str>) -> Result<Ope
             agent: None,
             model: None,
             goal: None,
-            sketch: None,
             within: Box::new(Within::Here {
                 project: project.map(str::to_owned),
-                directory: None,
                 worktree: None,
             }),
             brief: Box::default(),
@@ -11127,7 +10792,6 @@ fn hands_over(
             agent: None,
             model: None,
             goal: None,
-            sketch: None,
             within: Box::new(within),
             brief: Box::new(brief),
             answer,
@@ -11433,7 +11097,6 @@ fn the_telemetry_is_told_the_subagents_asked_for_those_at_work_and_how_long_one_
         let look = asks_for_a_subagent(&mut daemon, key, Within::default()).unwrap();
         let elsewhere = Within::Here {
             project: Some("elsewhere".to_owned()),
-            directory: None,
             worktree: None,
         };
         asks_for_a_subagent(&mut daemon, key, elsewhere).unwrap_err();
@@ -11451,7 +11114,7 @@ fn the_telemetry_is_told_the_subagents_asked_for_those_at_work_and_how_long_one_
         assert_eq!(resolved(&daemon, look), Some(ResolvedBy::Agent));
         assert_eq!(at_work, Some(1), "while it worked");
         let sent = collector.sent_by(&daemon.telemetry);
-        let here = "sketch=none,where=here,worktree=no";
+        let here = "where=here,worktree=no";
         let mut told = series_of(&sent, "cox.subagent");
         told.retain(|(series, _)| !series.starts_with("cox.subagent.handover"));
         assert_eq!(

@@ -36,10 +36,8 @@ fn runs(
             agent: agent.map(Into::into),
             model: model.map(Into::into),
             goal: None,
-            sketch: None,
             within: Box::new(Within::Here {
                 project: project.map(str::to_owned),
-                directory: None,
                 worktree: None,
             }),
             brief: Box::default(),

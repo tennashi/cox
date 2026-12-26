@@ -1,6 +1,7 @@
 //! The relay: how the phone reaches what is served on the Mac's own
 //! address, as the web app the human works on, `http://localhost:5173`,
-//! open on a stage, and the sketches' mocks (see [`super::mocks`]), each
+//! open on a stage, and the folders agents have served (see
+//! [`super::mocks`]), each
 //! at the same port of the Mac's name in the tailnet,
 //! `https://<name>:5173`.
 //!
@@ -60,7 +61,7 @@ const WAITS: Duration = Duration::from_secs(8);
 /// What wants a port passed on to the phone.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Wanting {
-    /// The sketches' mocks, and the folders served beside them.
+    /// The folders agents have served.
     Mocks,
     /// The stage of a folder, which has pages of the Mac's own address
     /// open, as the phone was last told.

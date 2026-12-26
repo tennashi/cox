@@ -437,7 +437,7 @@ fn shows_a_worktree_of_a_directory_as_the_human_chooses_it(cx: &mut TestAppConte
 
 #[gpui::test]
 fn shows_a_folder_with_no_directories_as_it_is(cx: &mut TestAppContext) {
-    // As a worktree a chat works in, or a sketch.
+    // As a worktree a chat works in.
     let (_, search) = project("no-directories");
     let (tree, _, cx) = open(cx, &search, Vec::new());
     look(cx);

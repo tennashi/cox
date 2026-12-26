@@ -1,6 +1,6 @@
 //! How much what Cox keeps holds on disk, measured for the telemetry:
 //! the chats, the logs, what the conversations show, the stage's profile,
-//! the sketches, the indexes of the maps, what Cox downloaded, the
+//! the sketches an older Cox made, the indexes of the maps, what Cox downloaded, the
 //! playgrounds, and the worktrees Cox made in the projects.
 //!
 //! To measure a kind is to walk its folders, which takes as long as they

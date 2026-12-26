@@ -8,8 +8,7 @@
 //! having been there.
 //!
 //! A stage is of a project, by its folder, wherever each of its chats
-//! works: in a checkout of the project, or apart from it, as in a
-//! sketch. Each tab is of the project, as a page the human opened, or of
+//! works: in a checkout of the project, or apart from it. Each tab is of the project, as a page the human opened, or of
 //! one of the stage's chats: the chat whose agent opened it, or that was
 //! shown as the human opened a file or a terminal.
 //!

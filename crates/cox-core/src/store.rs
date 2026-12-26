@@ -2983,7 +2983,7 @@ impl Store {
 
     /// Takes into the stage of the project in `project` the tabs of the
     /// chats on the stages of `folders`, each kept by the folder a chat
-    /// of the project works in apart from it, as a sketch's, before the
+    /// of the project works in apart from it, before the
     /// project's stage held them, and forgets those stages. A tab of no
     /// chat stays behind, as the page such a stage showed first, which
     /// the project's stage has of its own.

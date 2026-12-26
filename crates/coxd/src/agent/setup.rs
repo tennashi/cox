@@ -52,7 +52,6 @@ use serde_json::Value;
 
 use crate::agent::mcp::RUN_COMMAND;
 use crate::agent::tools::{COX, COXS_OWN};
-use crate::chat::sketch::Sketch;
 
 /// Where a chat sits, which with its setup says what its agent gets:
 /// which of Cox's own tools, and whether a stage. Worked out as its
@@ -95,12 +94,9 @@ pub struct Setup {
     /// What answers the agent's permission requests in the human's place.
     pub policy: Policy,
     /// The folder the agent works in, in place of the project's, when the
-    /// chat is a sketch: a folder of its own (see
-    /// [`crate::chat::sketch`]).
+    /// chat works in one of its own, as a worktree Cox made for it (see
+    /// [`crate::worktrees`]).
     pub folder: Option<PathBuf>,
-    /// What the chat started from, when it is a sketch: not a chat that a
-    /// sketch opened, which works in its folder too.
-    pub sketch: Option<Sketch>,
 }
 
 /// Whether the agent of a chat set up as `setup`, or not set up, gets
@@ -779,12 +775,17 @@ mod tests {
                 within: Some("/sketches/greet-1".into()),
             },
             folder: Some("/sketches/greet-1".into()),
-            sketch: Some(Sketch::Project),
         };
         let json = setup.to_json();
         assert_eq!(Setup::from_json(&json).unwrap(), setup);
         assert!(json.contains("\"stage\":\"look\""), "{json}");
-        assert!(json.contains("\"sketch\":\"project\""), "{json}");
+
+        // What an older Cox kept of a sketch reads as a chat that works in
+        // the sketch's folder.
+        for started in ["project", "empty"] {
+            let kept = json.replacen('{', &format!("{{\"sketch\":\"{started}\","), 1);
+            assert_eq!(Setup::from_json(&kept).unwrap(), setup, "{kept}");
+        }
 
         // Every part can be left out.
         assert_eq!(Setup::from_json("{}").unwrap(), Setup::default());

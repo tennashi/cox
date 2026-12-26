@@ -662,7 +662,7 @@ impl Daemon {
             Whose::Agent { parent, .. } => self
                 .slot(parent)
                 .is_some_and(|parent| parent.resolved.is_none()),
-            Whose::Human | Whose::Sketch { .. } => false,
+            Whose::Human => false,
         });
         let shown = self.shown;
         let Some(slot) = self.slot_mut(key) else {
@@ -683,10 +683,10 @@ impl Daemon {
                 slot.pulls.told.push(workflow::SUBAGENT_CI.say(&values));
                 report.ci_ended();
             }
-            Whose::Human | Whose::Sketch { .. } if open => {
+            Whose::Human if open => {
                 slot.pulls.told.push(workflow::CI_ENDED.say(&values));
             }
-            Whose::Agent { .. } | Whose::Human | Whose::Sketch { .. } => {}
+            Whose::Agent { .. } | Whose::Human => {}
         }
         self.tell_news(news);
     }

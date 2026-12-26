@@ -39,7 +39,7 @@
 //! does not show. As the tab shown shows a file outside the folder the
 //! tree shows, the tree shows the checkout the file is in, or the branch
 //! it is from, if it is in one, and else marks nothing. A folder with no directories, as a
-//! worktree or a sketch, has no chooser: the tree shows the folder
+//! worktree, has no chooser: the tree shows the folder
 //! itself.
 //!
 //! [`Unchosen`] is the tab of a file not chosen yet, which the human opens

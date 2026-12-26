@@ -49,7 +49,6 @@ use crate::daemon::wire::{Looked, Unlooked, View};
 use crate::daemon::{Glance, Internal};
 use crate::logs::flow;
 use crate::repositories::{MOST_OF_A_FILE, read_on_branch};
-use crate::storage::{self, Kept};
 use crate::tree::{self, Choice};
 
 /// The most of a file's text the phone is told, in bytes, whatever its
@@ -238,8 +237,8 @@ impl Page {
 /// Where the page `tab` shows opens on the phone, the port of the Mac's
 /// own address it is served on, and its path there, for a tab of such a
 /// page: one served there over plain HTTP, as a web app being made is,
-/// or an HTML file of the Mac that `mocks` serves, in a sketch or in a
-/// folder an agent had served (see [`mocks::address`]).
+/// or an HTML file of the Mac that `mocks` serves, in a folder an agent had
+/// served (see [`mocks::address`]).
 fn opens(tab: &KeptTab, mocks: Option<&mocks::Mocks>) -> Option<(u16, String)> {
     let KeptTab::Page { url, .. } = tab else {
         return None;
@@ -252,8 +251,7 @@ fn opens(tab: &KeptTab, mocks: Option<&mocks::Mocks>) -> Option<(u16, String)> {
     let file = (url.scheme() == "file")
         .then(|| url.to_file_path().ok())
         .flatten()?;
-    let sketches = storage::path(Kept::Sketches);
-    let path = mocks::address(sketches.as_deref(), &mocks.served, None, &file)?;
+    let path = mocks::address(&mocks.served, None, &file)?;
     // What the page was opened with, after its path, goes with it.
     let after = &url[url::Position::AfterPath..];
     Some((mocks.port, format!("{path}{after}")))
@@ -646,6 +644,7 @@ mod tests {
     use super::super::tests::{ask, served};
     use super::*;
     use crate::daemon::{Internal, WhoseFolder};
+    use crate::storage::{self, Kept};
     use crate::telemetry::Telemetry;
     use crate::testing::TempDir;
 
@@ -880,19 +879,10 @@ mod tests {
             let at =
                 |port: u16, path: &str| Some(serde_json::json!({ "port": port, "path": path }));
 
-            // A file in a sketch is served with its sketch; one elsewhere
-            // is a picture alone.
+            // A file that no agent has served is a picture alone, one of
+            // an older Cox's sketches too.
             let (unserved, before) = opens().await;
-            assert_eq!(
-                unserved,
-                [
-                    None,
-                    at(7423, "/scratch-1/index.html"),
-                    None,
-                    at(5173, "/shop"),
-                    None
-                ]
-            );
+            assert_eq!(unserved, [None, None, None, at(5173, "/shop"), None]);
 
             served.serve(7, &home.join("report")).unwrap();
             let (now, tag) = opens().await;
