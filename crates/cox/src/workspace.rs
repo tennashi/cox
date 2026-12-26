@@ -521,8 +521,8 @@ pub struct Workspace {
     /// The pull requests the projects hold, as coxd last listed them.
     pulls: Vec<ProjectPull>,
     /// The menu of the right button, where it opened in the window, for
-    /// the chat at an index in the list.
-    menu: Option<(Point<Pixels>, usize)>,
+    /// the chat in the list that goes by a key.
+    menu: Option<(Point<Pixels>, u64)>,
     /// The menu of the right button on the rail, where it opened in the
     /// window, for the project at an index among the projects.
     project_menu: Option<(Point<Pixels>, usize)>,
@@ -540,8 +540,8 @@ pub struct Workspace {
     /// Why the agent drew no icon for a project, the last time it was
     /// asked, until it is asked again.
     not_drawn: HashMap<ProjectId, String>,
-    /// The chat at an index in the list being renamed, in an input.
-    renaming: Option<(usize, Entity<LineInput>, Subscription)>,
+    /// The chat in the list being renamed, by its key, in an input.
+    renaming: Option<(u64, Entity<LineInput>, Subscription)>,
     /// Whether `--home` gave the home, where Cox's own chats work, for this
     /// run, ahead of what the settings keep.
     home_given: bool,
@@ -955,15 +955,6 @@ impl Workspace {
             .filter(|(_, index)| self.projects.get(*index).is_some_and(|p| p.id.is_some()));
         let shown = self.chats.shown_index();
         let shown_key = self.shown().map(Chat::key);
-        let menu = self
-            .menu
-            .and_then(|(at, index)| Some((at, self.chats.get(index)?.key)));
-        let renaming = self
-            .renaming
-            .take()
-            .and_then(|(index, input, subscription)| {
-                Some((self.chats.get(index)?.key, input, subscription))
-            });
         let mut views: HashMap<u64, Entity<ChatView>> = self
             .chats
             .iter_mut()
@@ -984,10 +975,12 @@ impl Workspace {
             })
             .collect();
         self.forget_folds_of_chats_gone();
-        self.menu = menu.and_then(|(at, key)| Some((at, self.index_of(key)?)));
-        self.renaming = renaming.and_then(|(key, input, subscription)| {
-            Some((self.index_of(key)?, input, subscription))
-        });
+        // A chat out of the list has no menu, nor an input that renames it.
+        self.menu = self.menu.filter(|(_, key)| self.index_of(*key).is_some());
+        self.renaming = self
+            .renaming
+            .take()
+            .filter(|(key, ..)| self.index_of(*key).is_some());
         if self
             .projects
             .get(self.chosen)
@@ -2052,6 +2045,7 @@ impl Workspace {
         let Some(chat) = self.chats.get(index) else {
             return;
         };
+        let key = chat.key;
         let name = chat.name.clone();
         let input = cx.new(|cx| {
             let mut input = LineInput::new(cx);
@@ -2065,25 +2059,24 @@ impl Workspace {
         window.focus(&input.focus_handle(cx));
         crate::vim::came(crate::vim::Region::Renaming, window, cx);
         self.menu = None;
-        self.renaming = Some((index, input, submitted));
+        self.renaming = Some((key, input, submitted));
         cx.notify();
     }
 
     /// Closes the input that renames a chat, naming the chat what it holds
     /// when `keep` says to and it holds a name.
     fn end_renaming(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((index, input, _)) = self.renaming.take() else {
+        let Some((key, input, _)) = self.renaming.take() else {
             return;
         };
         let name = input.read(cx).text().trim().to_owned();
         if keep
             && !name.is_empty()
-            && let Some(chat) = self.chats.iter_mut().nth(index)
+            && let Some(chat) = self.chats.iter_mut().find(|chat| chat.key == key)
         {
             // Named at once, as the daemon will.
             chat.name = name.clone().into();
             chat.named = Named::Human;
-            let key = chat.key;
             self.tell(ToDaemon::Rename { key, name });
             self.tell_names();
         }
