@@ -165,6 +165,7 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::{JoinHandle, JoinSet};
 
+mod home_icon;
 mod listed;
 pub mod mocks;
 mod phones;
@@ -194,8 +195,18 @@ const BEAT: Duration = Duration::from_secs(20);
 ///
 /// A page put on the home screen of an iPhone keeps cookies of its own,
 /// apart from Safari's, so the page there pairs by the link pasted in.
+///
+/// It says what the page itself says of putting it on a home screen (see
+/// [`ON_A_HOME_SCREEN`]), so that a phone that adds it from here, before
+/// it is paired, adds the same app with the same icon.
 const NOT_PAIRED: &str = "<!doctype html><meta charset=\"utf-8\"><meta name=\"viewport\" \
-    content=\"width=device-width, initial-scale=1\"><title>Cox</title>\
+    content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\
+    <meta name=\"color-scheme\" content=\"dark\">\
+    <meta name=\"theme-color\" content=\"#151517\">\
+    <meta name=\"apple-mobile-web-app-capable\" content=\"yes\"><title>Cox</title>\
+    <link rel=\"manifest\" href=\"/manifest.webmanifest\">\
+    <link rel=\"icon\" href=\"/icon.svg\" type=\"image/svg+xml\">\
+    <link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\">\
     <link rel=\"stylesheet\" href=\"/theme.css\"><link rel=\"stylesheet\" href=\"/app.css\">\
     <main class=\"pair\"><h1>Cox</h1>\
     <p>Cox does not know this phone. On the Mac, scan the pairing code in Cox's settings, or \
@@ -203,6 +214,21 @@ const NOT_PAIRED: &str = "<!doctype html><meta charset=\"utf-8\"><meta name=\"vi
     it:</p><form action=\"/pair\">\
     <input name=\"link\" autocomplete=\"off\" placeholder=\"https://…/pair/…\">\
     <button>Pair</button></form></main>";
+
+/// What a page says in its head for a phone to put it on its home screen
+/// as an app of its own, with Cox's icon: the page says it, and so does
+/// [`NOT_PAIRED`].
+///
+/// Not among them is `apple-mobile-web-app-status-bar-style`: with
+/// `black-translucent`, iOS 26 blurs the top of the page.
+#[cfg(test)]
+const ON_A_HOME_SCREEN: &[&str] = &[
+    "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">",
+    "<meta name=\"theme-color\" content=\"#151517\">",
+    "<meta name=\"apple-mobile-web-app-capable\" content=\"yes\">",
+    "<link rel=\"manifest\" href=\"/manifest.webmanifest\">",
+    "<link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\">",
+];
 
 /// The files a phone gets before it is paired: the page's look, for the
 /// page that pairs it, and what puts the page on its home screen, and the
@@ -214,6 +240,13 @@ const PUBLIC: &[&str] = &[
     "/icon.svg",
     "/sw.js",
 ];
+
+/// Whether a phone gets what is at `path` before it is paired: the
+/// [`PUBLIC`] files, and the icons of its home screen, which it asks for
+/// without the cookie as it adds the page there.
+fn public(path: &str) -> bool {
+    PUBLIC.contains(&path) || home_icon::png(path).is_some()
+}
 
 /// The page's files, built into Cox: its path, its type, and what it
 /// holds.
@@ -1181,7 +1214,7 @@ impl Page {
             let link = request.uri().query().unwrap_or_default();
             return self.pair(pasted(link));
         }
-        if !PUBLIC.contains(&path) && !self.paired(request) {
+        if !public(path) && !self.paired(request) {
             return answer(
                 StatusCode::UNAUTHORIZED,
                 "text/html; charset=utf-8",
@@ -1209,6 +1242,10 @@ impl Page {
         }
         if let Some(project) = path.strip_prefix("/project-icon/") {
             return project_icon(project);
+        }
+        if let Some(png) = home_icon::png(path) {
+            let icon = answer(StatusCode::OK, "image/png", Bytes::from_static(png));
+            return tagged(request.headers(), None, icon);
         }
         if path == CONTRACTS {
             return moved(request.uri().query());
@@ -5691,6 +5728,85 @@ mod tests {
                 body.len(),
                 plain.len()
             );
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_phone_paired_or_not_is_told_to_put_the_page_on_its_home_screen_with_coxs_icon() {
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, _heard) = served(Telemetry::off()).await;
+            let get = |path: &str, cookie: &str| {
+                format!("GET {path} HTTP/1.1\r\nHost: x\r\n{cookie}Connection: close\r\n\r\n")
+            };
+            let paired = "Cookie: cox_phone=secret\r\n";
+
+            // The page, and the page that pairs a phone, say the same of
+            // the home screen.
+            for (cookie, status) in [(paired, "200"), ("", "401")] {
+                let (head, page) = ask_bytes(port, &get("/", cookie)).await;
+                assert!(head.starts_with(&format!("HTTP/1.1 {status}")), "{head}");
+                // The page names its files by their tags, 16 letters each.
+                let mut pieces = String::from_utf8(page).unwrap();
+                let mut page = String::new();
+                while let Some((before, after)) = pieces.split_once("?v=") {
+                    page.push_str(before);
+                    pieces = after[16..].to_owned();
+                }
+                page.push_str(&pieces);
+                for says in ON_A_HOME_SCREEN {
+                    assert!(page.contains(says), "{status} lacks {says}: {page}");
+                }
+                assert!(
+                    !page.contains("apple-mobile-web-app-status-bar-style"),
+                    "{status}: {page}"
+                );
+            }
+            let (head, refused) = ask_bytes(port, &get("/pair/guess", "")).await;
+            assert!(head.starts_with("HTTP/1.1 403"), "{head}");
+            let refused = String::from_utf8(refused).unwrap();
+            assert!(refused.contains(ON_A_HOME_SCREEN[3]), "{refused}");
+
+            // A phone gets every icon the page or the manifest names
+            // without the cookie, as a PNG of the size it is named by.
+            let (head, manifest) = ask_bytes(port, &get("/manifest.webmanifest", "")).await;
+            assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+            let manifest: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+            assert_eq!(manifest["display"], "standalone");
+            let mut named = vec![("/apple-touch-icon.png".to_owned(), "180x180".to_owned())];
+            for icon in manifest["icons"].as_array().unwrap() {
+                assert_eq!(icon["type"], "image/png", "{icon}");
+                named.push((
+                    icon["src"].as_str().unwrap().to_owned(),
+                    icon["sizes"].as_str().unwrap().to_owned(),
+                ));
+            }
+            assert!(
+                named.iter().any(|(_, sizes)| sizes == "192x192")
+                    && named.iter().any(|(_, sizes)| sizes == "512x512"),
+                "{named:?}"
+            );
+            for (at, sizes) in named {
+                let (head, png) = ask_bytes(port, &get(&at, "")).await;
+                assert!(head.starts_with("HTTP/1.1 200"), "{at}: {head}");
+                assert!(head.contains("content-type: image/png"), "{at}: {head}");
+                assert!(head.contains("etag: W/\""), "{at}: {head}");
+                let icon = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+                    .unwrap_or_else(|why| panic!("{at} is no PNG: {why}"));
+                assert_eq!(format!("{}x{}", icon.width(), icon.height()), sizes, "{at}");
+                let (head, to_the_paired) = ask_bytes(port, &get(&at, paired)).await;
+                assert!(head.starts_with("HTTP/1.1 200"), "{at}: {head}");
+                assert_eq!(to_the_paired, png, "{at}");
+            }
+
+            // What is beside the icons stays the paired phone's alone.
+            let (head, _) = ask_bytes(port, &get("/icon-64.png", "")).await;
+            assert!(head.starts_with("HTTP/1.1 401"), "{head}");
+            let (head, _) = ask_bytes(port, &get("/icon-64.png", paired)).await;
+            assert!(head.starts_with("HTTP/1.1 404"), "{head}");
         });
         tokio::time::timeout(Duration::from_secs(30), test)
             .await
