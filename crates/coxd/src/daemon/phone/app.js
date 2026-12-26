@@ -868,7 +868,9 @@ function bookedWakes(booked, lit) {
 // cut at the hours of a day's span and at the quarters of a shorter one.
 // A part is chosen as a mark is, by the key of its stretch and the cut
 // it starts in, and its strip tells the chats that worked in it.
-const pulse = { span: 24, pan: 0, told: null, asked: null, sel: null, jump: null };
+// `folded` is whether the human folded the ruler to its top line, which
+// leaves the conversation its room: the page keeps it across its loads.
+const pulse = { span: 24, pan: 0, told: null, asked: null, sel: null, jump: null, folded: foldedIn(() => localStorage) };
 const HOUR = 3600e3;
 const LANES = ["Schedule", "Booked", "Chats"];
 const CAME = { found: "Found", quiet: "Nothing found", due: "Due", works: "At work" };
@@ -1019,7 +1021,8 @@ function put(node, side, value) {
 }
 
 // Draws the ruler under the top's bar, of the thread as its `row` lists
-// it, or hides it where another side or a chat shows.
+// it, or hides it where another side or a chat shows. Folded, it is its
+// counts alone.
 function drawPulse(row) {
   head.pulse.hidden = !row;
   if (!row) return;
@@ -1044,9 +1047,31 @@ function drawPulse(row) {
     type: "button", class: "step", "aria-label": name, title: name,
     onclick: () => { pulse.pan += by; pulse.sel = null; askPulse(); draw(); },
   }, el("span", { class: "chevron", "data-way": path }));
+  // The counts fold the ruler to this line, and open it again. Folded,
+  // nothing says which span they count, so they count the one about now.
+  const fold = el("button", {
+    type: "button", class: "fold", "aria-expanded": String(!pulse.folded),
+    "aria-label": pulse.folded ? "Show the ruler" : "Fold the ruler",
+    onclick: () => {
+      pulse.folded = !pulse.folded;
+      pulse.sel = null;
+      keepFolded(() => localStorage, pulse.folded);
+      if (pulse.folded && pulse.pan) {
+        pulse.pan = 0;
+        askPulse();
+      }
+      draw();
+    },
+  },
+  el("span", { class: "chevron", "data-way": pulse.folded ? "later" : "down" }),
+  el("span", { class: "counts" },
+    el("b", {}, String(went.length)), ` ${went.length === 1 ? "wake" : "wakes"} · `, el("b", {}, String(found)), " found"));
+  if (pulse.folded) {
+    head.pulse.replaceChildren(el("div", { class: "pulse-top" }, fold));
+    return;
+  }
   const top = el("div", { class: "pulse-top" },
-    el("span", { class: "counts" },
-      el("b", {}, String(went.length)), ` ${went.length === 1 ? "wake" : "wakes"} · `, el("b", {}, String(found)), " found"),
+    fold,
     el("span", { class: "grow" }),
     pulse.pan ? el("button", {
       type: "button", class: "now", onclick: () => { pulse.pan = 0; pulse.sel = null; askPulse(); draw(); },

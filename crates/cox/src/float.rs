@@ -24,6 +24,8 @@
 //!
 //! Under the pill is the thread's ruler (see [`ruler`]): its wakes on an
 //! axis of time, and under that the wakes it booked that did not go yet.
+//! The human folds the ruler to its top line, which leaves the
+//! conversation its room.
 //!
 //! The head has the toggle of the human's habits, which fold out under
 //! the wakes booked (see [`habits`]).
@@ -33,8 +35,8 @@
 //! talk, and those that ask the human, on a sheet over the float (see
 //! [`queue`]).
 //!
-//! Whether it is open, and where the human put it, are kept across Cox's
-//! runs (see [`Kept`]). It opens when the human opens it, or when it was
+//! Whether it is open, where the human put it, and whether they folded
+//! its ruler, are kept across Cox's runs (see [`Kept`]). It opens when the human opens it, or when it was
 //! open as the window last closed.
 
 pub mod habits;
@@ -223,6 +225,8 @@ impl Place {
 pub struct Kept {
     pub open: bool,
     pub place: Place,
+    /// Whether the human folded the ruler to its top line.
+    pub folded: bool,
 }
 
 impl Kept {
@@ -1062,6 +1066,7 @@ impl Float {
                     .children(habits)
                     .child(
                         div()
+                            .debug_selector(|| "float-talk".to_owned())
                             .flex_1()
                             .min_h_0()
                             .overflow_hidden()
@@ -1256,7 +1261,7 @@ mod tests {
     }
 
     #[test]
-    fn whether_it_is_open_and_its_place_are_kept_in_a_file() {
+    fn whether_it_is_open_its_place_and_its_ruler_folded_are_kept_in_a_file() {
         let folder = TempDir::new();
         let file = folder.path().join("state").join("float.json");
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -1269,10 +1274,24 @@ mod tests {
                 at: Some((40., 60.)),
                 size: (500., 400.),
             },
+            folded: true,
         };
         kept.write(&file).unwrap();
 
         assert_eq!(Kept::read(&file), kept);
+        // What a Cox before the ruler folded kept has it open.
+        std::fs::write(
+            &file,
+            r#"{"open":true,"place":{"at":[40.0,60.0],"size":[500.0,400.0]}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            Kept::read(&file),
+            Kept {
+                folded: false,
+                ..kept
+            }
+        );
         std::fs::write(&file, "not json").unwrap();
         assert_eq!(Kept::read(&file), Kept::default());
     }

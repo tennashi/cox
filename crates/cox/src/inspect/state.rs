@@ -136,15 +136,17 @@ pub fn describe(
 }
 
 /// The ruler of the standing thread's `float`, at `now`: the span it
-/// shows, how many wakes went in it, and each mark, as the mouse resting
-/// on it says it, with where it is, for a click, in a window whose title
-/// bar is `bar` tall.
+/// shows, that it is folded when the human folded it, how many wakes
+/// went in it, and each mark, as the mouse resting on it says it, with
+/// where it is, for a click, in a window whose title bar is `bar` tall:
+/// nowhere while the ruler is folded.
 fn ruler(told: &mut String, float: &crate::float::Float, bar: gpui::Pixels, now: &jiff::Zoned) {
     let marks = float.marks();
     let (counts, range) = float.ruler().counts(&marks, now);
+    let folded = if float.ruler_folded() { ", folded" } else { "" };
     let _ = writeln!(
         told,
-        "  Ruler, {}, {range}: {counts}",
+        "  Ruler, {}, {range}{folded}: {counts}",
         float.ruler().span().label()
     );
     for mark in &marks {
