@@ -4,12 +4,13 @@
 //! `settings.json` names, as `{"translation": {"language": "Japanese"}}`
 //! (see [`crate::settings::Translation`]).
 //!
-//! What translates is the human's to choose: a server that speaks
-//! `OpenAI`'s chat completions API, as `"server": {"url":
-//! "http://127.0.0.1:1234"}`, which runs already, or which Cox starts
-//! when there is something to translate and stops once there has been
-//! nothing for a while, so that its model is loaded once for a page and
-//! not for each block (see [`server`]); or else an agent, over ACP, which
+//! What translates is the human's to choose: an inference engine they
+//! run models with, as `"engine": "llama.cpp"` (see [`engines`]), a
+//! server that speaks `OpenAI`'s chat completions API, which runs
+//! already, or which Cox starts when there is something to translate and
+//! stops once there has been nothing for a while, so that its model is
+//! loaded once for a page and not for each block (see [`server`]), asked
+//! as its model takes it (see [`dialect`]); or else an agent, over ACP, which
 //! the human names among the agents Cox knows, as `"agent": "Codex"`, or
 //! the one a new chat talks to: no chat, as the judge of a goal is not,
 //! given no tools, and its permission requests refused.
@@ -46,10 +47,15 @@ use tokio::sync::mpsc;
 use crate::agent::setup::{Policy, Setup, StageUse};
 use crate::agent::{Agent, AgentEvent, Command, Start};
 use crate::agents::Agents;
-use crate::settings::{By, Style, Translation};
+use crate::settings::{By, Server, Translation};
 use crate::wiki::told::options;
 
+pub mod dialect;
+pub mod engines;
 mod server;
+
+use self::dialect::Dialect;
+use self::engines::Engine;
 
 /// The language the agents write in, and that text not in it goes into.
 pub const ENGLISH: &str = "English";
@@ -223,6 +229,7 @@ impl Translator {
             agents,
             agent: None,
             server: None,
+            engine: None,
             cwd: folder.clone(),
             gives_up_after,
             shared: shared.clone(),
@@ -311,6 +318,9 @@ struct Worker {
     /// The server that translates, once Cox has started one, until it has
     /// had nothing to translate for too long, or the human names another.
     server: Option<server::Started>,
+    /// The engine that translated last, with what was found to translate
+    /// as it, until it fails or the human names another.
+    engine: Option<(Engine, Server)>,
     /// Where the agent works.
     cwd: PathBuf,
     /// How long a translation may take before it is given up.
@@ -366,6 +376,21 @@ impl Worker {
                     self.gives_up_after,
                     so_far,
                 ),
+                By::Engine(engine) => self.resolved(engine).and_then(|server| {
+                    let translated = server::translate(
+                        &mut self.server,
+                        &server,
+                        &job.way,
+                        &job.text,
+                        self.gives_up_after,
+                        so_far,
+                    );
+                    if translated.is_err() {
+                        // What was found of it may be gone since.
+                        self.engine = None;
+                    }
+                    translated
+                }),
                 By::Agent(named) => self.ask(named.as_deref(), &job.way, &job.text, so_far),
             }
             .and_then(|translated| {
@@ -398,6 +423,17 @@ impl Worker {
                 }
             }
         }
+    }
+
+    /// What translates as `engine` on this machine: what was found of it
+    /// as it last translated, or else what is found of it now.
+    fn resolved(&mut self, engine: &Engine) -> Result<Server, String> {
+        if let Some((_, server)) = self.engine.as_ref().filter(|(was, _)| was == engine) {
+            return Ok(server.clone());
+        }
+        let server = engines::resolve_here(engine)?;
+        self.engine = Some((engine.clone(), server.clone()));
+        Ok(server)
     }
 
     /// What the agent named `named` says `text` is, the way `way` says,
@@ -593,10 +629,23 @@ fn key(way: &Way, translation: &Translation, text: &str) -> String {
             }
             hash.update(b"\0model\0");
             hash.update(server.model.as_deref().unwrap_or_default().as_bytes());
-            hash.update(match server.style {
-                Style::Prompted => b"\0prompted".as_slice(),
-                Style::Plamo => b"\0plamo",
+            // As a server's style was called before the dialects, so
+            // that what it translated then is still found.
+            hash.update(match server.dialect {
+                Dialect::Chat => b"\0prompted".as_slice(),
+                Dialect::Plamo => b"\0plamo",
             });
+        }
+        By::Engine(engine) => {
+            // As the settings say it, and not what Cox starts it with,
+            // nor how long it stays: a model or a dialect the settings
+            // leave to Cox is none here.
+            hash.update(b"engine\0");
+            hash.update(engine.name.as_bytes());
+            hash.update(b"\0model\0");
+            hash.update(engine.model.as_deref().unwrap_or_default().as_bytes());
+            hash.update(b"\0dialect\0");
+            hash.update(engine.dialect.map_or("", Dialect::key).as_bytes());
         }
         By::Agent(Some(agent)) => {
             hash.update(b"agent\0");
@@ -703,7 +752,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
-    use crate::settings::{Server, Start};
+    use crate::settings::Start;
     use crate::testing::TempDir;
     use crate::testing::waits;
 
@@ -758,7 +807,7 @@ mod tests {
             url: url.to_owned(),
             start: None,
             model: None,
-            style: Style::Prompted,
+            dialect: Dialect::Chat,
         }
     }
 
@@ -784,7 +833,7 @@ mod tests {
                 ..local.clone()
             },
             Server {
-                style: Style::Plamo,
+                dialect: Dialect::Plamo,
                 ..local.clone()
             },
             Server {
@@ -813,6 +862,42 @@ mod tests {
             super::key(&japanese, &translation("Japanese", By::Server(server)), "a")
         };
         assert_eq!(stays(300), stays(60));
+    }
+
+    #[test]
+    fn a_translation_kept_by_a_server_before_the_engines_is_still_found() {
+        let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect();
+        let started = Server {
+            url: "http://127.0.0.1:{port}".to_owned(),
+            start: Some(Start {
+                command: words(&[
+                    "llama-server",
+                    "-m",
+                    "/home/me/models/x.gguf",
+                    "--port",
+                    "{port}",
+                ]),
+                idle: Duration::from_mins(1),
+            }),
+            model: Some("plamo-3-translate".to_owned()),
+            dialect: Dialect::Plamo,
+        };
+        let japanese = Way::into("Japanese");
+        let key = |server| {
+            key(
+                &japanese,
+                &translation("Japanese", By::Server(server)),
+                "Hello.",
+            )
+        };
+        assert_eq!(
+            key(started),
+            "2a8e20f473adfa195109b50bb34d249ef2d08fa01bc0e8e2ca3b0525572607c7.md"
+        );
+        assert_eq!(
+            key(server("http://127.0.0.1:1234/v1")),
+            "9b32b6886de428731fd45284963117b0d6b0581580c404f39b13f7244bc5ebba.md"
+        );
     }
 
     #[test]
@@ -1029,7 +1114,7 @@ mod tests {
         let plamo = translation(
             "Japanese",
             By::Server(Server {
-                style: Style::Plamo,
+                dialect: Dialect::Plamo,
                 ..server(&format!("{}/v1/", fake.url))
             }),
         );
@@ -1189,6 +1274,111 @@ mod tests {
         let both = listed(&pids, 2);
         assert_eq!(both.len(), 2, "it starts again for the next text");
         waits::until("the idle server is stopped again", || !runs(both[1]));
+    }
+
+    #[test]
+    fn an_engine_of_the_humans_is_started_with_the_model_found_and_asked_as_its_name_tells() {
+        let folder = TempDir::new();
+        let fake = Fake::shouting();
+        let started = folder.join("started");
+        let model = folder.join("models/plamo-3-translate-8b-Q4_K_M.gguf");
+        fs::create_dir_all(model.parent().unwrap()).unwrap();
+        fs::write(&model, b"gguf").unwrap();
+        let entry = json!({
+            "start": ["sh", "-c", format!("echo \"$0\" >> '{}'; exec sleep 600", started.display()),
+                "{model}"],
+            "url": fake.url,
+            "models": folder.join("models"),
+            "idle": 1,
+        });
+        let engine = Engine::of("mine", Some(&entry), None).unwrap();
+        let translator = Translator::start(folder.join("kept"), None, GIVES_UP_AFTER);
+        let by = translation("Japanese", By::Engine(engine.clone()));
+        let page = translated(&translator, "# Hello\n\nMore.\n", &by);
+        assert_eq!((page.done, page.of, page.error), (2, 2, None));
+        assert_eq!(page.markdown, "# HELLO\n\nMORE.\n");
+        // Started once for the page, with the model found in its folder.
+        waits::until("the engine says what it was started with", || {
+            started.is_file()
+        });
+        let with = fs::read_to_string(&started).unwrap();
+        assert_eq!(with.lines().collect::<Vec<_>>(), [model.to_str().unwrap()]);
+        assert_eq!(
+            fake.asked()[0],
+            json!({
+                "messages": [{"role": "user", "content": "Hello"}],
+                "chat_template_kwargs": {"target_lang": "ja"},
+                "temperature": 0,
+                "stop": ["<|plamo:tag|>", "<|plamo:bos|>"],
+                "stream": true,
+                "model": model.to_str().unwrap(),
+            })
+        );
+
+        // What it translated is kept by its name, its model and its
+        // dialect as the settings say them, and not by how it starts.
+        let japanese = Way::into("Japanese");
+        let key = |engine: &Engine| {
+            let by = translation("Japanese", By::Engine(engine.clone()));
+            super::key(&japanese, &by, "Hello")
+        };
+        let other = |entry: Value| Engine::of("mine", Some(&entry), None).unwrap();
+        let restarted = other(json!({"start": ["serve", "--fast"], "idle": 300}));
+        assert_eq!(key(&engine), key(&restarted));
+        let renamed = Engine {
+            name: "other".to_owned(),
+            ..engine.clone()
+        };
+        let chosen = other(json!({"start": ["serve"], "model": "/m/qwen.gguf"}));
+        let said = other(json!({"start": ["serve"], "dialect": "chat"}));
+        let keys = [key(&engine), key(&renamed), key(&chosen), key(&said)];
+        for (at, one) in keys.iter().enumerate() {
+            assert!(!keys[at + 1..].contains(one), "{keys:?}");
+        }
+    }
+
+    #[test]
+    fn an_engine_with_nothing_to_translate_with_says_so() {
+        let folder = TempDir::new();
+        let entry = json!({"start": ["serve", "{model}"], "models": folder.join("none")});
+        let engine = Engine::of("mine", Some(&entry), None).unwrap();
+        let translator = Translator::start(folder.to_path_buf(), None, GIVES_UP_AFTER);
+        let by = translation("Japanese", By::Engine(engine));
+        let answer = translator.text("Shrink.", Way::into("Japanese"), by);
+        assert_eq!(
+            done(answer),
+            Err("mine has no model to translate with".to_owned())
+        );
+    }
+
+    /// Translates a sentence with the llama.cpp of this machine, as the
+    /// settings screen's choice of it does with nothing else chosen:
+    /// `cargo test -p coxd --lib the_llama_cpp_of_this_machine -- --ignored
+    /// --nocapture`. It needs `llama-server` and a `PLaMo` Translate
+    /// model in `~/models`, and says what it found and started.
+    #[test]
+    #[ignore = "needs llama-server and a PLaMo Translate model on this machine"]
+    fn the_llama_cpp_of_this_machine_translates_a_sentence_into_japanese() {
+        let folder = TempDir::new();
+        let engine = Engine::of("llama.cpp", None, None).unwrap();
+        let found = engines::look(&engine, &crate::tools::Around::here());
+        for binary in &found.binaries {
+            println!("binary: {}", binary.path.display());
+        }
+        for model in &found.models {
+            println!("model: {} ({})", model.id, model.from);
+        }
+        let server = engines::resolve(&engine, &found).expect("llama.cpp translates here");
+        let start = server.start.as_ref().expect("Cox starts llama.cpp");
+        println!("starts: {}", start.command.join(" "));
+        assert_eq!(server.dialect, Dialect::Plamo);
+        let translator = Translator::start(folder.to_path_buf(), None, GIVES_UP_AFTER);
+        let by = translation("Japanese", By::Engine(engine));
+        let text = "The server stops after five minutes without text to translate.";
+        let answer = translator.text(text, Way::into("Japanese"), by);
+        let translated = done(answer).expect("the sentence is translated");
+        println!("translated: {translated}");
+        assert!(!translated.is_ascii(), "{translated}");
     }
 
     #[test]

@@ -18,15 +18,11 @@ use std::sync::LazyLock;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
-use super::{Way, gave_up, instructions, unfenced};
+use super::{Way, gave_up};
 use crate::process::Kept;
-use crate::settings::{Server, Start, Style};
-
-/// What stands for the port Cox found free, in the server's address and
-/// in the words of its start command.
-const PORT: &str = "{port}";
+use crate::settings::{PORT, Server, Start};
 
 /// How long Cox waits between two looks at whether the server it started
 /// answers yet.
@@ -39,36 +35,9 @@ const LOOKS_FOR: Duration = Duration::from_secs(2);
 const READ_AT_MOST: u64 = 64 << 10;
 const SAID_AT_MOST: usize = 300;
 
-/// What ends a translation of a `PLaMo` Translate model, should the model
-/// go on past it.
-const PLAMO_STOPS: [&str; 2] = ["<|plamo:tag|>", "<|plamo:bos|>"];
-
-/// The languages by the codes a `PLaMo` Translate model's template takes
-/// them by.
-const CODES: &[(&str, &str)] = &[
-    ("english", "en"),
-    ("japanese", "ja"),
-    ("chinese", "zh"),
-    ("korean", "ko"),
-    ("french", "fr"),
-    ("german", "de"),
-    ("spanish", "es"),
-    ("italian", "it"),
-    ("portuguese", "pt"),
-    ("russian", "ru"),
-    ("arabic", "ar"),
-    ("dutch", "nl"),
-    ("indonesian", "id"),
-    ("thai", "th"),
-    ("vietnamese", "vi"),
-    ("turkish", "tr"),
-    ("polish", "pl"),
-    ("hindi", "hi"),
-];
-
 /// The one HTTP client: a status is never an error, and each request
 /// says how long it may take.
-static WEB: LazyLock<ureq::Agent> = LazyLock::new(|| {
+pub(super) static WEB: LazyLock<ureq::Agent> = LazyLock::new(|| {
     ureq::Agent::config_builder()
         .http_status_as_error(false)
         .user_agent(concat!("Cox/", env!("CARGO_PKG_VERSION")))
@@ -206,7 +175,7 @@ fn with_port(text: &str, port: u16) -> String {
 
 /// Where the server at `base` answers `path` of `OpenAI`'s API, as
 /// `chat/completions`: under `/v1`, which `base` may end in already.
-fn endpoint(base: &str, path: &str) -> String {
+pub(super) fn endpoint(base: &str, path: &str) -> String {
     let base = base.trim_end_matches('/');
     if base.ends_with("/v1") {
         format!("{base}/{path}")
@@ -217,35 +186,12 @@ fn endpoint(base: &str, path: &str) -> String {
 
 /// What the server is sent to translate `text` the way `way` says.
 fn request(server: &Server, way: &Way, text: &str) -> Value {
-    let mut request = match server.style {
-        Style::Prompted => json!({
-            "messages": [
-                {"role": "system", "content": instructions(way)},
-                {"role": "user", "content": text},
-            ],
-        }),
-        // The model's template makes the prompt, from the text alone and
-        // the language it goes into.
-        Style::Plamo => json!({
-            "messages": [{"role": "user", "content": text}],
-            "chat_template_kwargs": {"target_lang": code(&way.to)},
-            "temperature": 0,
-            "stop": PLAMO_STOPS,
-        }),
-    };
+    let mut request = server.dialect.request(way, text);
     request["stream"] = Value::Bool(true);
     if let Some(model) = &server.model {
         request["model"] = Value::String(model.clone());
     }
     request
-}
-
-/// The code of `language`, as the human names it, or the name itself, in
-/// small letters, when Cox knows no code for it.
-fn code(language: &str) -> String {
-    let name = language.trim().to_lowercase();
-    let code = CODES.iter().find(|(known, _)| *known == name);
-    code.map_or(name, |(_, code)| (*code).to_owned())
 }
 
 /// What the server at `base` answers for `text`, as it streams it.
@@ -314,10 +260,7 @@ fn ask(
             so_far(translated.trim());
         }
     }
-    let translated = match server.style {
-        Style::Prompted => unfenced(&translated, text),
-        Style::Plamo => translated.trim().to_owned(),
-    };
+    let translated = server.dialect.cleaned(&translated, text);
     if translated.is_empty() {
         return Err("the server wrote nothing".to_owned());
     }
@@ -380,13 +323,6 @@ mod tests {
             endpoint("https://h/api", "models"),
             "https://h/api/v1/models"
         );
-    }
-
-    #[test]
-    fn a_language_goes_by_its_code_or_else_its_name() {
-        assert_eq!(code("Japanese"), "ja");
-        assert_eq!(code(" english "), "en");
-        assert_eq!(code("Klingon"), "klingon");
     }
 
     #[test]

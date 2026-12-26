@@ -323,7 +323,7 @@ impl Around {
         }
         let named = Tool::ALL.into_iter().filter_map(Tool::variable);
         let variables = named
-            .chain([QUINT_HOME])
+            .chain([QUINT_HOME, crate::translate::engines::HF_HOME])
             .filter_map(|name| Some((name.to_owned(), std::env::var_os(name)?)))
             .collect();
         Self {
@@ -335,7 +335,7 @@ impl Around {
     }
 
     /// What the variable `name` is set to, unless to nothing.
-    fn variable(&self, name: &str) -> Option<&OsStr> {
+    pub(crate) fn variable(&self, name: &str) -> Option<&OsStr> {
         let value = self.variables.get(name)?;
         (!value.is_empty()).then_some(value.as_os_str())
     }
@@ -351,7 +351,7 @@ impl Around {
 
     /// The folders of the `PATH` with those programs are looked for in
     /// after it, the human's own among them.
-    fn searched(&self) -> Vec<PathBuf> {
+    pub(crate) fn searched(&self) -> Vec<PathBuf> {
         let mut folders = self.on_path();
         folders.extend(BESIDE_PATH.iter().map(|beside| self.root.join(beside)));
         let home = self.home.iter();
