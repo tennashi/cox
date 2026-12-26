@@ -15,7 +15,6 @@
 //! opens a chat: a page that holds the list as it is, is not told it
 //! again.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use cox_core::goal::Goal;
@@ -24,7 +23,8 @@ use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
 use super::super::wire::{
-    Background, ChatRow, Listing, Pill, ProjectRow, PullRow, Queued as QueuedRow, StandingRow,
+    AgentRow, Background, ChatRow, Listing, Pill, ProjectRow, PullRow, Queued as QueuedRow,
+    StandingRow,
 };
 use crate::chat::conversation::{self, State};
 use crate::needs::{Needs, Stands};
@@ -36,7 +36,7 @@ struct Listed<'a> {
     projects: Vec<Project<'a>>,
     chats: Vec<Chat<'a>>,
     archived: Vec<Chat<'a>>,
-    agents: &'a BTreeMap<String, String>,
+    agents: &'a [AgentRow],
     /// The standing thread, once it was made: what the page's first tab
     /// draws its head from. Its conversation comes as a chat's does.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -260,7 +260,20 @@ mod tests {
                 last: Some(7),
             }],
             chats: rows,
-            agents: BTreeMap::from([("claude".to_owned(), "Claude".to_owned())]),
+            agents: vec![
+                AgentRow {
+                    id: "claude".to_owned(),
+                    name: "Claude".to_owned(),
+                    ..AgentRow::default()
+                },
+                AgentRow {
+                    id: "registry:gemini".to_owned(),
+                    name: "Gemini CLI".to_owned(),
+                    description: Some("Installed: /opt/homebrew/bin/gemini".to_owned()),
+                    group: Some("ACP Registry".to_owned()),
+                    off: true,
+                },
+            ],
             chosen: 0,
             ..Listing::default()
         }
@@ -294,7 +307,14 @@ mod tests {
                     "parent": 3, "agent": "claude",
                 }],
                 "archived": [],
-                "agents": { "claude": "Claude" },
+                "agents": [
+                    { "id": "claude", "name": "Claude" },
+                    {
+                        "id": "registry:gemini", "name": "Gemini CLI",
+                        "description": "Installed: /opt/homebrew/bin/gemini",
+                        "group": "ACP Registry", "off": true,
+                    },
+                ],
                 "tag": tag,
             })
         );

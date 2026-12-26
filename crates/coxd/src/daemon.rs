@@ -77,7 +77,7 @@ use crate::agent::mcp::{
 };
 use crate::agent::setup::{Policy, Seat, Setup, StageUse, Withheld, keeps_in_wiki};
 use crate::agent::{Agent, AgentEvent, Start};
-use crate::agents::{Agents, Known};
+use crate::agents::{Agents, Known, REGISTRY_GROUP};
 use crate::chat::conversation::{Content, Conversation, Entry, Gathered, Patch, State};
 use crate::chat::handover::{Line, Role, Top};
 use crate::chat::judge::{Heard, Starts};
@@ -95,7 +95,9 @@ use chat::{Again, Chat, Sent, Task, spawn};
 use making::{Child, Making, Worktree};
 use resolve::Reopens;
 use standing::Standing;
-use wire::{ChatRow, FromDaemon, Hello, Listing, Looked, ProjectRow, StageAsk, ToDaemon, Unlooked};
+use wire::{
+    AgentRow, ChatRow, FromDaemon, Hello, Listing, Looked, ProjectRow, StageAsk, ToDaemon, Unlooked,
+};
 
 /// What the project of chats with no folder is called.
 const COX: &str = "Cox";
@@ -5715,7 +5717,7 @@ impl Daemon {
     /// was last told.
     fn tell_listing(&mut self) {
         let agents = self.spawns.agents();
-        let mut listing = Listing {
+        let listing = Listing {
             projects: self
                 .projects
                 .iter()
@@ -5740,7 +5742,17 @@ impl Daemon {
                 .iter()
                 .map(|slot| self.row(slot, &agents))
                 .collect(),
-            agents: std::collections::BTreeMap::new(),
+            agents: agents
+                .with_off()
+                .into_iter()
+                .map(|(known, off)| AgentRow {
+                    id: known.id,
+                    name: known.name,
+                    description: known.program.said(),
+                    group: known.listed.then(|| REGISTRY_GROUP.to_owned()),
+                    off,
+                })
+                .collect(),
             github: self.github.clone(),
             unkept: self.unkept.clone(),
             chosen: self.chosen,
@@ -5759,20 +5771,6 @@ impl Daemon {
                 standing.row(self.row(slot, &agents), self.cwd(slot), queue)
             }),
         };
-        let ids: HashSet<&str> = listing
-            .chats
-            .iter()
-            .chain(&listing.archived)
-            .map(|row| row.agent.as_str())
-            .chain(listing.standing.as_ref().map(|row| row.agent.as_str()))
-            .collect();
-        let names = agents
-            .all()
-            .into_iter()
-            .filter(|known| ids.contains(known.id.as_str()))
-            .map(|known| (known.id, known.name))
-            .collect();
-        listing.agents = names;
         if self.listed.as_ref() != Some(&listing) {
             let told = FromDaemon::Listing(listing.clone());
             self.tell_phones(&told);

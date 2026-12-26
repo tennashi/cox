@@ -2304,6 +2304,7 @@ fn done_on_the_page(message: &mut ToDaemon) -> Option<Done<'_>> {
         | ToDaemon::ChangeProposal { key, .. }
         | ToDaemon::AnswerKeep { key, .. }
         | ToDaemon::Set { key, .. }
+        | ToDaemon::SwitchAgent { key, .. }
         | ToDaemon::Resolve { key, .. }
         | ToDaemon::Archive { key, .. } => Some(Done::In(key)),
         ToDaemon::NewChat { .. }
@@ -3564,7 +3565,7 @@ mod tests {
                 let told = events.await.unwrap();
                 assert!(told.contains("text/event-stream"), "{told}");
                 assert!(
-                    told.contains(r#"data: {"Listing":{"projects":[],"chats":[],"archived":[],"agents":{},"tag":""#),
+                    told.contains(r#"data: {"Listing":{"projects":[],"chats":[],"archived":[],"agents":[],"tag":""#),
                     "{told}"
                 );
                 assert!(
@@ -6037,7 +6038,7 @@ mod tests {
                 )
             };
             let listed =
-                r#"data: {"Listing":{"projects":[],"chats":[],"archived":[],"agents":{},"tag":""#;
+                r#"data: {"Listing":{"projects":[],"chats":[],"archived":[],"agents":[],"tag":""#;
             let staged = "data: {\"Staged\":{}}\n\n";
             for (accepts, packs) in [
                 ("Accept-Encoding: gzip, deflate, br\r\n", true),
@@ -6545,6 +6546,13 @@ mod tests {
                 key: 1,
                 id: "model".to_owned(),
                 value: "opus".to_owned(),
+            }),
+            May::InChat(1)
+        );
+        assert_eq!(
+            done(ToDaemon::SwitchAgent {
+                key: 1,
+                agent: "registry:gemini".to_owned(),
             }),
             May::InChat(1)
         );

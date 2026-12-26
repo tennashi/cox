@@ -26,6 +26,10 @@
 //! woke, so that the thread's conversation, which does not end, is never
 //! read whole for it; the wakes booked are those the float lists already.
 //!
+//! The counts over the lanes fold the ruler to that line alone, and open
+//! it again: folded, it draws no lane, and nothing is chosen on it. The
+//! float keeps whether it is folded (see [`super::Kept`]).
+//!
 //! The mouse resting on a mark says when, what woke the thread, what it
 //! came to and one line of it. A click on a wake that found something
 //! shows its turn in the conversation; on one that found nothing, opens
@@ -1013,10 +1017,13 @@ impl Float {
     }
 
     /// Where the middle of `mark` is drawn in the window, while the float
-    /// is open and drawn: for a click that is not the mouse's.
+    /// is open and drawn, its ruler open: for a click that is not the
+    /// mouse's.
     #[must_use]
     pub fn mark_at(&self, mark: &Mark) -> Option<gpui::Point<gpui::Pixels>> {
-        let float = self.drawn().filter(|_| self.kept.open)?;
+        let float = self
+            .drawn()
+            .filter(|_| self.kept.open && !self.kept.folded)?;
         let now = jiff::Timestamp::now().as_millisecond();
         let lane = Lane::ALL.iter().position(|lane| *lane == mark.lane)?;
         let field = float.size.width - px(2. * EDGE + NAMES);
@@ -1042,6 +1049,23 @@ impl Float {
     /// Takes the wakes coxd told of the span the ruler asked.
     pub fn pulsed(&mut self, pulse: Pulse) {
         self.ruler.take(pulse);
+    }
+
+    /// Whether the human folded the ruler to its top line.
+    #[must_use]
+    pub const fn ruler_folded(&self) -> bool {
+        self.kept.folded
+    }
+
+    /// Folds the ruler to its top line, or opens it again, and keeps
+    /// which: folded, nothing on it is chosen.
+    fn fold_ruler(&mut self) {
+        self.kept.folded = !self.kept.folded;
+        if self.kept.folded {
+            self.ruler.chosen = None;
+            self.ruler.lit = None;
+        }
+        self.keep();
     }
 
     /// Shows `span` on the ruler, back where now is at three quarters.
@@ -1111,8 +1135,9 @@ impl Float {
             .child(child)
     }
 
-    /// What is over the lanes: the counts, the span, and what moves the
-    /// ruler and changes its span.
+    /// What is over the lanes: the counts, which fold the ruler and open
+    /// it again, the span, and, while the ruler is open, what moves it and
+    /// changes its span.
     fn render_ruler_top(
         &self,
         marks: &[Mark],
@@ -1156,6 +1181,24 @@ impl Float {
                     cx.notify();
                 }))
         });
+        let folded = self.kept.folded;
+        let counts_line = div()
+            .flex_none()
+            .debug_selector(|| "pulse-counts".to_owned())
+            .flex()
+            .gap(px(3.))
+            // The counts stand out of their words.
+            .children(counts.split(' ').map(|word| {
+                let counted = word.bytes().all(|byte| byte.is_ascii_digit());
+                div()
+                    .when(counted, |count| {
+                        count
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(FOREGROUND))
+                    })
+                    .child(word.to_owned())
+            }))
+            .child(format!("· {range}"));
         div()
             .h(px(22.))
             .flex()
@@ -1164,41 +1207,35 @@ impl Float {
             .text_size(px(TEXT_XS))
             .text_color(rgb(FAINT))
             .child(
-                div()
-                    .flex_none()
-                    .debug_selector(|| "pulse-counts".to_owned())
-                    .flex()
-                    .gap(px(3.))
-                    // The counts stand out of their words.
-                    .children(counts.split(' ').map(|word| {
-                        let counted = word.bytes().all(|byte| byte.is_ascii_digit());
-                        div()
-                            .when(counted, |count| {
-                                count
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(rgb(FOREGROUND))
-                            })
-                            .child(word.to_owned())
+                Self::ruler_button("pulse-fold", if folded { "▸" } else { "▾" })
+                    .ml(px(-5.))
+                    .px(px(5.))
+                    .gap(px(5.))
+                    .on_hint_click(cx.listener(|workspace, _, _, cx| {
+                        workspace.float.fold_ruler();
+                        cx.notify();
                     }))
-                    .child(format!("· {range}")),
+                    .child(counts_line),
             )
             .child(div().flex_1())
-            .children(back)
-            .child(step("pulse-earlier", "Earlier", Icon::Earlier, -1, cx))
-            .child(step("pulse-later", "Later", Icon::Later, 1, cx))
-            .child(
-                div()
-                    .flex_none()
-                    .ml(px(4.))
-                    .p(px(1.))
-                    .flex()
-                    .gap(px(2.))
-                    .rounded(px(8.))
-                    .bg(rgb(RAISED))
-                    .border_1()
-                    .border_color(rgb(BORDER))
-                    .children(spans),
-            )
+            .when(!folded, |top| {
+                top.children(back)
+                    .child(step("pulse-earlier", "Earlier", Icon::Earlier, -1, cx))
+                    .child(step("pulse-later", "Later", Icon::Later, 1, cx))
+                    .child(
+                        div()
+                            .flex_none()
+                            .ml(px(4.))
+                            .p(px(1.))
+                            .flex()
+                            .gap(px(2.))
+                            .rounded(px(8.))
+                            .bg(rgb(RAISED))
+                            .border_1()
+                            .border_color(rgb(BORDER))
+                            .children(spans),
+                    )
+            })
     }
 
     /// The band `band` in the lane of the chats: its pieces side by
@@ -1478,32 +1515,60 @@ impl Float {
             )
     }
 
-    /// The ruler, under the float's head: the lanes by what woke the
-    /// thread, the wakes of the span shown on them, the hours under them,
-    /// and now across them; under them, the list of the band chosen,
-    /// while its stretch is in the span shown. `keys` says what the
-    /// window has a chat by, if it has it.
+    /// The ruler, under the float's head: its top line, and, unless the
+    /// human folded it, its lanes with the list of the band chosen under
+    /// them. `keys` says what the window has a chat by, if it has it.
     pub(super) fn render_ruler(
         &self,
         keys: &dyn Fn(ChatId) -> Option<u64>,
         cx: &mut Context<Workspace>,
     ) -> gpui::Div {
         let now = jiff::Zoned::now();
+        let marks = self
+            .ruler
+            .marks(self.wakes(), now.timestamp().as_millisecond());
+        div()
+            .debug_selector(|| "pulse".to_owned())
+            .flex_none()
+            .px(px(EDGE))
+            .pt(px(6.))
+            .pb(px(4.))
+            .flex()
+            .flex_col()
+            .gap(px(3.))
+            .border_b_1()
+            .border_color(rgb(BORDER))
+            .child(self.render_ruler_top(&marks, &now, cx))
+            .when(!self.kept.folded, |ruler| {
+                let (lanes, detail) = self.render_lanes(&marks, &now, keys, cx);
+                ruler.child(lanes).children(detail)
+            })
+    }
+
+    /// The lanes by what woke the thread, the wakes of the span shown on
+    /// them, the hours under them, and now across them; and the list of
+    /// the band chosen, while its stretch is in the span shown.
+    fn render_lanes(
+        &self,
+        marks: &[Mark],
+        now: &jiff::Zoned,
+        keys: &dyn Fn(ChatId) -> Option<u64>,
+        cx: &mut Context<Workspace>,
+    ) -> (gpui::Div, Option<gpui::Div>) {
         let at = now.timestamp().as_millisecond();
-        let marks = self.ruler.marks(self.wakes(), at);
         let bands = self.ruler.bands(at);
         let chosen = bands
             .iter()
             .find_map(|band| Some((band, band.chosen(self.ruler.chosen)?)));
         let detail =
-            chosen.map(|(band, part)| Self::render_detail(band, part, &marks, &now, keys, cx));
+            chosen.map(|(band, part)| Self::render_detail(band, part, marks, now, keys, cx));
         let beyond = self.ruler.beyond(self.wakes(), at);
         let along = self.ruler.along(at, at);
         let now_shows = (0. ..=1.).contains(&along);
-        let hours = self.ruler.hours(&now);
+        let hours = self.ruler.hours(now);
         let lanes = Lane::ALL.map(|lane| {
             let bands = if lane == Lane::Chats { &bands[..] } else { &[] };
-            self.render_lane(lane, &marks, bands, &now, cx).when(
+            self.render_lane(lane, marks, bands, now, cx).when(
                 lane == Lane::Booked && beyond > 0,
                 |lane| {
                     lane.child(
@@ -1573,20 +1638,7 @@ impl Float {
             .children(
                 Lane::ALL.map(|lane| div().h(px(LANE)).line_height(px(LANE)).child(lane.label())),
             );
-        div()
-            .debug_selector(|| "pulse".to_owned())
-            .flex_none()
-            .px(px(EDGE))
-            .pt(px(6.))
-            .pb(px(4.))
-            .flex()
-            .flex_col()
-            .gap(px(3.))
-            .border_b_1()
-            .border_color(rgb(BORDER))
-            .child(self.render_ruler_top(&marks, &now, cx))
-            .child(div().flex().child(names).child(field))
-            .children(detail)
+        (div().flex().child(names).child(field), detail)
     }
 }
 
