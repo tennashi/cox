@@ -5,8 +5,6 @@
 // page reads it and works none of it out. It touches no page, so that
 // Node.js runs it as the phone does.
 
-"use strict";
-
 // The chats in the queue of the standing thread `row`, as coxd last
 // listed it, in its order: none before it is listed, and none when coxd
 // tells no queue, which it does while the queue is empty.
@@ -61,4 +59,4 @@ function gathers(asked) {
   return (asked[1].gathered || []).some((check) => check.state === "running");
 }
 
-if (typeof module !== "undefined") module.exports = { queueOf, queueWords, asksNow, standsWords, askOf, gathers };
+export { queueOf, queueWords, asksNow, standsWords, askOf, gathers };

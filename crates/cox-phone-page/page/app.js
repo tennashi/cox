@@ -13,7 +13,11 @@
 // from it to the side of the top the human came from, Activity when they
 // came by a notice or the chat's own address.
 
-"use strict";
+import { detailsOf, entriesOf, kindOf, rowsOf, summaryOf, timedOf } from "./bubbles.js";
+import { keepDraft, loadAgain, takeDraft } from "./fresh.js";
+import { closeHabits, habits } from "./habits.js";
+import { bandOf, chatsIn, foldedIn, keepFolded, partWokeIn, partsOf, stretchOf, wakesIn } from "./pulse.js";
+import { askOf, asksNow, gathers, queueOf, queueWords, standsWords } from "./queue.js";
 
 const main = document.getElementById("main");
 // What the app goes by, as the page's title has it.
@@ -357,7 +361,9 @@ const telemetry = (() => {
     record("cold", listedAt / 1000, "listing");
     record("cold", drawnAt / 1000, "drawn");
     for (const entry of performance.getEntriesByType("resource")) {
-      const file = new URL(entry.name).pathname.slice(1);
+      // By its name alone: the page names its files by its tag, as
+      // `/v/<tag>/app.js`.
+      const file = new URL(entry.name).pathname.split("/").pop();
       if (FILES.includes(file)) tellFile(entry, file);
     }
   };
@@ -5346,3 +5352,6 @@ const draft = takeDraft(() => sessionStorage, location.hash);
 if (draft) compose.line.value = draft;
 connect();
 followPushes();
+
+// What the sheet of the thread's habits draws with.
+export { act, draw, el, openSheet, settle, shut, thread };

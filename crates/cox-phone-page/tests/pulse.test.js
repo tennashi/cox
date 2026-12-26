@@ -3,12 +3,10 @@
 // each on the ruler, the parts it is tapped by, and the chats and the
 // wakes that are of a part; and what it keeps of the ruler folded.
 
-"use strict";
+import assert from "node:assert/strict";
+import { test } from "node:test";
 
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-
-const { bandOf, stretchOf, partsOf, chatsIn, wakesIn, partWokeIn, foldedIn, keepFolded } = require("../../src/daemon/phone/pulse.js");
+import { bandOf, stretchOf, partsOf, chatsIn, wakesIn, partWokeIn, foldedIn, keepFolded } from "../page/pulse.js";
 
 const MINUTE = 60e3;
 // The ruler shows six hours, now at three quarters of them.

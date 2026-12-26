@@ -118,7 +118,7 @@ fn ci(sh: &Shell) -> anyhow::Result<()> {
     // for a file to run.
     cmd!(
         sh,
-        "node --test crates/cox/tests/plugins/**/*.test.js crates/coxd/tests/phone/*.test.js"
+        "node --test crates/cox/tests/plugins/**/*.test.js crates/cox-phone-page/tests/*.test.js"
     )
     .run()
     .context("the tests of the pages failed; they need Node.js")?;

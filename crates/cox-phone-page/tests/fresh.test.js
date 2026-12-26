@@ -1,12 +1,10 @@
 // Holds when the phone's page loads itself again for the page coxd
 // serves, and the line it keeps across that.
 
-"use strict";
+import assert from "node:assert/strict";
+import { test } from "node:test";
 
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-
-const { loadAgain, keepDraft, takeDraft } = require("../../src/daemon/phone/fresh.js");
+import { loadAgain, keepDraft, takeDraft } from "../page/fresh.js";
 
 // What lasts as a tab's sessionStorage does, across loads of the page.
 function session() {

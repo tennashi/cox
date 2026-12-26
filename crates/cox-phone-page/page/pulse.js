@@ -5,8 +5,6 @@
 // wakes on the chats are of a part; and whether the human folded the
 // ruler. It touches no page, so that Node.js runs it as the phone does.
 
-"use strict";
-
 // How long after a stretch ended a wake on the chats is still of it: the
 // thread wakes on a chat's report a moment after the chat stopped.
 const WAKE_AFTER = 120e3;
@@ -158,4 +156,4 @@ function keepFolded(storage, folded) {
   }
 }
 
-if (typeof module !== "undefined") module.exports = { bandOf, stretchOf, partsOf, chatsIn, wakesIn, partWokeIn, foldedIn, keepFolded };
+export { bandOf, stretchOf, partsOf, chatsIn, wakesIn, partWokeIn, foldedIn, keepFolded };
