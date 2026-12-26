@@ -372,7 +372,13 @@ fn the_float_opens_as_it_was_when_the_window_closed(cx: &mut TestAppContext) {
         size: (420., 320.),
     };
     let file = storage::path(storage::Kept::Float).unwrap();
-    KeptFloat { open: true, place }.write(&file).unwrap();
+    KeptFloat {
+        open: true,
+        place,
+        folded: false,
+    }
+    .write(&file)
+    .unwrap();
 
     let (_agents, workspace, cx) = open(cx);
 
@@ -739,6 +745,82 @@ async fn the_ruler_marks_the_wakes_of_a_day_by_what_woke_the_thread_and_what_eac
     click(cx, &workspace, "pulse-later");
     click(cx, &workspace, "pulse-span-24h");
     settle_until(cx, |cx| marks(cx) == day).await;
+}
+
+#[gpui::test]
+async fn the_counts_fold_the_ruler_to_its_top_line_and_it_stays_folded_until_they_open_it(
+    cx: &mut TestAppContext,
+) {
+    let (_chats, now, workspace, cx) = open_worked(cx);
+    let started = now - 180 * MINUTE;
+    settle_until(cx, |cx| marks(cx).len() == 5).await;
+    let first = named(format!("pulse-busy-{started}"));
+    settle_until(cx, |cx| cx.debug_bounds(first).is_some()).await;
+    click(cx, &workspace, first);
+    at(cx, &workspace, "pulse-detail");
+    let open = at(cx, &workspace, "pulse");
+    let talked = at(cx, &workspace, "float-talk");
+
+    click(cx, &workspace, "pulse-fold");
+    let folded = at(cx, &workspace, "pulse");
+    assert_eq!(folded.size.height, px(6. + 22. + 4. + 1.));
+    assert_eq!(folded.top(), open.top());
+    assert!(folded.contains(&at(cx, &workspace, "pulse-counts").center()));
+    // The conversation has what the lanes and the list left.
+    let roomier = at(cx, &workspace, "float-talk");
+    assert_eq!(roomier.bottom(), talked.bottom());
+    assert_eq!(
+        talked.top() - roomier.top(),
+        open.size.height - folded.size.height
+    );
+    workspace.read_with(cx, |workspace, _| {
+        let float = workspace.float();
+        assert!(float.ruler_folded());
+        assert_eq!(float.ruler().chosen(), None);
+        assert_eq!(float.mark_at(&float.marks()[0]), None);
+    });
+    assert!(kept_float().folded);
+    assert!(state(cx, &workspace).contains(", folded: "));
+
+    // Put away and summoned again, it is folded still.
+    click(cx, &workspace, "float-hide");
+    cx.simulate_keystrokes("secondary-j");
+    assert_eq!(at(cx, &workspace, "pulse").size.height, folded.size.height);
+
+    click(cx, &workspace, "pulse-fold");
+    assert_eq!(at(cx, &workspace, "pulse").size.height, px(RULER));
+    workspace.read_with(cx, |workspace, _| {
+        assert_eq!(
+            workspace.float().ruler().chosen(),
+            None,
+            "nothing is chosen on a ruler opened again"
+        );
+    });
+    assert!(!kept_float().folded);
+    assert!(!state(cx, &workspace).contains(", folded: "));
+}
+
+#[gpui::test]
+fn the_ruler_opens_folded_as_it_was_when_the_window_closed(cx: &mut TestAppContext) {
+    scratch::data();
+    let file = storage::path(storage::Kept::Float).unwrap();
+    KeptFloat {
+        open: true,
+        place: Place::default(),
+        folded: true,
+    }
+    .write(&file)
+    .unwrap();
+
+    let (_agents, workspace, cx) = open(cx);
+
+    shown(cx, &workspace);
+    assert_eq!(
+        at(cx, &workspace, "pulse").size.height,
+        px(6. + 22. + 4. + 1.)
+    );
+    at(cx, &workspace, "pulse-fold");
+    assert_eq!(drawn(cx, &workspace, "pulse-now-line".to_owned()), None);
 }
 
 const MINUTE: i64 = 60 * 1000;
