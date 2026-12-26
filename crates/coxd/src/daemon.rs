@@ -813,6 +813,9 @@ struct Slot {
     /// When it was marked done, and by whom, while it is (see
     /// [`resolve`]).
     resolved: Option<Resolved>,
+    /// Whether its agent showed the human a page with `show_page` since
+    /// the chat was last marked done (see [`resolve::Shows`]). Kept.
+    shows: bool,
     /// When it last moved, in milliseconds since the epoch: when a turn
     /// last started or ended, or, before any did in this run, when the
     /// last entry of its conversation was kept, or it was opened.
@@ -1391,6 +1394,7 @@ impl Daemon {
                 pulls: pulls::Pulls::default(),
                 spent: spent_kept(chat.spent.as_deref()),
                 resolved: chat.resolved,
+                shows: chat.shows,
                 active: chat.active,
                 cut_off: cut_off
                     .iter()
@@ -1734,6 +1738,9 @@ impl Daemon {
     fn slot_stands(&self, slot: &Slot) -> Option<Waited> {
         let mut stands = slot.stands()?;
         self.mirror_stands(slot.key, &mut stands);
+        if let (Whose::Agent { .. }, None, Some(kept)) = (slot.whose, slot.resolved, slot.kept) {
+            stands.stays = self.shows(slot).stays(kept.number());
+        }
         Some(stands)
     }
 
@@ -2393,6 +2400,7 @@ impl Daemon {
             pulls: pulls::Pulls::default(),
             spent: None,
             resolved: None,
+            shows: false,
             active: cox_core::store::now(),
             cut_off: None,
             direct: None,
@@ -4246,6 +4254,7 @@ impl Daemon {
             chat.show_page(shown);
         }
         let ask = match request {
+            ToolRequest::ShowPage { url } => StageAsk::ShowPage { url },
             ToolRequest::ShowMarkdown { path, text } => StageAsk::ShowMarkdown { path, text },
             ToolRequest::ShowFile { path, text, lines } => StageAsk::ShowFile { path, text, lines },
             ToolRequest::ShowChanges { folder } => StageAsk::ShowChanges { folder },
@@ -4462,6 +4471,9 @@ impl Daemon {
                 answer
                     .send(self.serve_page(key, &page, folder.as_deref()))
                     .ok();
+            }
+            ChatRequest::ShowPage { url, answer } => {
+                answer.send(self.show_page(key, url)).ok();
             }
             ChatRequest::StopServing { named, at, answer } => {
                 answer
@@ -5061,7 +5073,9 @@ impl Daemon {
     /// time it settles, as a report may be heard while its
     /// chat still counts as at work, which only time ends (see
     /// [`Chat::goes_on`]). One the human reopens is theirs, and one sent
-    /// a line is at work, so neither is marked again.
+    /// a line is at work, so neither is marked again. One that has
+    /// something for the human to look at stays open for them (see
+    /// [`resolve::Shows`]).
     fn rest_heard(&mut self, now: Instant) {
         let rest: Vec<u64> = self
             .chats
@@ -5086,6 +5100,7 @@ impl Daemon {
                     && slot.resolved.is_none()
                     && !turn
                     && !slot.at_work(now)
+                    && !self.shows(slot).any()
             })
             .map(|slot| slot.key)
             .collect();

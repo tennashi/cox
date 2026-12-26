@@ -119,6 +119,9 @@ pub enum ToolRequest {
         contract: String,
         at: Option<String>,
     },
+    /// Show the human the page at `url` on a tab of the stage (see
+    /// [`ChatRequest::ShowPage`]).
+    ShowPage { url: String },
     /// Run `command` in a terminal on the stage, working in `cwd`, and
     /// answer how it went, or why it could not start, once it ends. The
     /// agent no longer waits for the answer once `answer` is closed: the
@@ -189,6 +192,7 @@ impl ToolRequest {
                 None => format!("show {}", path.display()),
             },
             Self::ShowChanges { folder } => format!("show what changed in {}", folder.display()),
+            Self::ShowPage { url, .. } => format!("show the page at {url}"),
             Self::ShowMap { map, at } => {
                 let which = map
                     .as_ref()
@@ -311,6 +315,14 @@ pub enum ChatRequest {
         page: PathBuf,
         folder: Option<PathBuf>,
         answer: oneshot::Sender<Result<ServedAt, String>>,
+    },
+    /// Show the human the page at `url` on a tab of the stage, which stays
+    /// for them: Cox does not mark the chat done by itself from then on.
+    /// Answer once it is asked of the stage, or why it is not shown: while
+    /// no window is there, there is no stage to show it on.
+    ShowPage {
+        url: String,
+        answer: oneshot::Sender<Result<(), String>>,
     },
     /// Stop serving what the chat serves to the phone as `named`, or at
     /// `at`, a folder or a file in it, or all it serves, when neither is
@@ -626,6 +638,10 @@ pub struct Waited {
     /// Why Cox cannot tell how it stands now: it runs on another machine,
     /// which Cox cannot reach, and was at work as last heard of.
     pub unreachable: Option<String>,
+    /// Why Cox does not mark it done by itself, and how the agent that
+    /// opened it does, when it has something for the human to look at
+    /// (see [`crate::daemon::resolve::Shows`]).
+    pub stays: Option<String>,
 }
 
 impl Waited {
@@ -659,8 +675,8 @@ impl Waited {
     }
 
     /// `told`, followed by how CI ended on the pull requests it opened, if
-    /// it ended on any, and what came back of its work, if it runs on
-    /// another machine.
+    /// it ended on any, what came back of its work, if it runs on
+    /// another machine, and why its chat stays open, if it does.
     #[must_use]
     pub fn with_ci(&self, mut told: String) -> String {
         if !self.ci.is_empty() {
@@ -670,6 +686,10 @@ impl Waited {
         if let Some(back) = &self.back {
             told.push_str("\n\n");
             told.push_str(back);
+        }
+        if let Some(stays) = &self.stays {
+            told.push_str("\n\n");
+            told.push_str(stays);
         }
         told
     }
@@ -1411,7 +1431,7 @@ mod tests {
         let cwd = Path::new("/");
         let listed = answer_now(&ask("tools/list", &json!({})), cwd, &sent).unwrap();
         // Cox's own, the Android emulator's, and the Mac's windows' on macOS.
-        let tools = 38 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
+        let tools = 39 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
         assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), tools);
         let called = ask("tools/call", &json!({ "name": "no_such_tool" }));
         let called = answer_now(&called, cwd, &sent).unwrap();

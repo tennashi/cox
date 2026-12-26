@@ -1263,6 +1263,7 @@ impl Standing {
                 parent: None,
                 whose: Whose::Human,
                 kept_report: None,
+                shows: false,
                 setup: Some(setup()),
                 folder: None,
                 pulls: pulls::Pulls::default(),

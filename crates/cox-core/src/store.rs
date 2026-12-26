@@ -29,7 +29,7 @@ use crate::settings::Setting;
 use crate::tabs::KeptTabs;
 
 /// The version of the tables below, as `SQLite`'s `user_version` holds it.
-const VERSION: i64 = 40;
+const VERSION: i64 = 41;
 
 const TABLES: &str = "
 CREATE TABLE projects (
@@ -100,7 +100,10 @@ CREATE TABLE chats (
     report TEXT,
     -- How many times its entries and the ends of its turns were written:
     -- the `rev` of the row written last.
-    rev INTEGER NOT NULL DEFAULT 0
+    rev INTEGER NOT NULL DEFAULT 0,
+    -- Whether its agent showed the human a page with `show_page` since the
+    -- chat was last marked done: Cox then does not mark it done by itself.
+    shows INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE entries (
     chat INTEGER NOT NULL REFERENCES chats (id),
@@ -544,6 +547,7 @@ const UPGRADES: &[&str] = &[
     r#"CREATE INDEX starts ON entries (chat, at) WHERE entry LIKE '{"human":%'
          OR entry LIKE '{"cox":%' OR entry LIKE '{"wake":%'
          OR entry LIKE '{"reports":%';"#,
+    "ALTER TABLE chats ADD COLUMN shows INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// What is true of the entries that start a turn of a chat's agent: the
@@ -557,7 +561,7 @@ const CHAT_COLUMNS: &str =
     "id, project, name, named, archived, goal_command, parent, setup, goal_words,
      folder, spent, resolved_at, resolved_by,
      COALESCE((SELECT at FROM entries WHERE entries.chat = chats.id
-               ORDER BY number DESC LIMIT 1), created), report";
+               ORDER BY number DESC LIMIT 1), created), report, shows";
 
 /// What leaves the standing thread's chat out of a query over `chats`.
 const LISTED: &str = "id NOT IN (SELECT chat FROM standing)";
@@ -770,6 +774,9 @@ pub struct KeptChat {
     /// last, as [`Store::keep_report`] kept it, while that agent hears of
     /// it.
     pub report: Option<String>,
+    /// Whether its agent showed the human a page since it was last marked
+    /// done, as [`Store::keep_shows_page`] kept it.
+    pub shows: bool,
     /// When it last moved, in milliseconds since the epoch: when the last
     /// entry of its conversation was written, or, with none, when it was
     /// opened.
@@ -2329,7 +2336,9 @@ impl Store {
         Ok(())
     }
 
-    /// Keeps that `chat` is marked done as `resolved` says, or is not.
+    /// Keeps that `chat` is marked done as `resolved` says, or is not. One
+    /// marked done shows the human no page any more (see
+    /// [`Self::keep_shows_page`]).
     ///
     /// # Errors
     ///
@@ -2337,13 +2346,26 @@ impl Store {
     pub fn resolve_chat(&self, chat: ChatId, resolved: Option<Resolved>) -> anyhow::Result<()> {
         self.refuse_standing(chat, "marked done")?;
         self.connection.execute(
-            "UPDATE chats SET resolved_at = ?2, resolved_by = ?3 WHERE id = ?1",
+            "UPDATE chats SET resolved_at = ?2, resolved_by = ?3, shows = shows AND ?2 IS NULL
+             WHERE id = ?1",
             params![
                 chat.0,
                 resolved.map(|resolved| resolved.at),
                 resolved.map(|resolved| resolved.by.word()),
             ],
         )?;
+        Ok(())
+    }
+
+    /// Keeps that the agent of `chat` showed the human a page, which stays
+    /// for them until the chat is marked done.
+    ///
+    /// # Errors
+    ///
+    /// When the database cannot be written.
+    pub fn keep_shows_page(&self, chat: ChatId) -> anyhow::Result<()> {
+        self.connection
+            .execute("UPDATE chats SET shows = 1 WHERE id = ?1", params![chat.0])?;
         Ok(())
     }
 
@@ -4105,6 +4127,7 @@ fn kept_chat(row: &rusqlite::Row<'_>) -> rusqlite::Result<KeptChat> {
         },
         active: row.get(13)?,
         report: row.get(14)?,
+        shows: row.get(15)?,
     })
 }
 
@@ -4412,6 +4435,38 @@ mod tests {
     }
 
     #[test]
+    fn keeps_that_a_chat_shows_the_human_a_page_until_it_is_marked_done() {
+        let directory = scratch();
+        let path = directory.path().join("chats.sqlite");
+        let shows = |path: &Path| {
+            Store::open(path)
+                .unwrap()
+                .chats()
+                .unwrap()
+                .into_iter()
+                .map(|chat| chat.shows)
+                .collect::<Vec<_>>()
+        };
+        let store = Store::open(&path).unwrap();
+        let parent = store.add_chat(None, "Chat 1").unwrap();
+        let child = store
+            .add_chat_under(parent, None, "Chat 2", None, None)
+            .unwrap();
+        assert_eq!(shows(&path), [false, false]);
+
+        store.keep_shows_page(child).unwrap();
+        assert_eq!(shows(&path), [false, true], "past closing");
+
+        store.resolve_chat(child, None).unwrap();
+        assert_eq!(shows(&path), [false, true], "reopened, it had none to lose");
+
+        store
+            .resolve_chat(child, Some(Resolved::now(ResolvedBy::Human)))
+            .unwrap();
+        assert_eq!(shows(&path), [false, false]);
+    }
+
+    #[test]
     fn a_chat_an_agent_opened_before_cox_kept_whose_it_is_stays_that_agent_s_unless_a_sketch() {
         let directory = scratch();
         let path = directory.path().join("chats.sqlite");
@@ -4432,7 +4487,8 @@ mod tests {
         Connection::open(&path)
             .unwrap()
             .execute_batch(
-                "DROP INDEX starts;
+                "ALTER TABLE chats DROP COLUMN shows;
+                 DROP INDEX starts;
                  DROP TABLE habits;
                  DROP INDEX woke;
                  DROP TABLE wakes;
