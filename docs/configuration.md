@@ -252,6 +252,9 @@ agent logged in.
 A machine that is wrong, or named twice, is left out, and the log says
 why.
 
+The **Machines** pane of the settings card lists the machines, and adds,
+changes and removes them.
+
 A chat's agent runs a subagent on a machine of the list with the
 `machine` argument of Cox's `agent` tool, with a `worktree` and its
 `branch`. Cox pushes the commit the worktree starts from to the machine's
