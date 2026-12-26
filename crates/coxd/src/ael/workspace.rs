@@ -9,6 +9,8 @@
 
 use std::path::{Path, PathBuf};
 
+use super::{AEL, COX};
+
 /// A specification and the checkout it is read against.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) struct Workspace {
@@ -23,6 +25,31 @@ impl Workspace {
             spec: checkout.to_owned(),
             code: checkout.to_owned(),
         }
+    }
+
+    /// The specification the project in `project` keeps of `repository`
+    /// in its own folder, read against `checkout`.
+    pub fn apart(project: &Path, repository: &str, checkout: &Path) -> Self {
+        Self {
+            spec: super::placement::folder(project, repository),
+            code: checkout.to_owned(),
+        }
+    }
+
+    /// What its paths start with as the folder `root` names them, when
+    /// both its folders are in `root`.
+    pub fn shown(&self, root: &Path) -> Option<Shown> {
+        let from = |folder: &Path| {
+            let within = folder.strip_prefix(root).ok()?.to_str()?;
+            Some(match within {
+                "" => String::new(),
+                within => format!("{within}/"),
+            })
+        };
+        Some(Shown {
+            code: from(&self.code)?,
+            spec: from(&self.spec)?,
+        })
     }
 
     /// The folder that holds `.ael/`, `.cox/` and the contracts' folders.
@@ -46,5 +73,33 @@ impl Workspace {
         written
             .map(|written| (written.id.clone(), written.folder.clone()))
             .collect()
+    }
+}
+
+/// What the paths of a reading start with, as the project's folder names
+/// them: `directories/shop/` for the code, and `ael/shop/` for a
+/// specification the project keeps. Each is empty or ends in `/`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Shown {
+    code: String,
+    spec: String,
+}
+
+impl Shown {
+    /// What a path of code starts with.
+    pub fn code(&self) -> &str {
+        &self.code
+    }
+
+    /// `file`, as `ael` names it from the folder it reads, from the
+    /// project's folder: one of `.ael/` or `.cox/` is the
+    /// specification's, any other the code's.
+    pub fn file(&self, file: &str) -> String {
+        let of_spec = [AEL, COX].iter().any(|folder| {
+            let below = file.strip_prefix(folder);
+            below.is_some_and(|below| below.is_empty() || below.starts_with('/'))
+        });
+        let from = if of_spec { &self.spec } else { &self.code };
+        format!("{from}{file}")
     }
 }

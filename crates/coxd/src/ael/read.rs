@@ -729,9 +729,12 @@ impl Workspace {
     /// What stands for the state of its `.ael/` and its `.cox/`: their
     /// `.k` files, but those `ael` generates, with the module and the
     /// pins of the one and the module and the lock of the other, by
-    /// their sizes and times, with none read.
+    /// their sizes and times, with none read; and where they are, so
+    /// that a project that keeps them elsewhere from now on is told
+    /// anew. The code is no part of it.
     pub fn stamp(&self) -> String {
         let mut sum = Sha256::new();
+        sum.update(self.spec().as_os_str().as_encoded_bytes());
         for (folder, beside) in STAMPED {
             let mut files = Vec::new();
             stamped(&self.spec().join(folder), Path::new(""), beside, &mut files);

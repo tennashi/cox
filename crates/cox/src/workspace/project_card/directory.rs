@@ -129,21 +129,29 @@ fn canonical(path: &Path) -> PathBuf {
     path.canonicalize().unwrap_or_else(|_| path.to_owned())
 }
 
-/// Renames the directory `from` of the project in `project` `to`,
-/// unless the project has a directory of that name already, or `to` is
-/// no folder's name.
+/// Renames the directory `from` of the project in `project` `to`, with
+/// the specification the project keeps of it, unless the project has a
+/// directory or a specification of that name already, or `to` is no
+/// folder's name.
 pub fn rename(project: &Path, from: &str, to: &str) -> Result<(), String> {
     if let Some(why) = why_not_named(to) {
         return Err(why.to_owned());
     }
-    let (from, to) = (folder_of(project, from), folder_of(project, to));
-    if to == from {
+    let (was, now) = (folder_of(project, from), folder_of(project, to));
+    if now == was {
         return Ok(());
     }
-    if cox_core::folder::taken(&to, &from) {
+    if cox_core::folder::taken(&now, &was) {
         return Err("The project has a directory of that name already.".to_owned());
     }
-    std::fs::rename(&from, &to).map_err(|error| format!("The directory is not renamed: {error}"))
+    let not_renamed = |why: String| format!("The directory is not renamed: {why}");
+    coxd::placement::directory_renamed(project, from, to).map_err(not_renamed)?;
+    std::fs::rename(&was, &now).map_err(|error| {
+        if let Err(why) = coxd::placement::directory_renamed(project, to, from) {
+            tracing::error!("the directory's specification is not named back: {why}");
+        }
+        not_renamed(error.to_string())
+    })
 }
 
 /// Makes the directory `into`, which is not there yet.

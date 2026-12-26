@@ -12,6 +12,7 @@ use cox_core::store::ProjectId;
 
 use super::Daemon;
 use super::wire::FromDaemon;
+use crate::ael::placement;
 use crate::chat::conversation::{Entry, Proposed, State};
 use crate::storage;
 
@@ -102,10 +103,24 @@ impl Daemon {
     }
 
     /// Moves the directory `from` of the project in `project` to `to`,
-    /// with what Cox keeps of the stage there; answers whether it moved.
+    /// with what Cox keeps of the stage there and the specification the
+    /// project keeps of it; answers whether it moved.
     fn move_directory(&self, project: &Path, from: &Path, to: &Path) -> bool {
+        fn name(folder: &Path) -> Option<&str> {
+            folder.file_name()?.to_str()
+        }
+        let (Some(was), Some(now)) = (name(from), name(to)) else {
+            return false;
+        };
+        if let Err(why) = placement::directory_renamed(project, was, now) {
+            tracing::error!("{} is not renamed: {why}", from.display());
+            return false;
+        }
         if let Err(error) = std::fs::rename(from, to) {
             tracing::error!("{} is not renamed: {error}", from.display());
+            if let Err(why) = placement::directory_renamed(project, now, was) {
+                tracing::error!("its specification is not named back: {why}");
+            }
             return false;
         }
         let moved = cox_core::moved::Moved { from, to };

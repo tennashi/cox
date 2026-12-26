@@ -29,7 +29,7 @@ use cox_editor::map::vocabulary::{Effect, Outer, Place, Side};
 use globset::{GlobBuilder, GlobMatcher};
 
 use super::read::{Bundle, C4Kind};
-use super::{face, layout};
+use super::{Shown, face, layout};
 use crate::contract::model::Direction;
 
 /// A line as `.ael/` says it, between two components.
@@ -456,11 +456,10 @@ fn icon_of(kind: C4Kind) -> &'static str {
 }
 
 /// The map of `bundle`, with `files` the files of its repository, each
-/// by its path from the repository's folder, and `files_from` the
-/// repository's folder from the project's, with a `/` after it, or
-/// empty.
+/// by its path from the repository's folder, and `shown` what the paths
+/// it tells start with.
 #[expect(clippy::too_many_lines, reason = "one map, a part after another")]
-pub(crate) fn generated(bundle: &Bundle, files: &[String], files_from: &str) -> Generated {
+pub(crate) fn generated(bundle: &Bundle, files: &[String], shown: &Shown) -> Generated {
     let lines = bundle.lines();
     let nothing = BTreeSet::new();
     let roots: Vec<&str> = (bundle.components.iter())
@@ -620,8 +619,8 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], files_from: &str) -> 
         levels,
         types: BTreeMap::new(),
         edges: Vec::new(),
-        drift: drift(bundle, files_from),
-        files: owners(bundle, files, files_from),
+        drift: drift(bundle, shown),
+        files: owners(bundle, files, shown.code()),
         slices: Vec::new(),
         states: states.collect(),
     }
@@ -629,7 +628,7 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], files_from: &str) -> 
 
 /// What `ael check` found wrong, as the map's drift, each on the
 /// component it is of, if it is of one.
-fn drift(bundle: &Bundle, files_from: &str) -> Vec<Drift> {
+fn drift(bundle: &Bundle, shown: &Shown) -> Vec<Drift> {
     let mut seen: BTreeMap<String, usize> = BTreeMap::new();
     let told = bundle.diagnostics.iter().map(|found| {
         let entity = found.entity.as_ref();
@@ -654,7 +653,7 @@ fn drift(bundle: &Bundle, files_from: &str) -> Vec<Drift> {
             count: None,
             at: (found.loc.iter())
                 .map(|loc| Site {
-                    file: format!("{files_from}{}", loc.file),
+                    file: shown.file(&loc.file),
                     line: loc.line,
                     within: String::new(),
                 })
