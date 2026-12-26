@@ -1079,98 +1079,98 @@
    "box": [
     0,
     0,
-    1660,
-    620
+    1340,
+    820
    ],
    "outer": {
     "human": [
      "left",
-     80
+     180
     ],
     "debugger": [
      "left",
-     230
+     480
     ],
     "dev": [
      "left",
-     480
+     680
     ],
     "tailscale": [
      "right",
-     -190
+     -90
     ],
     "agents": [
      "right",
-     -114
+     -14
     ],
     "browsertools": [
      "right",
-     -38
+     62
     ],
     "codetools": [
      "right",
-     38
+     138
     ],
     "git": [
      "right",
-     114
+     214
     ],
     "android": [
      "right",
-     190
+     290
     ],
     "macos": [
      "right",
-     266
+     366
     ],
     "web": [
      "right",
-     342
+     442
     ],
     "folders": [
      "right",
-     418
+     518
     ],
     "ci": [
      "right",
-     494
+     594
     ],
     "cargo": [
      "right",
-     570
+     670
     ],
     "docker": [
      "right",
-     646
+     746
     ],
     "keychain": [
      "right",
-     722
+     822
     ],
     "cef": [
      "right",
-     798
+     898
     ]
    },
    "parts": {
     "inspectclient": [
      60,
-     80
+     480
     ],
     "window": [
-     380,
+     60,
      80
     ],
     "daemon": [
-     700,
+     380,
      80
     ],
     "bridge": [
-     1020,
+     700,
      80
     ],
     "pagereader": [
-     1340,
+     1020,
      80
     ],
     "pwa": [
@@ -1190,12 +1190,12 @@
      280
     ],
     "fakeagent": [
-     1340,
-     280
+     1020,
+     480
     ],
     "tasks": [
      60,
-     480
+     680
     ],
     "tests": [
      380,
@@ -1206,12 +1206,12 @@
      480
     ],
     "scripts": [
-     1020,
-     480
+     380,
+     680
     ],
     "fakeemu": [
-     1340,
-     480
+     700,
+     680
     ]
    },
    "lines": [

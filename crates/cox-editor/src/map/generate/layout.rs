@@ -1,7 +1,9 @@
 //! Where things sit on the map. A person places the levels the
 //! vocabulary has; the map adds the lines the code gives between their
 //! boxes, and swaps two boxes' places when that shortens those lines, so
-//! that a box moves only to untangle them. A level the person placed
+//! that a box moves only to untangle them. The boxes of a level that
+//! those on the left of the top come in at take its places furthest
+//! left, and stay there. A level the person placed
 //! nothing around opens where its box sits in the level above, which
 //! stays around it. Around another, what its lines reach and the person
 //! did not place, the map places beside the box, on the side it lies on
@@ -63,7 +65,10 @@ pub(super) struct Placed<'c> {
 /// its boxes whose lines come from the code, a line for each two that
 /// meet in it, all but each box's two heaviest weak; then swaps boxes
 /// while that shortens the lines. A box drawn closed stands for the
-/// boxes inside it, its lines for theirs.
+/// boxes inside it, its lines for theirs. The parts a level's lines join
+/// to those on the left of the top take its places furthest left first,
+/// whether a person placed them there or not, and no swap moves them:
+/// who comes in from the left reads on to the right.
 ///
 /// A level that places nothing around its box shows the level above
 /// around it, moved aside for the box to grow where it sits there, and
@@ -111,8 +116,12 @@ pub(super) fn place<'c>(map: &Map<'c, '_>) -> Placed<'c> {
                     by: By::Code,
                 });
             }
-            parts = swapped(&parts, &level.at, &lines, &counts, map);
             found.insert(opened.as_str(), counts);
+        }
+        let ways_in = ways_in(&vocabulary.top, level, &lines);
+        parts = on_the_left(&parts, &ways_in);
+        if let Some(counts) = found.get(opened.as_str()) {
+            parts = swapped(&parts, &level.at, &lines, counts, map, &ways_in);
         }
         for (part, &at) in &parts {
             if let Some((part, _)) = vocabulary.nodes.get_key_value(part) {
@@ -614,17 +623,74 @@ fn beside_closed_up(
     outer
 }
 
+/// The parts of `level` that those on the left of `top` come in at: each
+/// part that one of `lines` joins to a node there, unless the level
+/// places that node on another side of its box; in the order of those
+/// nodes, from the top, and then as the parts read.
+fn ways_in<'p>(
+    top: &vocabulary::Top,
+    level: &'p vocabulary::Level,
+    lines: &[Line],
+) -> Vec<&'p str> {
+    let from_the_left = |node: &String| {
+        level
+            .outer
+            .get(node)
+            .is_none_or(|&vocabulary::Outer(side, _)| side == Side::Left)
+            .then(|| top.on_the_left().position(|left| left == node))
+            .flatten()
+    };
+    let mut ways_in: BTreeMap<&str, usize> = BTreeMap::new();
+    for line in lines {
+        for (end, other) in [(&line.from, &line.to), (&line.to, &line.from)] {
+            if let Some((part, _)) = level.parts.get_key_value(other)
+                && let Some(nth) = from_the_left(end)
+            {
+                let first = ways_in.entry(part).or_insert(nth);
+                *first = nth.min(*first);
+            }
+        }
+    }
+    let mut ordered: Vec<&str> = ways_in.keys().copied().collect();
+    ordered.sort_by_key(|&part| {
+        let [x, y] = level.parts[part];
+        (ways_in[part], y, x)
+    });
+    ordered
+}
+
+/// `parts`, with the `ways_in` in the places furthest left, a column
+/// from the top before the next, in their order, and the others in the
+/// places left, in the order they read in: where the ways in are there
+/// already, nothing moves.
+fn on_the_left(parts: &BTreeMap<String, [i32; 2]>, ways_in: &[&str]) -> BTreeMap<String, [i32; 2]> {
+    let mut places: Vec<[i32; 2]> = parts.values().copied().collect();
+    places.sort_unstable();
+    let mut others = places.split_off(ways_in.len().min(places.len()));
+    others.sort_unstable_by_key(|&[x, y]| (y, x));
+    let mut rest: Vec<(&String, [i32; 2])> = parts
+        .iter()
+        .filter(|(id, _)| !ways_in.contains(&id.as_str()))
+        .map(|(id, &at)| (id, at))
+        .collect();
+    rest.sort_by_key(|&(id, [x, y])| (y, x, id));
+    let first = ways_in.iter().map(|&id| id.to_owned()).zip(places);
+    let then = rest.into_iter().map(|(id, _)| id.clone()).zip(others);
+    first.chain(then).collect()
+}
+
 /// `parts`, with their places swapped, two at a time, the swap that
 /// shortens the weighted length of the lines most each time, while one
-/// does; `fixed` are the boxes around, which stay. A line weighs as often
-/// as the code of its ends meets, as `counts` has it for the level, or
-/// else as their own code does.
+/// does; `fixed` are the boxes around, which stay, and so do the parts
+/// that `stay`. A line weighs as often as the code of its ends meets, as
+/// `counts` has it for the level, or else as their own code does.
 fn swapped(
     parts: &BTreeMap<String, [i32; 2]>,
     fixed: &BTreeMap<String, [i32; 2]>,
     lines: &[Line],
     counts: &BTreeMap<(&str, &str), usize>,
     map: &Map<'_, '_>,
+    stay: &[&str],
 ) -> BTreeMap<String, [i32; 2]> {
     let mut weights: BTreeMap<&str, Vec<(&str, f64)>> = BTreeMap::new();
     for line in lines.iter().filter(|line| !line.weak) {
@@ -653,7 +719,10 @@ fn swapped(
     };
     let mut current = parts.clone();
     let mut best = cost(&current);
-    let names: Vec<&String> = parts.keys().collect();
+    let names: Vec<&String> = parts
+        .keys()
+        .filter(|id| !stay.contains(&id.as_str()))
+        .collect();
     loop {
         let mut gain: Option<(f64, BTreeMap<String, [i32; 2]>)> = None;
         for (index, a) in names.iter().enumerate() {
