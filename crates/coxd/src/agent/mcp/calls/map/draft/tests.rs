@@ -252,6 +252,8 @@ fn draft_map_writes_where_the_project_keeps_the_specification_and_nothing_in_a_c
         refused.starts_with("`.ael/system.k` is no draft of `draft_map`'s"),
         "{refused}"
     );
+    assert!(refused.contains(&placed), "where that file is: {refused}");
+    assert!(refused.ends_with(&Project::of(&worktree).ael_told()));
     std::fs::remove_dir_all(spec.join(".cox")).unwrap();
     std::fs::remove_file(spec.join(".ael/system.k")).unwrap();
     std::fs::remove_file(spec.join(".ael/containers.k")).unwrap();

@@ -136,24 +136,29 @@ fn checked(of: &Workspace) -> String {
 /// What `draft_map` answers for the repository in `root`: without a
 /// `meaning`, its facts and the form of the meaning; with one, what was
 /// written and what the check found, with `defaults` for the names the
-/// meaning lacks.
+/// meaning lacks. Each answer, a refusal too, ends with where the
+/// specification is (see [`Project::ael_told`]), which is not the
+/// checkout of a chat whose project keeps it.
 fn drafted(root: &Path, meaning: Option<&Value>, defaults: bool) -> Result<String, String> {
     use crate::ael::draft;
     let project = Project::of(root);
     let of = project.own_ael();
-    if let Some(why) = draft::refused(&of) {
-        return Err(why);
-    }
-    let placed = project.ael_told();
-    let Some(meaning) = meaning else {
-        return Ok(format!("{}\n\n{placed}", draft::asked(&of)));
+    let told = || {
+        if let Some(why) = draft::refused(&of) {
+            return Err(why);
+        }
+        let Some(meaning) = meaning else {
+            return Ok(draft::asked(&of));
+        };
+        let drafted = draft::drafted(&of, meaning, defaults)?;
+        Ok(format!(
+            "{}{}",
+            draft::told::written(&drafted),
+            checked(&of)
+        ))
     };
-    let drafted = draft::drafted(&of, meaning, defaults)?;
-    Ok(format!(
-        "{}{}\n\n{placed}",
-        draft::told::written(&drafted),
-        checked(&of)
-    ))
+    let placed = |told: String| format!("{told}\n\n{}", project.ael_told());
+    told().map(placed).map_err(placed)
 }
 
 /// Drafts the map of the repository the chat's folder `cwd` is in, as
