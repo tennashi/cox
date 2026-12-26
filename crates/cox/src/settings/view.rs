@@ -22,8 +22,9 @@
 //! map and checks a contract's model with (see [`tools`]), whether the
 //! keys work as in Vim (see [`keys`]) with the engine the stage searches
 //! with (see [`search`]), whether coxd serves the phone its page, with
-//! the code a phone pairs with (see [`phone`]), and which Android SDK
-//! and virtual devices the stage runs (see [`android`]).
+//! the code a phone pairs with (see [`phone`]), which Android SDK and
+//! virtual devices the stage runs (see [`android`]), and the other
+//! machines whose Cox may run chats for this one (see [`machines`]).
 //!
 //! Every pane's part of the screen lives while the screen is open,
 //! whichever shows, so that what the human typed on one is kept as the
@@ -44,6 +45,7 @@ mod general;
 mod keys;
 #[cfg(target_os = "macos")]
 mod login;
+mod machines;
 mod mcp;
 mod phone;
 mod registry;
@@ -71,6 +73,7 @@ use self::general::GeneralSection;
 use self::keys::KeysSection;
 #[cfg(target_os = "macos")]
 use self::login::LoginSection;
+use self::machines::MachinesSection;
 pub use self::mcp::Asked;
 use self::mcp::McpSection;
 use self::phone::PhoneSection;
@@ -136,6 +139,8 @@ pub enum Pane {
     Phone,
     /// The Android SDK and the virtual devices the stage runs.
     Android,
+    /// The other machines whose Cox may run chats for this one.
+    Machines,
 }
 
 /// A pane as the list names it.
@@ -215,6 +220,11 @@ const NAV: &[(&str, &[Item])] = &[
                 id: "android",
                 title: "Android",
             },
+            Item {
+                pane: Pane::Machines,
+                id: "machines",
+                title: "Machines",
+            },
         ],
     ),
 ];
@@ -270,6 +280,7 @@ pub struct SettingsView {
     search: Entity<SearchSection>,
     phone: Entity<PhoneSection>,
     android: Entity<AndroidSection>,
+    machines: Entity<MachinesSection>,
     #[cfg(target_os = "macos")]
     login: Entity<LoginSection>,
     /// What the screen says, as the human selects it.
@@ -278,7 +289,7 @@ pub struct SettingsView {
     focus: FocusHandle,
     /// How far down the pane shown is scrolled.
     scroll: ScrollHandle,
-    _subscriptions: [Subscription; 10],
+    _subscriptions: [Subscription; 11],
 }
 
 impl SettingsView {
@@ -298,6 +309,7 @@ impl SettingsView {
         let servers = cx.new(|cx| ServersSection::new(words.clone(), cx));
         let tools = cx.new(|cx| ToolsSection::new(words.clone(), cx));
         let android = cx.new(|cx| AndroidSection::new(words.clone(), cx));
+        let machines = cx.new(|cx| MachinesSection::new(words.clone(), cx));
         let subscriptions = [
             cx.subscribe_in(&input, window, |view, _, Submitted, _, cx| {
                 view.submit(cx);
@@ -316,6 +328,7 @@ impl SettingsView {
             cx.observe(&agents, |_, _, cx| cx.notify()),
             cx.observe(&servers, |_, _, cx| cx.notify()),
             cx.observe(&tools, |_, _, cx| cx.notify()),
+            cx.observe(&machines, |_, _, cx| cx.notify()),
         ];
         let folder = |key, label, fallback, cx: &mut Context<Self>| {
             let words = words.clone();
@@ -345,6 +358,7 @@ impl SettingsView {
             search: cx.new(|cx| SearchSection::new(words.clone(), cx)),
             phone,
             android,
+            machines,
             #[cfg(target_os = "macos")]
             login: cx.new(|cx| LoginSection::new(words.clone(), cx)),
             words,
@@ -420,6 +434,7 @@ impl SettingsView {
         self.search.update(cx, SearchSection::reread);
         self.phone.update(cx, PhoneSection::reread);
         self.android.update(cx, AndroidSection::reread);
+        self.machines.update(cx, MachinesSection::reread);
     }
 
     /// What the screen shows past the home and the agents, a line each, for
@@ -445,6 +460,7 @@ impl SettingsView {
         lines.push(self.search.read(cx).described(cx));
         lines.push(self.phone.read(cx).described());
         lines.extend(self.android.read(cx).described());
+        lines.extend(self.machines.read(cx).described());
         #[cfg(target_os = "macos")]
         lines.push(self.login.read(cx).described());
         lines
@@ -464,6 +480,7 @@ impl SettingsView {
         self.translation.update(cx, TranslationSection::keep_typed);
         self.search.update(cx, SearchSection::keep_typed);
         self.phone.update(cx, PhoneSection::keep_typed);
+        self.machines.update(cx, MachinesSection::save_all);
     }
 
     /// The input of the home's folder.
@@ -759,6 +776,7 @@ impl SettingsView {
                 .into_any_element(),
             Pane::Phone => self.phone.clone().into_any_element(),
             Pane::Android => self.android.clone().into_any_element(),
+            Pane::Machines => self.machines.clone().into_any_element(),
         }
     }
 }
@@ -777,6 +795,10 @@ impl Render for SettingsView {
                     .update(cx, |servers, cx| servers.list(window, cx)),
             ),
             Pane::Tools => Some(self.tools.update(cx, |tools, cx| tools.list(window, cx))),
+            Pane::Machines => Some(
+                self.machines
+                    .update(cx, |machines, cx| machines.list(window, cx)),
+            ),
             Pane::General
             | Pane::Mcp
             | Pane::Translation

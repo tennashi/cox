@@ -5,7 +5,8 @@
 //! language servers are each a list beside it and the detail of the one
 //! chosen there: whether Cox uses it, and which of its programs on this
 //! machine runs it. The tools are such a list too, of which only what
-//! runs is chosen.
+//! runs is chosen, and the other machines one the human adds to, changes
+//! and takes from.
 
 #[expect(dead_code, reason = "these tests use only part of the fake agent")]
 mod fake_agent;
@@ -148,6 +149,7 @@ fn each_item_of_the_list_shows_its_pane_and_hides_the_others(cx: &mut TestAppCon
         ("settings-nav-keys", "Keys & search", "vim-switch"),
         ("settings-nav-phone", "Phone", "phone-switch"),
         ("settings-nav-android", "Android", "android-sdk-rescan"),
+        ("settings-nav-machines", "Machines", "machines-add"),
     ];
     // What a frame drew stays among the bounds a test reads, so a pane
     // is told hidden while it was never shown yet: the list is gone down
@@ -1307,4 +1309,190 @@ fn a_machine_with_no_sdk_says_so_and_marks_the_pane(cx: &mut TestAppContext) {
         ]
     );
     assert!(drawn(cx, "android-no-avds"));
+}
+
+/// What the Machines pane says of itself.
+fn machines_said(cx: &mut VisualTestContext, settings: &Entity<SettingsView>) -> Vec<String> {
+    let said = described(cx, settings);
+    let of_machines = said.into_iter().filter(|line| line.starts_with("Machine"));
+    of_machines.collect()
+}
+
+#[gpui::test]
+fn the_machines_pane_lists_the_machines_and_keeps_what_is_typed_of_one(cx: &mut TestAppContext) {
+    // An entry that is no machine, and a key Cox does not know, are the
+    // human's, and stay whatever the pane changes.
+    let wrong = json!({"name": "-wrong"});
+    let sub = json!({"name": "sub", "ssh": "mac-mini", "note": "in the hall"});
+    let builder = json!({"name": "builder", "permissions": "acceptEdits", "data": "/srv/cox"});
+    let (workspace, cx) = open_window(cx, &json!({"vim": true, "machines": [sub, wrong, builder]}));
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-machines");
+    assert_eq!(
+        machines_said(cx, &settings),
+        [
+            "Machine \"sub\": ssh mac-mini",
+            "Machine \"builder\": ssh builder, permissions acceptEdits, data /srv/cox",
+            "Machine shown: \"sub\"",
+            "Machines: 1 entry of \"machines\" is not a machine.",
+        ]
+    );
+    assert!(drawn(cx, "machines-left-out"));
+    let (nav, list) = (
+        cx.debug_bounds("settings-nav").unwrap(),
+        cx.debug_bounds("machines-list").unwrap(),
+    );
+    assert_eq!(nav.right(), list.left());
+    assert!(list.contains(&cx.debug_bounds("machines-add").unwrap().center()));
+    assert!(list.right() <= cx.debug_bounds("machine-remove").unwrap().left());
+    assert!(!drawn(cx, "settings-nav-machines-dot"));
+
+    // What is typed is kept on Enter, each as its key of the entry.
+    let entry = |at: usize| kept()["machines"][at].clone();
+    fill(cx, &workspace, "machine-ssh", "mini.tail1.ts.net");
+    fill(cx, &workspace, "machine-permissions", "acceptEdits");
+    assert!(!drawn(cx, "machine-cox"));
+    click(cx, &workspace, "machines-override");
+    fill(cx, &workspace, "machine-cox", "~/.local/bin/cox");
+    fill(cx, &workspace, "machine-data", "~/.local/share/cox");
+    assert_eq!(
+        entry(0),
+        json!({"name": "sub", "ssh": "mini.tail1.ts.net", "note": "in the hall",
+            "permissions": "acceptEdits", "cox": "~/.local/bin/cox",
+            "data": "~/.local/share/cox"})
+    );
+    let said = machines_said(cx, &settings);
+    assert_eq!(
+        said[0],
+        "Machine \"sub\": ssh mini.tail1.ts.net, permissions acceptEdits, \
+         cox ~/.local/bin/cox, data ~/.local/share/cox"
+    );
+    assert_eq!(
+        coxd::settings::Saved::read().machines[0].ssh,
+        "mini.tail1.ts.net"
+    );
+
+    // What would have Cox leave the machine out is said, and not written.
+    let before = kept();
+    fill(cx, &workspace, "machine-ssh", "-oProxyCommand=sh");
+    let said = machines_said(cx, &settings);
+    assert_eq!(
+        said.last().unwrap(),
+        "Machine told: Give a host, as ssh takes it, with no space in it."
+    );
+    fill(cx, &workspace, "machine-data", "data");
+    let said = machines_said(cx, &settings);
+    assert_eq!(
+        said.last().unwrap(),
+        "Machine told: Give the whole path there, from / or from ~/."
+    );
+    assert_eq!(kept(), before);
+
+    // Emptied, or given as what holds without it, a key goes.
+    fill(cx, &workspace, "machine-ssh", "sub");
+    fill(cx, &workspace, "machine-permissions", "");
+    fill(cx, &workspace, "machine-cox", "");
+    fill(cx, &workspace, "machine-data", "");
+    assert_eq!(entry(0), json!({"name": "sub", "note": "in the hall"}));
+    let said = machines_said(cx, &settings);
+    assert_eq!(said[0], "Machine \"sub\": ssh sub");
+    assert!(!said.iter().any(|line| line.starts_with("Machine told")));
+
+    // What is typed and not kept yet is kept as the screen closes, of
+    // the machine it was typed of.
+    click(cx, &workspace, "machines-item-builder");
+    click(cx, &workspace, "machine-ssh");
+    cx.simulate_input("builder.tail1.ts.net");
+    close_settings(cx, &workspace);
+    assert_eq!(
+        kept(),
+        json!({"vim": true, "machines": [
+            {"name": "sub", "note": "in the hall"},
+            wrong,
+            {"name": "builder", "permissions": "acceptEdits", "data": "/srv/cox",
+                "ssh": "builder.tail1.ts.net"},
+        ]})
+    );
+}
+
+#[gpui::test]
+fn the_machines_pane_adds_a_machine_and_removes_it(cx: &mut TestAppContext) {
+    let (workspace, cx) = open_window(cx, &json!({"vim": true}));
+    let settings = open_settings(cx, &workspace);
+    click(cx, &workspace, "settings-nav-machines");
+    assert!(drawn(cx, "machines-none"));
+    assert_eq!(machines_said(cx, &settings), Vec::<String>::new());
+
+    // A name Cox would leave out is said, and nothing is written.
+    click(cx, &workspace, "machines-add");
+    assert_eq!(machines_said(cx, &settings), ["Machine shown: Add"]);
+    click(cx, &workspace, "machines-add-name");
+    cx.simulate_input("my mac");
+    click(cx, &workspace, "machines-custom-add");
+    assert_eq!(
+        machines_said(cx, &settings),
+        [
+            "Machine shown: Add",
+            "Machine told: Name it in letters, digits, - and _, from a letter or a digit.",
+        ]
+    );
+    assert_eq!(kept(), json!({"vim": true}));
+
+    // Added by its name alone, ssh reaches it as that, and it is shown.
+    fill(cx, &workspace, "machines-add-name", "sub");
+    assert_eq!(kept()["machines"], json!([{"name": "sub"}]));
+    assert_eq!(
+        machines_said(cx, &settings),
+        ["Machine \"sub\": ssh sub", "Machine shown: \"sub\""]
+    );
+    assert!(drawn(cx, "machines-item-sub"));
+
+    // One of a name that is listed is not added again.
+    click(cx, &workspace, "machines-add");
+    click(cx, &workspace, "machines-add-name");
+    cx.simulate_input("sub");
+    click(cx, &workspace, "machines-add-ssh");
+    cx.simulate_input("mac-mini");
+    click(cx, &workspace, "machines-custom-add");
+    let said = machines_said(cx, &settings);
+    assert_eq!(
+        said.last().unwrap(),
+        "Machine told: A machine has that name already."
+    );
+    assert_eq!(kept()["machines"], json!([{"name": "sub"}]));
+
+    // What `Cancel` leaves is not added as the screen closes.
+    click(cx, &workspace, "machines-custom-cancel");
+    click(cx, &workspace, "machines-add");
+    click(cx, &workspace, "machines-add-name");
+    cx.simulate_input("builder");
+    click(cx, &workspace, "machines-add-ssh");
+    cx.simulate_input("ci@10.0.4.12");
+    click(cx, &workspace, "machines-custom-add");
+    assert_eq!(
+        kept()["machines"],
+        json!([{"name": "sub"}, {"name": "builder", "ssh": "ci@10.0.4.12"}])
+    );
+    assert_eq!(
+        machines_said(cx, &settings),
+        [
+            "Machine \"sub\": ssh sub",
+            "Machine \"builder\": ssh ci@10.0.4.12",
+            "Machine shown: \"builder\"",
+        ]
+    );
+
+    // Removed, the machine goes from the file, and the last takes the
+    // list with it.
+    click(cx, &workspace, "machine-remove");
+    assert_eq!(kept()["machines"], json!([{"name": "sub"}]));
+    assert_eq!(
+        machines_said(cx, &settings),
+        ["Machine \"sub\": ssh sub", "Machine shown: \"sub\""]
+    );
+    click(cx, &workspace, "machine-remove");
+    assert_eq!(kept(), json!({"vim": true}));
+    assert_eq!(machines_said(cx, &settings), Vec::<String>::new());
+    close_settings(cx, &workspace);
+    assert_eq!(kept(), json!({"vim": true}));
 }

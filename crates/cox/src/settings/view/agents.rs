@@ -913,7 +913,10 @@ impl Render for AgentsSection {
                     ("Name", "agents-custom-name", &self.custom[0]),
                     ("Command", "agents-custom-command", &self.custom[1]),
                 ];
-                detail.child(self.registry.custom(&fields, told, &mut words, window, cx))
+                detail.child(
+                    self.registry
+                        .custom("Custom", &fields, told, &mut words, window, cx),
+                )
             };
         form::rows().children(lines).child(detail)
     }

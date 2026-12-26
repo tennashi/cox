@@ -515,7 +515,10 @@ impl Render for ServersSection {
                     ("Command", "servers-custom-command", &self.custom[2]),
                 ];
                 let told = self.told.as_deref();
-                detail.child(self.registry.custom(&fields, told, &mut words, window, cx))
+                detail.child(
+                    self.registry
+                        .custom("Custom", &fields, told, &mut words, window, cx),
+                )
             };
         form::rows()
             .children(unreadable)

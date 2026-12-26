@@ -15,7 +15,9 @@
 //!
 //! A pane of things that are neither turned on nor the human's own, as
 //! the tools are, has a plain list ([`Registry::plain`]): no filter, no
-//! `Custom…` and no switches, all of them under one heading.
+//! `Custom…` and no switches, all of them under one heading. Where the
+//! human adds to such a list, as the machines, the heading has the button
+//! that shows the fields of a new one ([`Registry::adding`]).
 //!
 //! A pane owns its items and what a click does to them ([`Registered`]),
 //! and holds a [`Registry`] for what every such pane keeps: what is
@@ -177,16 +179,18 @@ pub trait Registered: Sized + 'static {
     /// has no switches, and leaves it.
     fn switch(&mut self, _key: &str, _on: bool, _cx: &mut Context<Self>) {}
 
-    /// Has `choice` run the item of `key` from now on.
-    fn choose(&mut self, key: &str, choice: Choice, cx: &mut Context<Self>);
+    /// Has `choice` run the item of `key` from now on. A pane whose
+    /// items no program runs, as the machines, draws no
+    /// [`Registry::programs`], and leaves it, as it does the two below.
+    fn choose(&mut self, _key: &str, _choice: Choice, _cx: &mut Context<Self>) {}
 
     /// Looks again for the programs of every item, off the window's
     /// thread, and hands what it finds to [`Registry::take`].
-    fn look(&mut self, cx: &mut Context<Self>);
+    fn look(&mut self, _cx: &mut Context<Self>) {}
 
     /// Downloads the program of the item of `key` (see
     /// [`Registry::install`]).
-    fn install(&mut self, key: &str, cx: &mut Context<Self>);
+    fn install(&mut self, _key: &str, _cx: &mut Context<Self>) {}
 
     /// Adds the item the fields of `Custom` describe. A pane whose list
     /// is plain has no `Custom…`, and leaves it.
@@ -203,6 +207,9 @@ pub struct Registry {
     /// What the one group of a plain list is called, when the list is
     /// plain.
     plain: Option<&'static str>,
+    /// What the button of a plain list that shows the fields of a new
+    /// item says, when the human adds to the list.
+    adds: Option<&'static str>,
     filter: Entity<LineInput>,
     /// What the detail shows: the first item, until the human chooses.
     selection: Option<Selection>,
@@ -239,6 +246,7 @@ impl Registry {
             prefix,
             noun,
             plain: None,
+            adds: None,
             filter,
             selection: None,
             back: None,
@@ -256,6 +264,15 @@ impl Registry {
     #[must_use]
     pub fn plain(mut self, group: &'static str) -> Self {
         self.plain = Some(group);
+        self
+    }
+
+    /// The same, with a button at the right of the heading of a plain
+    /// list, which says `label`, as `Add machine…`, and shows the fields
+    /// of a new item in place of the detail, as `Custom…` does.
+    #[must_use]
+    pub fn adding(mut self, label: &'static str) -> Self {
+        self.adds = Some(label);
         self
     }
 
@@ -474,6 +491,7 @@ impl Registry {
                     .pb_1()
                     .pt(px(if at == 0 { 2. } else { 12. }))
                     .flex()
+                    .items_center()
                     .gap_1()
                     .text_size(px(10.5))
                     .font_weight(FontWeight::SEMIBOLD)
@@ -484,7 +502,8 @@ impl Registry {
                             .font_weight(FontWeight::NORMAL)
                             .text_color(rgb(FAINT))
                             .child(items.len().to_string()),
-                    ),
+                    )
+                    .children(self.adds.map(|label| self.add(label, cx))),
             );
             for item in items {
                 let lit = shown == Some(Selection::Item(item.key.clone()));
@@ -504,6 +523,23 @@ impl Registry {
             .children(head)
             .child(rows)
             .into_any_element()
+    }
+
+    /// The button of a plain list that shows the fields of a new item,
+    /// at the right of what it is in.
+    fn add<S: Registered>(&self, label: &'static str, cx: &mut Context<S>) -> Div {
+        let label = div()
+            .flex()
+            .items_center()
+            .gap(px(6.))
+            .child(icon(Icon::Plus, 11., DIM))
+            .child(label);
+        let add = small(self.id("add"), label, Kind::Plain)
+            .font_weight(FontWeight::NORMAL)
+            .on_hint_click(cx.listener(|owner, _, window, cx| {
+                owner.show(Selection::Custom, window, cx);
+            }));
+        div().flex_1().flex().justify_end().child(add)
     }
 
     /// The row of `item` in the list, `lit` while the detail shows it.
@@ -791,18 +827,20 @@ impl Registry {
         Some(form::row(Source::Managed.to_string(), control))
     }
 
-    /// The detail of `Custom`: `fields`, each what it is called, what a
-    /// test finds its input by, and its input, over `Add` and `Cancel`,
-    /// with `told`, why what they hold was not added, under them.
+    /// The detail of `Custom`, headed `title`: `fields`, each what it is
+    /// called, what a test finds its input by, and its input, over `Add`
+    /// and `Cancel`, with `told`, why what they hold was not added, under
+    /// them.
     pub fn custom<S: Registered>(
         &self,
+        title: &str,
         fields: &[(&'static str, &'static str, &Entity<LineInput>)],
         told: Option<&str>,
         words: &mut Part,
         window: &Window,
         cx: &mut Context<S>,
     ) -> Div {
-        let title = words.title("Custom");
+        let title = words.title(title);
         let rows = fields.iter().map(|&(label, selector, input)| {
             let focused = input.focus_handle(cx).is_focused(window);
             form::row(
