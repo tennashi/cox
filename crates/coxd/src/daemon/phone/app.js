@@ -1248,18 +1248,60 @@ function drawControls(row) {
   settle(head.controls, pills.length ? [samePills(el("div", { class: "pills" }, pills))] : []);
 }
 
+// The agent kept as `id`, as coxd last listed the agents, if it is one.
+function agentOf(id) {
+  return (listing.agents || []).find((one) => one.id === id) || null;
+}
+
+// The name of what `row`, of the session's list, is set to.
+function chosenName(row) {
+  const choice = row.choices.find((one) => one.id === row.value);
+  return choice ? choice.name : row.value;
+}
+
 // The agent the chat talks to and what its session is set to, as the
-// window's pill names them.
+// window's pill names them, which opens the list of them.
 function pill(row) {
-  const agent = listing.agents && listing.agents[row.agent];
-  const set = chat.settings.map((setting) => {
-    const choice = setting.choices.find((one) => one.id === setting.value);
-    return choice ? choice.name : setting.value;
-  });
+  const agent = agentOf(row.agent);
+  const set = chat.settings.map(chosenName);
   if (!agent && !set.length) return null;
-  const said = [agent, ...set].filter(Boolean).join(" · ");
-  if (!chat.settings.length) return el("span", { class: "pill session" }, said);
-  return el("button", { type: "button", class: "pill session", "aria-label": `Session: ${said}`, onclick: () => openSettings(agent) }, said);
+  const said = [agent && agent.name, ...set].filter(Boolean).join(" · ");
+  return el("button", { type: "button", class: "pill session", "aria-label": `Session: ${said}`, onclick: () => openSettings(row) }, said);
+}
+
+// The rows of the session's list for the chat of `row`, as the window's
+// list has them: the agent first, whose choices are the agents the chat
+// can talk to, those the human turned off left out but its own, then
+// each setting of the session. A row is `{ key, name, value, choices,
+// says, enabled, choose }`: `says` is what choosing does to the
+// conversation, and `choose` chooses a choice by its id, answering
+// whether it was done. The agent is chosen only while no turn runs, as
+// in the window; a setting while one runs too.
+function sessionRows(row) {
+  const state = chat.state || row.state;
+  const agents = (listing.agents || []).filter((one) => !one.off || one.id === row.agent);
+  const agent = agents.length ? [{
+    key: "agent",
+    name: "Agent",
+    value: row.agent,
+    choices: agents,
+    says: "New session",
+    enabled: state === "Idle" || state === "Closed",
+    choose: (id) => act({ SwitchAgent: { key: chat.key, agent: id } }),
+  }] : [];
+  return agent.concat(chat.settings.map((setting) => ({
+    key: `setting ${setting.id}`,
+    name: setting.name,
+    value: setting.value,
+    choices: setting.choices,
+    says: "Same session",
+    enabled: true,
+    choose: async (id) => {
+      if (!(await act({ Set: { key: chat.key, id: setting.id, value: id } }))) return false;
+      setting.value = id;
+      return true;
+    },
+  })));
 }
 
 // How the standing thread of `row` stands: when it wakes next. While it
@@ -1276,39 +1318,40 @@ function standsControl(row) {
   }, pillWords(row), el("span", { class: "count" }, String(booked)));
 }
 
-// What the agent lets the human choose of the chat's session, as the
-// window's pill lists it, over the chat: each setting on a row, with what
-// it is set to, which a tap opens to what it can be set to, under the
-// groups the agent puts them in; a tap on one sets it, while a turn runs
-// too, and closes the list.
-function openSettings(agent) {
+// The agent of the chat of `row` and what its agent lets the human
+// choose of its session, as the window's pill lists them, over the chat:
+// each on a row (see `sessionRows`), with what it is set to, which a tap
+// opens to what it can be set to, under the groups they are listed in; a
+// tap on one chooses it and closes the list. A sole setting is open from
+// the start.
+function openSettings(row) {
   const close = () => shut(viewer);
+  const agent = agentOf(row.agent);
   const body = el("div", { class: "files" });
   const viewer = el("div", { id: "settings", role: "dialog", "aria-label": "Session" },
     el("div", { class: "bar" },
       el("button", { type: "button", class: "icon-button", "aria-label": "Back to the chat", onclick: close }, "‹"),
-      el("span", { class: "page" }, agent ? `Session · ${agent}` : "Session")),
+      el("span", { class: "page" }, agent ? `Session · ${agent.name}` : "Session")),
     body);
   document.getElementById("settings")?.remove();
   document.body.classList.add("trying");
   document.body.append(viewer);
-  let open = chat.settings.length === 1 ? chat.settings[0].id : null;
+  let open = chat.settings.length === 1 ? `setting ${chat.settings[0].id}` : null;
   const draw = () => {
-    body.replaceChildren(el("ul", { class: "settings" }, chat.settings.map((setting) => {
-      const now = setting.choices.find((one) => one.id === setting.value);
-      const opened = open === setting.id;
-      const row = el("button", {
-        type: "button", class: "setting", "aria-expanded": opened ? "true" : "false",
-        onclick: () => { open = opened ? null : setting.id; draw(); },
+    body.replaceChildren(el("ul", { class: "settings" }, sessionRows(row).map((one) => {
+      const opened = one.enabled && open === one.key;
+      const head = el("button", {
+        type: "button", class: "setting", disabled: !one.enabled, "aria-expanded": opened ? "true" : "false",
+        onclick: () => { open = opened ? null : one.key; draw(); },
       },
-      el("span", { class: "name" }, setting.name),
-      el("span", { class: "value" }, now ? now.name : setting.value),
+      el("span", { class: "name" }, one.name),
+      el("span", { class: "value" }, chosenName(one)),
       // What choosing does to the conversation, as the window's list says.
-      opened ? el("span", { class: "switch" }, "Same session") : null,
+      opened ? el("span", { class: "switch" }, one.says) : null,
       el("span", { class: "go" }, opened ? "▾" : "›"));
-      if (!opened) return el("li", {}, row);
+      if (!opened) return el("li", {}, head);
       const groups = [];
-      for (const choice of setting.choices) {
+      for (const choice of one.choices) {
         const group = choice.group || "";
         let last = groups[groups.length - 1];
         if (!last || last.name !== group) {
@@ -1317,19 +1360,18 @@ function openSettings(agent) {
         }
         last.choices.push(choice);
       }
-      return el("li", {}, row, groups.map((group) => el("div", { class: "group" },
+      return el("li", {}, head, groups.map((group) => el("div", { class: "group" },
         group.name ? el("div", { class: "label" }, group.name) : null,
         group.choices.map((choice) => el("button", {
           type: "button",
-          class: `choice ${choice.id === setting.value ? "chosen" : ""}`,
+          class: `choice ${choice.id === one.value ? "chosen" : ""}`,
           onclick: async () => {
-            if (choice.id !== setting.value && !(await act({ Set: { key: chat.key, id: setting.id, value: choice.id } }))) return;
-            setting.value = choice.id;
+            if (choice.id !== one.value && !(await one.choose(choice.id))) return;
             close();
             redraw();
           },
         },
-        el("span", { class: "tick" }, choice.id === setting.value ? "✓" : ""),
+        el("span", { class: "tick" }, choice.id === one.value ? "✓" : ""),
         el("span", { class: "words" }, el("span", {}, choice.name),
           choice.description ? el("span", { class: "why" }, choice.description) : null))))));
     })));
@@ -1649,7 +1691,7 @@ function drawChat() {
     return;
   }
   const atEnd = window.innerHeight + window.scrollY >= document.body.scrollHeight - 40;
-  const agent = (row && listing.agents && listing.agents[row.agent]) || "Agent";
+  const agent = (row && agentOf(row.agent)?.name) || "Agent";
   const nodes = [];
   const goal = goalBar(chat.goal);
   if (goal) nodes.push(goal);
