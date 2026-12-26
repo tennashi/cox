@@ -68,8 +68,29 @@ pub const FILES: &[(&str, &str, &str)] = &[
     script!("/readings/pulse.js"),
     script!("/readings/queue.js"),
     script!("/readings/words.js"),
-    style!("/app.css"),
-    style!("/habits.css"),
+    style!("/base.css"),
+    style!("/pair.css"),
+    style!("/regions/head.css"),
+    style!("/screens/home.css"),
+    style!("/screens/conversation.css"),
+    style!("/viewers/wakes.css"),
+    style!("/regions/pulse.css"),
+    style!("/screens/messages.css"),
+    style!("/kit/sheet.css"),
+    style!("/viewers/details.css"),
+    style!("/viewers/queue.css"),
+    style!("/parts/said.css"),
+    style!("/parts/markdown.css"),
+    style!("/parts/entries.css"),
+    style!("/viewers/pages.css"),
+    style!("/viewers/changes.css"),
+    style!("/regions/compose.css"),
+    style!("/viewers/shown.css"),
+    style!("/viewers/stage.css"),
+    style!("/viewers/settings.css"),
+    style!("/regions/sides.css"),
+    style!("/screens/activity.css"),
+    style!("/viewers/habits.css"),
     (WORKER, SCRIPT, include_str!("../page/worker/sw.js")),
     (
         "/manifest.webmanifest",
@@ -91,6 +112,11 @@ const STYLE: &str = "text/css; charset=utf-8";
 
 /// The page's own file, which names the others.
 pub const PAGE: &str = "/";
+
+/// The stylesheets of the page that pairs a phone, which coxd writes
+/// itself: the ground every page of Cox's stands on, which the page's
+/// file names first too, and that page's own look, which no other has.
+pub const PAIRING: &[&str] = &["/base.css", "/pair.css"];
 
 /// The script the page's file names, which imports the others.
 pub const START: &str = "/main/start.js";
@@ -326,6 +352,22 @@ mod tests {
     }
 
     #[test]
+    fn every_stylesheet_is_named_by_the_page_or_by_the_page_that_pairs_a_phone() {
+        let page = file(PAGE).unwrap();
+        let linked = quoted(page, "<link rel=\"stylesheet\" href=\"");
+        // The window's colors first, then the ground the rest stands on.
+        assert_eq!(linked[..2], ["/theme.css", PAIRING[0]], "{linked:?}");
+        for (at, _, _) in FILES.iter().filter(|(_, kind, _)| *kind == STYLE) {
+            let named = linked.iter().filter(|name| *name == at).count();
+            let pairs = PAIRING[1..].contains(at);
+            assert_eq!(named, usize::from(!pairs), "{at}: {linked:?}");
+        }
+        for at in PAIRING {
+            assert!(file(at).is_some(), "{at}");
+        }
+    }
+
+    #[test]
     fn the_page_served_names_every_file_by_the_pages_tag() {
         let page = versioned(file(PAGE).unwrap(), "0123456789abcdef");
         assert!(page.contains(&format!(
@@ -339,7 +381,9 @@ mod tests {
         for (at, _, _) in FILES {
             let named = page.contains(&format!("\"{}\"", by_tag(at)));
             let bare = page.contains(&format!("\"{at}\""));
-            if *at == PAGE || *at == WORKER {
+            // The page names neither itself, nor the service worker,
+            // nor the look of the page that pairs a phone.
+            if *at == PAGE || *at == WORKER || PAIRING[1..].contains(at) {
                 assert!(!named, "{at}: {page}");
             } else {
                 assert!(named && !bare, "{at}: {page}");

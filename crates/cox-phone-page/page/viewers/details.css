@@ -1,0 +1,12 @@
+/* The details of Cox's work, in such a sheet. */
+#details .thought { white-space: pre-wrap; }
+#details .call { align-items: flex-start; }
+#details .call > pre, #details .call > .diff, #details .call > .gathered { align-self: stretch; }
+/* A call's chip tells its title whole here, on as many lines as it takes. */
+#details .chip { height: auto; min-height: 28px; padding: 4px 10px; white-space: normal; overflow-wrap: anywhere; }
+#details .chip, #details pre, #details .diff { background: var(--surface); }
+#details .chip.failed { background: var(--failed-ground); }
+/* What a chat reported tells its name and how it stands whole here too. */
+#details .report-head { flex-wrap: wrap; row-gap: 2px; }
+#details .report-head .name { flex-shrink: 1; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+#details .report-head .stands { white-space: normal; overflow-wrap: anywhere; }

@@ -1,0 +1,44 @@
+/* The top of the page: what goes on, or the list of chats, as the two
+   segments of the head have it, each as tall as a finger past what is
+   drawn of it. On the top, the count of those that wait sits by the
+   title. */
+#switcher.home .badge { margin-left: 0; }
+.seg {
+  flex-shrink: 0;
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--row-radius);
+  background: var(--raised);
+  border: 1px solid var(--border);
+}
+.seg[hidden] { display: none; }
+.seg button {
+  position: relative;
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--faint);
+  font-size: 13px;
+  font-weight: 500;
+}
+.seg button::after { content: ""; position: absolute; inset: -8px 0; }
+.seg button[aria-selected="true"] { background: var(--selected); color: var(--foreground); box-shadow: 0 0 0 1px var(--control-edge); }
+/* How the standing thread stands, on its side's segment, while another
+   side shows. */
+.seg button[data-pill="asks"][aria-selected="false"]::before,
+.seg button[data-pill="works"][aria-selected="false"]::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: 50%;
+  vertical-align: middle;
+  background: var(--asking);
+}
+.seg button[data-pill="works"][aria-selected="false"]::before { background: var(--accent); }
+/* How many of its turns ended unseen, counted beside its name. */
+.seg .unseen { margin-left: 5px; padding: 1px 5px; border-radius: 8px; background: var(--accent); color: var(--ground); font-size: 10px; font-weight: 600; }

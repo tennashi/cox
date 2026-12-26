@@ -1,0 +1,121 @@
+/* The input, as the window's box: the line, with Stop and Send at its
+   end. */
+#goal-form, #compose {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 12px 8px;
+  padding: 8px 8px 8px 16px;
+  border-radius: 25px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+}
+#compose { flex-direction: row; align-items: flex-end; padding-left: 8px; }
+#goal-form { border-color: var(--offering-edge); padding: 10px 16px; border-radius: 20px; }
+#goal-form label { font-size: 11px; font-weight: 600; color: var(--faint); }
+#line, #goal-line {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 24px;
+  max-height: 160px;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 16px;
+  line-height: 1.4;
+  resize: none;
+}
+#line::placeholder, #goal-line::placeholder { color: var(--faint); }
+#line { align-self: center; }
+.compose-row { display: flex; align-items: center; gap: 6px; }
+#send, #stop, #pick {
+  flex-shrink: 0;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+#send { background: var(--accent); color: var(--ground); }
+#stop, #pick { background: var(--button); color: var(--foreground); }
+#send:disabled, #stop:disabled { opacity: 0.5; }
+#failed, #refused { margin: 0 14px 8px; font-size: 12px; }
+/* The pictures handed with the line, over the input: a tile each, with
+   what takes it away at its corner, or pulsing while it is on its way to
+   Cox. */
+#handing { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 14px 8px; }
+.tile {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: 10px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+}
+.tile img { display: block; width: 100%; height: 100%; border-radius: 9px; object-fit: cover; }
+.tile button {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--button);
+  color: var(--foreground);
+  font-size: 14px;
+  line-height: 1;
+}
+.tile.taking {
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  font-size: 10px;
+  color: var(--dim);
+  text-align: center;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  animation: blocks-pulse 1.2s ease-in-out infinite;
+}
+
+/* The agent's commands the line can go on to run, over the input, as the
+   window's list: a card of rows, each the command's name, what to write
+   after it, and, under them, what it does, as big as a finger. */
+#commands {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(5 * 56px + 12px);
+  margin: 0 12px 8px;
+  padding: 6px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 18px;
+  background: var(--raised);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+}
+#commands .command {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  min-height: 56px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  text-align: left;
+}
+#commands .command:active { background: var(--selected); }
+#commands .name { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+#commands .slash { flex-shrink: 0; font-family: var(--mono); font-size: 14px; font-weight: 500; color: var(--foreground); }
+#commands .hint { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--faint); }
+#commands .what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--dim); }
+#failed, #refused { color: var(--failed); }

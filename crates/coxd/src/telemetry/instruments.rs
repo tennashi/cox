@@ -186,7 +186,7 @@ pub const PROJECT: Label = Label {
 
 /// What a phone asked for, as the pattern of its path: a value ending in
 /// `/*` stands for every path under it (see [`route`]). The page's
-/// scripts are told by their folders, as `/kit/*`.
+/// scripts and stylesheets are told by their folders, as `/kit/*`.
 pub const ROUTE: Label = Label {
     key: "route",
     values: Values::Listed(&[
@@ -198,8 +198,8 @@ pub const ROUTE: Label = Label {
         "/parts/*",
         "/kit/*",
         "/readings/*",
-        "/app.css",
-        "/habits.css",
+        "/base.css",
+        "/pair.css",
         "/theme.css",
         "/sw.js",
         "/manifest.webmanifest",
@@ -1379,7 +1379,8 @@ mod tests {
         assert_eq!(route("/pair/the-secret"), "/pair/*");
         assert_eq!(route("/main/start.js"), "/main/*");
         assert_eq!(route("/viewers/habits.js"), "/viewers/*");
-        assert_eq!(route("/habits.css"), "/habits.css");
+        assert_eq!(route("/viewers/habits.css"), "/viewers/*");
+        assert_eq!(route("/base.css"), "/base.css");
         assert_eq!(route("/readings/bubbles.js"), "/readings/*");
         assert_eq!(route("/app.js"), OTHER);
         assert_eq!(route("/wp-login.php"), OTHER);

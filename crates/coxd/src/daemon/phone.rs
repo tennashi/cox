@@ -217,7 +217,8 @@ const NOT_PAIRED: &str = "<!doctype html><meta charset=\"utf-8\"><meta name=\"vi
     <link rel=\"manifest\" href=\"/manifest.webmanifest\">\
     <link rel=\"icon\" href=\"/icon.svg\" type=\"image/svg+xml\">\
     <link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\">\
-    <link rel=\"stylesheet\" href=\"/theme.css\"><link rel=\"stylesheet\" href=\"/app.css\">\
+    <link rel=\"stylesheet\" href=\"/theme.css\"><link rel=\"stylesheet\" href=\"/base.css\">\
+    <link rel=\"stylesheet\" href=\"/pair.css\">\
     <main class=\"pair\"><h1>Cox</h1>\
     <p>Cox does not know this phone. On the Mac, scan the pairing code in Cox's settings, or \
     run <code>cox --phone-link</code> and open the pairing link it prints here, or paste \
@@ -240,11 +241,13 @@ const ON_A_HOME_SCREEN: &[&str] = &[
     "<link rel=\"apple-touch-icon\" href=\"/apple-touch-icon.png\">",
 ];
 
-/// The files a phone gets before it is paired: the page's look, for the
-/// page that pairs it, and what puts the page on its home screen, and the
-/// service worker, which the browser asks for without the cookie.
+/// The files a phone gets before it is paired: the look of the page that
+/// pairs it (see [`cox_phone_page::PAIRING`]), what puts the page on its
+/// home screen, and the service worker, which the browser asks for
+/// without the cookie.
 const PUBLIC: &[&str] = &[
-    "/app.css",
+    "/base.css",
+    "/pair.css",
     "/theme.css",
     "/manifest.webmanifest",
     "/icon.svg",
@@ -3472,7 +3475,7 @@ mod tests {
                 assert!(unpaired.starts_with("HTTP/1.1 401"), "{unpaired}");
                 let look = ask(
                     port,
-                    "GET /app.css HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
+                    "GET /base.css HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n",
                     "",
                 )
                 .await;
@@ -3717,9 +3720,9 @@ mod tests {
                     cox_phone_page::file("/viewers/habits.js").unwrap(),
                 ),
                 (
-                    "/habits.css",
+                    "/viewers/habits.css",
                     "content-type: text/css; charset=utf-8",
-                    cox_phone_page::file("/habits.css").unwrap(),
+                    cox_phone_page::file("/viewers/habits.css").unwrap(),
                 ),
             ] {
                 let path = &named(path);
@@ -3735,7 +3738,7 @@ mod tests {
             assert!(
                 page.contains(&format!(
                     r#"<link rel="stylesheet" href="{}""#,
-                    named("/habits.css")
+                    named("/viewers/habits.css")
                 )),
                 "{page}"
             );
@@ -3918,7 +3921,7 @@ mod tests {
             let script = ask(port, &get(&named("/viewers/habits.js"), cookie), "").await;
             assert!(script.starts_with("HTTP/1.1 200"), "{script}");
             let held = format!("{cookie}If-None-Match: *\r\n");
-            for path in ["/viewers/habits.js", "/habits.css"] {
+            for path in ["/viewers/habits.js", "/viewers/habits.css"] {
                 let same = ask(port, &get(&named(path), &held), "").await;
                 assert!(same.starts_with("HTTP/1.1 304"), "{same}");
             }
@@ -3939,11 +3942,10 @@ mod tests {
             counted,
             [
                 (labels(&[("route", "/"), ("status", "200")]), 1),
-                (labels(&[("route", "/habits.css"), ("status", "304")]), 1),
                 (labels(&[("route", "/media/*"), ("status", "404")]), 2),
                 (labels(&[("route", "/pair/*"), ("status", "403")]), 1),
                 (labels(&[("route", "/viewers/*"), ("status", "200")]), 1),
-                (labels(&[("route", "/viewers/*"), ("status", "304")]), 1),
+                (labels(&[("route", "/viewers/*"), ("status", "304")]), 2),
                 (labels(&[("route", "other"), ("status", "404")]), 1),
             ]
         );
@@ -6111,10 +6113,19 @@ mod tests {
                 .skip(1)
                 .filter_map(|after| after.split('"').next())
                 .collect();
-            assert!(
-                asked.contains(&"/theme.css") && asked.contains(&"/app.css"),
-                "the page that pairs a phone has a look: {asked:?}"
-            );
+            // Its look is the window's colors and the stylesheets the page
+            // keeps for it, which a phone gets before it is paired.
+            let styles: Vec<&str> = NOT_PAIRED
+                .split("rel=\"stylesheet\" href=\"")
+                .skip(1)
+                .filter_map(|after| after.split('"').next())
+                .collect();
+            let mut look = vec!["/theme.css"];
+            look.extend(cox_phone_page::PAIRING);
+            assert_eq!(styles, look);
+            for style in cox_phone_page::PAIRING {
+                assert!(PUBLIC.contains(style), "{style}");
+            }
             for name in asked {
                 let (head, _) = ask_bytes(port, &get(name)).await;
                 assert!(head.starts_with("HTTP/1.1 200"), "{name}: {head}");
@@ -6158,8 +6169,8 @@ mod tests {
                 ("/", &page),
                 ("/sw.js", cox_phone_page::file("/sw.js").unwrap().as_bytes()),
                 (
-                    "/app.css",
-                    cox_phone_page::file("/app.css").unwrap().as_bytes(),
+                    "/base.css",
+                    cox_phone_page::file("/base.css").unwrap().as_bytes(),
                 ),
                 ("/theme.css", &look),
                 ("/map/canvas.js", canvas),
@@ -6256,7 +6267,11 @@ mod tests {
                     assert!(head.contains("cache-control: no-store"), "{by_tag}: {head}");
                     continue;
                 }
-                assert!(page.contains(&format!("\"{by_tag}\"")), "{at}: {page}");
+                // The page names all but the look of the page that pairs a
+                // phone, which coxd writes itself.
+                let pairs = cox_phone_page::PAIRING[1..].contains(at);
+                let named = page.contains(&format!("\"{by_tag}\""));
+                assert_eq!(named, !pairs, "{at}: {page}");
                 assert!(!page.contains(&format!("\"{at}\"")), "{at}: {page}");
 
                 let (head, body) = ask_bytes(port, &get(&by_tag, "")).await;

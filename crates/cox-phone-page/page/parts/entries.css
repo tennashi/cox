@@ -1,0 +1,165 @@
+/* A line that opens, as the window's: ▸, a mark, and what it is. */
+.line {
+  display: flex;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  width: 100%;
+  text-align: left;
+  font-size: 14px;
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.line .fold { flex-shrink: 0; width: 10px; color: var(--faint); }
+.line .what { flex: 1; min-width: 0; }
+.line .answer { flex-shrink: 0; max-width: 45%; color: var(--dim); }
+
+/* The agent's work, folded under its line, as chips. */
+.work { display: flex; flex-direction: column; gap: 6px; }
+.work-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+}
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+/* What the human handed with a line: the pictures over the rest. */
+.handed { display: flex; flex-direction: column; gap: 6px; }
+.pictures { display: flex; flex-wrap: wrap; gap: 6px; }
+.pictures img { max-width: 100%; height: auto; border-radius: 8px; background: var(--raised); }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  background: var(--raised);
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.chip > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.chip.open { border-color: var(--border-strong); }
+.chip.failed { background: var(--failed-ground); color: var(--failed); }
+.chip.stopped { color: var(--faint); }
+.mark {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1px solid var(--link);
+}
+.mark.done { border-color: var(--accent); background: var(--accent); }
+.mark.failed { border-color: var(--failed-mark); background: var(--failed-mark); }
+.mark.stopped { border-color: var(--disabled); background: var(--disabled); }
+.mark.waiting { border-color: var(--disabled); }
+.mark.found { border-color: var(--asking); background: var(--asking); }
+
+.thought { font-size: 13px; font-style: italic; color: var(--faint); overflow-wrap: anywhere; }
+.thought .full { white-space: pre-wrap; margin-top: 4px; }
+.call { display: flex; flex-direction: column; gap: 4px; }
+.call pre, .call .diff { margin: 0; max-height: 50vh; }
+
+.diff { padding: 6px 0; border-radius: 8px; background: var(--raised); font-family: var(--mono); font-size: 11.5px; overflow-x: auto; }
+.diff .path { padding: 0 10px 4px; color: var(--dim); }
+.diff div { padding: 0 10px; white-space: pre; }
+.diff .added { background: var(--added-ground); }
+.diff .removed { background: var(--removed-ground); }
+.diff .skipped { color: var(--dim); }
+
+/* The plan, as its steps. */
+.steps-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.steps-list li { display: flex; gap: 8px; }
+.steps-list .state { flex-shrink: 0; width: 10px; text-align: center; }
+.steps-list .completed { color: var(--faint); }
+.steps-list .completed .state { color: var(--accent); }
+.steps-list .in_progress .state { color: var(--accent); }
+.steps-list .added { color: var(--asking); }
+.steps-list .removed { color: var(--dim); }
+.plan-changed { display: flex; flex-direction: column; gap: 4px; }
+
+/* What runs as a turn ends, or as something else happens, on a line. */
+.checks { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.checks > .label { margin-right: 4px; }
+.checks .chip { height: 26px; }
+
+/* A card that waits for the human, as the window's: in amber for what
+   the agent asks, in the accent for what Cox or the agent offers. */
+.card-ask, .card-offer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid;
+}
+.card-ask { --tone: var(--asking); --tone-button: var(--asking-button); --tone-edge: var(--asking-edge); background: var(--asking-ground); border-color: var(--asking-edge); }
+.card-offer { --tone: var(--accent); --tone-button: var(--offering-button); --tone-edge: var(--offering-edge); background: var(--offering-ground); border-color: var(--offering-edge); }
+.card-head { display: flex; align-items: flex-start; gap: 8px; }
+.card-head .sign { flex-shrink: 0; color: var(--tone); }
+.card-head .what { flex: 1; min-width: 0; color: var(--dim); overflow-wrap: anywhere; }
+.card-head .tag { flex-shrink: 0; font-size: 12px; color: var(--tone); }
+.card-ask .why, .card-offer .why { font-size: 12px; color: var(--dim); }
+/* The icon an agent proposed for the project, as large as the rail's
+   square twice over, beside the picture it was made from. */
+.proposed-icon { display: flex; align-items: center; gap: 12px; }
+.proposed-icon .square { width: 60px; height: 60px; border-radius: 16px; }
+.proposed-icon .why { min-width: 0; overflow-wrap: anywhere; }
+.answers { display: flex; flex-wrap: wrap; gap: 6px; }
+.answers button {
+  flex: 1 1 96px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--tone-button);
+  color: var(--foreground);
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.answers button.first { background: var(--tone); color: var(--ground); font-weight: 600; }
+.answers button:disabled { opacity: 0.6; }
+.answers button.armed { background: var(--asking); }
+/* A question the agent asks: its options one under another, each with
+   what it means under its label. */
+.question { display: flex; flex-direction: column; gap: 6px; }
+.question .tag { font-size: 11px; font-weight: 600; color: var(--tone); text-transform: uppercase; }
+.answers.column { flex-direction: column; }
+.answers.column button.choice { flex: none; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; text-align: left; white-space: normal; }
+.answers.column button.choice.first .why { color: var(--ground); }
+.question input { min-height: 36px; padding: 0 10px; border: 1px solid var(--tone-edge); border-radius: 10px; background: transparent; color: var(--foreground); font-size: 14px; }
+.hint { margin: 0; font-size: 12px; color: var(--faint); }
+
+.gathered { display: flex; flex-direction: column; gap: 10px; }
+.gather .check { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 12px; color: var(--dim); }
+.gather .headline { margin-top: 4px; font-weight: 600; overflow-wrap: anywhere; }
+.gather .reply { margin: 4px 0 0; color: var(--dim); font-size: 14px; }
+
+/* A picture or a video, with its caption under it. */
+.media { margin: 0; }
+.media img, .media video { display: block; max-width: 100%; max-height: 70vh; border-radius: 8px; background: var(--raised); }
+.media img { height: auto; object-fit: contain; }
+.media figcaption { margin-top: 6px; font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
+
+/* What the chat waits for, under the conversation: not the row of a
+   chat that waits, in the list, which is of the same class. */
+p.waits { display: flex; align-items: center; gap: 8px; margin: 4px 0 0; font-size: 12px; color: var(--faint); }
+
+/* What the human closes the work on. */
+.closing .part h3 { margin: 0 0 6px; font-size: 11px; font-weight: 600; color: var(--faint); text-transform: uppercase; }
+.closing .shown { display: flex; gap: 8px; overflow-x: auto; }
+.closing .shown a { flex-shrink: 0; display: grid; place-items: center; width: 80px; height: 80px; border-radius: 8px; overflow: hidden; background: var(--raised); color: var(--foreground); }
+.closing .shown img { width: 100%; height: 100%; object-fit: cover; }
+.closing .shown .video { font-size: 20px; }

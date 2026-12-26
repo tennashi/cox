@@ -1,0 +1,31 @@
+/* What an agent said, as Markdown. */
+
+.reply { overflow-wrap: anywhere; }
+.reply > :first-child { margin-top: 0; }
+.reply > :last-child { margin-bottom: 0; }
+.reply p, .reply ul, .reply ol, .reply pre, .reply blockquote, .reply h3 { margin: 8px 0; }
+.reply ul, .reply ol { padding-left: 22px; }
+.reply li > ul, .reply li > ol { margin: 0; }
+.reply li.task { list-style: none; }
+.reply li.task > .box { display: inline-block; width: 22px; margin-left: -22px; color: var(--dim); }
+.reply h3 { font-size: 15px; }
+.reply blockquote { margin-left: 0; padding-left: 10px; border-left: 2px solid var(--border-strong); color: var(--dim); }
+.reply a { color: var(--link); text-decoration: underline; }
+pre {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--raised);
+  overflow-x: auto;
+  font-size: 12px;
+  line-height: 1.55;
+}
+pre code { padding: 0; background: none; font-size: inherit; color: var(--foreground); }
+.reply .table, .reply .diagram { margin: 8px 0; overflow-x: auto; }
+.reply table { border-collapse: collapse; font-size: 14px; overflow-wrap: normal; }
+.reply th, .reply td { padding: 4px 8px; border: 1px solid var(--border); text-align: left; vertical-align: top; }
+.reply th { font-weight: 600; }
+.reply .align-left { text-align: left; }
+.reply .align-center { text-align: center; }
+.reply .align-right { text-align: right; }
+.reply div.diagram { padding: 8px; border-radius: 8px; background: var(--raised); }
+.reply img.diagram { display: block; max-width: 100%; height: auto; }
