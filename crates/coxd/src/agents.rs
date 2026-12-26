@@ -100,6 +100,20 @@ pub enum Program {
     Installed(PathBuf),
 }
 
+impl Program {
+    /// What the choice of an agent says of its program: that Cox
+    /// downloads it, as that takes a while the first time, or where it
+    /// runs it from, when it is one the human installed.
+    #[must_use]
+    pub fn said(&self) -> Option<String> {
+        match self {
+            Self::Named => None,
+            Self::Downloaded(download) => Some(format!("Downloads {}", download.version)),
+            Self::Installed(path) => Some(format!("Installed: {}", path.display())),
+        }
+    }
+}
+
 impl Known {
     /// The agent of `command`, as the command line gives it, named after
     /// what it runs: the package a runner such as `npx` runs, without its
@@ -1046,6 +1060,26 @@ mod tests {
         assert_eq!(named("uvx fast-agent-acp==0.10.1 -x"), "fast-agent-acp");
         assert_eq!(named("/usr/local/bin/opencode acp"), "opencode");
         assert_eq!(named("target/debug/cox-fake-agent tour"), "cox-fake-agent");
+    }
+
+    #[test]
+    fn an_agents_choice_says_where_its_program_is_installed_or_that_cox_downloads_it() {
+        assert_eq!(
+            Program::Installed("/opt/homebrew/bin/gemini".into())
+                .said()
+                .as_deref(),
+            Some("Installed: /opt/homebrew/bin/gemini")
+        );
+        let download = Download {
+            version: "1.2.3".to_owned(),
+            archive: "https://example.com/opencode.zip".to_owned(),
+            sha256: "ab12".to_owned(),
+        };
+        assert_eq!(
+            Program::Downloaded(download).said().as_deref(),
+            Some("Downloads 1.2.3")
+        );
+        assert_eq!(Program::Named.said(), None);
     }
 
     #[test]
