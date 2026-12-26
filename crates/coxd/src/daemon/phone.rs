@@ -126,6 +126,14 @@
 //! it has is the phone's to keep without asking again: a start of the page
 //! then asks coxd for the page alone, and not once more for each file.
 //!
+//! A page outlives the coxd that served it, as one on a phone's home
+//! screen, which has no button to load it again: it would go on as the
+//! page of a coxd that tells it otherwise now. So the page says the tag
+//! of all its files, and every stream of events tells first, in a word,
+//! `{"Page":"<tag>"}`, the tag of the page coxd serves (see
+//! [`page_tag`]); a page with another loads itself again, once for a
+//! tag, with the line the human was writing.
+//!
 //! The page asks, too, to be told of the chats that need the human while
 //! they are away from the Mac, with Web Push (see [`super::push`]): it
 //! reads coxd's key on `/push`, and posts where to push to it there, or
@@ -286,6 +294,11 @@ const FILES: &[(&str, &str, &str)] = &[
         include_str!("phone/pulse.js"),
     ),
     (
+        "/fresh.js",
+        "text/javascript; charset=utf-8",
+        include_str!("phone/fresh.js"),
+    ),
+    (
         "/habits.css",
         "text/css; charset=utf-8",
         include_str!("phone/habits.css"),
@@ -319,6 +332,7 @@ const VERSIONED: &[&str] = &[
     "/bubbles.js",
     "/queue.js",
     "/pulse.js",
+    "/fresh.js",
     "/app.js",
     "/icon.svg",
     "/manifest.webmanifest",
@@ -345,11 +359,33 @@ fn file_tags() -> &'static [(&'static str, String)] {
     })
 }
 
-/// `page`, the page's file, naming each of the [`VERSIONED`] files by the
-/// tag of what it holds now: the window's colors, which change as the
-/// human changes them, by the tag of what they are now.
+/// The tag of the page coxd serves: of every one of the [`FILES`], so
+/// that it is another once any of them is. Not of the window's colors,
+/// which a page reads again without being another page.
+fn page_tag() -> &'static str {
+    static TAG: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    TAG.get_or_init(|| {
+        let mut files = String::new();
+        for (at, tag) in file_tags() {
+            files.push_str(at);
+            files.push('=');
+            files.push_str(tag);
+            files.push('\n');
+        }
+        tag_of(files.as_bytes())
+    })
+}
+
+/// Where the page's file says the page's own tag, and where it has none.
+const UNTAGGED: &str = r#"<meta name="page-tag" content="">"#;
+
+/// `page`, the page's file, saying its own tag (see [`page_tag`]), and
+/// naming each of the [`VERSIONED`] files by the tag of what it holds
+/// now: the window's colors, which change as the human changes them, by
+/// the tag of what they are now.
 fn versioned(page: &str) -> String {
-    let mut page = page.to_owned();
+    let tagged = format!(r#"<meta name="page-tag" content="{}">"#, page_tag());
+    let mut page = page.replacen(UNTAGGED, &tagged, 1);
     for at in VERSIONED {
         let tag = if *at == "/theme.css" {
             tag_of(theme::css().as_bytes())
@@ -2033,6 +2069,7 @@ impl Page {
             holds,
             held,
             listed,
+            page: Some(page_tag()),
             gzip: None,
             beat: tokio::time::interval(BEAT),
             id,
@@ -2770,6 +2807,9 @@ struct Events {
     /// The tag of the list of projects and chats the page holds, as it
     /// said as it came, or as it was last told here (see [`listed`]).
     listed: Option<String>,
+    /// The tag of the page coxd serves, until the phone was told it,
+    /// which it is first (see [`page_tag`]).
+    page: Option<&'static str>,
     /// What packs the stream with gzip, for a phone that reads it so.
     gzip: Option<flate2::write::GzEncoder<Vec<u8>>>,
     beat: tokio::time::Interval,
@@ -2782,6 +2822,10 @@ struct Events {
 
 impl Events {
     fn poll(&mut self, context: &mut Context<'_>) -> Poll<Option<Bytes>> {
+        if let Some(tag) = self.page.take() {
+            let event = format!("data: {{\"Page\":\"{tag}\"}}\n\n");
+            return Poll::Ready(Some(self.sent(event.as_bytes())));
+        }
         while let Poll::Ready(told) = self.told.poll_recv(context) {
             let Some(told) = told else {
                 return Poll::Ready(self.ended());
@@ -4173,9 +4217,12 @@ mod tests {
                 tag[..tag.find('"').unwrap()].to_owned()
             };
 
-            let events = follow("", "\"}\n\n");
+            // The patch's own end is the end of the page's tag too, which
+            // the stream tells first: what is staged ends what is read.
+            let events = follow("", "Staged");
             let phone = came(&mut heard).await;
             phone.send(patch("as it was")).unwrap();
+            phone.send(FromDaemon::Staged {}).unwrap();
             let told = events.await.unwrap();
             assert!(told.contains("as it was"), "{told}");
             let tag = tag_of(&told);
@@ -4192,9 +4239,10 @@ mod tests {
             assert!(!told.contains("\"tag\""), "{told}");
 
             // The conversation changed while the page was away.
-            let events = follow(&format!("&held={tag}"), "\"}\n\n");
+            let events = follow(&format!("&held={tag}"), "Staged");
             let phone = came(&mut heard).await;
             phone.send(patch("another")).unwrap();
+            phone.send(FromDaemon::Staged {}).unwrap();
             let told = events.await.unwrap();
             assert!(told.contains("another"), "{told}");
             assert!(!told.contains("Held"), "{told}");
@@ -6027,6 +6075,50 @@ mod tests {
     }
 
     #[tokio::test(flavor = "current_thread")]
+    async fn tells_a_phone_first_the_tag_of_the_page_it_serves_which_the_page_says_too() {
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (port, mut heard) = served(Telemetry::off()).await;
+            let get = |path: &str, accepts: &str| {
+                format!(
+                    "GET {path} HTTP/1.1\r\nHost: x\r\nCookie: cox_phone=secret\r\n\
+                     {accepts}Connection: close\r\n\r\n"
+                )
+            };
+            let page = ask(port, &get("/", ""), "").await;
+            let (_, tag) = page
+                .split_once(r#"<meta name="page-tag" content=""#)
+                .expect("the page says its tag");
+            let tag = &tag[..tag.find('"').unwrap()];
+            assert!(!tag.is_empty(), "{page}");
+            let served = ask(port, &get("/fresh.js", ""), "").await;
+            assert!(served.ends_with(include_str!("phone/fresh.js")));
+            let reads = page.find(r#"<script src="/fresh.js?v="#);
+            let app = page.find(r#"<script src="/app.js?v="#);
+            assert!(reads.is_some() && reads < app, "{page}");
+
+            // Before coxd has anything to tell of the chats, packed or not.
+            let first = format!("data: {{\"Page\":\"{tag}\"}}\n\n");
+            for accepts in ["", "Accept-Encoding: gzip\r\n"] {
+                let (_, mut stream) = Followed::asked(port, &get("/events", accepts)).await;
+                let Some(Internal::View { phone, .. }) = heard.recv().await else {
+                    panic!("the phone did not come");
+                };
+                assert_eq!(stream.until("\n\n").await, first, "{accepts}");
+                phone.send(FromDaemon::Staged {}).unwrap();
+                let told = stream.until("Staged").await;
+                assert!(told.starts_with(&first), "{accepts}: {told}");
+                drop(phone);
+                assert!(stream.ended().await, "{accepts}");
+                while !matches!(heard.recv().await, Some(Internal::Unview { .. })) {}
+            }
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
     async fn packs_the_events_one_by_one_for_a_phone_that_reads_gzip() {
         let local = tokio::task::LocalSet::new();
         let test = local.run_until(async {
@@ -6060,10 +6152,12 @@ mod tests {
 
                 // Each event is read whole before the next is told: none
                 // waits in what packs the stream for more to come.
+                let page = stream.until("\"}\n\n").await;
                 phone
                     .send(FromDaemon::Listing(super::super::wire::Listing::default()))
                     .unwrap();
                 let told = stream.until("\"}}\n\n").await;
+                let told = told.strip_prefix(&page).unwrap_or(&told);
                 assert!(told.starts_with(listed), "{accepts}: {told}");
                 phone.send(FromDaemon::Staged {}).unwrap();
                 // The stream's first beat may come behind it.
