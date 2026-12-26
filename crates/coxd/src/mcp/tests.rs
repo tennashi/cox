@@ -1068,6 +1068,90 @@ fn a_server_removed_from_mcp_json_hangs_up_and_its_tokens_go() {
 }
 
 #[test]
+fn a_server_turned_off_is_handed_to_no_agent_and_keeps_its_tokens() {
+    let (provider, data, mcp) = connected(Like::default());
+    let mut agent = Agent::greeted(&mcp);
+    assert_eq!(agent.echoed("on"), "on");
+    let kept = fs::read_to_string(grant(&data)).unwrap();
+    let mut fake = remote(&provider, ELSEWHERE);
+    fake["off"] = json!(true);
+    fake["allow"] = json!(["echo"]);
+
+    list(&data, &json!({ "fake": fake }));
+
+    waits::until("the hub reads mcp.json again", || {
+        handed(&mcp, Seat::Project).is_empty()
+    });
+    let mut rest = String::new();
+    assert_eq!(agent.heard.read_line(&mut rest).unwrap(), 0, "{rest}");
+    assert!(!allowed(&mcp.allows(Seat::Project), "fake", "echo"));
+    assert_eq!(fs::read_to_string(grant(&data)).unwrap(), kept);
+    assert!(matches!(
+        standing(&mcp, "fake"),
+        Some(Standing::Connected { .. })
+    ));
+
+    list(&data, &json!({ "fake": remote(&provider, ELSEWHERE) }));
+
+    waits::until("the hub reads mcp.json again", || {
+        handed(&mcp, Seat::Project) == ["fake"]
+    });
+    let mut agent = Agent::greeted(&mcp);
+    assert_eq!(agent.echoed("on again"), "on again");
+    assert_eq!(fs::read_to_string(grant(&data)).unwrap(), kept);
+}
+
+#[test]
+fn a_server_turned_off_is_connected_and_disconnected_all_the_same() {
+    let provider = Provider::start(Like::default(), "id", "secret");
+    let mut fake = remote(&provider, ELSEWHERE);
+    fake["off"] = json!(true);
+    let data = data(&json!({ "fake": fake }));
+    let mcp = Mcp::start(OsString::new()).unwrap();
+
+    connect(&mcp, &provider);
+
+    assert!(grant(&data).exists());
+    assert!(handed(&mcp, Seat::Project).is_empty(), "it stays off");
+    mcp.ask(Ask::Disconnect {
+        server: "fake".to_owned(),
+    });
+    stood(&mcp, "it is not connected", |standing| {
+        *standing == Standing::Unconnected { why: None }
+    });
+    assert!(!grant(&data).exists());
+}
+
+#[test]
+fn a_server_cox_knows_is_handed_as_the_catalog_says_from_an_entry_that_says_nothing() {
+    let bin = TempDir::new();
+    crate::testing::program(&bin.join("npx"));
+    let _data = data(&json!({
+        "notion": {},
+        "playwright": { "chats": ["project"] },
+        "linear": { "off": true },
+    }));
+    let mcp = Mcp::start(bin.as_os_str().to_owned()).unwrap();
+
+    let offers = mcp.offers(Seat::Project);
+
+    let names: Vec<&str> = offers.iter().map(|offer| offer.name.as_str()).collect();
+    assert_eq!(names, ["notion", "playwright"]);
+    assert!(matches!(offers[0].how, Handed::Relayed { .. }));
+    assert_eq!(
+        offers[1].for_agent(None, bin.as_os_str()),
+        Some(McpServer {
+            name: "playwright".to_owned(),
+            command: bin.join("npx"),
+            args: vec!["-y".to_owned(), "@playwright/mcp@latest".to_owned()],
+            env: Vec::new(),
+        })
+    );
+    assert_eq!(handed(&mcp, Seat::Home), ["notion"]);
+    assert_eq!(standing(&mcp, "linear"), Some(Standing::Open));
+}
+
+#[test]
 fn a_server_that_asks_for_no_token_passes_at_once() {
     let provider = Provider::start(
         Like {

@@ -24,7 +24,7 @@ use tokio::task::JoinSet;
 use super::flight::{self, Aborted, Flight, Listeners, Took};
 use super::grant::{Grant, Server};
 use super::http::Web;
-use super::listing::{Allowed, Entry, Flaw, Kind, Listing, Name, Redirect, Remote, Seats, Stdio};
+use super::listing::{Allowed, Flaw, Kind, Listing, Name, Redirect, Seats, Stdio};
 use super::oauth::{self, Callback, Pkce, Refused, Who};
 use super::{Ask, Handed, Offer, Row, Standing, relay};
 use crate::storage::{Kept, Stamp};
@@ -78,8 +78,8 @@ struct Hub {
 
 /// One listed server, as the hub holds it.
 enum Listed {
-    /// A remote server, relayed.
-    Remote(Serving, Terms),
+    /// A remote server, relayed while it is on.
+    Remote(Held, Terms),
     /// A program the agents run themselves.
     Stdio(Stdio, Terms),
     /// One `mcp.json` does not say enough of, or Cox cannot serve: why.
@@ -89,38 +89,55 @@ enum Listed {
 /// What `mcp.json` says of handing a server, whatever kind it is: a
 /// change of it changes the offers alone.
 struct Terms {
+    /// Whether no agent is handed it.
+    off: bool,
     /// Which chats are handed it.
     chats: Seats,
     /// Which of its tools those chats' agents call without asking.
     allow: Allowed,
 }
 
-/// A remote server being relayed on its socket. Dropping it closes the
-/// socket and every relay on it, and gives up its authorization.
-struct Serving {
+/// A remote server the hub holds for as long as `mcp.json` lists it: its
+/// standing and its tokens, which the human connects and disconnects
+/// whether it is on or off, and its relay, which only one that is on
+/// has. Dropping it gives up its authorization.
+struct Held {
     server: Rc<Server>,
+    /// `None` while it is turned off: there is then no socket for an
+    /// agent to reach it by, so its tokens are sent nowhere.
+    relay: Option<Relay>,
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.server.begin();
+    }
+}
+
+/// A server being relayed on its socket. Dropping it closes the socket
+/// and every relay on it.
+struct Relay {
     socket: PathBuf,
     /// The task that accepts the agents, and holds their relays.
     _accepting: Aborted,
 }
 
-impl Drop for Serving {
+impl Drop for Relay {
     fn drop(&mut self) {
-        self.server.begin();
         let _ = std::fs::remove_file(&self.socket);
     }
 }
 
 impl Hub {
     /// Makes the registry say what `mcp.json` says now. A remote entry
-    /// whose address and client did not change keeps its socket, its
-    /// relays and its standing, and takes in the rest of what it says; one
-    /// whose address or client changed, or that went, is dropped and made
-    /// again. Then the tokens
-    /// of servers listed no more are taken away, the offers are written,
-    /// and the rows told. A `mcp.json` that cannot be read changes
-    /// nothing: the servers stay as they were until it can. Run twice on
-    /// the same file, the second changes nothing.
+    /// whose address and client did not change keeps its relays and its
+    /// standing, and takes in the rest of what it says; one whose address
+    /// or client changed, or that went, is dropped and made again. One
+    /// turned off loses its socket and keeps its standing. Then the
+    /// tokens of servers listed no more are taken away, the offers are
+    /// written, and the rows told. A `mcp.json` that cannot be read
+    /// changes nothing: the servers stay as they were until it can. Run
+    /// twice on the same file, the second changes nothing.
     fn reread(&mut self) {
         self.seen = self.stamp();
         let listing = match Listing::read() {
@@ -141,27 +158,35 @@ impl Hub {
                     );
                     Listed::Flawed(flaw)
                 }
-                Ok(Entry {
-                    name,
-                    chats,
-                    allow,
-                    kind,
-                }) => {
-                    let terms = Terms { chats, allow };
-                    match (kind, before) {
+                Ok(entry) => {
+                    let terms = Terms {
+                        off: entry.off,
+                        chats: entry.chats,
+                        allow: entry.allow,
+                    };
+                    match (entry.kind, before) {
                         (Kind::Stdio(stdio), _) => Listed::Stdio(stdio, terms),
-                        (Kind::Remote(remote), Some(Listed::Remote(serving, _)))
-                            if serving.server.is_for(&remote) =>
+                        (Kind::Remote(remote), Some(Listed::Remote(held, _)))
+                            if held.server.is_for(&remote) =>
                         {
-                            if serving.server.entry() != remote {
-                                serving.server.update(remote);
+                            if held.server.entry() != remote {
+                                held.server.update(remote);
                             }
-                            Listed::Remote(serving, terms)
+                            self.relayed(held, terms)
                         }
                         (Kind::Remote(remote), before) => {
                             // Its socket is free before the next listens there.
                             drop(before);
-                            self.serve(name, remote, terms)
+                            let asked = self.asked.clone();
+                            let told = Box::new(move || {
+                                let _ = asked.send(Asked::Tell);
+                            });
+                            let server = Rc::new(Server::read(entry.name, remote, told));
+                            let held = Held {
+                                server,
+                                relay: None,
+                            };
+                            self.relayed(held, terms)
                         }
                     }
                 }
@@ -186,9 +211,18 @@ impl Hub {
         }
     }
 
-    /// Starts relaying the server `remote` listed as `name`, handed as
-    /// `terms` says.
-    fn serve(&self, name: Name, remote: Remote, terms: Terms) -> Listed {
+    /// `held` as `terms` says it is handed: relayed on a socket while it
+    /// is on, and on none while it is off. Run twice, the second changes
+    /// nothing.
+    fn relayed(&self, mut held: Held, terms: Terms) -> Listed {
+        if terms.off {
+            held.relay = None;
+            return Listed::Remote(held, terms);
+        }
+        if held.relay.is_some() {
+            return Listed::Remote(held, terms);
+        }
+        let name = &held.server.name;
         let socket = self.sockets.join(name.as_str());
         let listener = crate::agent::mcp::listen(&socket)
             .and_then(|bound| bound.listen().map_err(anyhow::Error::from));
@@ -199,21 +233,13 @@ impl Hub {
                 return Listed::Flawed(Flaw(format!("Cox cannot relay it: {error:#}.")));
             }
         };
-        let asked = self.asked.clone();
-        let told = Box::new(move || {
-            let _ = asked.send(Asked::Tell);
-        });
-        let server = Rc::new(Server::read(name, remote, told));
         let accepting =
-            tokio::task::spawn_local(accept(listener, Rc::clone(&server), self.web.clone()));
-        Listed::Remote(
-            Serving {
-                server,
-                socket,
-                _accepting: Aborted(accepting.abort_handle()),
-            },
-            terms,
-        )
+            tokio::task::spawn_local(accept(listener, Rc::clone(&held.server), self.web.clone()));
+        held.relay = Some(Relay {
+            socket,
+            _accepting: Aborted(accepting.abort_handle()),
+        });
+        Listed::Remote(held, terms)
     }
 
     /// Writes what the agents are handed now, whole.
@@ -223,15 +249,18 @@ impl Hub {
             .iter()
             .filter_map(|(name, listed)| {
                 let (terms, how) = match listed {
-                    Listed::Remote(serving, terms) => (
+                    Listed::Remote(held, terms) => (
                         terms,
                         Handed::Relayed {
-                            socket: serving.socket.clone(),
+                            socket: held.relay.as_ref()?.socket.clone(),
                         },
                     ),
                     Listed::Stdio(stdio, terms) => (terms, Handed::Run(stdio.clone())),
                     Listed::Flawed(_) => return None,
                 };
+                if terms.off {
+                    return None;
+                }
                 Some(Offer {
                     name: Name::parse(name).ok()?,
                     chats: terms.chats,
@@ -249,7 +278,7 @@ impl Hub {
             .servers
             .iter()
             .map(|(name, listed)| match listed {
-                Listed::Remote(serving, _) => serving.server.row(),
+                Listed::Remote(held, _) => held.server.row(),
                 Listed::Stdio(stdio, _) => Row {
                     name: name.clone(),
                     standing: match super::program(&stdio.command, &self.path) {
@@ -273,7 +302,7 @@ impl Hub {
     /// The remote server listed as `name`, if one is.
     fn remote(&self, name: &str) -> Option<&Rc<Server>> {
         match self.servers.get(name)? {
-            Listed::Remote(serving, _) => Some(&serving.server),
+            Listed::Remote(held, _) => Some(&held.server),
             Listed::Stdio(..) | Listed::Flawed(_) => None,
         }
     }

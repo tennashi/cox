@@ -9,7 +9,8 @@
 //! tools go through, to a relay in coxd that speaks Streamable HTTP to
 //! the server. A server not connected yet is handed all the same: its
 //! relay answers in its place, says to ask the human to connect it, and
-//! tells the agent its tools changed once they have.
+//! tells the agent its tools changed once they have. A server the human
+//! turned off is handed to no agent, and keeps its tokens.
 //!
 //! An agent that asks permission for a call of a tool of one of them has
 //! the human asked, unless the server's `allow` in `mcp.json` has a
@@ -46,6 +47,7 @@ use tokio::sync::watch;
 
 use crate::agent::setup::{McpTool, Seat};
 
+mod catalog;
 mod flight;
 mod grant;
 mod http;
