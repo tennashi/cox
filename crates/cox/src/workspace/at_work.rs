@@ -12,12 +12,9 @@
 
 use std::time::Duration;
 
-use gpui::{Context, Svg, prelude::*, px, rgb, svg};
-
 use super::roster::Roster;
-use super::{Chat, PROJECT_RADIUS, PROJECT_SIZE, Workspace};
+use super::{Chat, PROJECT_RADIUS, PROJECT_SIZE};
 use coxd::chat::conversation::State;
-use coxd::theme::ACCENT;
 
 /// How a project's chats stand, as far as its square shows: the strongest
 /// of how each of its chats does.
@@ -51,59 +48,17 @@ impl Activity {
 }
 
 /// How long the arc rests at each step.
-const STEP: Duration = Duration::from_millis(100);
+pub(super) const STEP: Duration = Duration::from_millis(100);
 
 /// How many steps the arc takes to go once around the square.
-const STEPS: u16 = 30;
+pub(super) const STEPS: u16 = 30;
 
 /// How far the arc stands off the square, and how thick it is.
-const GAP: f32 = 3.;
+pub(super) const GAP: f32 = 3.;
 const THICKNESS: f32 = 2.;
 
 /// How much of the square's edge the arc covers.
 const SHARE: f32 = 0.28;
-
-impl Workspace {
-    /// Moves the arcs on the rail a step at a time while a project on it
-    /// is at work, unless they stand still, and stops once none is.
-    pub(super) fn keep_rail_moving(&mut self, cx: &mut Context<Self>) {
-        if self.rail_moving || reduce_motion() || !self.roster.rail_moves() {
-            return;
-        }
-        self.rail_moving = true;
-        cx.spawn(async move |workspace, cx| {
-            loop {
-                cx.background_executor().timer(STEP).await;
-                let moves = workspace.update(cx, |workspace, cx| {
-                    workspace.rail_moving = workspace.roster.rail_moves();
-                    if workspace.rail_moving {
-                        workspace.rail_step = (workspace.rail_step + 1) % STEPS;
-                        cx.notify();
-                    }
-                    workspace.rail_moving
-                });
-                if !matches!(moves, Ok(true)) {
-                    break;
-                }
-            }
-        })
-        .detach();
-    }
-
-    /// The arc around the square of a project at work, at the step the
-    /// rail is at, or `None` for a project not at work.
-    pub(super) fn arc(&self, index: usize) -> Option<Svg> {
-        (self.roster.activity(index) == Activity::AtWork).then(|| {
-            svg()
-                .path(arc_path(self.rail_step))
-                .absolute()
-                .top(px(-GAP))
-                .left(px(-GAP))
-                .size(px(PROJECT_SIZE + 2. * GAP))
-                .text_color(rgb(ACCENT))
-        })
-    }
-}
 
 impl Chat {
     /// How it stands, as its project's square shows.
@@ -113,7 +68,7 @@ impl Chat {
 }
 
 /// Where the arc's SVG is among the assets, at `step`.
-fn arc_path(step: u16) -> String {
+pub(super) fn arc_path(step: u16) -> String {
     format!("rail-arc/{step}.svg")
 }
 
@@ -141,12 +96,12 @@ pub fn arc_file(path: &str) -> Option<String> {
 
 /// Whether macOS is set to reduce motion.
 #[cfg(target_os = "macos")]
-fn reduce_motion() -> bool {
+pub(super) fn reduce_motion() -> bool {
     objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
 }
 
 #[cfg(not(target_os = "macos"))]
-fn reduce_motion() -> bool {
+pub(super) fn reduce_motion() -> bool {
     false
 }
 

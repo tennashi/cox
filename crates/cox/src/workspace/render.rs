@@ -16,7 +16,7 @@ use crate::vim::Region;
 use crate::vim::hints::{self, Part};
 use crate::widths::{self, Boundary, Room};
 use coxd::theme::{
-    ASKING, ASKING_EDGE, ASKING_GROUND, CARD_RADIUS, FOREGROUND, GAP, GROUND, TEXT_BODY, UI_FONT,
+    ASKING, ASKING_EDGE, ASKING_GROUND, FOREGROUND, GAP, GROUND, TEXT_BODY, UI_FONT,
 };
 
 impl Workspace {
@@ -206,8 +206,10 @@ impl Workspace {
         // The parts mark again where they are drawn, for a region dragged.
         region::forget_marks();
         hints::forget_marks(window);
-        self.keep_rail_moving(cx);
+        self.rail.keep_moving(&self.roster, cx);
         self.measure(window, cx);
+        let (waits, settings) = (self.waits_open(), self.settings.is_some());
+        let rail = self.rail.render(&self.roster, waits, settings, window, cx);
         let stage = self.render_stage(window, cx);
         let between = self.render_between(cx);
         let chat = self.render_chat(window, cx);
@@ -265,24 +267,7 @@ impl Workspace {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(
-                        div()
-                            .relative()
-                            .h_full()
-                            .flex_shrink_0()
-                            .child(hints::part(Part::Rail))
-                            .child(self.render_rail(window, cx))
-                            .children(keys_edge(&self.rail.focus, window, cx).map(|edge| {
-                                // The rail is not a card: its edge is drawn
-                                // as far in as the cards are from the
-                                // window's edges.
-                                edge.top(px(GAP))
-                                    .bottom(px(GAP))
-                                    .left(px(GAP))
-                                    .right(px(GAP))
-                                    .rounded(px(CARD_RADIUS))
-                            })),
-                    )
+                    .child(rail)
                     // The stage, and the chat at its right, as cards on the
                     // ground the rail is on.
                     .child(
@@ -300,8 +285,8 @@ impl Workspace {
             )
             .children(self.render_unkept())
             .children(self.render_menu(cx))
-            .children(self.render_project_menu(cx))
-            .children(self.render_archived_projects(cx))
+            .children(self.rail.render_menu(&self.roster, cx))
+            .children(self.rail.render_archived(&self.roster, cx))
             .children(self.render_waits(window, cx))
             .children(self.render_project_card(cx))
             .children(self.render_settings(cx))

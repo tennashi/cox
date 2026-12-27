@@ -47,9 +47,8 @@ use std::sync::Arc;
 
 use cox_core::store::{ChatId, Named, ProjectId, Resolved, ResolvedBy, TurnEnd};
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, Image, ImageFormat, KeyBinding,
-    PathPromptOptions, Pixels, Point, SharedString, Subscription, Task, Window, actions,
-    prelude::*,
+    App, Context, Entity, FocusHandle, Focusable, Image, ImageFormat, KeyBinding, Pixels, Point,
+    SharedString, Subscription, Task, Window, actions, prelude::*,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -72,10 +71,10 @@ use coxd::placement::Placement;
 mod at_work;
 mod list_rows;
 mod opens;
+mod panel;
 pub(crate) mod project_card;
+mod rail;
 mod render;
-mod render_panel;
-mod render_rail;
 mod restarting;
 mod roster;
 mod sheet;
@@ -85,6 +84,7 @@ mod vim;
 mod waits;
 
 pub use list_rows::{Fold, ListRow, ListRows};
+use rail::Rail;
 use roster::Roster;
 use sheet::Sheet;
 use stages::Staging;
@@ -94,7 +94,7 @@ use crate::ui::input::{LineInput, Submitted};
 pub use at_work::arc_file;
 pub use project_card::Gives;
 use project_card::{
-    Drawing, KeepAel, Make, NewProjectCard, ProjectCard, Rename, SetAbout, Standing, ToIcon,
+    KeepAel, Make, NewProjectCard, ProjectCard, Rename, SetAbout, Standing, ToIcon,
 };
 
 actions!(
@@ -479,23 +479,9 @@ pub struct Workspace {
     /// The menu of the right button, where it opened in the window, for
     /// the chat in the list that goes by a key.
     menu: Option<(Point<Pixels>, u64)>,
-    /// The menu of the right button on the rail, where it opened in the
-    /// window, for the project at an index among the projects.
-    project_menu: Option<(Point<Pixels>, usize)>,
-    /// The project of the menu whose "Delete project…" was clicked once,
-    /// which a second click deletes, by its index among the projects.
-    deleting: Option<usize>,
-    /// The menu of the projects put away, where it opened in the window,
-    /// while it is open.
-    archived_projects: Option<Point<Pixels>>,
     /// The list of what waits for the human, beside the rail, while it is
     /// open, and where its keys go.
     waits: Option<FocusHandle>,
-    /// The projects an agent draws an icon for now, by how they are kept.
-    drawing: HashSet<ProjectId>,
-    /// Why the agent drew no icon for a project, the last time it was
-    /// asked, until it is asked again.
-    not_drawn: HashMap<ProjectId, String>,
     /// The chat in the list being renamed, by its key, in an input.
     renaming: Option<(u64, Entity<LineInput>, Subscription)>,
     /// Whether `--home` gave the home, where Cox's own chats work, for this
@@ -515,10 +501,6 @@ pub struct Workspace {
     staging: Staging,
     /// The agents the chats can talk to.
     agents: Option<Agents>,
-    /// Whether the arcs of the projects at work move on the rail, and the
-    /// step they are at (see [`at_work`]).
-    rail_moving: bool,
-    rail_step: u16,
     /// What waits for the daemon to settle, by the number it was asked
     /// with.
     syncs: HashMap<u64, tokio::sync::oneshot::Sender<()>>,
@@ -530,8 +512,9 @@ pub struct Workspace {
     maps_asked: HashMap<u64, (std::time::Instant, std::sync::mpsc::Sender<String>)>,
     last_map: u64,
     focus_handle: FocusHandle,
-    /// The rail, and the list of chats, as Vim's keys select along them.
-    rail: crate::vim::picker::Picker,
+    /// The rail of projects down the window's left side.
+    rail: Rail,
+    /// The list of chats, as Vim's keys select along it.
     list: crate::vim::picker::Picker,
     /// The line at the window's foot that Vim's `:` and `/` open.
     line: Entity<crate::vim::line::Line>,
@@ -610,12 +593,7 @@ impl Workspace {
             folds: list_rows::Folds::read(coxd::storage::path(coxd::storage::Kept::ListFolds)),
             panel: Panel::Chat,
             menu: None,
-            project_menu: None,
-            deleting: None,
-            archived_projects: None,
             waits: None,
-            drawing: HashSet::new(),
-            not_drawn: HashMap::new(),
             renaming: None,
             home_given,
             settings: None,
@@ -624,14 +602,12 @@ impl Workspace {
             staging: Staging::new(link.clone(), stages),
             link,
             agents,
-            rail_moving: false,
-            rail_step: 0,
             syncs: HashMap::new(),
             last_sync: 0,
             maps_asked: HashMap::new(),
             last_map: 0,
             focus_handle: cx.focus_handle(),
-            rail: crate::vim::picker::Picker::new(cx),
+            rail: Rail::new(cx),
             list: crate::vim::picker::Picker::new(cx),
             line: cx.new(|cx| crate::vim::line::Line::new(window, cx)),
             stage_card: cx.focus_handle(),
@@ -721,7 +697,7 @@ impl Workspace {
             FromDaemon::MakeDirectory { project, typed } => {
                 self.make_first_directory(project, &typed, window, cx);
             }
-            FromDaemon::Icon { project } => self.read_icon(project, cx),
+            FromDaemon::Icon { project } => Rail::read_icon(self, project, cx),
             FromDaemon::News { key, name, body } => {
                 let shown =
                     self.roster.shown().map(Chat::key) == Some(key) || self.float.shows(key);
@@ -839,12 +815,7 @@ impl Workspace {
         self.roster.pulls = pulls;
         self.forget_moved(&projects);
         self.roster.list_projects(projects);
-        self.project_menu = self.project_menu.filter(|(_, index)| {
-            self.roster
-                .projects
-                .get(*index)
-                .is_some_and(|p| p.id.is_some())
-        });
+        self.rail.follow(&self.roster);
         let shown = self.roster.chats.shown_index();
         let shown_key = self.roster.shown().map(Chat::key);
         self.roster.list_chats(chats, archived);
@@ -1110,109 +1081,6 @@ impl Workspace {
         self.tell(ToDaemon::Open { folder });
     }
 
-    /// Asks the human for a picture, and makes it the icon of the project
-    /// at `index` (see [`coxd::project_icon`]).
-    pub fn choose_icon(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.project_menu = None;
-        cx.notify();
-        let Some(id) = self
-            .roster
-            .projects
-            .get(index)
-            .and_then(|project| project.id)
-        else {
-            return;
-        };
-        let chosen = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Choose".into()),
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let from = match chosen.await {
-                Ok(Ok(Some(mut paths))) if !paths.is_empty() => paths.swap_remove(0),
-                Ok(Err(error)) => {
-                    tracing::error!("no picture chosen: {error:#}");
-                    return;
-                }
-                _ => return,
-            };
-            let set = cx
-                .background_spawn(async move { coxd::project_icon::set(id, &from) })
-                .await;
-            if let Err(error) = set {
-                tracing::error!("the project's icon was not set: {error:#}");
-            }
-            this.update(cx, |workspace, cx| workspace.read_icon(id, cx))
-                .ok();
-        })
-        .detach();
-    }
-
-    /// Has the agent a new chat talks to read the project at `index` and
-    /// draw it an icon, in the background, its square marked meanwhile
-    /// (see [`coxd::project_icon::generate`]).
-    fn generate_icon(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.project_menu = None;
-        cx.notify();
-        let Some(project) = self.roster.projects.get(index) else {
-            return;
-        };
-        let (Some(id), Some(agents)) = (project.id, self.agents.clone()) else {
-            return;
-        };
-        if !self.drawing.insert(id) {
-            return;
-        }
-        self.not_drawn.remove(&id);
-        let name = project.name.to_string();
-        let folder = project.folder.clone();
-        self.follow_project_card(cx);
-        // The agent takes as long as it reads the project, which is no
-        // work for the executor's own threads.
-        let (drawn, heard) = tokio::sync::oneshot::channel();
-        std::thread::Builder::new()
-            .name("project-icon".to_owned())
-            .spawn(move || {
-                let _ = drawn.send(coxd::project_icon::generate(&agents, id, &name, &folder));
-            })
-            .expect("a thread starts");
-        cx.spawn(async move |this, cx| {
-            let drawn = heard
-                .await
-                .unwrap_or_else(|_| Err(anyhow::anyhow!("the drawing stopped")));
-            this.update(cx, |workspace, cx| {
-                workspace.drawing.remove(&id);
-                if let Err(error) = drawn {
-                    tracing::error!("no icon was drawn for the project: {error:#}");
-                    workspace.not_drawn.insert(id, format!("{error:#}"));
-                }
-                workspace.read_icon(id, cx);
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    /// Takes away the icon of the project at `index`, which the rail then
-    /// draws as a folder.
-    pub fn remove_icon(&mut self, index: usize, cx: &mut Context<Self>) {
-        self.project_menu = None;
-        let Some(id) = self
-            .roster
-            .projects
-            .get(index)
-            .and_then(|project| project.id)
-        else {
-            return;
-        };
-        if let Err(error) = coxd::project_icon::remove(id) {
-            tracing::error!("the project's icon was not removed: {error:#}");
-        }
-        self.read_icon(id, cx);
-    }
-
     /// Puts the project at `index` away, off the rail, its chats going on
     /// as they were, or brings it back, choosing it; putting the project
     /// chosen away chooses Cox's own.
@@ -1223,8 +1091,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.project_menu = None;
-        self.archived_projects = None;
+        self.rail.close_menu();
+        self.rail.close_archived();
         let Some(project) = self.roster.projects.get_mut(index) else {
             return;
         };
@@ -1248,16 +1116,14 @@ impl Workspace {
     /// project…" in its menu asks, unless one of its chats is at work: its
     /// folder goes to the trash, and its chats stop and are forgotten.
     pub fn delete_project(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if self.deleting != Some(index) {
-            self.deleting = Some(index);
+        if !self.rail.deletes(index) {
             cx.notify();
             return;
         }
         if self.roster.project_at_work(index) {
             return;
         }
-        self.project_menu = None;
-        self.deleting = None;
+        self.rail.deleted();
         let Some(id) = self
             .roster
             .projects
@@ -1270,15 +1136,6 @@ impl Workspace {
         if self.roster.chosen == index {
             self.choose(0, window, cx);
         }
-        cx.notify();
-    }
-
-    /// Reads again the icon of the project kept as `id`, as it is now.
-    fn read_icon(&mut self, id: ProjectId, cx: &mut Context<Self>) {
-        if let Some(project) = self.roster.projects.iter_mut().find(|p| p.id == Some(id)) {
-            project.icon = icon_of(id);
-        }
-        self.follow_project_card(cx);
         cx.notify();
     }
 
@@ -1301,7 +1158,7 @@ impl Workspace {
             return;
         }
         self.close_project_card(window, cx);
-        self.project_menu = None;
+        self.rail.close_menu();
         self.menu = None;
         self.close_list();
         if let Some(card) = self.new_project_card() {
@@ -1446,15 +1303,7 @@ impl Workspace {
             icon: project.icon.clone(),
             about: project.about.clone(),
             ael: project.ael,
-            drawing: match project.id {
-                _ if self.agents.is_none() => Drawing::Unable,
-                Some(id) if self.drawing.contains(&id) => Drawing::Now,
-                Some(id) => self
-                    .not_drawn
-                    .get(&id)
-                    .map_or(Drawing::Ready, |why| Drawing::NotDrawn(why.clone())),
-                None => Drawing::Unable,
-            },
+            drawing: self.rail.drawing(project.id, self.agents.is_some()),
             at_work: self.roster.project_at_work(index),
             busy: self
                 .chats(index)
@@ -1467,7 +1316,7 @@ impl Workspace {
     /// Opens the card of the project at `index` over the window, with the
     /// keyboard in its input.
     pub fn open_project_card(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.project_menu = None;
+        self.rail.close_menu();
         self.menu = None;
         self.close_list();
         let Some(project) = self.roster.projects.get(index) else {
@@ -1513,9 +1362,9 @@ impl Workspace {
                     return;
                 };
                 match to {
-                    ToIcon::Choose => workspace.choose_icon(index, window, cx),
-                    ToIcon::Generate => workspace.generate_icon(index, cx),
-                    ToIcon::Remove => workspace.remove_icon(index, cx),
+                    ToIcon::Choose => Rail::choose_icon(workspace, index, window, cx),
+                    ToIcon::Generate => Rail::generate_icon(workspace, index, cx),
+                    ToIcon::Remove => Rail::remove_icon(workspace, index, cx),
                 }
             },
         );

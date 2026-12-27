@@ -298,7 +298,7 @@ impl Workspace {
 
     fn picker(&mut self, region: Region) -> Option<&mut Picker> {
         match region {
-            Region::Rail => Some(&mut self.rail),
+            Region::Rail => Some(&mut self.rail.picker),
             Region::List => Some(&mut self.list),
             _ => None,
         }
@@ -307,7 +307,7 @@ impl Workspace {
     /// The index of the project selected on the rail.
     fn picked_project(&self) -> Option<usize> {
         let rows = self.roster.rail_rows();
-        rows.get(self.rail.at.min(rows.len().checked_sub(1)?))
+        rows.get(self.rail.picker.at.min(rows.len().checked_sub(1)?))
             .copied()
     }
 
@@ -346,12 +346,12 @@ impl Workspace {
         match part {
             Part::Rail => {
                 let rows = self.roster.rail_rows();
-                self.rail.at = rows
+                self.rail.picker.at = rows
                     .iter()
                     .position(|index| *index == self.roster.chosen)
                     .unwrap_or(0);
                 self.close_list();
-                window.focus(&self.rail.focus);
+                window.focus(&self.rail.picker.focus);
             }
             Part::Tabs => {
                 self.close_list();
