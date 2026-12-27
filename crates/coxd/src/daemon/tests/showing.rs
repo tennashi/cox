@@ -5,8 +5,10 @@
 
 use super::phone::mocks::{Mocks, Served};
 use super::*;
+use crate::agent::mcp::PageSaid;
+use crate::hosting::Hosting;
 
-const MOCK: &str = "file:///mock/index.html";
+const MOCK: &str = "http://localhost:5173/mock";
 
 /// A chat whose agent ran the subagent "Mock", with a window, and what
 /// the window is told.
@@ -20,15 +22,15 @@ async fn with_window() -> (Opener, UnboundedReceiver<FromDaemon>) {
 
 /// Has the agent of the chat `key` show the human the page [`MOCK`], and
 /// answers how it went.
-fn show_page(daemon: &mut Daemon, key: u64) -> Result<(), String> {
+fn show_page(daemon: &mut Daemon, key: u64) -> Result<String, String> {
+    show(daemon, key, PageSaid::Address(MOCK.to_owned()))
+}
+
+/// Has the agent of the chat `key` show the human `page`, and answers
+/// the address shown, or why none is.
+fn show(daemon: &mut Daemon, key: u64, page: PageSaid) -> Result<String, String> {
     let (answer, mut shown) = oneshot::channel();
-    daemon.asked(
-        key,
-        ChatRequest::ShowPage {
-            url: MOCK.to_owned(),
-            answer,
-        },
-    );
+    daemon.asked(key, ChatRequest::ShowPage { page, answer });
     shown.try_recv().unwrap()
 }
 
@@ -62,7 +64,7 @@ fn a_subagent_that_showed_the_human_a_page_stays_open_until_the_human_marks_it_d
         let (mut opener, mut told) = with_window().await;
         let mock = opener.subagents[0];
 
-        assert_eq!(show_page(&mut opener.daemon, mock), Ok(()));
+        assert_eq!(show_page(&mut opener.daemon, mock), Ok(MOCK.to_owned()));
         opener.ends(0, "The mock is on the stage.");
         opener.pump().await;
         opener.daemon.rest_heard(Instant::now() + QUIET);
@@ -176,6 +178,54 @@ fn a_page_is_shown_nowhere_with_no_window_and_holds_no_chat_open() {
         opener.ends(0, "No stage.");
         opener.pump().await;
         assert_eq!(resolved(&opener.daemon, mock), Some(ResolvedBy::Agent));
+    });
+}
+
+#[test]
+fn a_file_is_shown_where_cox_hosts_it_and_nowhere_else() {
+    on_daemon(async {
+        let (mut opener, mut told) = with_window().await;
+        let mock = opener.subagents[0];
+        let pages = opener.home.join("pages");
+        let page = a_page(&pages);
+        let outside = a_page(&opener.home.join("work"));
+        opener.daemon.hosting = Hosting::start(0, {
+            let pages = pages.clone();
+            move || pages.clone()
+        });
+        let port = opener.daemon.hosting.listening().await;
+        let file = |path: &Path, after: &str| PageSaid::File {
+            path: path.to_owned(),
+            after: after.to_owned(),
+        };
+
+        let hosted = format!("http://127.0.0.1:{port}/mock/index.html");
+        let shown = show(&mut opener.daemon, mock, file(&page, "?item=2"));
+        assert_eq!(shown, Ok(format!("{hosted}?item=2")));
+        let folder = show(&mut opener.daemon, mock, file(&pages.join("mock"), ""));
+        assert_eq!(folder, Ok(hosted.clone()));
+        let asks: Vec<StageAsk> = std::iter::from_fn(|| told.try_recv().ok())
+            .filter_map(|told| match told {
+                FromDaemon::Stage { key, ask } if key == mock => Some(ask),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            asks,
+            [
+                StageAsk::ShowPage {
+                    url: format!("{hosted}?item=2")
+                },
+                StageAsk::ShowPage { url: hosted }
+            ]
+        );
+
+        let refused = show(&mut opener.daemon, mock, file(&outside, "")).unwrap_err();
+        assert!(
+            refused.contains(&pages.display().to_string()) && refused.contains("Copy it there"),
+            "{refused}"
+        );
+        assert!(told.try_recv().is_err(), "the stage is asked for nothing");
     });
 }
 

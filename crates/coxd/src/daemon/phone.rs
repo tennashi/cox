@@ -80,9 +80,9 @@
 //! The page lists, too, the pages a chat has for the human to try, on
 //! `/pages`: the pages of its stage served on the Mac's own address, as
 //! the web app the agent makes is, and shows one in a frame over the chat, as the relay passes it on
-//! at the same port of the Mac's name (see [`relay`]). An HTML file of
-//! the Mac that a stage shows opens so too, from the stage's tabs, while
-//! an agent has it served (see [`mocks`]).
+//! at the same port of the Mac's name (see [`relay`]). A page Cox hosts
+//! opens so too (see [`crate::hosting`]), and so does, by the address an
+//! agent is told, an HTML file of the Mac it has served (see [`mocks`]).
 //!
 //! The page lists, too, the tabs the Mac's stage has where a chat works,
 //! or in a project's own folder, on `/stage`, and reads those coxd can

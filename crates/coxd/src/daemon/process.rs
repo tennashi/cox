@@ -157,7 +157,7 @@ pub fn run(
         daemon.unkept = chats.unkept;
         daemon.telemetry = telemetry.clone();
         daemon.make_phone(true);
-        let _hosting = Hosting::start(crate::settings::pages_port(), crate::settings::pages);
+        daemon.hosting = Hosting::start(crate::settings::pages_port(), crate::settings::pages);
         daemon.awake = crate::awake::Awake::caffeinate();
         daemon.tells_start();
         daemon

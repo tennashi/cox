@@ -93,6 +93,13 @@ impl Hosting {
         *self.port.borrow()
     }
 
+    /// Until it listens: the port it listens on.
+    #[cfg(test)]
+    pub(crate) async fn listening(&self) -> u16 {
+        let mut port = self.port.clone();
+        port.wait_for(Option::is_some).await.unwrap().unwrap()
+    }
+
     /// The address of `page`, a file of the folder or a folder there with
     /// an `index.html`, with `after`, what follows its path, as a query:
     /// only one that is answered with that very file.
@@ -459,12 +466,6 @@ mod tests {
         String::from_utf8_lossy(&told).into_owned()
     }
 
-    /// Until `hosting` listens: the port it listens on.
-    async fn listening(hosting: &Hosting) -> u16 {
-        let mut port = hosting.port.clone();
-        port.wait_for(Option::is_some).await.unwrap().unwrap()
-    }
-
     #[tokio::test(flavor = "current_thread")]
     async fn answers_the_files_of_the_folder_on_a_port_the_system_picks() {
         let home = TempDir::new();
@@ -475,7 +476,7 @@ mod tests {
                 let root = root.clone();
                 move || root.clone()
             });
-            let port = listening(&hosting).await;
+            let port = hosting.listening().await;
             assert_ne!(port, 0);
             let here = format!("127.0.0.1:{port}");
             let get = |path: &'static str| asked(port, "GET", path, &here);
@@ -540,7 +541,7 @@ mod tests {
             assert!(refused.contains("hosts no pages now"), "{refused}");
 
             drop(taken);
-            assert_eq!(listening(&hosting).await, port);
+            assert_eq!(hosting.listening().await, port);
             assert!(root.is_dir(), "the folder is made");
             std::fs::write(root.join("index.html"), "<p>all</p>").unwrap();
             let page = asked(port, "GET", "/", &format!("127.0.0.1:{port}")).await;
@@ -563,7 +564,7 @@ mod tests {
                 let root = root.clone();
                 move || root.clone()
             });
-            let port = listening(&hosting).await;
+            let port = hosting.listening().await;
             let at = |path: &str| format!("http://127.0.0.1:{port}{path}");
 
             let page = hosting.address(&root.join("report/index.html"), "?item=2#top");

@@ -20,7 +20,7 @@ use std::time::Instant;
 use cox_core::store::{ChatId, Resolved, ResolvedBy};
 
 use super::{Daemon, NO_STAGE, Slot, State, at_work, working};
-use crate::agent::mcp::ToolRequest;
+use crate::agent::mcp::{PageSaid, ToolRequest};
 use crate::chat::conversation::Conversation;
 
 /// How a chat's turn bears on whether it is done, as its conversation
@@ -177,17 +177,23 @@ impl Daemon {
         }
     }
 
-    /// Shows the human the page at `url` on the stage of the chat `key`,
-    /// as its agent asked, and keeps that the chat shows it, so that it
-    /// stays for them (see [`Shows`]).
+    /// Shows the human `page` on the stage of the chat `key`, as its
+    /// agent asked, a file at the address Cox hosts it at (see
+    /// [`crate::hosting`]), and keeps that the chat shows it, so that it
+    /// stays for them (see [`Shows`]). Answers the address shown.
     ///
     /// # Errors
     ///
-    /// When no window is there to show it on.
-    pub(super) fn show_page(&mut self, key: u64, url: String) -> Result<(), String> {
+    /// When no window is there to show it on, or `page` is a file Cox
+    /// does not host.
+    pub(super) fn show_page(&mut self, key: u64, page: PageSaid) -> Result<String, String> {
         if self.window.is_none() {
             return Err(NO_STAGE.to_owned());
         }
+        let url = match page {
+            PageSaid::Address(url) => url,
+            PageSaid::File { path, after } => self.hosting.address(&path, &after)?,
+        };
         let store = Rc::clone(&self.store);
         let slot = self.slot_mut(key).ok_or("the chat has closed")?;
         if !std::mem::replace(&mut slot.shows, true)
@@ -196,8 +202,8 @@ impl Daemon {
         {
             tracing::error!("that the chat shows the human a page is not kept: {error:#}");
         }
-        self.ask_stage(key, ToolRequest::ShowPage { url });
-        Ok(())
+        self.ask_stage(key, ToolRequest::ShowPage { url: url.clone() });
+        Ok(url)
     }
 
     /// Marks the chat `key` done, by `by`, unless it is: its agent stops,

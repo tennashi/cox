@@ -307,13 +307,14 @@ pub enum ChatRequest {
         folder: Option<PathBuf>,
         answer: oneshot::Sender<Result<ServedAt, String>>,
     },
-    /// Show the human the page at `url` on a tab of the stage, which stays
-    /// for them: Cox does not mark the chat done by itself from then on.
-    /// Answer once it is asked of the stage, or why it is not shown: while
-    /// no window is there, there is no stage to show it on.
+    /// Show the human `page` on a tab of the stage, which stays for
+    /// them: Cox does not mark the chat done by itself from then on.
+    /// Answer the address shown, once it is asked of the stage, or why it
+    /// is not shown: while no window is there, there is no stage to show
+    /// it on, and a file is shown only where Cox hosts it.
     ShowPage {
-        url: String,
-        answer: oneshot::Sender<Result<(), String>>,
+        page: PageSaid,
+        answer: oneshot::Sender<Result<String, String>>,
     },
     /// Stop serving what the chat serves to the phone as `named`, or at
     /// `at`, a folder or a file in it, or all it serves, when neither is
@@ -440,6 +441,17 @@ pub enum ChatRequest {
     /// The chat's agent wrote `page` of a wiki, which the triggers of
     /// the chat's folder run on: no answer.
     WikiWritten { page: String },
+}
+
+/// The page an agent asked to show, as it said it: the daemon, which
+/// knows where Cox hosts a file, makes the address shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PageSaid {
+    /// An `http://` or `https://` address, shown as it is.
+    Address(String),
+    /// A file of the Mac, said as a path or a `file://` address, with
+    /// what follows its path there, as a query.
+    File { path: PathBuf, after: String },
 }
 
 /// Where the phone opens a page an agent asked served.

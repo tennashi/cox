@@ -15,8 +15,8 @@ use tokio::sync::oneshot;
 use cox_core::entry::Picked;
 
 use crate::agent::mcp::{
-    ASKS, Answered, ChatRequest, Ended, Gives, INVALID_PARAMS, Ran, Relayed, ServedAt, ToolRequest,
-    When, Whereabouts, answered, answered_with_picture,
+    ASKS, Answered, ChatRequest, Ended, Gives, INVALID_PARAMS, PageSaid, Ran, Relayed, ServedAt,
+    ToolRequest, When, Whereabouts, answered, answered_with_picture,
 };
 use crate::agent::setup::Seat;
 use crate::{raw, wiki, worktrees};
@@ -373,7 +373,7 @@ fn all_tools() -> Value {
     if let Some(all) = tools.as_array_mut() {
         all.extend([
             make_worktree_tool(),
-            show_page_tool(),
+            show_page_tool(&crate::settings::pages()),
             serve_page_tool(),
             stop_serving_tool(),
         ]);
@@ -729,8 +729,17 @@ async fn make_worktree(
 }
 
 /// The tool that shows the human a page on the stage, to stay for them,
-/// as the agent learns of it.
-fn show_page_tool() -> Value {
+/// as the agent learns of it: with `pages`, the folder Cox hosts, where
+/// the agent makes a page of files.
+fn show_page_tool(pages: &Path) -> Value {
+    let page = format!(
+        "The page: an HTML file, or a folder with an `index.html`, in {pages}, which Cox \
+         hosts at http://127.0.0.1: make each page there with all it loads, in a folder of \
+         its own, as {pages}/<project>/<what it is>/, and give its path, or its `file://` \
+         address. A file anywhere else is not shown. Or an `http://` or `https://` address, \
+         as that of a server you run.",
+        pages = pages.display()
+    );
     json!(
     {
         "name": SHOW_PAGE,
@@ -749,13 +758,7 @@ fn show_page_tool() -> Value {
         "inputSchema": {
             "type": "object",
             "properties": {
-                "page": {
-                    "type": "string",
-                    "description": "The page: an HTML file, or a folder with an \
-                        `index.html`, as a path, absolute or from the working directory, \
-                        or an address, `file://`, `http://` or `https://`, as that of a \
-                        server you run.",
-                },
+                "page": { "type": "string", "description": page },
             },
             "required": ["page"],
         },
@@ -851,31 +854,29 @@ fn file_said(said: &str, cwd: &Path) -> Result<PathBuf, String> {
     })
 }
 
-/// The address of the page `said` names for the stage to show: an
-/// `http://`, `https://` or `file://` address as it is, or that of the
-/// HTML file at a path from `cwd`, or of the `index.html` of the folder
-/// there.
-fn page_said(said: &str, cwd: &Path) -> Result<String, String> {
-    if let Some(address) = url::Url::parse(said).ok().filter(|_| said.contains("://")) {
-        return match address.scheme() {
-            "http" | "https" | "file" => Ok(address.into()),
-            scheme => Err(format!(
-                "{said} is no page the stage shows the human this way: give a file, or an \
-                 address of `file://`, `http://` or `https://`, not of `{scheme}://`"
-            )),
-        };
-    }
-    let path = cwd.join(said);
-    let page = if path.is_dir() {
-        path.join("index.html")
-    } else {
-        path
+/// The page `said` names for the stage to show: an `http://` or
+/// `https://` address as it is, or the file a `file://` address or a
+/// path from `cwd` names, which the daemon finds the address of.
+fn page_said(said: &str, cwd: &Path) -> Result<PageSaid, String> {
+    let Some(address) = url::Url::parse(said).ok().filter(|_| said.contains("://")) else {
+        return Ok(PageSaid::File {
+            path: cwd.join(said),
+            after: String::new(),
+        });
     };
-    let page = fs::canonicalize(&page)
-        .map_err(|error| format!("cannot read {}: {error}", page.display()))?;
-    url::Url::from_file_path(&page)
-        .map(Into::into)
-        .map_err(|()| format!("{} has no address", page.display()))
+    match address.scheme() {
+        "http" | "https" => Ok(PageSaid::Address(address.into())),
+        "file" => Ok(PageSaid::File {
+            path: address
+                .to_file_path()
+                .map_err(|()| format!("{said} names no file on this Mac"))?,
+            after: address[url::Position::AfterPath..].to_owned(),
+        }),
+        scheme => Err(format!(
+            "{said} is no page the stage shows the human this way: give a file, or an \
+             address of `file://`, `http://` or `https://`, not of `{scheme}://`"
+        )),
+    }
 }
 
 /// Asks the daemon to show the human the page `arguments` name on the
@@ -889,15 +890,12 @@ async fn show_page(
         .get("page")
         .and_then(Value::as_str)
         .ok_or("no page: give the page to show as `page`")?;
-    let url = page_said(page, cwd)?;
+    let page = page_said(page, cwd)?;
     let (answer, shown) = oneshot::channel();
     chats
-        .send(ChatRequest::ShowPage {
-            url: url.clone(),
-            answer,
-        })
+        .send(ChatRequest::ShowPage { page, answer })
         .map_err(|_| "the chat has closed".to_owned())?;
-    shown
+    let url = shown
         .await
         .map_err(|_| "the chat closed before the page was shown".to_owned())??;
     Ok(format!(
@@ -3184,65 +3182,72 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn shows_the_human_a_page_of_a_file_a_folder_or_an_address() {
-        let work = crate::testing::TempDir::new();
-        std::fs::create_dir(work.join("mock")).unwrap();
-        std::fs::write(work.join("mock/index.html"), "<p>mock</p>").unwrap();
-        let work = work.canonicalize().unwrap();
+    async fn asks_to_show_the_human_a_file_or_an_address_as_the_agent_said_it() {
+        let work = Path::new("/work");
         let (sent, _requests) = unbounded_channel();
         let (chats, mut asked) = unbounded_channel();
         let show = |arguments: Value| {
             let params = json!({ "name": SHOW_PAGE, "arguments": arguments });
-            let (sent, chats, work) = (sent.clone(), chats.clone(), work.clone());
+            let (sent, chats) = (sent.clone(), chats.clone());
             async move {
-                call(&params, &work, None, false, &sent, &chats)
+                call(&params, work, None, false, &sent, &chats)
                     .await
                     .unwrap()
             }
         };
 
         // What names no page is refused before the daemon is asked.
-        for refused in [
-            json!({}),
-            json!({ "page": "none.html" }),
-            json!({ "page": "cox://map" }),
-        ] {
+        for refused in [json!({}), json!({ "page": "cox://map" })] {
             assert_eq!(show(refused.clone()).await["isError"], true, "{refused}");
         }
         assert!(asked.try_recv().is_err(), "the daemon is not asked");
 
-        let window = tokio::spawn(async move {
-            let mut urls = Vec::new();
-            for _ in 0..3 {
-                let Some(ChatRequest::ShowPage { url, answer }) = asked.recv().await else {
+        let daemon = tokio::spawn(async move {
+            let mut pages = Vec::new();
+            for _ in 0..4 {
+                let Some(ChatRequest::ShowPage { page, answer }) = asked.recv().await else {
                     panic!("asked to show no page");
                 };
-                answer.send(Ok(())).unwrap();
-                urls.push(url);
+                answer
+                    .send(Ok("http://127.0.0.1:7420/mock/index.html".to_owned()))
+                    .unwrap();
+                pages.push(page);
             }
             let Some(ChatRequest::ShowPage { answer, .. }) = asked.recv().await else {
                 panic!("asked to show no page");
             };
             answer.send(Err("no stage".to_owned())).unwrap();
-            urls
+            pages
         });
         let shown = show(json!({ "page": "mock" })).await;
         assert_eq!(shown["isError"], false);
         let told = shown["content"][0]["text"].as_str().unwrap();
         assert!(
+            told.starts_with("http://127.0.0.1:7420/mock/index.html is on a tab of the stage"),
+            "{told}"
+        );
+        assert!(
             told.contains("does not mark this chat done by itself"),
             "{told}"
         );
-        show(json!({ "page": "mock/index.html" })).await;
+        show(json!({ "page": "/pages/mock/index.html" })).await;
+        show(json!({ "page": "file:///pages/a%20b/index.html?item=2#top" })).await;
         show(json!({ "page": "http://localhost:5173/shop" })).await;
         let unseen = show(json!({ "page": "mock" })).await;
         assert_eq!(unseen["isError"], true);
         assert_eq!(unseen["content"][0]["text"], "no stage");
-
-        let file = url::Url::from_file_path(work.join("mock/index.html")).unwrap();
+        let file = |path: &str, after: &str| PageSaid::File {
+            path: PathBuf::from(path),
+            after: after.to_owned(),
+        };
         assert_eq!(
-            window.await.unwrap(),
-            [file.as_str(), file.as_str(), "http://localhost:5173/shop"]
+            daemon.await.unwrap(),
+            [
+                file("/work/mock", ""),
+                file("/pages/mock/index.html", ""),
+                file("/pages/a b/index.html", "?item=2#top"),
+                PageSaid::Address("http://localhost:5173/shop".to_owned()),
+            ]
         );
     }
 

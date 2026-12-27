@@ -82,6 +82,7 @@ use crate::chat::conversation::{Content, Conversation, Entry, Gathered, Patch, S
 use crate::chat::handover::{Line, Role, Top};
 use crate::chat::judge::{Heard, Starts};
 use crate::chat::spent::Spent;
+use crate::hosting::Hosting;
 use crate::settings::Subagents;
 use crate::storage;
 use crate::telemetry::instruments::OTHER as OTHER_PROJECT;
@@ -1008,6 +1009,9 @@ pub struct Daemon {
     push: Option<UnboundedSender<push::Notice>>,
     /// The page coxd serves the phones, if it does.
     phone: Phone,
+    /// The pages coxd hosts on the Mac's own address, which `show_page`
+    /// shows a file at: none, for a daemon that serves no one.
+    pub(crate) hosting: Hosting,
     /// Where what coxd measures of itself goes, if anywhere.
     telemetry: Telemetry,
     /// How many chats whose agent runs the telemetry was last told, by
@@ -1271,6 +1275,7 @@ impl Daemon {
             viewers: HashMap::new(),
             push: None,
             phone: Phone::Still(None),
+            hosting: Hosting::none(),
             telemetry: Telemetry::off(),
             chats_told: BTreeMap::new(),
             turns_told: BTreeMap::new(),
@@ -4445,8 +4450,8 @@ impl Daemon {
                     .send(self.serve_page(key, &page, folder.as_deref()))
                     .ok();
             }
-            ChatRequest::ShowPage { url, answer } => {
-                answer.send(self.show_page(key, url)).ok();
+            ChatRequest::ShowPage { page, answer } => {
+                answer.send(self.show_page(key, page)).ok();
             }
             ChatRequest::StopServing { named, at, answer } => {
                 answer

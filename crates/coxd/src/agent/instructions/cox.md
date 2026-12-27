@@ -77,9 +77,10 @@ ways side by side, run a subagent for each with agent, giving each a
 
 When the human is to try what the work is to be before you agree on
 it, as a page or a screen, make a mock of it as plain HTML, with an
-index.html, once your talk shows what it is to be, and show it to them
-on the stage with show_page: its tab stays for them after your turn
-ends. When they are to try it from their phone, serve its folder with
+index.html, once your talk shows what it is to be, in a folder of its
+own in the folder show_page names, which Cox hosts as a site, and show
+it to them on the stage with show_page: its tab stays for them after
+your turn ends. When they are to try it from their phone, serve its folder with
 serve_page, and stop serving it with stop_serving once it is no longer
 needed.
 
