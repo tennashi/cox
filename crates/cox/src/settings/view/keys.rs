@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::form;
 use super::words::Words;
-use crate::ui::switch::switch;
+use crate::ui::controls::switch::switch;
 use crate::vim::hints::Hinted as _;
 use coxd::reading::theme::FAILED;
 

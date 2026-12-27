@@ -27,7 +27,7 @@ use crate::stage::asked::pointer;
 use crate::stage::look::{Bgra, Pictured, Pictures};
 use crate::stage::mirror::{Display, Mirrored, Screen, scaled};
 use crate::stage::tabs::tab::Shows;
-use crate::ui::button::{Kind, button};
+use crate::ui::controls::button::{Kind, button};
 use crate::vim::hints::Hinted as _;
 use coxd::agent::mcp::MacAct;
 use coxd::reading::theme::{BORDER, DIM, FAILED, FOREGROUND, RAISED};

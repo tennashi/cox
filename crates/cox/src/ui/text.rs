@@ -27,11 +27,16 @@ use gpui::{
 use unicode_segmentation::UnicodeSegmentation;
 
 pub mod cursor;
+pub mod drag;
+pub mod ellipsis;
+pub mod selected;
+pub mod selection;
+pub mod translation;
 
 use crate::ui::diagram;
 use crate::ui::markdown::{self, Block, Kind};
-use crate::ui::selection::{Piece, Selection, Spot, TextId};
 use crate::ui::snippet::Snippet;
+use crate::ui::text::selection::{Piece, Selection, Spot, TextId};
 use crate::vim::hints::Hinted as _;
 use crate::vim::keymap::Selects;
 use crate::vim::search::{self, Direction};

@@ -29,9 +29,9 @@ use serde_json::Value;
 
 use super::form::{self, Tone};
 use super::words::{Part, Words};
-use crate::ui::button::{Kind, button};
+use crate::ui::controls::button::{Kind, button};
+use crate::ui::controls::switch::switch;
 use crate::ui::input::{Blurred, LineInput, Submitted};
-use crate::ui::switch::switch;
 use crate::vim::hints::Hinted as _;
 use coxd::daemon::phone::{PORT, Pairing, Said, keep_how, keep_on, paired, pairing, said};
 use coxd::reading::theme::{ASKING, BORDER, CODE, FAILED, FAINT, PANE};

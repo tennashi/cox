@@ -11,7 +11,7 @@ use gpui::{Context, Window, prelude::*};
 use super::form;
 use super::words::Words;
 use crate::app::login_item::{self, State};
-use crate::ui::switch::switch;
+use crate::ui::controls::switch::switch;
 use crate::vim::hints::Hinted as _;
 use coxd::reading::theme::{ASKING, FAILED, FAINT};
 

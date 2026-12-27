@@ -50,7 +50,7 @@ use crate::chat::region::{self, Described};
 use crate::stage::asked::pointer;
 use crate::stage::look::{Bgra, Pictured, Pictures};
 use crate::stage::tabs::tab::Shows;
-use crate::ui::translation::Written;
+use crate::ui::text::translation::Written;
 use crate::vim::hints::Hinted as _;
 use cox_browser::pointer::{AgentPointer, Look};
 use cox_browser::relay::AgentInput;
@@ -574,7 +574,8 @@ impl Page {
     /// The menu of the text selected in the page, while it is open.
     fn render_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let (at, selection) = self.menu.clone()?;
-        let item = |id: &'static str, label: &'static str| crate::ui::menu::item(id, label, "");
+        let item =
+            |id: &'static str, label: &'static str| crate::ui::controls::menu::item(id, label, "");
         let copied = selection.plain;
         let (text, written) = match selection.markdown {
             Some(markdown) => (markdown, Written::Markdown),
@@ -586,7 +587,7 @@ impl Page {
             text: text.clone(),
             picture: None,
         };
-        let menu = crate::ui::menu::menu()
+        let menu = crate::ui::controls::menu::menu()
             .min_w(px(140.))
             .on_mouse_down_out(cx.listener(|page, _, _, cx| {
                 page.menu = None;
@@ -596,7 +597,7 @@ impl Page {
                 item("translate-selection", "Translate").on_hint_click(cx.listener(
                     move |page, _, window, cx| {
                         page.menu = None;
-                        crate::ui::translation::show(&text, written, window, cx);
+                        crate::ui::text::translation::show(&text, written, window, cx);
                         cx.notify();
                     },
                 )),

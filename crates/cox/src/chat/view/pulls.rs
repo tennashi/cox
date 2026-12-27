@@ -6,7 +6,7 @@
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb};
 
 use super::ChatView;
-use crate::ui::ellipsis::ellipsis;
+use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
 use coxd::daemon::wire::PullRow;
 use coxd::project::github::{Check, CheckState, PullState};

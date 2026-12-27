@@ -20,8 +20,8 @@ use coxd::reading::theme::{
 use super::ChatView;
 use super::entries::{Fold, INDENT};
 use crate::ui::clock::clock;
-use crate::ui::ellipsis::ellipsis;
 use crate::ui::markdown::{self, Kind};
+use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
 
 /// How far the rows keep from the conversation's sides, and from one

@@ -28,7 +28,7 @@ use gpui::{
 
 use crate::stage::tabs::tab::Shows;
 use crate::stage::terminal::{Exited, Terminal};
-use crate::ui::button::{Kind, button};
+use crate::ui::controls::button::{Kind, button};
 use crate::ui::input::LineInput;
 use crate::ui::snippet::{HANDED_LINES, Lang, Snippet};
 use coxd::host::storage::Kept;

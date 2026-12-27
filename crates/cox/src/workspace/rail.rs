@@ -20,8 +20,8 @@ use super::overlays::project_card::Drawing;
 use super::restarting;
 use super::roster::Roster;
 use super::{PROJECT_RADIUS, PROJECT_SIZE, Project, RAIL, RAIL_WIDTH, Workspace, icon_of};
-use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, app_icon, icon};
+use crate::ui::text::ellipsis::ellipsis;
 use crate::ui::{keys_edge, tip};
 use crate::vim::hints::Hinted as _;
 use crate::vim::hints::{self, Part};
@@ -371,16 +371,20 @@ impl Rail {
             .enumerate()
             .filter(|(_, project)| project.archived && !project.deleted)
             .map(|(index, project)| {
-                crate::ui::menu::item(("archived-project", index), project.name.clone(), "")
-                    .tooltip(tip(format!(
-                        "{}\nBring it back to the rail",
-                        shortened(&project.folder)
-                    )))
-                    .on_hint_click(cx.listener(move |workspace, _, window, cx| {
-                        workspace.archive_project(index, false, window, cx);
-                    }))
+                crate::ui::controls::menu::item(
+                    ("archived-project", index),
+                    project.name.clone(),
+                    "",
+                )
+                .tooltip(tip(format!(
+                    "{}\nBring it back to the rail",
+                    shortened(&project.folder)
+                )))
+                .on_hint_click(cx.listener(move |workspace, _, window, cx| {
+                    workspace.archive_project(index, false, window, cx);
+                }))
             });
-        let menu = crate::ui::menu::menu()
+        let menu = crate::ui::controls::menu::menu()
             .min_w(px(160.))
             .on_mouse_down_out(cx.listener(|workspace, _, _, cx| {
                 workspace.rail.archived = None;
@@ -551,8 +555,9 @@ impl Rail {
             Some(deleting) if deleting == index => "Click again to move it to the Trash",
             _ => "Delete project…",
         };
-        let item = |id: &'static str, label: &'static str| crate::ui::menu::item(id, label, "");
-        let menu = crate::ui::menu::menu()
+        let item =
+            |id: &'static str, label: &'static str| crate::ui::controls::menu::item(id, label, "");
+        let menu = crate::ui::controls::menu::menu()
             .min_w(px(160.))
             .on_mouse_down_out(cx.listener(|workspace, _, _, cx| {
                 workspace.rail.menu = None;

@@ -24,8 +24,8 @@ use gpui::{
 
 use super::{Float, row_button};
 use crate::ui::depth::Stand as _;
-use crate::ui::ellipsis::ellipsis;
 use crate::ui::input::{Blurred, LineInput, Submitted};
+use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
 use crate::workspace::Workspace;
 

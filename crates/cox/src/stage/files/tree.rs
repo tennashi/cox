@@ -64,8 +64,8 @@ use crate::stage::files::chooser::{
     self, Chip, Chooser, Menus, checkout_button, checkouts_menu, chips, under,
 };
 use crate::stage::tabs::tab::Shows;
-use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, icon};
+use crate::ui::text::ellipsis::ellipsis;
 use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
 use crate::vim::{Close, Move, Open};

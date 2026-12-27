@@ -56,11 +56,11 @@ use crate::chat::region::{self, Described};
 use crate::stage::look::{self, Looks};
 use crate::stage::tabs::tab::Shows;
 use crate::ui::Copy;
-use crate::ui::drag::{self, Dragging, Drags};
-use crate::ui::ellipsis::ellipsis;
 use crate::ui::input::Paste;
-use crate::ui::selected::{self, Selected};
-use crate::ui::translation::Written;
+use crate::ui::text::drag::{self, Dragging, Drags};
+use crate::ui::text::ellipsis::ellipsis;
+use crate::ui::text::selected::{self, Selected};
+use crate::ui::text::translation::Written;
 use crate::vim::keymap::Motion;
 use crate::vim::search::{Direction, Find};
 use crate::vim::{Move, Region, Visual};
@@ -846,7 +846,7 @@ impl Render for Terminal {
                         cx.listener(|terminal, _, window, cx| {
                             let text = terminal.selected_text().unwrap_or_default();
                             let handed = terminal.attachment();
-                            if crate::ui::translation::offer(
+                            if crate::ui::text::translation::offer(
                                 &text,
                                 Written::Plain,
                                 handed,

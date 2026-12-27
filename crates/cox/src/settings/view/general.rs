@@ -17,8 +17,8 @@ use serde_json::Value;
 
 use super::form;
 use super::words::{Part, Words};
+use crate::ui::controls::switch::switch;
 use crate::ui::input::{Blurred, LineInput, Submitted};
-use crate::ui::switch::switch;
 use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
 use coxd::reading::theme::{ASKING, FAILED};

@@ -22,12 +22,12 @@ use crate::chat::region::{self, Described};
 use crate::stage::files::follow::{self, Follows};
 use crate::stage::files::tree;
 use crate::stage::tabs::tab::{Shows, ShowsFile, TabContent};
-use crate::ui::drag::{self, Dragging, Drags};
-use crate::ui::ellipsis::ellipsis;
 use crate::ui::markdown::{self, Block};
-use crate::ui::selected::{self, Selected};
 use crate::ui::text::Reading;
-use crate::ui::translation::Written;
+use crate::ui::text::drag::{self, Dragging, Drags};
+use crate::ui::text::ellipsis::ellipsis;
+use crate::ui::text::selected::{self, Selected};
+use crate::ui::text::translation::Written;
 use crate::ui::{Copy, LinkClicked};
 use crate::vim::search::{Direction, Find};
 use crate::vim::{Move, NextEntry, PreviousEntry};
@@ -359,7 +359,7 @@ impl Render for Document {
                                 cx.listener(|document, _, window, cx| {
                                     let text = document.selected_text();
                                     let handed = document.attachment();
-                                    if crate::ui::translation::offer(
+                                    if crate::ui::text::translation::offer(
                                         &text,
                                         Written::Markdown,
                                         handed,

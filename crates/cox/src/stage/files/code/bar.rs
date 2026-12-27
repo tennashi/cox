@@ -4,7 +4,7 @@ use gpui::{Context, IntoElement, div, prelude::*, px, rgb};
 
 use super::Code;
 use crate::stage::files::tree;
-use crate::ui::ellipsis::ellipsis;
+use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
 use coxd::host::paths::shortened;
 use coxd::reading::theme::{BORDER, BUTTON_HOVER, DIM, DISABLED, FAILED, FOREGROUND};

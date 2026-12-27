@@ -26,8 +26,8 @@ use gpui::{
 };
 
 use super::ChatView;
-use crate::ui::ellipsis::ellipsis;
 use crate::ui::input::LineInput;
+use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
 use coxd::chats::chat::mention;
 use coxd::reading::theme::{CODE_FONT, DIM, FAINT, FOREGROUND, RAISED, SELECTED};

@@ -455,7 +455,7 @@ fn start_daemon(data: Option<&Path>) -> std::io::Result<()> {
 /// Binds the keys of every part of the window, and of quitting.
 pub fn bind_keys(cx: &mut App) {
     crate::ui::input::bind_keys(cx);
-    crate::ui::translation::bind_keys(cx);
+    crate::ui::text::translation::bind_keys(cx);
     crate::chat::hand::bind_keys(cx);
     crate::chat::region::bind_keys(cx);
     crate::settings::view::bind_keys(cx);

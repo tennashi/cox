@@ -16,7 +16,7 @@ use gpui::{
 use super::super::roster::Roster;
 use super::super::{Chat, RAIL_WIDTH, Workspace};
 use crate::chat::view::ChatView;
-use crate::ui::ellipsis::ellipsis;
+use crate::ui::text::ellipsis::ellipsis;
 use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
 use coxd::chats::chat::conversation::State;
@@ -232,14 +232,15 @@ impl Waits {
             .into_iter()
             .enumerate()
             .flat_map(|(at, (chat, needs))| {
-                let parting = (at > 0).then(|| crate::ui::menu::parting().into_any_element());
+                let parting =
+                    (at > 0).then(|| crate::ui::controls::menu::parting().into_any_element());
                 parting
                     .into_iter()
                     .chain([Self::render_waiting(roster, chat, needs, cx)])
             })
             .collect();
         let height = window.viewport_size().height - px(GAP * 2.);
-        let list = crate::ui::menu::menu()
+        let list = crate::ui::controls::menu::menu()
             .id("waits")
             .debug_selector(|| "waits".to_owned())
             .track_focus(focus)

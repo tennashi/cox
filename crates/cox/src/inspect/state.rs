@@ -11,7 +11,7 @@ use gpui::{App, Focusable as _, Window};
 
 use crate::chat::view::ChatView;
 use crate::float::queue::Answered;
-use crate::ui::translation::Shown;
+use crate::ui::text::translation::Shown;
 use crate::workspace::{Chat, Gives, Workspace, widths};
 use coxd::chats::chat::bubbles::Row;
 use coxd::chats::chat::conversation::{
@@ -111,7 +111,7 @@ pub fn describe(
         }
     }
     if let Some(card) = cx
-        .try_global::<crate::ui::translation::Shown>()
+        .try_global::<crate::ui::text::translation::Shown>()
         .and_then(|shown| shown.0.as_ref())
     {
         let _ = writeln!(told, "A translation shows: {}", card.read(cx).said());

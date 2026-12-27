@@ -6,7 +6,7 @@
 
 use gpui::{Div, ElementId, Entity, SharedString, Stateful, div, prelude::*, px, rgb, rgba};
 
-use crate::ui::button::INPUT_HEIGHT;
+use crate::ui::controls::button::INPUT_HEIGHT;
 use crate::ui::depth::Stand as _;
 use crate::ui::input::LineInput;
 use coxd::reading::theme::{

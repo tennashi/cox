@@ -240,7 +240,7 @@ impl Region {
                 ..Props::NONE
             },
             Self::Translation => Props {
-                context: crate::ui::translation::KEY_CONTEXT,
+                context: crate::ui::text::translation::KEY_CONTEXT,
                 ..Props::NONE
             },
             Self::Details => Props {

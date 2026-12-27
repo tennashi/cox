@@ -21,8 +21,8 @@ use gpui::{
     anchored, deferred, div, point, prelude::*, px, rgb,
 };
 
-use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, icon};
+use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
 use coxd::host::paths::shortened;
 use coxd::project::repositories::Checkout;
@@ -229,7 +229,7 @@ pub(crate) fn menu_list<T: Chooser>(
     heading: String,
     cx: &mut Context<T>,
 ) -> Stateful<Div> {
-    crate::ui::menu::menu()
+    crate::ui::controls::menu::menu()
         .id(id)
         .debug_selector(move || id.to_owned())
         .min_w(px(320.))
@@ -324,7 +324,7 @@ pub(crate) fn checkouts_menu<T: Chooser>(
                 .children(checkout_tags(checkout, branch_tag));
             let choose = Rc::clone(&choose);
             let chosen = checkout.clone();
-            let row = crate::ui::menu::item((choice, index), label, &counted)
+            let row = crate::ui::controls::menu::item((choice, index), label, &counted)
                 .when(Some(index) == shown, |row| row.bg(rgb(SELECTED)))
                 .on_hint_click(cx.listener(move |view, _, _, cx| choose(view, &chosen, cx)));
             let heading = (Some(index) == first_branch).then(|| {

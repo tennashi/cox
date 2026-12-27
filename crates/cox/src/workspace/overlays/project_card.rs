@@ -36,12 +36,12 @@ use gpui::{
     div, img, prelude::*, px, rgb,
 };
 
-use crate::ui::button::{INPUT_HEIGHT, Kind, button};
 use crate::ui::card;
-use crate::ui::ellipsis::ellipsis;
+use crate::ui::controls::button::{INPUT_HEIGHT, Kind, button};
+use crate::ui::controls::switch::switch;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::input::{LineInput, Submitted};
-use crate::ui::switch::switch;
+use crate::ui::text::ellipsis::ellipsis;
 use crate::ui::tip;
 use crate::vim::Move;
 use crate::vim::hints::Hinted as _;

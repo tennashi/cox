@@ -213,7 +213,8 @@ impl Stage {
     ) -> Option<impl IntoElement + use<>> {
         let (at, index) = self.tab_menu?;
         let tab = self.tabs.get(index)?;
-        let item = |id: &'static str, label: SharedString| crate::ui::menu::item(id, label, "");
+        let item =
+            |id: &'static str, label: SharedString| crate::ui::controls::menu::item(id, label, "");
         let hand_to = tab
             .owner
             .is_none()
@@ -228,7 +229,7 @@ impl Stage {
         let taken = tab.owner.is_some();
         let closes = self.tabs.len() > 1;
         let menu =
-            crate::ui::menu::menu()
+            crate::ui::controls::menu::menu()
                 .min_w(px(160.))
                 .text_size(px(13.))
                 .on_mouse_down_out(cx.listener(|stage, _, _, cx| stage.close_tab_menu(cx)))

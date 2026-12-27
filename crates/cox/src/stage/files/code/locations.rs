@@ -16,7 +16,7 @@ use gpui::{
 
 use super::Code;
 use super::text::NUMBER;
-use crate::ui::ellipsis::ellipsis;
+use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
 use coxd::host::paths::shortened;
 use coxd::reading::theme::{

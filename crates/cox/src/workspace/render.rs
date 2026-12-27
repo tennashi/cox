@@ -116,7 +116,7 @@ impl Workspace {
             .children(self.overlays.render_settings(cx))
             .children(self.region.render(cx))
             .children(
-                cx.try_global::<crate::ui::translation::Shown>()
+                cx.try_global::<crate::ui::text::translation::Shown>()
                     .and_then(|shown| shown.0.clone()),
             )
             .child(self.vim.line().clone())

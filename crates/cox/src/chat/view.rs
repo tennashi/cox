@@ -56,13 +56,13 @@ use gpui::{
 
 use crate::chat::region::{self, Described};
 use crate::stage::Stage;
-use crate::ui::drag::{self, Dragging, Drags};
 use crate::ui::input::{self, LineInput, Submitted};
 use crate::ui::pasteboard::{self, Source};
-use crate::ui::selected::{self, Selected};
-use crate::ui::selection::Spot;
 use crate::ui::text::Reading;
 use crate::ui::text::cursor::Step;
+use crate::ui::text::drag::{self, Dragging, Drags};
+use crate::ui::text::selected::{self, Selected};
+use crate::ui::text::selection::Spot;
 use crate::ui::{Copy, Panel, tip};
 use coxd::chats::chat::conversation::{
     Answer, Conversation, Entry, Patch, Picked, QuestionAnswer, State,
@@ -89,7 +89,7 @@ pub use settings::PILL_HEIGHT as SETTINGS_HEIGHT;
 mod snippets;
 mod unread;
 
-use crate::ui::translation::Written;
+use crate::ui::text::translation::Written;
 use crate::vim::hints::Hinted as _;
 use entries::{Folds, disclosure, render_steps};
 
@@ -594,7 +594,7 @@ impl ChatView {
     fn offer_selection(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let handed = self.attachment();
         let text = self.selected_text();
-        if crate::ui::translation::offer(&text, Written::Markdown, handed, window, cx) {
+        if crate::ui::text::translation::offer(&text, Written::Markdown, handed, window, cx) {
             cx.stop_propagation();
         }
     }

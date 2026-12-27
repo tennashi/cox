@@ -17,9 +17,9 @@ use gpui::{
 
 use crate::chat::hand::AddToChat;
 use crate::ui::Copy;
+use crate::ui::text::translation::Translate;
+use crate::ui::text::translation::Written;
 use crate::ui::text::{Reading, Writer};
-use crate::ui::translation::Translate;
-use crate::ui::translation::Written;
 use coxd::reading::theme::{CODE_FONT, FAINT, FOREGROUND};
 
 /// The words of the whole screen, which the screen and each of its
@@ -92,7 +92,7 @@ impl Words {
             .on_mouse_down(MouseButton::Right, move |_, window, cx| {
                 let text = offered.selected();
                 let handed = Some(of_settings(text.clone()));
-                if crate::ui::translation::offer(&text, Written::Plain, handed, window, cx) {
+                if crate::ui::text::translation::offer(&text, Written::Plain, handed, window, cx) {
                     cx.stop_propagation();
                 }
             })
@@ -118,7 +118,7 @@ impl Words {
                 if text.trim().is_empty() {
                     cx.propagate();
                 } else {
-                    crate::ui::translation::show(&text, Written::Plain, window, cx);
+                    crate::ui::text::translation::show(&text, Written::Plain, window, cx);
                 }
             })
             .on_action(move |_: &AddToChat, _, cx| {

@@ -5,8 +5,8 @@
 use gpui::{Context, IntoElement, anchored, deferred, prelude::*, px, rgb};
 
 use super::Code;
-use crate::ui::selected::Selected as _;
-use crate::ui::translation::Written;
+use crate::ui::text::selected::Selected as _;
+use crate::ui::text::translation::Written;
 use crate::vim::hints::Hinted as _;
 use coxd::reading::theme::{FOREGROUND, RAISED};
 
@@ -29,9 +29,9 @@ impl Code {
         let selected = self.chosen_text();
         let handed = self.selected_attachment();
         let item = |id: &'static str, label: &'static str, key: &'static str| {
-            crate::ui::menu::item(id, label, key)
+            crate::ui::controls::menu::item(id, label, key)
         };
-        let menu = crate::ui::menu::menu()
+        let menu = crate::ui::controls::menu::menu()
             .min_w(px(220.))
             .text_color(rgb(FOREGROUND))
             .on_mouse_down_out(cx.listener(|code, _, _, cx| {
@@ -59,7 +59,12 @@ impl Code {
                     item("translate-selection", "Translate", translate).on_hint_click(cx.listener(
                         move |code, _, window, cx| {
                             code.menu = None;
-                            crate::ui::translation::show(&selected, Written::Plain, window, cx);
+                            crate::ui::text::translation::show(
+                                &selected,
+                                Written::Plain,
+                                window,
+                                cx,
+                            );
                             cx.notify();
                         },
                     )),

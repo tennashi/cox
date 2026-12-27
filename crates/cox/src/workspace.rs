@@ -491,7 +491,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         // The translation of what the human selects shows over the window.
-        cx.observe_global::<crate::ui::translation::Shown>(|_, cx| cx.notify())
+        cx.observe_global::<crate::ui::text::translation::Shown>(|_, cx| cx.notify())
             .detach();
         // What the human hands the chat shown from elsewhere on the screen.
         cx.observe_global_in::<crate::chat::hand::Handed>(window, |workspace, window, cx| {

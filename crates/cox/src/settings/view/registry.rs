@@ -37,10 +37,10 @@ use gpui::{
 
 use super::form::{self, Tone};
 use super::words::Part;
-use crate::ui::button::{Kind, button};
+use crate::ui::controls::button::{Kind, button};
+use crate::ui::controls::switch::switch;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::input::LineInput;
-use crate::ui::switch::switch;
 use crate::vim::hints::Hinted as _;
 use coxd::host::paths::shortened;
 use coxd::programs::binaries::{Binary, Choice, Managed, Runs, Source};

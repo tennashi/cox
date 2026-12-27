@@ -83,7 +83,7 @@ use self::servers::ServersSection;
 use self::tools::ToolsSection;
 use self::translation::TranslationSection;
 use self::words::Words;
-use crate::ui::button::{INPUT_HEIGHT, Kind, button};
+use crate::ui::controls::button::{INPUT_HEIGHT, Kind, button};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::ui::{Copy, card};

@@ -21,11 +21,11 @@ use super::{
     CloseProjectCard, Dismissed, KEY_CONTEXT, NextInput, PreviousInput, WIDTH, ael_part,
     described_ael, directory, has_keyboard, header, input_box, label, other,
 };
-use crate::ui::button::{INPUT_HEIGHT, Kind, button};
 use crate::ui::card;
+use crate::ui::controls::button::{INPUT_HEIGHT, Kind, button};
+use crate::ui::controls::switch::switch;
 use crate::ui::depth::Stand as _;
 use crate::ui::input::{LineInput, Submitted};
-use crate::ui::switch::switch;
 use crate::vim::Move;
 use crate::vim::hints::Hinted as _;
 

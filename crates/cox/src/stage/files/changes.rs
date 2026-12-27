@@ -76,8 +76,8 @@ use crate::stage::files::chooser::{
 use crate::stage::files::code::syntax_style;
 use crate::stage::tabs::heading::{CARD_RADIUS, INSET, heading};
 use crate::stage::tabs::tab::Shows;
-use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, icon};
+use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
 use crate::vim::keymap::Motion;
 use crate::vim::{Move, NextStretch, Open, PreviousStretch};
@@ -1084,7 +1084,7 @@ impl Changes {
             Some(name) => format!("COMPARE {} WITH", name.to_uppercase()),
             None => "COMPARE WITH".to_owned(),
         };
-        let found = crate::ui::menu::item(
+        let found = crate::ui::controls::menu::item(
             "base-found",
             div()
                 .flex()
@@ -1117,7 +1117,7 @@ impl Changes {
                 .map(|(index, base)| {
                     let chosen = history.chosen.as_ref() == Some(base);
                     let picked = base.clone();
-                    crate::ui::menu::item(
+                    crate::ui::controls::menu::item(
                         ("base-choice", index),
                         div()
                             .font_family(CODE_FONT)
@@ -1135,7 +1135,7 @@ impl Changes {
         };
         menu_list("bases", Menu::Bases, heading, cx)
             .child(found)
-            .child(crate::ui::menu::parting())
+            .child(crate::ui::controls::menu::parting())
             .children(rows)
     }
 

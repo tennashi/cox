@@ -37,7 +37,7 @@ use super::form;
 use super::registry::{self, Item, Registered, Registry, Selection, Switch};
 use super::words::{Part, Words};
 use crate::settings::window::AppAgents;
-use crate::ui::button::Kind;
+use crate::ui::controls::button::Kind;
 use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::vim::hints::Hinted as _;
 use coxd::programs::agents::check::{self, Checked};

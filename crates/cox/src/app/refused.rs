@@ -13,7 +13,7 @@ use gpui::{
     rgb, size,
 };
 
-use crate::ui::button::{Kind, button};
+use crate::ui::controls::button::{Kind, button};
 
 /// The title of the window, and its heading.
 const TITLE: &str = "Cox did not open";

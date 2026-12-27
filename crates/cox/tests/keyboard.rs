@@ -8,7 +8,7 @@ mod keys;
 use coxd::testing::scratch;
 use coxd::testing::waits;
 
-use cox::ui::translation::Translate;
+use cox::ui::text::translation::Translate;
 use gpui::TestAppContext;
 
 #[gpui::test]

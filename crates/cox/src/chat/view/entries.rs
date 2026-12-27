@@ -26,9 +26,9 @@ use cox_core::entry::{MediaKind, Revision, StepsDone};
 
 use crate::chat::view::ChatView;
 use crate::stage::plugins::commands;
-use crate::ui::ellipsis::ellipsis;
 use crate::ui::markdown;
 use crate::ui::text::Writer;
+use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
 use coxd::chats::chat::conversation::{
     self, Answer, Attachment, Check, CheckState, Content, Entry, LoginOption, Picked, Proposal,

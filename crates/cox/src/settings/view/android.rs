@@ -31,7 +31,7 @@ use super::form::{self, Tone};
 use super::registry::{self, Shown};
 use super::words::{Part, Words};
 use crate::stage::mirror::sdk;
-use crate::ui::button::Kind;
+use crate::ui::controls::button::Kind;
 use crate::vim::hints::Hinted as _;
 use coxd::host::paths::shortened;
 use coxd::reading::theme::{ASKING, BORDER, CODE, DIM, FAILED, FAINT, FOREGROUND, PANE};

@@ -26,7 +26,7 @@ use crate::stage::look::{Tellings, Tells};
 use crate::stage::mirror::sdk;
 use crate::stage::tabs::heading::{INSET, body, card, heading, note, parted};
 use crate::stage::tabs::tab::Shows;
-use crate::ui::button::{self, Kind};
+use crate::ui::controls::button::{self, Kind};
 use crate::vim::hints::Hinted as _;
 use coxd::host::paths::shortened;
 use coxd::reading::theme::{ACCENT, ASKING, DIM, FAILED, FAINT, FOREGROUND};

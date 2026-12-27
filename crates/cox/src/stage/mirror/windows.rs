@@ -20,7 +20,7 @@ use gpui::{
 use crate::stage::look::{Tellings, Tells};
 use crate::stage::tabs::heading::{INSET, TEXT_INSET, body, card, heading, note, parted};
 use crate::stage::tabs::tab::Shows;
-use crate::ui::button::{Kind, button};
+use crate::ui::controls::button::{Kind, button};
 use crate::vim::hints::Hinted as _;
 use coxd::reading::theme::{ASKING, DIM, FAILED, FAINT, FOREGROUND};
 

@@ -9,7 +9,7 @@ use gpui::{ClipboardItem, Context, InteractiveElement, Window};
 
 use crate::chat::hand::AddToChat;
 use crate::ui::Copy;
-use crate::ui::translation::{Translate, Written};
+use crate::ui::text::translation::{Translate, Written};
 
 /// A part of the window the human selects text in.
 pub trait Selected: Sized + 'static {
@@ -66,7 +66,7 @@ pub fn translate<V: Selected>(
         cx.propagate();
         return;
     }
-    crate::ui::translation::show(&text, view.written(), window, cx);
+    crate::ui::text::translation::show(&text, view.written(), window, cx);
 }
 
 /// Hands the selection to the chat shown, or with nothing to hand leaves

@@ -174,7 +174,7 @@ fn copies_the_line_the_human_selects(cx: &mut TestAppContext) {
 fn hands_and_translates_the_line_the_human_selects(cx: &mut TestAppContext) {
     scratch::data();
     cx.update(cox::chat::hand::bind_keys);
-    cx.update(cox::ui::translation::bind_keys);
+    cx.update(cox::ui::text::translation::bind_keys);
     let cwd = scratch("handed");
     let (_terminal, mut waiting, cx) = run(cx, "printf 'first\\nsecond\\n'", &cwd);
     ran(cx, &mut waiting);
@@ -193,7 +193,7 @@ fn hands_and_translates_the_line_the_human_selects(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes(translate);
     let said = cx.update(|_, cx| {
-        let shown = cx.global::<cox::ui::translation::Shown>().0.clone();
+        let shown = cx.global::<cox::ui::text::translation::Shown>().0.clone();
         shown.map(|card| card.read(cx).said())
     });
     assert!(

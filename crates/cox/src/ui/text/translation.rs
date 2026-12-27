@@ -380,7 +380,7 @@ impl TranslationCard {
         };
         let text = self.text.clone();
         let handed = self.handed.clone();
-        let menu = crate::ui::menu::menu()
+        let menu = crate::ui::controls::menu::menu()
             .id("translation")
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
@@ -425,7 +425,7 @@ impl TranslationCard {
 
 /// An item of the menu, with the keys that do the same.
 fn item(id: &'static str, label: &'static str, keys: &'static str) -> gpui::Stateful<gpui::Div> {
-    crate::ui::menu::item(id, label, keys)
+    crate::ui::controls::menu::item(id, label, keys)
 }
 
 /// A small button of the card's head.

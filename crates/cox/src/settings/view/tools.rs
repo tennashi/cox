@@ -29,7 +29,7 @@ use gpui::{
 use super::form;
 use super::registry::{self, Item, Registered, Registry, Selection, Switch};
 use super::words::{Part, Words};
-use crate::ui::button::{INPUT_HEIGHT, Kind, button};
+use crate::ui::controls::button::{INPUT_HEIGHT, Kind, button};
 use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::vim::hints::Hinted as _;
 use coxd::host::paths::shortened;

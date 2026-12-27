@@ -13,9 +13,9 @@ use gpui::{
 use super::list_rows::{self, Fold, Folds, ListRow, ListRows};
 use super::roster::Roster;
 use super::{CancelRename, Chat, LIST, RENAMING, ROW_HEIGHT, ROW_RADIUS, Workspace};
-use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::input::LineInput;
+use crate::ui::text::ellipsis::ellipsis;
 use crate::ui::{card, keys_edge, tip};
 use crate::vim::hints::{self, Hinted as _, Part};
 use crate::vim::picker::Picker;
@@ -972,8 +972,9 @@ impl Panel {
             .chats
             .get(index)
             .is_some_and(super::Chat::is_resolved);
-        let item = |id: &'static str, label: &'static str| crate::ui::menu::item(id, label, "");
-        let menu = crate::ui::menu::menu()
+        let item =
+            |id: &'static str, label: &'static str| crate::ui::controls::menu::item(id, label, "");
+        let menu = crate::ui::controls::menu::menu()
             .min_w(px(160.))
             .on_mouse_down_out(cx.listener(|workspace, _, _, cx| {
                 workspace.panel.menu = None;
