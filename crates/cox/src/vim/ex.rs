@@ -65,7 +65,7 @@ pub enum Does {
     /// Chooses the project whose name fits.
     Project,
     /// Restarts Cox: the window alone, or with coxd (see
-    /// [`crate::restart::how`]).
+    /// [`crate::app::restart::how`]).
     Restart,
     /// Lists the commands, with what each does.
     Help,

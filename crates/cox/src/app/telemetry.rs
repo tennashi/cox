@@ -6,8 +6,8 @@
 //! coxd's table that end in `by Window`.
 //!
 //! Each is recorded where the window finds what it tells, on the thread
-//! that finds it: a busy thread in [`crate::busy`], a stuck one in
-//! [`crate::hang`], an answer to a `cox:` address in
+//! that finds it: a busy thread in [`crate::app::busy`], a stuck one in
+//! [`crate::app::hang`], an answer to a `cox:` address in
 //! [`crate::stage::plugins`], the wait for coxd in [`crate::app`], and,
 //! here, a page's wait for a picture after the wheel turned, which
 //! [`cox_browser`] tells, and a draw of the window.

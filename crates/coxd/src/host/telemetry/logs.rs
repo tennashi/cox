@@ -743,7 +743,7 @@ mod tests {
         saying(lines, || {
             said("/Users/someone/.cargo/registry/src/index.crates.io-0/gpui-0.2.2/src/window.rs");
             said("src/window.rs");
-            said("crates/cox/src/busy.rs");
+            said("crates/cox/src/app/busy.rs");
         });
 
         let told = told(&collector, lines);
@@ -763,7 +763,7 @@ mod tests {
                 of_another.clone(),
                 of_another,
                 vec![
-                    ("code.file.path", "crates/cox/src/busy.rs"),
+                    ("code.file.path", "crates/cox/src/app/busy.rs"),
                     ("code.line.number", "7"),
                     ("target", "gpui::window"),
                 ],

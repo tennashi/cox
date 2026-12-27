@@ -1,6 +1,6 @@
 //! Start at login on the settings screen: whether coxd starts as the
 //! human logs in, which is off until they turn it on here (see
-//! [`crate::login_item`]), as a switch of the General pane. The section
+//! [`crate::app::login_item`]), as a switch of the General pane. The section
 //! asks launchd how the launch agent stands, apart from the window's
 //! thread, and says it only when the human has something to do about it:
 //! turned off in System Settings, or ended by launchd for Cox's code
@@ -10,7 +10,7 @@ use gpui::{Context, Window, prelude::*};
 
 use super::form;
 use super::words::Words;
-use crate::login_item::{self, State};
+use crate::app::login_item::{self, State};
 use crate::ui::switch::switch;
 use crate::vim::hints::Hinted as _;
 use coxd::reading::theme::{ASKING, FAILED, FAINT};

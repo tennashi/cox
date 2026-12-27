@@ -391,7 +391,7 @@ fn install(sh: &Shell, args: &[String]) -> anyhow::Result<()> {
 fn start_at_login(sh: &Shell, home: &Path, installed: &Path) -> anyhow::Result<()> {
     if cfg!(target_os = "macos") {
         // The human turns it on, which writes the launch agent (see
-        // `cox::login_item`).
+        // `cox::app::login_item`).
         println!(
             "coxd does not start at login unless you turn that on: in Cox's settings, or with \
              `{} --start-at-login on`",

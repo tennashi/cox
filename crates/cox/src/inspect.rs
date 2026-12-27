@@ -484,8 +484,8 @@ impl Inspector {
                         std::time::Duration::from_secs_f64(seconds.min(60.0))
                     });
                 let mut told =
-                    frames::tell(over, &crate::busy::seen(over), &self.cef.kept_up(over));
-                told.push_str(&crate::hang::told());
+                    frames::tell(over, &crate::app::busy::seen(over), &self.cef.kept_up(over));
+                told.push_str(&crate::app::hang::told());
                 Ok(Ok(told))
             }
             _ => return Err((INVALID_PARAMS, format!("no tool {name}"))),

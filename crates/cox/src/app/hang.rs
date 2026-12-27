@@ -1,8 +1,8 @@
 //! When the window's thread stuck: stayed busy [`STUCK_AFTER`] or more, as
-//! when it waits on a lock nothing lets go of. [`crate::busy`] says the
+//! when it waits on a lock nothing lets go of. [`crate::app::busy`] says the
 //! thread was busy once it is free again, from the thread itself, so a
 //! thread that never comes back says nothing. Here a thread of its own
-//! watches the beat [`crate::busy`] gives each time it looks, and when the
+//! watches the beat [`crate::app::busy`] gives each time it looks, and when the
 //! beat stops, has macOS's `sample` write what each of Cox's threads was
 //! doing, the window's with them, into a file beside the run's log,
 //! `<run>-hang-<time>.txt`; once more if the thread is still stuck after
@@ -39,7 +39,7 @@ const KEPT: usize = 10;
 /// What the name of a file of samples has between the run and the time.
 const MARK: &str = "-hang-";
 
-/// The beat of the window's thread, which [`crate::busy`] gives.
+/// The beat of the window's thread, which [`crate::app::busy`] gives.
 pub static HEART: LazyLock<Heart> = LazyLock::new(Heart::new);
 
 /// When a thread last beat.
@@ -290,7 +290,7 @@ mod tests {
     use coxd::testing::TempDir;
 
     use super::*;
-    use crate::telemetry::testing::sent;
+    use crate::app::telemetry::testing::sent;
 
     /// [`measured`], measuring nothing.
     fn guarded(

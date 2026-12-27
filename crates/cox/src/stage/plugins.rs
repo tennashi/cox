@@ -298,7 +298,7 @@ impl Plugins {
     /// only a plugin has the stage do what it asks (see [`Asker`]).
     #[must_use]
     pub fn serve(&self) -> Serve {
-        self.serve_measured(crate::telemetry::window().clone())
+        self.serve_measured(crate::app::telemetry::window().clone())
     }
 
     /// [`Self::serve`], measuring on `telemetry` how long each answer
@@ -791,7 +791,7 @@ mod tests {
         assert!(serve("cox://api/map/again/use", Asker::Anyone).is_none());
 
         assert_eq!(
-            crate::telemetry::testing::sent(&collector, &telemetry),
+            crate::app::telemetry::testing::sent(&collector, &telemetry),
             [
                 (
                     "cox.window.address.duration{address=api/map,served=no}",

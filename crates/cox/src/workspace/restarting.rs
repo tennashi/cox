@@ -1,11 +1,11 @@
-//! Restarting Cox from the window (see [`crate::restart`]): the button at
+//! Restarting Cox from the window (see [`crate::app::restart`]): the button at
 //! the foot of the rail, while something waits for a restart, and the
 //! command of the line that does the same at any time.
 
 use gpui::{Context, Entity, div, prelude::*, px, rgb};
 
 use super::Workspace;
-use crate::restart::How;
+use crate::app::restart::How;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
@@ -13,10 +13,10 @@ use crate::vim::line::Line;
 use coxd::reading::theme::{ACCENT, ASKING, HOVER};
 
 /// Restarts Cox, the window alone or with coxd, as
-/// [`crate::restart::how`] says, saying on `line`, the one at the
+/// [`crate::app::restart::how`] says, saying on `line`, the one at the
 /// window's foot, when it does not.
 pub(super) fn restart(line: &Entity<Line>, cx: &mut Context<Workspace>) {
-    if let Err(error) = crate::restart::restart(cx) {
+    if let Err(error) = crate::app::restart::restart(cx) {
         tracing::error!("Cox does not restart: {error:#}");
         line.update(cx, |line, cx| {
             line.say(format!("Cox does not restart: {error}"), cx);
@@ -28,7 +28,7 @@ pub(super) fn restart(line: &Entity<Line>, cx: &mut Context<Workspace>) {
 /// something waits for a restart: in the accent when the window alone
 /// restarts, in amber when coxd does too.
 pub(super) fn render_button(cx: &mut Context<Workspace>) -> Option<impl IntoElement + use<>> {
-    let pending = crate::restart::pending(cx)?;
+    let pending = crate::app::restart::pending(cx)?;
     let ink = match pending.how() {
         How::Window => ACCENT,
         How::WithCoxd => ASKING,

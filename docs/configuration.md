@@ -465,7 +465,7 @@ A log record carries:
 - `target`, the part of Cox that said it, as `coxd::daemon`, or
   `cox::panic` for a panic;
 - `code.file.path` and `code.line.number`, the file and the line of
-  Cox's code that said it, as `crates/cox/src/busy.rs`. What another
+  Cox's code that said it, as `crates/cox/src/app/busy.rs`. What another
   crate said, as `gpui`, has its `target` and neither of these: its
   file is known by a whole path on the machine that built Cox;
 - its message, and its fields, as the log file has them. So a message

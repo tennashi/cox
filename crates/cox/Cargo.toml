@@ -66,10 +66,10 @@ base64 = "0.22.1"
 # The stage's terminals, which the human types into and the agent runs
 # commands in: see `src/stage/terminal.rs`.
 alacritty_terminal = "0.26.0"
-# Whether the window a restart replaces has quit: see `src/restart.rs`.
+# Whether the window a restart replaces has quit: see `src/app/restart.rs`.
 libc.workspace = true
 
-# The system's notifications, and the Dock's badge: see `src/notices/macos.rs`.
+# The system's notifications, and the Dock's badge: see `src/app/notices/macos.rs`.
 # The pasteboard, for the pictures a chat takes: see `src/ui/pasteboard/macos.rs`.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6.5"

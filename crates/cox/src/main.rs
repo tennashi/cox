@@ -24,11 +24,11 @@
 //! --phone-link` prints the link that pairs a phone with the page coxd
 //! serves it (see `coxd::daemon::phone`). `cox --start-at-login [on|off]`
 //! tells, or changes, whether coxd starts as the human logs in (see
-//! `cox::login_item`). Cox reads a web page
+//! `cox::app::login_item`). Cox reads a web page
 //! for `raw_keep` as `cox --read-page <url>`, apart from itself (see
 //! `coxd::kept::raw::page`). `cox --build-version` prints what a build is, for
 //! a window of another build to tell which restart runs it (see
-//! `cox::restart`). And on Linux, CEF runs
+//! `cox::app::restart`). And on Linux, CEF runs
 //! `cox` for its helper processes, which `cox_browser` tells apart.
 
 use std::process::ExitCode;
@@ -40,7 +40,7 @@ fn main() -> ExitCode {
         Mode::App(settings) => {
             // First, while Cox has no other thread.
             #[cfg(target_os = "macos")]
-            let responsible = cox::responsible::own();
+            let responsible = cox::app::responsible::own();
             let environment = coxd::host::login::take_in();
             // On Linux, CEF runs `cox` again for its helper processes,
             // which end inside `app::run`, and keep no file of their own.
@@ -63,7 +63,7 @@ fn main() -> ExitCode {
             coxd::host::logs::init(logs.as_deref());
             if !helper {
                 coxd::programs::process::run_in_root();
-                cox::telemetry::start();
+                cox::app::telemetry::start();
                 coxd::host::scratch::sweep();
             }
             #[cfg(target_os = "macos")]
@@ -136,7 +136,7 @@ fn main() -> ExitCode {
         Mode::Usage => told(app::USAGE),
         Mode::Version => told(app::VERSION),
         Mode::BuildVersion => {
-            cox::restart::print_version();
+            cox::app::restart::print_version();
             ExitCode::SUCCESS
         }
     }
@@ -152,7 +152,7 @@ fn told(line: &str) -> ExitCode {
 /// `args`, what follows `--start-at-login`, say.
 #[cfg(target_os = "macos")]
 fn start_at_login(args: &[String]) -> ExitCode {
-    cox::login_item::command(args)
+    cox::app::login_item::command(args)
 }
 
 /// Says how coxd is had to start at login where no launch agent does it.

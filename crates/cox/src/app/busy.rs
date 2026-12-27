@@ -4,7 +4,7 @@
 //! says so in the log as it happens, for an agent that debugs Cox to
 //! find what else the log said then, and keeps the last minute of it for
 //! `cox --inspect frames` (see [`crate::inspect`]). It measures it too,
-//! for the telemetry (see [`crate::telemetry`]).
+//! for the telemetry (see [`crate::app::telemetry`]).
 
 use std::collections::VecDeque;
 use std::sync::{Mutex, PoisonError};
@@ -63,21 +63,21 @@ pub struct Busy {
 
 /// Looks at the window's thread every [`LOOK_EVERY`] while the app runs:
 /// a look that comes [`BUSY_AFTER`] late or more says the thread was busy
-/// that long. Each look is a beat of [`crate::hang::HEART`], which a
+/// that long. Each look is a beat of [`crate::app::hang::HEART`], which a
 /// thread of its own watches for the thread stuck.
 pub fn watch(cx: &mut App) {
-    let telemetry = crate::telemetry::window();
+    let telemetry = crate::app::telemetry::window();
     if let (Some(directory), Some(run)) = (coxd::host::logs::directory(), coxd::host::logs::file())
     {
-        crate::hang::watch(directory, run, telemetry.clone());
+        crate::app::hang::watch(directory, run, telemetry.clone());
     }
     #[cfg(debug_assertions)]
-    crate::hang::block_when_asked(cx);
+    crate::app::hang::block_when_asked(cx);
     cx.spawn(async move |cx| {
         loop {
             let started = Instant::now();
             cx.background_executor().timer(LOOK_EVERY).await;
-            crate::hang::HEART.beat();
+            crate::app::hang::HEART.beat();
             looked(telemetry, started, started.elapsed());
         }
     })
@@ -100,7 +100,12 @@ fn looked(telemetry: &Telemetry, started: Instant, took: Duration) {
 pub fn timed<T>(with: Work, work: impl FnOnce() -> T) -> T {
     let started = Instant::now();
     let done = work();
-    worked(crate::telemetry::window(), with, started, started.elapsed());
+    worked(
+        crate::app::telemetry::window(),
+        with,
+        started,
+        started.elapsed(),
+    );
     done
 }
 
@@ -158,7 +163,7 @@ mod tests {
     use coxd::host::telemetry::testing::Collector;
 
     use super::*;
-    use crate::telemetry::testing::sent;
+    use crate::app::telemetry::testing::sent;
 
     #[test]
     fn a_look_that_comes_late_measures_how_long_the_thread_was_busy() {

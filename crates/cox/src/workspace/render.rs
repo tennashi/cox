@@ -47,7 +47,7 @@ impl Render for Workspace {
         let started = std::time::Instant::now();
         // Last, so that it is painted once the rest is.
         self.render_parts(window, cx)
-            .children(crate::telemetry::drawn(started))
+            .children(crate::app::telemetry::drawn(started))
     }
 }
 

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use cox_browser::{KeptUp, STUCK_AFTER};
 
-use crate::busy::{BUSY_AFTER, Busy};
+use crate::app::busy::{BUSY_AFTER, Busy};
 
 /// How far back the tool looks unless asked otherwise.
 pub const OVER: Duration = Duration::from_secs(10);

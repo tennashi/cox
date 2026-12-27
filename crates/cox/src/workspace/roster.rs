@@ -14,9 +14,9 @@ use coxd::placement::Placement;
 use gpui::{App, Entity, Image};
 
 use super::{COX, Chat, Project, icon_of};
+use crate::app::notices::AppNotices;
 use crate::chat::view::{ChatView, Row};
 use crate::checkouts;
-use crate::notices::AppNotices;
 
 /// The projects and chats, as the daemon lists them, and which of them
 /// the window shows.

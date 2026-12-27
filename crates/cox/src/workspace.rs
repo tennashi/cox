@@ -36,7 +36,7 @@
 //! home: Cox's own chats opened from then on work there.
 //!
 //! A chat that comes to wait for the human, or whose turn ends, while the
-//! human is not looking at it, tells them so (see [`crate::notices`]),
+//! human is not looking at it, tells them so (see [`crate::app::notices`]),
 //! and the app's icon counts the chats that need them: a turn that only
 //! ended unseen counts nowhere. A click on what a chat told shows it.
 
@@ -51,9 +51,9 @@ use gpui::{
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use crate::app::notices::AppNotices;
 use crate::chat::Stages;
 use crate::chat::view::{ChatView, Row, ShowChat};
-use crate::notices::AppNotices;
 use crate::settings::view::{OpenSettings, SettingsView};
 use coxd::agent::setup::Setup;
 use coxd::chats::chat::conversation::State;

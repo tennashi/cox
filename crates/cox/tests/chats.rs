@@ -16,8 +16,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
+use cox::app::notices::{AppNotices, Notices};
 use cox::chat::view::ChatView;
-use cox::notices::{AppNotices, Notices};
 use cox::stage::playground::Playground;
 use cox::stage::terminal::Terminal;
 use cox::ui::input::LineInput;

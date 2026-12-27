@@ -7,7 +7,7 @@
 //! as from the Finder, is responsible for itself. One a program starts
 //! has that program's responsible process instead, and hands it on to
 //! what it starts in turn: a window started from a shell, or by an agent,
-//! and each window that restarts from it (see [`crate::restart`]). When
+//! and each window that restarts from it (see [`crate::app::restart`]). When
 //! that process's `Info.plist` lacks the description, macOS ends Cox as a
 //! page reaches for Bluetooth, which signing in with a passkey does.
 //!
