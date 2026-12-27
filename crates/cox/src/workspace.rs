@@ -621,8 +621,8 @@ impl Workspace {
             settings: None,
             project_card: None,
             region: None,
+            staging: Staging::new(link.clone(), stages),
             link,
-            staging: Staging::new(stages),
             agents,
             rail_moving: false,
             rail_step: 0,
@@ -706,24 +706,14 @@ impl Workspace {
                 }
                 // Cox tells the chat as it takes its worktree away, and as
                 // it makes it again.
-                self.restage(window, cx);
+                self.staging.restage(&self.roster, window, cx);
             }
-            FromDaemon::Tabs { key, tabs } => self.make_stage(key, tabs, window, cx),
+            FromDaemon::Tabs { key, tabs } => {
+                self.staging.make_stage(&self.roster, key, tabs, window, cx);
+            }
             FromDaemon::StageOf { folder, tabs } => {
-                self.new_stage(folder.clone(), tabs, window, cx);
-                for key in self.staging.restaging.remove(&folder).unwrap_or_default() {
-                    // A chat that moved on since asks for where it is now.
-                    if self
-                        .roster
-                        .chat(key)
-                        .is_some_and(|chat| self.roster.stage_folder_of(chat) == folder)
-                    {
-                        self.make_stage(key, None, window, cx);
-                    } else {
-                        self.stage_where_it_works(key, window, cx);
-                    }
-                }
-                self.sight(cx);
+                self.staging
+                    .stage_made(&self.roster, &folder, tabs, window, cx);
                 cx.notify();
             }
             FromDaemon::Reveal { key } => self.reveal(key, window, cx),
@@ -744,7 +734,7 @@ impl Workspace {
                 self.ask_stage(asked, window, cx);
             }
             FromDaemon::Cancel { id } => {
-                self.staging.running.remove(&id);
+                self.staging.cancel(id);
             }
             FromDaemon::Look {
                 id,
@@ -752,7 +742,7 @@ impl Workspace {
                 tab,
                 after,
                 width,
-            } => self.look(id, &folder, tab, after, width, cx),
+            } => self.staging.look(id, &folder, tab, after, width, cx),
             FromDaemon::Settled { id } => {
                 if let Some(settled) = self.syncs.remove(&id) {
                     let _ = settled.send(());
@@ -823,8 +813,7 @@ impl Workspace {
     /// Gives each chat the daemon asked a stage of before it listed it
     /// the view that what was asked waits for.
     fn view_waiting(&mut self, cx: &mut Context<Self>) {
-        let waiting: Vec<u64> = self.staging.waiting.keys().copied().collect();
-        for key in waiting {
+        for key in self.staging.awaited() {
             self.view(key, cx);
         }
     }
@@ -897,13 +886,13 @@ impl Workspace {
             view.update(cx, |view, cx| view.follow_row(row, cx));
         }
         self.view_waiting(cx);
-        self.restage(window, cx);
-        self.stage_chosen();
+        self.staging.restage(&self.roster, window, cx);
+        self.staging.stage_chosen(&self.roster);
         self.follow_project_card(cx);
-        self.sight(cx);
-        self.tell_names();
-        self.at_work(cx);
-        self.tell_done(window, cx);
+        self.staging.sight(&self.roster, cx);
+        self.staging.tell_names(&self.roster);
+        self.staging.at_work(&self.roster, cx);
+        self.staging.tell_done(&self.roster, window, cx);
         self.follow_commands(cx);
         self.badge(cx);
         self.follow_waits(window, cx);
@@ -957,11 +946,7 @@ impl Workspace {
                 .filter(|chat| chat.project == index && self.roster.stage_folder_of(chat) == from)
                 .map(|chat| chat.key)
                 .collect();
-            for key in keys {
-                self.staging.staged.remove(&key);
-            }
-            self.staging.folders.remove(&from);
-            self.staging.asked_stages.remove(&from);
+            self.staging.forget(&from, keys);
         }
     }
 
@@ -1610,7 +1595,7 @@ impl Workspace {
         });
         self.view(key, cx);
         self.stage_shows(key, cx);
-        self.sight(cx);
+        self.staging.sight(&self.roster, cx);
         // The stages' pages mark the chat shown.
         self.badge(cx);
         window.focus(&self.focus_handle(cx));
@@ -1862,7 +1847,7 @@ impl Workspace {
             chat.name = name.clone().into();
             chat.named = Named::Human;
             self.tell(ToDaemon::Rename { key, name });
-            self.tell_names();
+            self.staging.tell_names(&self.roster);
         }
         window.focus(&self.focus_handle(cx));
         cx.notify();
@@ -1955,8 +1940,8 @@ impl Workspace {
             self.roster.chosen = index;
             self.roster.chats.hide();
             self.close_list();
-            self.stage_chosen();
-            self.sight(cx);
+            self.staging.stage_chosen(&self.roster);
+            self.staging.sight(&self.roster, cx);
             self.tell(ToDaemon::Shown {
                 key: None,
                 project: index,
