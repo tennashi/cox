@@ -35,7 +35,7 @@ fn gpui(path: &str) -> String {
 /// A window of three views, each an `impl Render` of gpui's, named the
 /// more often the earlier, and a type with a gpui `Window` for a field;
 /// and the code that starts it, which names the views.
-fn views() -> (Index, BTreeMap<String, String>) {
+fn views() -> Index {
     let mut ui = File::new(
         "src/ui.rs",
         "pub struct Workspace {}\n\
@@ -179,7 +179,7 @@ fn a_rule_picks_the_types_rust_analyzer_tells_implement_a_trait() {
 /// `example.com/m`, as scip-go indexes it: a package `tui` with an
 /// interface two of its types satisfy, which a type of the package
 /// `core` keeps in a field.
-fn terminal() -> (Index, BTreeMap<String, String>) {
+fn terminal() -> Index {
     let go = |package: &str, path: &str| {
         format!("scip-go gomod example.com/m v1 `example.com/m/{package}`/{path}")
     };

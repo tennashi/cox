@@ -80,7 +80,7 @@ fn shop_store() -> File {
 /// admin, which writes the store's field itself, and saves it; a tool,
 /// a function of no type, which wipes the store by the store's own
 /// function of no type; and a test, which puts an item too.
-fn shop() -> (Index, BTreeMap<String, String>) {
+fn shop() -> Index {
     let store = shop_store();
     let mut server = File::new(
         "src/server.rs",
@@ -431,7 +431,7 @@ fn a_state_a_rule_picks_is_its_types_alone_and_what_it_names_no_more_is_stale() 
 /// A package of Go: a store, whose counter its own methods change and
 /// read; an API, which calls both; and a job, a function of no type,
 /// which sets the counter itself.
-fn go_shop() -> (Index, BTreeMap<String, String>) {
+fn go_shop() -> Index {
     let go = |path: &str| format!("scip-go gomod example.com/m v1 `example.com/m/pkg`/{path}");
     let mut store = File::new(
         "pkg/store.go",
@@ -497,62 +497,6 @@ fn the_writers_of_a_state_are_found_the_same_way_in_another_language() {
         ]
     );
     assert_eq!(written(&map), ["unlisted-write:count|job"]);
-}
-
-/// A package of TypeScript, as scip-typescript writes it, whose functions
-/// are all constants: a log, with the one that changes its head and one
-/// that calls it, on one line; and a kernel, which calls the second.
-fn ts_shop() -> (Index, BTreeMap<String, String>) {
-    let ts = |path: &str| format!("scip-typescript npm shop 1.0.0 src/{path}");
-    let mut store = File::new(
-        "src/log/store.ts",
-        "export interface Log {\n  head: number;\n}\n\
-         export const append = (log: Log): void => {\n  log.head += 1;\n};\n\
-         export const bump = (log: Log): void => append(log);",
-    );
-    store.define(
-        &ts("log/`store.ts`/Log#"),
-        kind::INTERFACE,
-        0,
-        "Log",
-        (0, 2),
-    );
-    // The index gives the lines it spans to a function, not to a property.
-    store.refer_as(&ts("log/`store.ts`/Log#head."), 1, "head", role::DEFINITION);
-    store.symbols.push(SymbolInformation {
-        symbol: ts("log/`store.ts`/Log#head."),
-        kind: kind::PROPERTY,
-        ..SymbolInformation::default()
-    });
-    store.define(
-        &ts("log/`store.ts`/append."),
-        kind::CONSTANT,
-        3,
-        "append",
-        (3, 5),
-    );
-    store.refer(&ts("log/`store.ts`/Log#head."), 4, "head");
-    store.define(
-        &ts("log/`store.ts`/bump."),
-        kind::CONSTANT,
-        6,
-        "bump",
-        (6, 6),
-    );
-    store.refer(&ts("log/`store.ts`/append."), 6, "append(");
-    let mut kernel = File::new(
-        "src/kernel/kernel.ts",
-        "export const run = (log: Log): void => {\n  bump(log);\n};",
-    );
-    kernel.define(
-        &ts("kernel/`kernel.ts`/run."),
-        kind::CONSTANT,
-        0,
-        "run",
-        (0, 2),
-    );
-    kernel.refer(&ts("log/`store.ts`/bump."), 1, "bump");
-    index(&[store, kernel])
 }
 
 #[test]
