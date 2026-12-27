@@ -4,7 +4,7 @@
 // and the list behind the button in the bar, whose rows light the boxes
 // they are on as they are pointed at, and go to them as they are pressed.
 
-import { canOpen, center, chain, draw, esc, fitAbove, fitAll, goTo, parentOf, render, view } from "./canvas.js";
+import { canOpen, center, draw, esc, fitAbove, fitAll, goTo, inBox, parentOf, render, view } from "./canvas.js";
 
 const button = document.getElementById("dfb");
 const dr = document.getElementById("dr");
@@ -33,7 +33,7 @@ export function setDrift(map, file) {
 /// Whether the list is shown.
 export const isOpen = () => dr.classList.contains("on");
 /// How many items of drift are at the node `id` or inside it.
-export const driftIn = (id) => drift.filter((x) => x.nodes.some((node) => chain(node).includes(id))).length;
+export const driftIn = (id) => drift.filter((x) => x.nodes.some((node) => inBox(node, id))).length;
 
 // The level the most drift is in, of those placed: where the list opens
 // the map when it is at the top.
@@ -66,7 +66,7 @@ export function show(on) {
   if (!on) fitAll();
   else {
     const first = drift.find((x) => x.nodes.length)?.nodes[0];
-    if (first && chain(first).includes(view.stack.at(-1))) fitAbove(first);
+    if (first && inBox(first, view.stack.at(-1))) fitAbove(first);
   }
 }
 

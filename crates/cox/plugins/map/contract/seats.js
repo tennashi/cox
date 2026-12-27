@@ -3,7 +3,7 @@
 // of its model are. A pair says them; of what says none, it is the box
 // that owns the file, as the map's types have it.
 
-import { chain, node as nodeAt, nodeIds, nodeOf, parentOf, stateOf } from "../canvas.js";
+import { inBox, insideOf, node as nodeAt, nodeIds, nodeOf, parentOf, stateOf } from "../canvas.js";
 import { own, parsed } from "../place.js";
 import { resultOf } from "./model.js";
 import { partsAt, partsOf, propertiesAt, structured, targetOf } from "./parts.js";
@@ -71,7 +71,7 @@ export const reach = (x) =>
   touched(x)
     .flatMap((target) => (target.kind === "line" ? [target.from, target.to] : [nodeOf(target)]))
     .filter(Boolean)
-    .flatMap(chain);
+    .flatMap((id) => insideOf(id));
 
 /// Whether the parts of the model of `x` stand at the top of the map,
 /// where no level has to be opened to see them.
@@ -99,7 +99,7 @@ export function heart(x) {
 /// Whether `target` is the node `id` or stands inside it.
 export function within(target, id) {
   const at = nodeOf(target);
-  return at !== null && chain(at).includes(id);
+  return at !== null && inBox(at, id);
 }
 /// Whether what is at `targets` is, or stands inside, what is pointed at.
 export function meets(targets, at) {

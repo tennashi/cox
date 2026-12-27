@@ -99,6 +99,7 @@ pub const PAGE: &[(&str, &[u8])] = of_the_page![
     "pick.js",
     "place.js",
     "plugin.json",
+    "sits.js",
     "split.js",
     "states.js",
     "wide.js",

@@ -22,10 +22,14 @@ export function hint(p, cut) {
 /// The level each type of `map` is shown in that none of its levels
 /// places, by the type's id: the one inside the box that owns it, or of a
 /// box that does not open, the one that box is in, "root" being the top.
+/// A box several boxes hold has its levels in `shared`, one for each
+/// holder, by the box.
 export function shownIn(map) {
+  const shared = map.shared ?? {};
   const inside = {};
   for (const [id, level] of Object.entries(map.levels)) for (const part of Object.keys(level.parts)) inside[part] ??= id;
+  for (const [id, by] of Object.entries(shared)) for (const level of Object.values(by)) for (const part of Object.keys(level.parts)) inside[part] ??= id;
   const levels = {};
-  for (const t of Object.values(map.types ?? {})) if (!(t.id in inside)) levels[t.id] = map.levels[t.box] ? t.box : (inside[t.box] ?? "root");
+  for (const t of Object.values(map.types ?? {})) if (!(t.id in inside)) levels[t.id] = map.levels[t.box] || shared[t.box] ? t.box : (inside[t.box] ?? "root");
   return levels;
 }

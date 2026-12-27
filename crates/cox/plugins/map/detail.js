@@ -14,6 +14,7 @@
 
 import * as drawer from "./drawer.js";
 import { ICON } from "./icons.js";
+import { levelsOf } from "./sits.js";
 import { afterRender, draw, esc, fitAbove, fitAll, focus, goTo, moving, node, parentOf, placed, render, view, whenStill } from "./canvas.js";
 
 const dt = document.getElementById("dt");
@@ -54,7 +55,7 @@ export function setTypes(map, of, reader, root, link) {
   for (const slice of map.slices ?? []) {
     const name = map.nodes[slice.driver].name;
     // biome-ignore lint/suspicious/noAssignInExpressions: the list is made where its first one is added
-    for (const level of Object.values(slice.levels)) for (const id in level.parts) if (id in types) (reachedFrom[id] ??= []).push(name);
+    for (const level of levelsOf(slice)) for (const id in level.parts) if (id in types) (reachedFrom[id] ??= []).push(name);
   }
   opens = link ? (file, line) => `cox://open${root}/${file}#L${line}` : null;
   stale = true;
