@@ -497,7 +497,7 @@ impl Float {
         let row = row_of(row);
         let show_chat = Workspace::shows_linked(cx);
         let open_link = Workspace::opens_for_thread(cx);
-        let lay_region = Workspace::lays_region(cx);
+        let lay_region = crate::workspace::Sheet::lays(cx);
         let view = cx.new(|cx| {
             let mut view = ChatView::new(key, link, row, agents, cx);
             view.set_show_chat(show_chat);

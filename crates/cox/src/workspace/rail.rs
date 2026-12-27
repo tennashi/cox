@@ -13,6 +13,7 @@ use gpui::{
 use super::at_work::{Activity, GAP, STEP, STEPS, arc_path, reduce_motion};
 use super::project_card::Drawing;
 use super::roster::Roster;
+use super::waits::Waits;
 use super::{PROJECT_RADIUS, PROJECT_SIZE, Project, RAIL, RAIL_WIDTH, Workspace, icon_of};
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, app_icon, icon};
@@ -271,7 +272,7 @@ impl Rail {
                     .cursor_pointer()
                     .hover(|style| style.bg(rgb(HOVER)))
                     .on_hint_click(cx.listener(|workspace, _, window, cx| {
-                        workspace.open_waits(window, cx);
+                        Waits::open(workspace, window, cx);
                     }))
             })
             // Not over the list, while that is open.

@@ -255,7 +255,9 @@ impl Workspace {
                 workspace.on_stage(window, cx, Stage::new_files);
             }))
             .on_action(cx.listener(|workspace, _: &AddRegionToChat, window, cx| {
-                workspace.lay_sheet_by_key(window, cx);
+                if let Some(chat) = workspace.handed_to(window, cx) {
+                    workspace.region.lay(chat, window, cx);
+                }
             }))
             .on_action(cx.listener(Self::toggle_standing))
             .on_action(cx.listener(Self::act))
@@ -294,10 +296,10 @@ impl Workspace {
             .children(self.panel.render_menu(&self.roster, cx))
             .children(self.rail.render_menu(&self.roster, cx))
             .children(self.rail.render_archived(&self.roster, cx))
-            .children(self.render_waits(window, cx))
+            .children(self.waits.render(&self.roster, window, cx))
             .children(self.render_project_card(cx))
             .children(self.render_settings(cx))
-            .children(self.render_sheet(cx))
+            .children(self.region.render(cx))
             .children(
                 cx.try_global::<crate::ui::translation::Shown>()
                     .and_then(|shown| shown.0.clone()),

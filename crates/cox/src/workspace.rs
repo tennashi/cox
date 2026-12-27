@@ -88,8 +88,9 @@ pub use list_rows::{Fold, ListRow, ListRows};
 use panel::Panel;
 use rail::Rail;
 use roster::Roster;
-use sheet::Sheet;
+pub(crate) use sheet::Sheet;
 use stages::Staging;
+use waits::Waits;
 
 use crate::stage::{NewPage, NewTerminal, OpenFile};
 use crate::ui::input::{LineInput, Submitted};
@@ -462,9 +463,8 @@ pub struct Workspace {
     /// The panel of the chat, at the window's right, and its list of the
     /// project's chats.
     panel: Panel,
-    /// The list of what waits for the human, beside the rail, while it is
-    /// open, and where its keys go.
-    waits: Option<FocusHandle>,
+    /// The list of what waits for the human, beside the rail.
+    waits: Waits,
     /// Whether `--home` gave the home, where Cox's own chats work, for this
     /// run, ahead of what the settings keep.
     home_given: bool,
@@ -475,7 +475,7 @@ pub struct Workspace {
     project_card: Option<OpenCard>,
     /// The sheet over the window the human drags a region on, for the
     /// chat shown, while it is laid.
-    region: Option<Sheet>,
+    region: Sheet,
     /// Where what the human does goes.
     link: Link,
     /// The stages of the projects, and what the daemon asks of them.
@@ -556,11 +556,11 @@ impl Workspace {
         Self {
             roster: Roster::new(home),
             panel: Panel::new(link.clone(), cx),
-            waits: None,
+            waits: Waits::default(),
             home_given,
             settings: None,
             project_card: None,
-            region: None,
+            region: Sheet::default(),
             staging: Staging::new(link.clone(), stages),
             agents,
             asks: Asks::new(link.clone(), cx),
@@ -755,7 +755,7 @@ impl Workspace {
         self.staging.tell_done(&self.roster, window, cx);
         self.follow_commands(cx);
         self.badge(cx);
-        self.follow_waits(window, cx);
+        Waits::follow(self, window, cx);
         self.follow_queue(window, cx);
         cx.notify();
     }
@@ -854,7 +854,7 @@ impl Workspace {
         let link = self.link.clone();
         let agents = self.agents.clone();
         let show_chat = Self::shows_linked(cx);
-        let lay_region = Self::lays_region(cx);
+        let lay_region = Sheet::lays(cx);
         let view = cx.new(|cx| {
             let mut view = ChatView::new(key, link, row, agents, cx);
             view.set_show_chat(show_chat);
