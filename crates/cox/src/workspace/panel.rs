@@ -5,24 +5,33 @@ use crate::ui::depth;
 use crate::ui::depth::Stand as _;
 use coxd::theme::OVERLAY;
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, Focusable, FontWeight, MouseButton, MouseDownEvent,
-    Stateful, Window, anchored, deferred, div, prelude::*, px, rgb, rgba,
+    AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, FontWeight,
+    MouseButton, MouseDownEvent, Pixels, Point, Stateful, Subscription, Window, anchored, deferred,
+    div, prelude::*, px, rgb, rgba,
 };
 
-use super::list_rows::{Fold, ListRow};
+use super::list_rows::{self, Fold, Folds, ListRow, ListRows};
+use super::roster::Roster;
 use super::{CancelRename, Chat, LIST, RENAMING, ROW_HEIGHT, ROW_RADIUS, Workspace};
 use crate::checkouts::Chip;
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, icon};
+use crate::ui::input::LineInput;
 use crate::ui::{card, keys_edge, tip};
 use crate::vim::hints::{self, Hinted as _, Part};
+use crate::vim::picker::Picker;
+use crate::widths::{self, Boundary};
+use cox_core::store::ChatId;
 use coxd::chat::conversation::State;
+use coxd::daemon::Link;
 use coxd::daemon::wire::Background;
+use coxd::daemon::wire::ToDaemon;
 use coxd::needs::Needs;
 use coxd::theme::{
     ACCENT, ASKING, BORDER, BORDER_STRONG, CODE_FONT, DIM, DISABLED, FAINT, FOREGROUND, GAP,
     GROUND, HOVER, LINK, RAISED, SELECTED, chat_color,
 };
+use std::collections::HashSet;
 
 /// How far a row of the list of chats stands in for each chat its chat
 /// is under.
@@ -35,14 +44,192 @@ const FOLD_WIDTH: f32 = 14.;
 /// How many dots the row of a folded chat shows of the chats under it.
 const ROLLED_UP: usize = 6;
 
-impl Workspace {
+/// What the panel of the chat shows, at the window's right.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Shows {
+    /// The chat shown.
+    Chat,
+    /// The list of chats, open at the head of the panel, over the chat.
+    List,
+    /// A dot for each chat, the panel folded to the window's right edge.
+    Folded,
+}
+
+/// The panel of the chat, at the window's right: what it shows, and what
+/// is open in its list of the project's chats.
+pub(super) struct Panel {
+    /// Where what the human asks of a chat in the list goes.
+    link: Link,
+    /// What the panel shows.
+    shows: Shows,
+    /// Whether the archived chats are open, at the foot of the list.
+    archived_open: bool,
+    /// What is folded and opened in the list, "Resolved" at its end among
+    /// it.
+    folds: Folds,
+    /// The menu of the right button, where it opened in the window, for
+    /// the chat in the list that goes by a key.
+    menu: Option<(Point<Pixels>, u64)>,
+    /// The chat in the list being renamed, by its key, in an input.
+    renaming: Option<(u64, Entity<LineInput>, Subscription)>,
+    /// The chat Vim's keys select along the list.
+    pub(super) picker: Picker,
+    /// What the panel's card holds, for its edge while it has the
+    /// keyboard.
+    card: FocusHandle,
+}
+
+impl Panel {
+    /// The panel showing the chat, its list folded as the human left it,
+    /// which tells the daemon through `link`.
+    pub(super) fn new(link: Link, cx: &mut Context<Workspace>) -> Self {
+        Self {
+            link,
+            shows: Shows::Chat,
+            archived_open: false,
+            folds: Folds::read(coxd::storage::path(coxd::storage::Kept::ListFolds)),
+            menu: None,
+            renaming: None,
+            picker: Picker::new(cx),
+            card: cx.focus_handle(),
+        }
+    }
+
+    /// Whether the list of chats is open, at the head of the panel.
+    pub(super) fn is_switching(&self) -> bool {
+        self.shows == Shows::List
+    }
+
+    /// Whether the panel is folded to the window's right edge.
+    pub(super) fn is_folded(&self) -> bool {
+        self.shows == Shows::Folded
+    }
+
+    /// Shows the chat: unfolded, and with the list closed.
+    pub(super) fn show_chat(&mut self) {
+        self.shows = Shows::Chat;
+    }
+
+    /// Opens the list of chats at the head of the panel, unfolded.
+    pub(super) fn open_list(&mut self) {
+        self.shows = Shows::List;
+    }
+
+    /// Closes the list of chats, if it is open.
+    pub(super) fn close_list(&mut self) {
+        if self.shows == Shows::List {
+            self.shows = Shows::Chat;
+        }
+    }
+
+    /// Opens the list of chats at the head of the panel, or closes it.
+    fn toggle_list(&mut self) {
+        self.shows = match self.shows {
+            Shows::Chat => Shows::List,
+            Shows::List => Shows::Chat,
+            Shows::Folded => Shows::Folded,
+        };
+    }
+
+    /// Folds the panel to the window's right edge, or unfolds it.
+    pub(super) fn fold(&mut self, folded: bool, cx: &mut Context<Workspace>) {
+        self.shows = if folded { Shows::Folded } else { Shows::Chat };
+        cx.notify();
+    }
+
+    /// The panel as it is laid in the window: folded to its right edge,
+    /// or with the chat shown.
+    pub(super) fn render_in(
+        &self,
+        roster: &Roster,
+        window: &Window,
+        cx: &mut Context<Workspace>,
+    ) -> AnyElement {
+        if self.is_folded() {
+            Self::render_folded(roster, cx).into_any_element()
+        } else {
+            self.render(roster, window, cx).into_any_element()
+        }
+    }
+
+    /// What lies between the stage and the panel: the handle that drags
+    /// the panel wider, or a gap alone while it is folded.
+    pub(super) fn render_handle(&self, cx: &App) -> AnyElement {
+        if self.is_folded() {
+            div().flex_shrink_0().w(px(GAP)).into_any_element()
+        } else {
+            widths::handle(Boundary::Chat, cx).into_any_element()
+        }
+    }
+
+    /// Closes the menu of a chat.
+    pub(super) fn close_menu(&mut self) {
+        self.menu = None;
+    }
+
+    /// Has the chat `key` renamed in `input`, in place of its name, until
+    /// `heard`, which hears the input, is let go.
+    pub(super) fn rename(&mut self, key: u64, input: Entity<LineInput>, heard: Subscription) {
+        self.menu = None;
+        self.renaming = Some((key, input, heard));
+    }
+
+    /// Closes the menu of a chat and the input that renames one, as the
+    /// chat is put away.
+    pub(super) fn put_away(&mut self) {
+        self.menu = None;
+        self.renaming = None;
+    }
+
+    /// Follows the chats as `roster` lists them now: a chat out of the
+    /// list has no menu, nor an input that renames it, and what was
+    /// folded of the chats no longer kept is forgotten.
+    pub(super) fn follow(&mut self, roster: &Roster) {
+        let kept: HashSet<ChatId> = roster
+            .chats
+            .iter()
+            .chain(&roster.archived)
+            .filter_map(Chat::kept)
+            .collect();
+        self.folds.keep_only(&kept);
+        self.menu = self.menu.filter(|(_, key)| roster.index_of(*key).is_some());
+        self.renaming = self
+            .renaming
+            .take()
+            .filter(|(key, ..)| roster.index_of(*key).is_some());
+    }
+
+    /// The rows of the list of chats, for the project chosen in `roster`
+    /// (see [`list_rows::rows`]).
+    pub(super) fn rows(&self, roster: &Roster) -> ListRows {
+        list_rows::rows(roster, &self.folds, false)
+    }
+
+    /// The chats `:chat` finds, by their indices among the chats, in the
+    /// order of the list: those the list draws and those its folds and
+    /// closed "n done" lines hide, but not those of a closed "Resolved".
+    pub(super) fn findable(&self, roster: &Roster) -> Vec<usize> {
+        list_rows::rows(roster, &self.folds, true).chats().collect()
+    }
+
+    /// Opens the "n done" of the chat kept as `id` in the list, or
+    /// closes it if it is open.
+    pub(super) fn toggle_done(&mut self, id: ChatId) {
+        self.folds.toggle_done(id);
+    }
+
     /// The panel of the chat shown, at the window's right: at its head,
     /// the button that opens the list of the project's chats, naming the
     /// chat shown, and the button that folds the panel; under it, the pill
     /// of the agent and the settings of the chat; then its conversation,
     /// under the list while it is open.
-    pub(super) fn render_panel(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = self.roster.shown().and_then(Chat::view).cloned();
+    pub(super) fn render(
+        &self,
+        roster: &Roster,
+        window: &Window,
+        cx: &mut Context<Workspace>,
+    ) -> impl IntoElement {
+        let view = roster.shown().and_then(Chat::view).cloned();
         let settings = view
             .as_ref()
             .and_then(|view| view.update(cx, |view, cx| view.render_settings(cx)));
@@ -62,16 +249,22 @@ impl Workspace {
                 .text_color(rgb(FAINT))
                 .flex_col()
                 .gap(px(GAP))
-                .child(if self.chats(self.roster.chosen).next().is_some() {
-                    "Choose a chat from the list above."
-                } else {
-                    "No chat here yet: the list above opens one."
-                })
+                .child(
+                    if roster
+                        .chats
+                        .iter()
+                        .any(|chat| chat.project == roster.chosen)
+                    {
+                        "Choose a chat from the list above."
+                    } else {
+                        "No chat here yet: the list above opens one."
+                    },
+                )
                 .into_any_element(),
         };
         card()
             .debug_selector(|| "chat-panel".to_owned())
-            .track_focus(&self.chat_card)
+            .track_focus(&self.card)
             .relative()
             .child(hints::part(Part::Chat))
             .w(px(crate::widths::drawn(cx).chat))
@@ -86,7 +279,7 @@ impl Workspace {
                     .items_center()
                     .gap_1()
                     .p(px(6.))
-                    .child(self.render_switcher(cx))
+                    .child(self.render_switcher(roster, cx))
                     .child(
                         div()
                             .id("fold-chat")
@@ -104,7 +297,8 @@ impl Workspace {
                             .tooltip(tip(format!("Fold the chat ({key})")))
                             .child("›")
                             .on_hint_click(cx.listener(|workspace, _, window, cx| {
-                                workspace.fold(true, window, cx);
+                                workspace.panel.fold(true, cx);
+                                window.focus(&workspace.focus_handle(cx));
                             })),
                     ),
             )
@@ -124,9 +318,12 @@ impl Workspace {
                     .border_t_1()
                     .border_color(rgb(BORDER))
                     .child(body)
-                    .children(self.is_switching().then(|| self.render_list(window, cx))),
+                    .children(
+                        self.is_switching()
+                            .then(|| self.render_list(roster, window, cx)),
+                    ),
             )
-            .children(keys_edge(&self.chat_card, window, cx))
+            .children(keys_edge(&self.card, window, cx))
     }
 
     /// The button at the head of the panel that opens the list of the
@@ -134,13 +331,12 @@ impl Workspace {
     /// list names it, or the input that renames it, and how many of the
     /// project's other chats need the human, as the bell counts them. A double click renames
     /// the chat shown, and the right button opens its menu.
-    fn render_switcher(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let shown = self.roster.chats.shown_index();
-        let others: Vec<Needs> = self
-            .roster
+    fn render_switcher(&self, roster: &Roster, cx: &mut Context<Workspace>) -> Stateful<Div> {
+        let shown = roster.chats.shown_index();
+        let others: Vec<Needs> = roster
             .waits()
             .into_iter()
-            .filter(|(chat, _)| chat.project == self.roster.chosen)
+            .filter(|(chat, _)| chat.project == roster.chosen)
             .map(|(_, needs)| needs)
             .collect();
         let asking = others.contains(&Needs::Asks);
@@ -168,30 +364,30 @@ impl Workspace {
                         workspace.rename(index, window, cx);
                     }
                     _ => {
-                        workspace.toggle_list();
+                        workspace.panel.toggle_list();
                         // The keyboard stays in the chat's input.
                         window.focus(&workspace.focus_handle(cx));
                         cx.notify();
                     }
                 },
             ))
-            .when_some(self.roster.shown().map(Chat::key), |button, key| {
+            .when_some(roster.shown().map(Chat::key), |button, key| {
                 button.on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |workspace, event: &MouseDownEvent, _, cx| {
-                        workspace.menu = Some((event.position, key));
+                        workspace.panel.menu = Some((event.position, key));
                         cx.notify();
                     }),
                 )
             })
-            .map(|button| match self.roster.shown() {
+            .map(|button| match roster.shown() {
                 Some(chat) => {
                     let name = self.render_name(chat, true, cx);
                     // A chat an agent opened: the list shows it under
                     // the chat that opened it, which the head cannot.
-                    let opened = (self.roster.depth(chat) > 0)
-                        .then(|| small("↳", "shown-opened".to_owned()));
-                    let branch = self.roster.branch_of(chat, cx);
+                    let opened =
+                        (roster.depth(chat) > 0).then(|| small("↳", "shown-opened".to_owned()));
+                    let branch = roster.branch_of(chat, cx);
                     button
                         .children(opened)
                         .children(render_marks(chat, "shown", name, branch))
@@ -235,11 +431,16 @@ impl Workspace {
     /// that opens another chat in the project, then "Resolved", if a chat
     /// of it is settled, and "Archived" at its foot, if the human
     /// archived a chat.
-    fn render_list(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let chosen = self.roster.chosen;
-        let folder = self.roster.projects[chosen].folder.clone();
-        let listed = self.list_rows();
-        let picked = self.list.picked(listed.rows.len(), window);
+    fn render_list(
+        &self,
+        roster: &Roster,
+        window: &Window,
+        cx: &mut Context<Workspace>,
+    ) -> impl IntoElement + use<> {
+        let chosen = roster.chosen;
+        let folder = roster.projects[chosen].folder.clone();
+        let listed = self.rows(roster);
+        let picked = self.picker.picked(listed.rows.len(), window);
         let mut rows: Vec<Stateful<Div>> = listed
             .rows
             .iter()
@@ -247,14 +448,14 @@ impl Workspace {
             .map(|(at, row)| {
                 match row {
                     ListRow::Chat { index, depth, fold } => {
-                        self.render_row(*index, *depth, fold.as_ref(), cx)
+                        self.render_row(roster, *index, *depth, fold.as_ref(), cx)
                     }
                     ListRow::Done {
                         under,
                         depth,
                         count,
                         open,
-                    } => self.render_done(*under, *depth, *count, *open, cx),
+                    } => Self::render_done(roster, *under, *depth, *count, *open, cx),
                 }
                 .when(picked == Some(at), |row| {
                     row.relative().child(crate::ui::picked(ROW_RADIUS))
@@ -265,7 +466,7 @@ impl Workspace {
         div()
             .id("chats")
             .when(crate::vim::mode(cx).is_some(), |list| {
-                list.track_focus(&self.list.focus).key_context(LIST)
+                list.track_focus(&self.picker.focus).key_context(LIST)
             })
             .debug_selector(|| "chats".to_owned())
             .child(hints::cover())
@@ -308,7 +509,7 @@ impl Workspace {
                     })),
             )
             .children(self.render_resolved(listed.settled, settled, cx))
-            .children(self.render_archived(cx))
+            .children(self.render_archived(roster, cx))
     }
 
     /// "Resolved", after the chats of the project chosen, if any top
@@ -318,7 +519,7 @@ impl Workspace {
         &self,
         count: usize,
         rows: Vec<Stateful<Div>>,
-        cx: &mut Context<Self>,
+        cx: &mut Context<Workspace>,
     ) -> Option<impl IntoElement + use<>> {
         if count == 0 {
             return None;
@@ -341,7 +542,7 @@ impl Workspace {
             .child(format!("Resolved ({count})"))
             .child(if open { "▴" } else { "▾" })
             .on_hint_click(cx.listener(|workspace, _, window, cx| {
-                workspace.folds.toggle_resolved();
+                workspace.panel.folds.toggle_resolved();
                 window.focus(&workspace.focus_handle(cx));
                 cx.notify();
             }));
@@ -368,18 +569,19 @@ impl Workspace {
     /// hides.
     fn render_row(
         &self,
+        roster: &Roster,
         index: usize,
         depth: u8,
         fold: Option<&Fold>,
-        cx: &mut Context<Self>,
+        cx: &mut Context<Workspace>,
     ) -> Stateful<Div> {
-        let chat = &self.roster.chats[index];
+        let chat = &roster.chats[index];
         let key = chat.key;
         let number = index + 1;
-        let shown = self.roster.chats.shown_index() == Some(index);
+        let shown = roster.chats.shown_index() == Some(index);
         let name = self.render_name(chat, false, cx);
         let below = match fold {
-            Some(Fold::Folded { below }) => Some(self.render_rollup(number, below)),
+            Some(Fold::Folded { below }) => Some(Self::render_rollup(roster, number, below)),
             Some(Fold::Open) | None => None,
         };
         div()
@@ -410,12 +612,12 @@ impl Workspace {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |workspace, event: &MouseDownEvent, _, cx| {
-                    workspace.menu = Some((event.position, key));
+                    workspace.panel.menu = Some((event.position, key));
                     cx.notify();
                 }),
             )
             .child(match fold {
-                Some(fold) => self.render_fold(index, matches!(fold, Fold::Open), cx),
+                Some(fold) => Self::render_fold(roster, index, matches!(fold, Fold::Open), cx),
                 None => div().flex_shrink_0().w(px(FOLD_WIDTH)).into_any_element(),
             })
             // A chat with no dot keeps its place, its name under the
@@ -429,7 +631,7 @@ impl Workspace {
                 chat,
                 &format!("chat-{number}"),
                 name,
-                self.roster.branch_of(chat, cx),
+                roster.branch_of(chat, cx),
             ))
             .children(below)
     }
@@ -437,9 +639,14 @@ impl Workspace {
     /// The mark at the start of the row of the chat at `index` that
     /// folds the chats under it, or shows them again, as `open` says:
     /// its click is not the row's, which shows the chat.
-    fn render_fold(&self, index: usize, open: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn render_fold(
+        roster: &Roster,
+        index: usize,
+        open: bool,
+        cx: &mut Context<Workspace>,
+    ) -> AnyElement {
         let number = index + 1;
-        let kept = self.roster.chats[index].kept();
+        let kept = roster.chats[index].kept();
         div()
             .id(("chat-fold", number))
             .debug_selector(move || format!("chat-{number}-fold"))
@@ -456,7 +663,7 @@ impl Workspace {
             .on_hint_click(cx.listener(move |workspace, _, window, cx| {
                 cx.stop_propagation();
                 if let Some(id) = kept {
-                    workspace.folds.toggle(id);
+                    workspace.panel.folds.toggle(id);
                 }
                 window.focus(&workspace.focus_handle(cx));
                 cx.notify();
@@ -468,10 +675,10 @@ impl Workspace {
     /// chats `below` it, at its right: the dots of those not marked
     /// done, the ones that want the human the soonest first, a few of
     /// them, and how many chats they all are.
-    fn render_rollup(&self, number: usize, below: &[usize]) -> Div {
+    fn render_rollup(roster: &Roster, number: usize, below: &[usize]) -> Div {
         let mut dots: Vec<(u32, bool, &'static str)> = below
             .iter()
-            .map(|index| &self.roster.chats[*index])
+            .map(|index| &roster.chats[*index])
             .filter(|chat| !chat.is_resolved())
             .filter_map(dot)
             .collect();
@@ -511,15 +718,15 @@ impl Workspace {
     /// it that are settled, which a click shows after it, or hides
     /// again, as `open` says.
     fn render_done(
-        &self,
+        roster: &Roster,
         under: usize,
         depth: u8,
         count: usize,
         open: bool,
-        cx: &mut Context<Self>,
+        cx: &mut Context<Workspace>,
     ) -> Stateful<Div> {
         let number = under + 1;
-        let kept = self.roster.chats[under].kept();
+        let kept = roster.chats[under].kept();
         div()
             .id(("chat-done", number))
             .debug_selector(move || format!("chat-{number}-done"))
@@ -540,7 +747,7 @@ impl Workspace {
             .child(if open { "▴" } else { "▾" })
             .on_hint_click(cx.listener(move |workspace, _, window, cx| {
                 if let Some(id) = kept {
-                    workspace.folds.toggle_done(id);
+                    workspace.panel.folds.toggle_done(id);
                 }
                 window.focus(&workspace.focus_handle(cx));
                 cx.notify();
@@ -550,17 +757,16 @@ impl Workspace {
     /// The panel folded to the window's right edge: the button that
     /// unfolds it, and a dot for each chat of the project chosen, which
     /// shows the chat.
-    pub(super) fn render_folded(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let chosen = self.roster.chosen;
-        let dots = self
-            .roster
+    pub(super) fn render_folded(roster: &Roster, cx: &mut Context<Workspace>) -> impl IntoElement {
+        let chosen = roster.chosen;
+        let dots = roster
             .chats
             .iter()
             .enumerate()
             .filter(|(_, chat)| chat.project == chosen)
             .map(|(index, chat)| {
                 let number = index + 1;
-                let shown = self.roster.chats.shown_index() == Some(index);
+                let shown = roster.chats.shown_index() == Some(index);
                 let (color, filled) =
                     dot(chat).map_or((BORDER_STRONG, false), |(color, filled, _)| (color, filled));
                 let circle = div().size(px(10.)).rounded_full();
@@ -623,14 +829,16 @@ impl Workspace {
                     .tooltip(tip(format!("Show the chat ({key})")))
                     .child("‹")
                     .on_hint_click(cx.listener(|workspace, _, window, cx| {
-                        workspace.fold(false, window, cx);
+                        workspace.panel.fold(false, cx);
+                        window.focus(&workspace.focus_handle(cx));
                     })),
             )
             .children(dots)
     }
+
     /// The name of `chat`, or, at the head of the panel, as `head` says,
     /// the input that renames it.
-    fn render_name(&self, chat: &Chat, head: bool, cx: &mut Context<Self>) -> Div {
+    fn render_name(&self, chat: &Chat, head: bool, cx: &mut Context<Workspace>) -> Div {
         match &self.renaming {
             Some((renaming, input, _)) if head && *renaming == chat.key => div()
                 .key_context(RENAMING)
@@ -644,10 +852,10 @@ impl Workspace {
                 // A click in the input stays there, not opening the list.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_action(cx.listener(|workspace, _: &CancelRename, window, cx| {
-                    workspace.end_renaming(false, window, cx);
+                    Self::end_renaming(workspace, false, window, cx);
                 }))
                 .on_mouse_down_out(cx.listener(|workspace, _, window, cx| {
-                    workspace.end_renaming(true, window, cx);
+                    Self::end_renaming(workspace, true, window, cx);
                 }))
                 .child(input.clone()),
             _ => div()
@@ -662,8 +870,12 @@ impl Workspace {
     /// "Archived" at the foot of the list of chats, if the human archived
     /// a chat, and under it, while it is open, the archived chats: each
     /// with its project's name, brought back by a click.
-    fn render_archived(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        if self.roster.archived.is_empty() {
+    fn render_archived(
+        &self,
+        roster: &Roster,
+        cx: &mut Context<Workspace>,
+    ) -> Option<impl IntoElement + use<>> {
+        if roster.archived.is_empty() {
             return None;
         }
         let open = self.archived_open;
@@ -681,15 +893,14 @@ impl Workspace {
             .text_color(rgb(FAINT))
             .cursor_pointer()
             .hover(|style| style.bg(rgb(HOVER)).text_color(rgb(FOREGROUND)))
-            .child(format!("Archived ({})", self.roster.archived.len()))
+            .child(format!("Archived ({})", roster.archived.len()))
             .child(if open { "▴" } else { "▾" })
             .on_hint_click(cx.listener(|workspace, _, window, cx| {
-                workspace.archived_open = !workspace.archived_open;
+                workspace.panel.archived_open = !workspace.panel.archived_open;
                 window.focus(&workspace.focus_handle(cx));
                 cx.notify();
             }));
-        let rows = self
-            .roster
+        let rows = roster
             .archived
             .iter()
             .enumerate()
@@ -723,11 +934,11 @@ impl Workspace {
                             .flex_shrink_0()
                             .text_size(px(11.))
                             .text_color(rgb(FAINT))
-                            .child(self.roster.projects[chat.project].name.clone()),
+                            .child(roster.projects[chat.project].name.clone()),
                     )
-                    .on_hint_click(cx.listener(move |workspace, _, window, cx| {
-                        workspace.archived_open = false;
-                        workspace.unarchive(index, window, cx);
+                    .on_hint_click(cx.listener(move |workspace, _, _, _| {
+                        workspace.panel.archived_open = false;
+                        workspace.panel.unarchive(&workspace.roster, index);
                     }))
             })
             .collect::<Vec<_>>();
@@ -747,12 +958,15 @@ impl Workspace {
     }
 
     /// The menu of the right button on a chat, if it is open.
-    pub(super) fn render_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+    pub(super) fn render_menu(
+        &self,
+        roster: &Roster,
+        cx: &mut Context<Workspace>,
+    ) -> Option<impl IntoElement + use<>> {
         let (at, key) = self.menu?;
-        let index = self.roster.index_of(key)?;
-        let saves_to_wiki = self.roster.saves_to_wiki(index);
-        let resolved = self
-            .roster
+        let index = roster.index_of(key)?;
+        let saves_to_wiki = roster.saves_to_wiki(index);
+        let resolved = roster
             .chats
             .get(index)
             .is_some_and(super::Chat::is_resolved);
@@ -760,7 +974,7 @@ impl Workspace {
         let menu = crate::ui::menu::menu()
             .min_w(px(160.))
             .on_mouse_down_out(cx.listener(|workspace, _, _, cx| {
-                workspace.menu = None;
+                workspace.panel.menu = None;
                 cx.notify();
             }))
             .child(item("rename-chat", "Rename").on_hint_click(
@@ -769,7 +983,9 @@ impl Workspace {
             .when(saves_to_wiki, |menu| {
                 menu.child(
                     item("save-to-wiki", "Save to wiki").on_hint_click(cx.listener(
-                        move |workspace, _, window, cx| workspace.save_to_wiki(index, window, cx),
+                        move |workspace, _, window, cx| {
+                            Self::save_to_wiki(workspace, index, window, cx);
+                        },
                     )),
                 )
             })
@@ -787,6 +1003,62 @@ impl Workspace {
                 cx.listener(move |workspace, _, window, cx| workspace.archive(index, window, cx)),
             ));
         Some(deferred(anchored().position(at).child(menu)).with_priority(2))
+    }
+
+    /// Closes the input that renames a chat, naming the chat what it holds
+    /// when `keep` says to and it holds a name, and gives the keyboard
+    /// back to the chat shown.
+    pub(super) fn end_renaming(
+        workspace: &mut Workspace,
+        keep: bool,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        let Some((key, input, _)) = workspace.panel.renaming.take() else {
+            return;
+        };
+        let name = input.read(cx).text().trim().to_owned();
+        if keep && !name.is_empty() && workspace.roster.name(key, &name) {
+            // Named at once, as the daemon will.
+            workspace.panel.link.send(ToDaemon::Rename { key, name });
+            workspace.staging.tell_names(&workspace.roster);
+        }
+        window.focus(&workspace.focus_handle(cx));
+        cx.notify();
+    }
+
+    /// Shows the chat at `index`, and asks its agent, in the human's
+    /// place, to keep what the chat learned in the human's wiki, as their
+    /// workflow says to (see [`coxd::workflow::WIKI_SAVE`]).
+    fn save_to_wiki(
+        workspace: &mut Workspace,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        workspace.panel.menu = None;
+        if !workspace.roster.saves_to_wiki(index) {
+            return;
+        }
+        workspace.show(index, window, cx);
+        if let Some(chat) = workspace.roster.chats.get(index) {
+            workspace
+                .panel
+                .link
+                .send(ToDaemon::SaveToWiki { key: chat.key });
+        }
+        cx.notify();
+    }
+
+    /// Brings the archived chat at `index` among the archived of `roster`
+    /// back to the list, where it is shown once the daemon lists it.
+    fn unarchive(&self, roster: &Roster, index: usize) {
+        if let Some(chat) = roster.archived.get(index) {
+            self.link.send(ToDaemon::Archive {
+                key: chat.key,
+                archived: false,
+            });
+        }
     }
 }
 

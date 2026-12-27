@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use cox_core::tabs::{KeptTabs, TabId};
-use gpui::{App, Context, FocusHandle, SharedString, Subscription, Task, Window};
+use gpui::{App, Context, Div, FocusHandle, SharedString, Subscription, Task, Window, prelude::*};
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::roster::Roster;
@@ -19,10 +19,12 @@ use crate::chat::view::{OpenLink, StageView};
 use crate::stage::Stage;
 use crate::stage::changes::{CompareWith, ShowTurn};
 use crate::stage::owners::ShowChat;
+use crate::ui::{card, keys_edge};
+use crate::vim::Region;
 use coxd::agent::mcp::ToolRequest;
 use coxd::chat::conversation::State;
 use coxd::daemon::Link;
-use coxd::daemon::wire::{FromDaemon, StageAsk, ToDaemon, Unlooked};
+use coxd::daemon::wire::{FromDaemon, ProjectRow, StageAsk, ToDaemon, Unlooked};
 
 /// A chat's stage, and what it hears of the agent's tools through.
 struct Staged {
@@ -61,7 +63,7 @@ pub(super) struct Staging {
     running: HashMap<u64, Task<()>>,
     /// The link the human clicked in the standing thread, with what had
     /// the keyboard if the float had it, until the stage it opens on is
-    /// made (see [`thread_links`]).
+    /// made (see [`super::thread_links`]).
     thread_link: Option<(String, Option<FocusHandle>)>,
     /// Show the chat of a stage's tab that the human asks a stage to.
     shows_chats: Vec<Subscription>,
@@ -69,12 +71,15 @@ pub(super) struct Staging {
     /// them as the list changes, for the stages never to read the
     /// workspace, which may be updating as it asks them something.
     chat_names: Rc<RefCell<HashMap<u64, SharedString>>>,
+    /// What the stage's card holds, for its edge while it has the
+    /// keyboard.
+    card: FocusHandle,
 }
 
 impl Staging {
     /// No stage yet, of those `stages` makes, which tell the daemon
     /// through `link`.
-    pub(super) fn new(link: Link, stages: Rc<dyn Stages>) -> Self {
+    pub(super) fn new(link: Link, stages: Rc<dyn Stages>, cx: &mut App) -> Self {
         Self {
             link,
             stages,
@@ -87,6 +92,7 @@ impl Staging {
             thread_link: None,
             shows_chats: Vec::new(),
             chat_names: Rc::default(),
+            card: cx.focus_handle(),
         }
     }
 }
@@ -231,7 +237,7 @@ impl Staging {
         let Ok(stage) = made.view.downcast::<Stage>() else {
             return;
         };
-        let wrote = Workspace::wrote_in(folder.clone(), cx);
+        let wrote = Self::wrote_in(folder.clone(), cx);
         let link = self.link.clone();
         let keep: crate::stage::Keep = Rc::new(move |tabs: &KeptTabs<u64>| {
             link.send(ToDaemon::Tabs {
@@ -585,6 +591,165 @@ impl Staging {
         self.sight(roster, cx);
     }
 
+    /// Tells the stages' Activity pages what the agent of the chat `key`
+    /// does now, as its view has the conversation (see
+    /// [`crate::stage::commands`]).
+    pub(super) fn tell_commands(roster: &Roster, key: u64, cx: &App) {
+        let Some(chat) = roster.chat(key) else {
+            return;
+        };
+        let Some(view) = &chat.view else {
+            return;
+        };
+        let entries = view.read(cx).conversation().entries();
+        crate::stage::commands::tell(crate::stage::commands::Chat::of(key, entries));
+    }
+
+    /// Tells the stages' Activity pages of every chat with a view, as the
+    /// list of chats changed, having the conversation of each chat at
+    /// work, or that asks the human something, told, for the pages to show
+    /// what it runs and asks while no one looks at it.
+    pub(super) fn follow_commands(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
+        let unseen: Vec<u64> = workspace
+            .roster
+            .chats
+            .iter()
+            .filter(|chat| chat.view.is_none())
+            .filter(|chat| matches!(chat.state, State::Busy | State::Checking | State::Asking))
+            .map(|chat| chat.key)
+            .collect();
+        for key in unseen {
+            workspace.view(key, cx);
+        }
+        let keys: Vec<u64> = workspace
+            .roster
+            .chats
+            .iter()
+            .chain(&workspace.roster.archived)
+            .map(|chat| chat.key)
+            .collect();
+        crate::stage::commands::keep(&keys);
+        for &key in &keys {
+            Self::tell_commands(&workspace.roster, key, cx);
+        }
+    }
+
+    /// Tells the stage of the chat `key`, if it has one, that the chat is
+    /// shown.
+    pub(super) fn shows(roster: &Roster, key: u64, cx: &mut App) {
+        if let Some(stage) = roster
+            .chat(key)
+            .and_then(Chat::view)
+            .and_then(|view| view.read(cx).stage())
+        {
+            stage.update(cx, |stage, cx| stage.showing(key, cx));
+        }
+    }
+
+    /// Does `act` on the stage in the middle of the window, which opens.
+    pub(super) fn on_centered(
+        &self,
+        roster: &Roster,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+        act: impl FnOnce(&mut Stage, &mut Window, &mut Context<Stage>),
+    ) {
+        if let Some(stage) = self
+            .centered(roster)
+            .and_then(|stage| stage.view.clone().downcast::<Stage>().ok())
+        {
+            stage.update(cx, |stage, cx| act(stage, window, cx));
+        }
+    }
+
+    /// Lets go of the stages of the projects whose folders moved, or that
+    /// were deleted, as `projects` lists them now, with the chats' hold on
+    /// them, so that each chat gets the stage of where its project is now,
+    /// as the daemon tells it its tabs again.
+    pub(super) fn forget_moved(&mut self, roster: &Roster, projects: &[ProjectRow]) {
+        // A project deleted is gone from where it was too.
+        let moved: Vec<(usize, PathBuf)> = roster
+            .projects
+            .iter()
+            .enumerate()
+            .filter(|(_, project)| project.id.is_some() && !project.deleted)
+            .filter_map(|(index, project)| {
+                let now = projects.get(index).filter(|row| row.id == project.id)?;
+                (now.folder != project.folder || now.deleted)
+                    .then(|| (index, project.folder.clone()))
+            })
+            .collect();
+        for (index, from) in moved {
+            let keys: Vec<u64> = roster
+                .chats
+                .iter()
+                .chain(&roster.archived)
+                .filter(|chat| chat.project == index && roster.stage_folder_of(chat) == from)
+                .map(|chat| chat.key)
+                .collect();
+            self.forget(&from, keys);
+        }
+    }
+
+    /// What tells the stage of `folder` which files the agents of its
+    /// chats wrote: of the chats whose conversations are read, as those
+    /// the window showed.
+    fn wrote_in(folder: PathBuf, cx: &Context<Workspace>) -> crate::stage::tree::Wrote {
+        let workspace = cx.entity().downgrade();
+        Rc::new(move |cx: &App| {
+            let Some(workspace) = workspace.upgrade() else {
+                return Vec::new();
+            };
+            let workspace = workspace.read(cx);
+            workspace
+                .roster
+                .chats
+                .iter()
+                .filter(|chat| workspace.roster.stage_folder_of(chat) == folder)
+                .filter_map(|chat| {
+                    let view = chat.view.as_ref()?.read(cx);
+                    let written = cox_core::entry::written(view.conversation().entries());
+                    Some((chat.key, written))
+                })
+                .collect()
+        })
+    }
+
+    /// The stage of the chat shown, or an empty card until it has one.
+    pub(super) fn render(&self, roster: &Roster, window: &Window, cx: &App) -> Div {
+        card()
+            .track_focus(&self.card)
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .map(|card| match self.centered(roster) {
+                Some(stage) => card
+                    .debug_selector(|| "stage-panel".to_owned())
+                    .child(stage.view.clone()),
+                None => card,
+            })
+            // Round the column of tabs instead, while it has the keyboard.
+            .children(
+                keys_edge(&self.card, window, cx)
+                    .filter(|_| Region::of(&window.context_stack()) != Region::Tabs),
+            )
+    }
+
+    /// Asks `tabs`, as Vim's keys do, of the stage in the middle of the
+    /// window.
+    pub(super) fn by_keys(
+        &self,
+        roster: &Roster,
+        tabs: crate::stage::Tabs,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(stage) = self.centered(roster) {
+            (stage.by_keys)(tabs, window, cx);
+        }
+    }
+
     /// Lets go of the stage of `folder`, made or asked for, and of the
     /// hold the chats `keys` have on it.
     pub(super) fn forget(&mut self, folder: &Path, keys: impl IntoIterator<Item = u64>) {
@@ -621,91 +786,5 @@ impl Workspace {
     #[must_use]
     pub fn chat_names(&self) -> crate::stage::owners::Names {
         self.staging.chat_names()
-    }
-
-    /// Carries out what the daemon asks of a chat's stage (see
-    /// [`Staging::ask_stage`]), giving the chat its view while its stage
-    /// is not made, which what is asked waits for.
-    pub(super) fn ask_stage(
-        &mut self,
-        asked: FromDaemon,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(key) = self.staging.ask_stage(&self.roster, asked, window, cx) {
-            self.view(key, cx);
-        }
-    }
-
-    /// Tells the stages' Activity pages what the agent of the chat `key`
-    /// does now, as its view has the conversation (see
-    /// [`crate::stage::commands`]).
-    pub(super) fn tell_commands(&self, key: u64, cx: &App) {
-        let Some(chat) = self.roster.chat(key) else {
-            return;
-        };
-        let Some(view) = &chat.view else {
-            return;
-        };
-        let entries = view.read(cx).conversation().entries();
-        crate::stage::commands::tell(crate::stage::commands::Chat::of(key, entries));
-    }
-
-    /// Tells the stages' Activity pages of every chat with a view, as the
-    /// list of chats changed, having the conversation of each chat at
-    /// work, or that asks the human something, told, for the pages to show
-    /// what it runs and asks while no one looks at it.
-    pub(super) fn follow_commands(&mut self, cx: &mut Context<Self>) {
-        let unseen: Vec<u64> = self
-            .roster
-            .chats
-            .iter()
-            .filter(|chat| chat.view.is_none())
-            .filter(|chat| matches!(chat.state, State::Busy | State::Checking | State::Asking))
-            .map(|chat| chat.key)
-            .collect();
-        for key in unseen {
-            self.view(key, cx);
-        }
-        let keys: Vec<u64> = self
-            .roster
-            .chats
-            .iter()
-            .chain(&self.roster.archived)
-            .map(|chat| chat.key)
-            .collect();
-        crate::stage::commands::keep(&keys);
-        for &key in &keys {
-            self.tell_commands(key, cx);
-        }
-    }
-
-    /// Tells the stage of the chat `key`, if it has one, that the chat is
-    /// shown.
-    pub(super) fn stage_shows(&self, key: u64, cx: &mut Context<Self>) {
-        if let Some(stage) = self
-            .roster
-            .chat(key)
-            .and_then(Chat::view)
-            .and_then(|view| view.read(cx).stage())
-        {
-            stage.update(cx, |stage, cx| stage.showing(key, cx));
-        }
-    }
-
-    /// Does `act` on the stage in the middle of the window, which opens.
-    pub(super) fn on_stage(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        act: impl FnOnce(&mut Stage, &mut Window, &mut Context<Stage>),
-    ) {
-        if let Some(stage) = self
-            .staging
-            .centered(&self.roster)
-            .and_then(|stage| stage.view.clone().downcast::<Stage>().ok())
-        {
-            stage.update(cx, |stage, cx| act(stage, window, cx));
-        }
     }
 }

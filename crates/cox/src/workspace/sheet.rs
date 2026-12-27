@@ -1,13 +1,13 @@
 //! The sheet over the window the human drags a region of the screen on.
 
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, MouseButton, MouseDownEvent, Pixels, Point,
-    Window, deferred, div, prelude::*, px, rgb,
+    Context, Entity, FocusHandle, Focusable, MouseButton, MouseDownEvent, Pixels, Point, Window,
+    deferred, div, prelude::*, px, rgb,
 };
 
 use std::rc::Rc;
 
-use super::{Chat, Workspace};
+use super::{Workspace, handing};
 use crate::chat::region::{self, CancelRegion};
 use crate::chat::view::{ChatView, LayRegion};
 use coxd::theme::{ACCENT, BORDER_STRONG, FAINT, RAISED};
@@ -15,49 +15,41 @@ use coxd::theme::{ACCENT, BORDER_STRONG, FAINT, RAISED};
 /// The sheet over the window the human drags a region on: where the drag
 /// started, if it has, where the mouse is, and the chat the region is
 /// for, whose input gets the keyboard back.
-pub(super) struct Sheet {
+struct Laid {
     from: Option<Point<Pixels>>,
     to: Point<Pixels>,
     focus: FocusHandle,
     chat: Entity<ChatView>,
 }
 
-impl Workspace {
-    /// The chat that takes what the human hands with a key, which says
-    /// no chat: the standing thread while its float has the keyboard, or
-    /// else the chat shown.
-    pub(super) fn handed_to(&self, window: &Window, cx: &App) -> Option<Entity<ChatView>> {
-        let thread = self.float.view();
-        thread
-            .filter(|_| self.float.has_keyboard(window, cx))
-            .or_else(|| self.roster.shown().and_then(Chat::view))
-            .cloned()
-    }
+/// The sheet over the window the human drags a region on, for a chat,
+/// while it is laid.
+#[derive(Default)]
+pub(crate) struct Sheet {
+    laid: Option<Laid>,
+}
 
+impl Sheet {
     /// What a chat's view lays the sheet with, for itself, as its
     /// "▭ region" is pressed.
-    pub(crate) fn lays_region(cx: &Context<Self>) -> LayRegion {
+    pub(crate) fn lays(cx: &Context<Workspace>) -> LayRegion {
         let workspace = cx.weak_entity();
         Rc::new(move |chat, window, cx| {
-            let _ = workspace.update(cx, |workspace, cx| workspace.lay_sheet(chat, window, cx));
+            let _ = workspace.update(cx, |workspace, cx| workspace.region.lay(chat, window, cx));
         })
     }
 
     /// Lays the sheet over the window, for the human to drag a region of
-    /// it for the chat that takes what they hand with a key, when there
-    /// is one.
-    pub(super) fn lay_sheet_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(chat) = self.handed_to(window, cx) {
-            self.lay_sheet(chat, window, cx);
-        }
-    }
-
-    /// Lays the sheet over the window, for the human to drag a region of
     /// it for `chat`.
-    fn lay_sheet(&mut self, chat: Entity<ChatView>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn lay(
+        &mut self,
+        chat: Entity<ChatView>,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
         let focus = cx.focus_handle();
         window.focus(&focus);
-        self.region = Some(Sheet {
+        self.laid = Some(Laid {
             from: None,
             to: window.mouse_position(),
             focus,
@@ -67,25 +59,18 @@ impl Workspace {
     }
 
     /// Takes the sheet away, with no region.
-    fn lift_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(sheet) = self.region.take() {
+    fn lift(&mut self, window: &mut Window, cx: &mut Context<Workspace>) {
+        if let Some(sheet) = self.laid.take() {
             window.focus(&sheet.chat.read(cx).input().focus_handle(cx));
             cx.notify();
-        }
-    }
-
-    /// Gives the keyboard to the input of the chat shown.
-    pub(super) fn give_back_keys(&self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(view) = self.roster.shown().and_then(Chat::view) {
-            window.focus(&view.read(cx).input().focus_handle(cx));
         }
     }
 
     /// The drag ended at `at`: the region it covers goes to the chat the
     /// sheet was laid for, which has the keyboard again, once its picture
     /// is taken, if it is big enough to be one.
-    fn drop_sheet(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(sheet) = self.region.take() else {
+    fn drop(&mut self, at: Point<Pixels>, window: &mut Window, cx: &mut Context<Workspace>) {
+        let Some(sheet) = self.laid.take() else {
             return;
         };
         window.focus(&sheet.chat.read(cx).input().focus_handle(cx));
@@ -98,7 +83,7 @@ impl Workspace {
         cx.spawn_in(window, async move |workspace, cx| {
             let attachment = taken.await;
             let _ = workspace.update_in(cx, |workspace, window, cx| {
-                workspace.give(&sheet.chat, vec![attachment], window, cx);
+                handing::give(workspace, &sheet.chat, vec![attachment], window, cx);
             });
         })
         .detach();
@@ -107,8 +92,8 @@ impl Workspace {
     /// The sheet, while it is laid: the window dimmed but for the region
     /// dragged, and what to do on it, over all else that lies over the
     /// window, as the standing thread's float, but the hints' labels.
-    pub(super) fn render_sheet(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let sheet = self.region.as_ref()?;
+    pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Option<impl IntoElement + use<>> {
+        let sheet = self.laid.as_ref()?;
         let dragged = sheet.from.and_then(|from| region::between(from, sheet.to));
         let hint = format!(
             "Drag over what to hand the chat · Escape gives up · {}",
@@ -122,7 +107,7 @@ impl Workspace {
                     .key_context(region::KEY_CONTEXT)
                     .track_focus(&sheet.focus)
                     .on_action(cx.listener(|workspace, _: &CancelRegion, window, cx| {
-                        workspace.lift_sheet(window, cx);
+                        workspace.region.lift(window, cx);
                     }))
                     .absolute()
                     .top_0()
@@ -134,7 +119,7 @@ impl Workspace {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|workspace, event: &MouseDownEvent, _, cx| {
-                            if let Some(sheet) = &mut workspace.region {
+                            if let Some(sheet) = &mut workspace.region.laid {
                                 sheet.from = Some(event.position);
                                 sheet.to = event.position;
                                 cx.notify();
@@ -143,7 +128,7 @@ impl Workspace {
                     )
                     .on_mouse_move(
                         cx.listener(|workspace, event: &gpui::MouseMoveEvent, _, cx| {
-                            if let Some(sheet) = &mut workspace.region {
+                            if let Some(sheet) = &mut workspace.region.laid {
                                 sheet.to = event.position;
                                 cx.notify();
                             }
@@ -152,12 +137,12 @@ impl Workspace {
                     .on_mouse_up(
                         MouseButton::Left,
                         cx.listener(|workspace, event: &gpui::MouseUpEvent, window, cx| {
-                            workspace.drop_sheet(event.position, window, cx);
+                            workspace.region.drop(event.position, window, cx);
                         }),
                     )
                     .on_mouse_down(
                         MouseButton::Right,
-                        cx.listener(|workspace, _, window, cx| workspace.lift_sheet(window, cx)),
+                        cx.listener(|workspace, _, window, cx| workspace.region.lift(window, cx)),
                     )
                     .child(
                         div()

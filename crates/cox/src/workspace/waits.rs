@@ -9,8 +9,8 @@
 //! name, or on Open, shows it.
 
 use gpui::{
-    AnyElement, App, Context, Focusable as _, Window, actions, anchored, deferred, div, point,
-    prelude::*, px, rgb,
+    AnyElement, App, Context, FocusHandle, Focusable as _, Window, actions, anchored, deferred,
+    div, point, prelude::*, px, rgb,
 };
 
 use super::roster::Roster;
@@ -86,7 +86,7 @@ impl Chat {
 impl Workspace {
     /// The chats that need the human, but the one shown, each with what,
     /// those that ask first, each kind in the order of the list (see
-    /// [`Self::rings`]).
+    /// [`Roster::rings`]).
     #[must_use]
     pub fn waits(&self) -> Vec<(&Chat, Needs)> {
         self.roster.waits()
@@ -95,102 +95,139 @@ impl Workspace {
     /// Whether the list of what waits for the human is open.
     #[must_use]
     pub fn waits_open(&self) -> bool {
-        self.waits.is_some()
-    }
-
-    /// Opens the list of the chats that need the human, with the keyboard
-    /// in it, while any does.
-    pub(super) fn open_waits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.waits.is_some() {
-            return;
-        }
-        let focus = cx.focus_handle();
-        window.focus(&focus);
-        self.waits = Some(focus);
-        self.follow_waits(window, cx);
-        cx.notify();
+        self.waits.is_open()
     }
 
     /// Whether the keyboard is in the list, while it is open.
     #[must_use]
     pub fn keys_in_waits(&self, window: &Window, cx: &App) -> bool {
-        self.waits
+        self.waits.has_keys(window, cx)
+    }
+}
+
+/// The list of what waits for the human, beside the rail, over the
+/// window.
+#[derive(Default)]
+pub(super) struct Waits {
+    /// Where the list's keys go, while it is open.
+    focus: Option<FocusHandle>,
+}
+
+impl Waits {
+    /// Opens the list of the chats that need the human, with the keyboard
+    /// in it, while any does.
+    pub(super) fn open(
+        workspace: &mut Workspace,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        if workspace.waits.focus.is_some() {
+            return;
+        }
+        let focus = cx.focus_handle();
+        window.focus(&focus);
+        workspace.waits.focus = Some(focus);
+        Self::follow(workspace, window, cx);
+        cx.notify();
+    }
+
+    /// Whether the list is open.
+    pub(super) fn is_open(&self) -> bool {
+        self.focus.is_some()
+    }
+
+    /// Whether the keyboard is in the list, while it is open.
+    pub(super) fn has_keys(&self, window: &Window, cx: &App) -> bool {
+        self.focus
             .as_ref()
             .is_some_and(|focus| focus.contains_focused(window, cx))
     }
 
     /// Whether the keyboard is in the input of a chat not shown, where a
     /// card answered in the list leaves it.
-    fn keys_unseen(&self, window: &Window, cx: &App) -> bool {
-        let shown = self.roster.shown().map(Chat::key);
-        self.roster
-            .chats
-            .iter()
-            .chain(&self.roster.archived)
-            .any(|chat| {
-                Some(chat.key) != shown
-                    && chat.view.as_ref().is_some_and(|view| {
-                        view.read(cx).input().focus_handle(cx).is_focused(window)
-                    })
-            })
+    fn keys_unseen(roster: &Roster, window: &Window, cx: &App) -> bool {
+        let shown = roster.shown().map(Chat::key);
+        roster.chats.iter().chain(&roster.archived).any(|chat| {
+            Some(chat.key) != shown
+                && chat
+                    .view
+                    .as_ref()
+                    .is_some_and(|view| view.read(cx).input().focus_handle(cx).is_focused(window))
+        })
     }
 
     /// Closes the list, giving the keyboard back to the chat shown if the
     /// list had it, or a chat not shown has it.
-    pub(super) fn close_waits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.waits.is_none() {
+    pub(super) fn close(
+        workspace: &mut Workspace,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        if workspace.waits.focus.is_none() {
             return;
         }
-        if self.keys_in_waits(window, cx) || self.keys_unseen(window, cx) {
-            self.give_back_keys(window, cx);
+        // The keyboard goes back to the input of the chat shown.
+        let held = workspace.waits.has_keys(window, cx)
+            || Self::keys_unseen(&workspace.roster, window, cx);
+        if held && let Some(view) = workspace.roster.shown().and_then(Chat::view) {
+            window.focus(&view.read(cx).input().focus_handle(cx));
         }
-        self.waits = None;
+        workspace.waits.focus = None;
         cx.notify();
     }
 
     /// Follows the chats, while the list is open: each in it gets a view,
     /// for its card to be drawn, and the list closes once none needs the
     /// human.
-    pub(super) fn follow_waits(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.waits.is_none() {
+    pub(super) fn follow(
+        workspace: &mut Workspace,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        if workspace.waits.focus.is_none() {
             return;
         }
-        let keys: Vec<u64> = self
+        let keys: Vec<u64> = workspace
             .roster
             .waits()
             .iter()
             .map(|(chat, _)| chat.key)
             .collect();
         if keys.is_empty() {
-            self.close_waits(window, cx);
+            Self::close(workspace, window, cx);
             return;
         }
         for key in keys {
-            self.view(key, cx);
+            workspace.view(key, cx);
         }
-        if self.keys_unseen(window, cx)
-            && let Some(focus) = &self.waits
+        if Self::keys_unseen(&workspace.roster, window, cx)
+            && let Some(focus) = &workspace.waits.focus
         {
             window.focus(focus);
         }
     }
 
     /// Shows the chat `key`, closing the list.
-    fn open_waiting(&mut self, key: u64, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_waits(window, cx);
-        self.reveal(key, window, cx);
+    fn open_waiting(
+        workspace: &mut Workspace,
+        key: u64,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        Self::close(workspace, window, cx);
+        workspace.reveal(key, window, cx);
     }
 
     /// The list of what waits for the human, beside the rail, while it is
     /// open.
-    pub(super) fn render_waits(
+    pub(super) fn render(
         &self,
+        roster: &Roster,
         window: &Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<Workspace>,
     ) -> Option<impl IntoElement + use<>> {
-        let focus = self.waits.as_ref()?;
-        let rows: Vec<AnyElement> = self
-            .roster
+        let focus = self.focus.as_ref()?;
+        let rows: Vec<AnyElement> = roster
             .waits()
             .into_iter()
             .enumerate()
@@ -198,7 +235,7 @@ impl Workspace {
                 let parting = (at > 0).then(|| crate::ui::menu::parting().into_any_element());
                 parting
                     .into_iter()
-                    .chain([self.render_waiting(chat, needs, cx)])
+                    .chain([Self::render_waiting(roster, chat, needs, cx)])
             })
             .collect();
         let height = window.viewport_size().height - px(GAP * 2.);
@@ -208,10 +245,10 @@ impl Workspace {
             .track_focus(focus)
             .key_context(WAITS)
             .on_action(cx.listener(|workspace, _: &Close, window, cx| {
-                workspace.close_waits(window, cx);
+                Self::close(workspace, window, cx);
             }))
             .on_mouse_down_out(cx.listener(|workspace, _, window, cx| {
-                workspace.close_waits(window, cx);
+                Self::close(workspace, window, cx);
             }))
             .w(px(WIDTH))
             .max_h(height)
@@ -240,9 +277,14 @@ impl Workspace {
     /// The row of `chat`, which needs the human as `needs` says: its
     /// name, which shows it, and its project's, over the card it asks on,
     /// or why it needs them and a button that shows it.
-    fn render_waiting(&self, chat: &Chat, needs: Needs, cx: &mut Context<Self>) -> AnyElement {
+    fn render_waiting(
+        roster: &Roster,
+        chat: &Chat,
+        needs: Needs,
+        cx: &mut Context<Workspace>,
+    ) -> AnyElement {
         let key = chat.key;
-        let project = self.roster.projects[chat.project].name.clone();
+        let project = roster.projects[chat.project].name.clone();
         let name = div()
             .id(gpui::SharedString::from(format!("waiting-{key}")))
             .debug_selector(move || format!("waiting-{key}"))
@@ -255,7 +297,7 @@ impl Workspace {
             .tooltip(tip("Show this chat"))
             .child(ellipsis(chat.name.clone()))
             .on_hint_click(cx.listener(move |workspace, _, window, cx| {
-                workspace.open_waiting(key, window, cx);
+                Self::open_waiting(workspace, key, window, cx);
             }));
         let head = div().flex().items_center().gap_2().child(name).child(
             div()
@@ -283,7 +325,7 @@ impl Workspace {
     /// The card `chat` asks the human on, drawn by its view, which hears
     /// the answer as it does in the chat; or what the chat waits for, in
     /// words, until its view has the conversation.
-    fn render_asks(chat: &Chat, cx: &mut Context<Self>) -> AnyElement {
+    fn render_asks(chat: &Chat, cx: &mut Context<Workspace>) -> AnyElement {
         let card = chat
             .view
             .as_ref()
@@ -304,7 +346,7 @@ impl Workspace {
 
     /// Why `chat` needs the human, a line each of `why`, and a button
     /// that shows it.
-    fn render_why(chat: &Chat, why: Vec<String>, cx: &mut Context<Self>) -> AnyElement {
+    fn render_why(chat: &Chat, why: Vec<String>, cx: &mut Context<Workspace>) -> AnyElement {
         let key = chat.key;
         let why = why.into_iter().enumerate().map(move |(at, why)| {
             div()
@@ -327,7 +369,7 @@ impl Workspace {
             .cursor_pointer()
             .child("Open")
             .on_hint_click(cx.listener(move |workspace, _, window, cx| {
-                workspace.open_waiting(key, window, cx);
+                Self::open_waiting(workspace, key, window, cx);
             }));
         div()
             .flex()

@@ -207,7 +207,7 @@ impl Float {
                 // The head under it drags the float.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_hint_click(cx.listener(|workspace, _, window, cx| {
-                    workspace.toggle_queue(window, cx);
+                    Self::toggle_queue(workspace, window, cx);
                 }))
         })
     }
@@ -242,10 +242,10 @@ impl Float {
                 .children(others)
         });
         let shade = sheet::shade(SHEET).on_click(cx.listener(|workspace, _, window, cx| {
-            workspace.close_queue(window, cx);
+            Self::close_queue_in(workspace, window, cx);
         }));
         let close = sheet::close(SHEET).on_hint_click(cx.listener(|workspace, _, window, cx| {
-            workspace.close_queue(window, cx);
+            Self::close_queue_in(workspace, window, cx);
         }));
         let bar = sheet::bar("Queue")
             .child(
@@ -260,7 +260,7 @@ impl Float {
             .child(close);
         let card = sheet::card(SHEET, &open.focus, QUEUE)
             .on_action(cx.listener(|workspace, _: &CloseQueue, window, cx| {
-                workspace.close_queue(window, cx);
+                Self::close_queue_in(workspace, window, cx);
             }))
             .child(bar)
             .child(sheet::body(SHEET, &open.scroll).children(rows))
@@ -376,48 +376,51 @@ impl Open {
     }
 }
 
-impl Workspace {
-    /// The chat in sight beside the float, by its key: the one shown,
-    /// unless its panel is folded away.
-    pub(crate) fn beside_float(&self) -> Option<u64> {
-        self.shown().filter(|_| !self.is_folded()).map(Chat::key)
-    }
-
+impl Float {
     /// Puts the sheet of the standing thread's queue away (see
     /// [`Float::close_queue`]).
-    fn close_queue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let beside = self.beside_float();
-        self.float.close_queue(beside, window, cx);
+    fn close_queue_in(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+        let beside = workspace.beside_float();
+        workspace.float.close_queue(beside, window, cx);
     }
 
     /// Opens the sheet of the standing thread's queue, which takes the
     /// keyboard, or puts it away.
-    fn toggle_queue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.float.queue_open() {
-            self.close_queue(window, cx);
+    fn toggle_queue(workspace: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+        if workspace.float.queue_open() {
+            Self::close_queue_in(workspace, window, cx);
             return;
         }
         let focus = cx.focus_handle();
         window.focus(&focus);
-        self.float.queue = Sheet::Open(Box::new(Open {
+        workspace.float.queue = Sheet::Open(Box::new(Open {
             focus,
             scroll: ScrollHandle::new(),
             reading: Reading::default(),
             cards: Vec::new(),
         }));
-        self.follow_queue(window, cx);
+        Self::follow_queue(workspace, window, cx);
         cx.notify();
     }
 
     /// Follows the queue as coxd lists it now, while its sheet is open:
     /// each chat a card can answer gets a view, for its card to be drawn,
     /// and the sheet goes once the queue is empty.
-    pub(crate) fn follow_queue(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.float.queue_open() && self.float.queue().is_empty() {
-            self.close_queue(window, cx);
+    pub(crate) fn follow_queue(
+        workspace: &mut Workspace,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        if workspace.float.queue_open() && workspace.float.queue().is_empty() {
+            Self::close_queue_in(workspace, window, cx);
         }
-        let asking: Vec<u64> = self.float.queue().iter().filter_map(asks_on_card).collect();
-        let Sheet::Open(open) = &mut self.float.queue else {
+        let asking: Vec<u64> = workspace
+            .float
+            .queue()
+            .iter()
+            .filter_map(asks_on_card)
+            .collect();
+        let Sheet::Open(open) = &mut workspace.float.queue else {
             return;
         };
         let mut had = std::mem::take(&mut open.cards);
@@ -427,7 +430,7 @@ impl Workspace {
                 if let Some(at) = had.iter().position(|card| card.key == key) {
                     return Some(had.swap_remove(at));
                 }
-                let view = self.watch(key, cx)?;
+                let view = workspace.watch(key, cx)?;
                 let heard = cx.observe_in(&view, window, |workspace, _, window, cx| {
                     let beside = workspace.beside_float();
                     workspace.float.keep_queue_keys(beside, window, cx);
@@ -439,11 +442,19 @@ impl Workspace {
                 })
             })
             .collect();
-        if let Sheet::Open(open) = &mut self.float.queue {
+        if let Sheet::Open(open) = &mut workspace.float.queue {
             open.cards = cards;
         }
-        let beside = self.beside_float();
-        self.float.keep_queue_keys(beside, window, cx);
+        let beside = workspace.beside_float();
+        workspace.float.keep_queue_keys(beside, window, cx);
+    }
+}
+
+impl Workspace {
+    /// The chat in sight beside the float, by its key: the one shown,
+    /// unless its panel is folded away.
+    pub(crate) fn beside_float(&self) -> Option<u64> {
+        self.shown().filter(|_| !self.is_folded()).map(Chat::key)
     }
 }
 

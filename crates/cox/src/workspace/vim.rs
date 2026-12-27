@@ -3,10 +3,11 @@
 //! moved along the rail or the list of chats, and the stage's tabs.
 
 use cox_editor::fuzzy;
-use gpui::{Context, Entity, Focusable as _, Window};
+use gpui::{App, AppContext as _, Context, Entity, Focusable as _, Window};
 
 use super::list_rows::ListRow;
-use super::{Panel, Workspace};
+use super::overlays::Overlays;
+use super::{Workspace, restarting};
 use crate::stage::Tabs;
 use crate::vim::ex::{Does, Names};
 use crate::vim::keymap::{Act, Toward, Width};
@@ -101,17 +102,41 @@ impl Part {
     }
 }
 
-impl Workspace {
+/// Vim's keys in the window, and the line at its foot that `:` and `/`
+/// open: what they do reaches every part of the window, so each takes
+/// it whole.
+pub(super) struct Vim {
+    line: Entity<Line>,
+}
+
+impl Vim {
+    /// Vim's keys in a window whose line is closed.
+    pub(super) fn new(window: &mut Window, cx: &mut Context<Workspace>) -> Self {
+        Self {
+            line: cx.new(|cx| Line::new(window, cx)),
+        }
+    }
+
+    /// The line at the window's foot.
+    pub(super) fn line(&self) -> &Entity<Line> {
+        &self.line
+    }
+
+    /// Says `said` on the line at the window's foot.
+    fn say(&self, said: impl Into<String>, cx: &mut App) {
+        self.line.update(cx, |line, cx| line.say(said, cx));
+    }
+
     pub(super) fn act(
-        &mut self,
+        workspace: &mut Workspace,
         &DoInWindow { act, region, count }: &DoInWindow,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<Workspace>,
     ) {
         let times = count.map_or(1, |count| usize::try_from(count).unwrap_or(usize::MAX));
         match act {
             Act::Go(toward) => {
-                let parts: &[Part] = match self.staging.centered(&self.roster) {
+                let parts: &[Part] = match workspace.staging.centered(&workspace.roster) {
                     Some(stage) if (stage.shows_files)(cx) => {
                         &[Part::Rail, Part::Tabs, Part::Tree, Part::Stage, Part::Chat]
                     }
@@ -119,35 +144,38 @@ impl Workspace {
                     None => &[Part::Rail, Part::Chat],
                 };
                 if let Some(part) = Part::of(region).toward(toward, parts) {
-                    self.go(part, window, cx);
+                    Self::go(workspace, part, window, cx);
                 }
             }
             Act::Pick(pick) if region == Region::Tabs => {
-                self.tabs(Tabs::Pick(pick, times), window, cx);
+                Self::tabs(workspace, Tabs::Pick(pick, times), window, cx);
             }
             Act::Pick(pick) => {
                 let rows = match region {
-                    Region::Rail => self.roster.rail_rows().len(),
-                    Region::List => self.list_rows().rows.len(),
+                    Region::Rail => workspace.roster.rail_rows().len(),
+                    Region::List => workspace.list_rows().rows.len(),
                     _ => return,
                 };
-                if let Some(picker) = self.picker(region) {
+                if let Some(picker) = Self::picker(workspace, region) {
                     picker.pick(pick, times, rows);
                     cx.notify();
                 }
             }
-            Act::Open if region == Region::Tabs => self.tabs(Tabs::ShowPicked, window, cx),
-            Act::Open => self.open_picked(region, window, cx),
+            Act::Open if region == Region::Tabs => {
+                Self::tabs(workspace, Tabs::ShowPicked, window, cx);
+            }
+            Act::Open => Self::open_picked(workspace, region, window, cx),
             Act::New => {
                 let project = match region {
-                    Region::Rail => self.picked_project(),
+                    Region::Rail => workspace.rail.picked(&workspace.roster),
                     _ => None,
                 }
-                .unwrap_or(self.roster.chosen);
-                let folder = self.roster.projects[project].folder.clone();
-                self.open(Some(folder), window, cx);
+                .unwrap_or(workspace.roster.chosen);
+                let folder = workspace.roster.projects[project].folder.clone();
+                workspace.open(Some(folder), window, cx);
             }
-            Act::NextTab => self.tabs(
+            Act::NextTab => Self::tabs(
+                workspace,
                 if count.is_some() {
                     Tabs::Number(times)
                 } else {
@@ -156,13 +184,14 @@ impl Workspace {
                 window,
                 cx,
             ),
-            Act::PreviousTab => self.tabs(
+            Act::PreviousTab => Self::tabs(
+                workspace,
                 Tabs::Along(-isize::try_from(times).unwrap_or(1)),
                 window,
                 cx,
             ),
-            Act::CloseTab => self.tabs(Tabs::Close, window, cx),
-            Act::Menu => self.tabs(Tabs::Menu, window, cx),
+            Act::CloseTab => Self::tabs(workspace, Tabs::Close, window, cx),
+            Act::Menu => Self::tabs(workspace, Tabs::Menu, window, cx),
             Act::Width(width) => {
                 #[expect(
                     clippy::cast_precision_loss,
@@ -180,33 +209,28 @@ impl Workspace {
         }
     }
 
-    /// The line at the window's foot.
-    #[must_use]
-    pub fn line(&self) -> &Entity<Line> {
-        &self.line
-    }
-
     /// Opens the line at the window's foot, with the names of the chats
     /// of the project chosen and of the projects for a command to go on
     /// to.
     pub(super) fn open_line(
-        &mut self,
+        workspace: &mut Workspace,
         open: &OpenLine,
         window: &mut Window,
-        cx: &mut Context<Self>,
+        cx: &mut Context<Workspace>,
     ) {
-        let line = self.line.clone();
+        let line = workspace.vim.line.clone();
         let names = Names {
-            chats: self
-                .findable_chats()
+            chats: workspace
+                .panel
+                .findable(&workspace.roster)
                 .into_iter()
-                .map(|index| self.roster.chats[index].name().to_owned())
+                .map(|index| workspace.roster.chats[index].name().to_owned())
                 .collect(),
-            projects: self
+            projects: workspace
                 .roster
                 .rail_rows()
                 .into_iter()
-                .map(|index| self.roster.projects[index].name().to_owned())
+                .map(|index| workspace.roster.projects[index].name().to_owned())
                 .collect(),
             actions: cx
                 .all_action_names()
@@ -218,15 +242,21 @@ impl Workspace {
     }
 
     /// Carries out a command of the line at the window's foot.
-    pub(super) fn run(&mut self, run: &Run, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = self.roster.chats.shown_index();
+    pub(super) fn run(
+        workspace: &mut Workspace,
+        run: &Run,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        let shown = workspace.roster.chats.shown_index();
         let args = run.args.as_str();
         match run.does {
-            Does::Quit => self.tabs(Tabs::Close, window, cx),
-            Does::Reload => self.tabs(Tabs::Reload, window, cx),
-            Does::Back => self.tabs(Tabs::Back, window, cx),
-            Does::Forward => self.tabs(Tabs::Forward, window, cx),
-            Does::Open(follow) => self.tabs(
+            Does::Quit => Self::tabs(workspace, Tabs::Close, window, cx),
+            Does::Reload => Self::tabs(workspace, Tabs::Reload, window, cx),
+            Does::Back => Self::tabs(workspace, Tabs::Back, window, cx),
+            Does::Forward => Self::tabs(workspace, Tabs::Forward, window, cx),
+            Does::Open(follow) => Self::tabs(
+                workspace,
                 Tabs::Open {
                     line: args.to_owned(),
                     follow,
@@ -235,102 +265,96 @@ impl Workspace {
                 cx,
             ),
             Does::Stop => {
-                if let Some(chat) = self.roster.shown() {
-                    self.tell(ToDaemon::Stop { key: chat.key });
+                if let Some(chat) = workspace.roster.shown() {
+                    workspace.tell(ToDaemon::Stop { key: chat.key });
                 }
             }
             Does::New => {
-                let folder = self
+                let folder = workspace
                     .roster
                     .projects
-                    .get(self.roster.chosen)
+                    .get(workspace.roster.chosen)
                     .map(|project| project.folder.clone());
-                self.open(folder, window, cx);
+                workspace.open(folder, window, cx);
             }
-            Does::Settings => self.open_settings(window, cx),
+            Does::Settings => Overlays::open_settings(workspace, window, cx),
             Does::Resolve => match shown {
                 Some(index) => {
-                    let resolved = self.roster.chats[index].is_resolved();
-                    self.resolve(index, !resolved, cx);
+                    let resolved = workspace.roster.chats[index].is_resolved();
+                    workspace.resolve(index, !resolved, cx);
                 }
-                None => self.say("No chat is shown", cx),
+                None => workspace.vim.say("No chat is shown", cx),
             },
-            Does::Chat => match self.fitting(&self.findable_chats(), args, |index, workspace| {
-                workspace.roster.chats[index].name()
-            }) {
-                Some(index) => self.show(index, window, cx),
-                None => self.say(format!("No chat fits {args}"), cx),
+            Does::Chat => match Self::fitting(
+                &workspace.panel.findable(&workspace.roster),
+                args,
+                |index| workspace.roster.chats[index].name(),
+            ) {
+                Some(index) => workspace.show(index, window, cx),
+                None => workspace.vim.say(format!("No chat fits {args}"), cx),
             },
             Does::Project => {
-                match self.fitting(&self.roster.rail_rows(), args, |index, workspace| {
+                match Self::fitting(&workspace.roster.rail_rows(), args, |index| {
                     workspace.roster.projects[index].name()
                 }) {
-                    Some(index) => self.choose(index, window, cx),
-                    None => self.say(format!("No project fits {args}"), cx),
+                    Some(index) => workspace.choose(index, window, cx),
+                    None => workspace.vim.say(format!("No project fits {args}"), cx),
                 }
             }
-            Does::Restart => self.restart(cx),
+            Does::Restart => restarting::restart(&workspace.vim.line, cx),
             Does::Help => {}
         }
     }
 
+    /// Asks `tabs` of the stage in the middle of the window.
+    fn tabs(workspace: &Workspace, tabs: Tabs, window: &mut Window, cx: &mut App) {
+        workspace
+            .staging
+            .by_keys(&workspace.roster, tabs, window, cx);
+    }
+
     /// The one of `rows` whose name, as `name` tells it, `args` fits
     /// best.
-    fn fitting<'a>(
-        &'a self,
-        rows: &[usize],
-        args: &str,
-        name: impl Fn(usize, &'a Self) -> &'a str,
-    ) -> Option<usize> {
-        let names: Vec<String> = rows
-            .iter()
-            .map(|index| name(*index, self).to_owned())
-            .collect();
+    fn fitting<'a>(rows: &[usize], args: &str, name: impl Fn(usize) -> &'a str) -> Option<usize> {
+        let names: Vec<String> = rows.iter().map(|index| name(*index).to_owned()).collect();
         let best = fuzzy::find(args, &names, 1).into_iter().next()?;
         let place = names.iter().position(|name| name == best)?;
         rows.get(place).copied()
     }
 
-    /// Says `said` on the line at the window's foot.
-    fn say(&self, said: impl Into<String>, cx: &mut Context<Self>) {
-        self.line.update(cx, |line, cx| line.say(said, cx));
-    }
-
-    fn picker(&mut self, region: Region) -> Option<&mut Picker> {
+    fn picker(workspace: &mut Workspace, region: Region) -> Option<&mut Picker> {
         match region {
-            Region::Rail => Some(&mut self.rail),
-            Region::List => Some(&mut self.list),
+            Region::Rail => Some(&mut workspace.rail.picker),
+            Region::List => Some(&mut workspace.panel.picker),
             _ => None,
         }
-    }
-
-    /// The index of the project selected on the rail.
-    fn picked_project(&self) -> Option<usize> {
-        let rows = self.roster.rail_rows();
-        rows.get(self.rail.at.min(rows.len().checked_sub(1)?))
-            .copied()
     }
 
     /// Opens what is selected: the project on the rail, which shows its
     /// chat, the chat in the list, with the keyboard in its input, or
     /// the chats "n done" stands for, which it closes if they are open.
-    fn open_picked(&mut self, region: Region, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_picked(
+        workspace: &mut Workspace,
+        region: Region,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
         match region {
             Region::Rail => {
-                if let Some(index) = self.picked_project() {
-                    self.choose(index, window, cx);
+                if let Some(index) = workspace.rail.picked(&workspace.roster) {
+                    workspace.choose(index, window, cx);
                 }
             }
             Region::List => {
-                let rows = self.list_rows().rows;
+                let rows = workspace.list_rows().rows;
                 let Some(last) = rows.len().checked_sub(1) else {
                     return;
                 };
-                match rows[self.list.at.min(last)] {
-                    ListRow::Chat { index, .. } => self.show(index, window, cx),
+                match rows[workspace.panel.picker.at.min(last)] {
+                    ListRow::Chat { index, .. } => workspace.show(index, window, cx),
                     ListRow::Done { under, .. } => {
-                        if let Some(id) = self.roster.chats[under].kept() {
-                            self.folds.toggle_done(id);
+                        if let Some(id) = workspace.roster.chats[under].kept() {
+                            workspace.panel.toggle_done(id);
                         }
                         cx.notify();
                     }
@@ -342,43 +366,48 @@ impl Workspace {
 
     /// Moves the keyboard to `part`, its selection on what is chosen or
     /// shown there.
-    fn go(&mut self, part: Part, window: &mut Window, cx: &mut Context<Self>) {
+    fn go(workspace: &mut Workspace, part: Part, window: &mut Window, cx: &mut Context<Workspace>) {
         match part {
             Part::Rail => {
-                let rows = self.roster.rail_rows();
-                self.rail.at = rows
+                let rows = workspace.roster.rail_rows();
+                workspace.rail.picker.at = rows
                     .iter()
-                    .position(|index| *index == self.roster.chosen)
+                    .position(|index| *index == workspace.roster.chosen)
                     .unwrap_or(0);
-                self.close_list();
-                window.focus(&self.rail.focus);
+                workspace.panel.close_list();
+                window.focus(&workspace.rail.picker.focus);
             }
             Part::Tabs => {
-                self.close_list();
-                self.tabs(Tabs::FocusColumn, window, cx);
+                workspace.panel.close_list();
+                Self::tabs(workspace, Tabs::FocusColumn, window, cx);
             }
             Part::Tree => {
-                self.close_list();
-                self.tabs(Tabs::FocusFiles, window, cx);
+                workspace.panel.close_list();
+                Self::tabs(workspace, Tabs::FocusFiles, window, cx);
             }
             Part::Stage => {
-                self.close_list();
-                self.tabs(Tabs::Focus, window, cx);
+                workspace.panel.close_list();
+                Self::tabs(workspace, Tabs::Focus, window, cx);
             }
             Part::Chat => {
-                self.panel = Panel::Chat;
-                window.focus(&self.focus_handle(cx));
+                workspace.panel.show_chat();
+                window.focus(&workspace.focus_handle(cx));
             }
             Part::Reading => {
-                let Some(view) = self.roster.shown().and_then(super::Chat::view).cloned() else {
-                    return self.go(Part::List, window, cx);
+                let Some(view) = workspace
+                    .roster
+                    .shown()
+                    .and_then(super::Chat::view)
+                    .cloned()
+                else {
+                    return Self::go(workspace, Part::List, window, cx);
                 };
-                self.panel = Panel::Chat;
+                workspace.panel.show_chat();
                 view.update(cx, |view, cx| view.read_by_keys(window, cx));
             }
             Part::List => {
-                let shown = self.roster.chats.shown_index();
-                self.list.at = self
+                let shown = workspace.roster.chats.shown_index();
+                workspace.panel.picker.at = workspace
                     .list_rows()
                     .rows
                     .iter()
@@ -386,18 +415,11 @@ impl Workspace {
                         |row| matches!(row, ListRow::Chat { index, .. } if Some(*index) == shown),
                     )
                     .unwrap_or(0);
-                self.panel = Panel::List;
-                window.focus(&self.list.focus);
+                workspace.panel.open_list();
+                window.focus(&workspace.panel.picker.focus);
             }
         }
         cx.notify();
-    }
-
-    /// Asks `tabs` of the stage in the middle of the window.
-    fn tabs(&self, tabs: Tabs, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(stage) = self.staging.centered(&self.roster) {
-            (stage.by_keys)(tabs, window, cx);
-        }
     }
 }
 
