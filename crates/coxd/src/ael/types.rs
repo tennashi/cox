@@ -233,6 +233,7 @@ fn boxes(
             lines: lines(&map.top.lines),
         },
         levels: levels.collect(),
+        shared: BTreeMap::new(),
     }
 }
 

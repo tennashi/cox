@@ -34,6 +34,14 @@ pub struct Generated {
     /// The levels, by the node each is inside of: those of boxes, and
     /// one for each box that opens on its types.
     pub levels: BTreeMap<String, Level>,
+    /// The levels of a box that several boxes hold, as a library each
+    /// of them links, and of each box inside it: by the box, then by the
+    /// holder, the box whose level it sits in, as it opens there, with
+    /// what is around it there. Such a box has none in `levels`: it is
+    /// one box, with the same boxes or types inside it wherever it is
+    /// opened, and what is around them is its holder's.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub shared: BTreeMap<String, BTreeMap<String, Level>>,
     /// The types of the boxes that open, by id.
     pub types: BTreeMap<String, Type>,
     /// What was found wrong in what tells the map.
@@ -66,6 +74,8 @@ pub struct Outline<'m> {
     nodes: &'m BTreeMap<String, Node>,
     top: &'m Top,
     levels: &'m BTreeMap<String, Level>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    shared: &'m BTreeMap<String, BTreeMap<String, Level>>,
     types: BTreeMap<&'m str, Head<'m>>,
     drift: &'m [Drift],
     #[serde(skip_serializing_if = "<[Slice]>::is_empty")]
@@ -121,6 +131,7 @@ impl Generated {
             nodes: &self.nodes,
             top: &self.top,
             levels: &self.levels,
+            shared: &self.shared,
             types: self
                 .types
                 .iter()
@@ -179,6 +190,11 @@ pub struct Slice {
     /// The levels of what it reaches, by the node each is inside of: a
     /// box none of whose parts it reaches has none, and stays closed.
     pub levels: BTreeMap<String, Level>,
+    /// The levels of what it reaches in a box that several boxes hold,
+    /// by the box, then by the holder (see [`Generated::shared`]): under
+    /// a holder whose own boxes or code it comes into the box from.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub shared: BTreeMap<String, BTreeMap<String, Level>>,
     /// Of the types it shows, those no other driver's slice shows.
     pub own: Vec<String>,
     /// The nodes its walk ended at, shown and not gone into: the types

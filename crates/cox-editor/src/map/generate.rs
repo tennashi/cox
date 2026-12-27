@@ -50,6 +50,10 @@ pub struct Found {
     /// The level of types inside each box that owns some and sits in a
     /// level, by the box.
     pub levels: BTreeMap<String, Level>,
+    /// The level of types inside each box that owns some and that
+    /// several boxes hold, or that is inside such a box, by the box, then
+    /// by the holder (see [`Boxes::shared`]).
+    pub shared: BTreeMap<String, BTreeMap<String, Level>>,
     /// What each driver of the top sets working, in the top's order.
     pub slices: Vec<Slice>,
 }
@@ -428,6 +432,7 @@ impl<'c, 'a> Map<'c, 'a> {
                     lines: drawn.top,
                 },
                 levels: drawn.levels,
+                shared: BTreeMap::new(),
             });
         }
         slices
@@ -448,6 +453,7 @@ impl<'c, 'a> Map<'c, 'a> {
             types: BTreeMap::new(),
             nodes: BTreeMap::new(),
             levels: whole.levels,
+            shared: BTreeMap::new(),
             slices,
         };
         found.levels.retain(|_, level| level.size.is_some());

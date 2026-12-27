@@ -613,6 +613,7 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], shown: &Shown) -> Gen
             lines: top_lines,
         },
         levels,
+        shared: BTreeMap::new(),
         types: BTreeMap::new(),
         drift: drift(bundle, shown),
         files: owners(bundle, files, shown.code()),

@@ -314,6 +314,7 @@ fn app_boxes() -> Boxes {
                 &[both("user", "server")],
             ),
         )]),
+        shared: BTreeMap::new(),
     }
 }
 
@@ -344,6 +345,7 @@ fn generated_from(boxes: &Boxes, index: &Index, files_from: &str) -> Generated {
         files: BTreeMap::new(),
         slices: found.slices,
         states: Vec::new(),
+        shared: BTreeMap::new(),
     }
 }
 
@@ -360,6 +362,7 @@ fn one_level(center: &str, area: [i32; 4], parts: &[(&str, &[&str], [i32; 2])]) 
         nodes,
         top: top(center, &[], &[]),
         levels: by_id(&[(center, level(area, &[], &placed, &[]))]),
+        shared: BTreeMap::new(),
     }
 }
 
@@ -606,6 +609,7 @@ fn people(outer: &[(&str, Outer)], lines: &[boxes::Line]) -> Boxes {
                 level([0, 0, 800, 500], outer, &[("store", [300, 0])], lines),
             ),
         ]),
+        shared: BTreeMap::new(),
     }
 }
 
@@ -1786,6 +1790,7 @@ fn driven_boxes() -> Boxes {
                 ],
             ),
         )]),
+        shared: BTreeMap::new(),
     }
 }
 

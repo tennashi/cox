@@ -84,6 +84,7 @@ fn shop() -> Generated {
             }],
         },
         levels: BTreeMap::from([("shop".to_owned(), inside)]),
+        shared: BTreeMap::new(),
         types: BTreeMap::new(),
         drift: vec![Drift {
             id: "claim-gone:shop/gone".to_owned(),
@@ -148,6 +149,7 @@ fn boxes_of(map: &Generated) -> Boxes {
             lines: lines(&map.top.lines),
         },
         levels: map.levels.iter().map(level).collect(),
+        shared: BTreeMap::new(),
     }
 }
 

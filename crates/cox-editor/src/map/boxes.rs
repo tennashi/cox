@@ -23,6 +23,12 @@ pub struct Boxes {
     pub top: Top,
     /// The levels of boxes, by the node each is inside of.
     pub levels: BTreeMap<String, Level>,
+    /// The levels of a box that several boxes hold, and of each box
+    /// inside it, by the box, then by the holder: the box in whose level
+    /// of `levels` the box held sits, among others'. Each is the level of
+    /// the same boxes, placed with what is around them under that holder.
+    /// Such a box has no level in `levels`.
+    pub shared: BTreeMap<String, BTreeMap<String, Level>>,
 }
 
 /// A box of the map, or a person or a system around the project.
@@ -208,6 +214,7 @@ mod tests {
                 ..Top::default()
             },
             levels: BTreeMap::from([("app".to_owned(), app)]),
+            shared: BTreeMap::new(),
         }
     }
 

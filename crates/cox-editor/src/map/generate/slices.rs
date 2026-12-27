@@ -504,6 +504,7 @@ impl Driven {
                 lines: kept(&top.lines),
             },
             levels,
+            shared: BTreeMap::new(),
         }
     }
 }
