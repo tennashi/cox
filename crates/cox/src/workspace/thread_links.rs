@@ -39,19 +39,20 @@ impl Workspace {
     /// keyboard where it was if the float had it.
     fn open_for_thread(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
         let folders: Vec<(usize, &Path)> = self
+            .roster
             .projects
             .iter()
             .enumerate()
             .filter(|(_, project)| !project.archived && !project.deleted && !project.missing)
             .map(|(index, project)| (index, project.folder.as_path()))
             .collect();
-        let project = project_of_link(&url, &folders, &self.pulls).unwrap_or(0);
+        let project = project_of_link(&url, &folders, &self.roster.pulls).unwrap_or(0);
         let held = self
             .float
             .has_keyboard(window, cx)
             .then(|| window.focused(cx))
             .flatten();
-        if self.chosen != project {
+        if self.roster.chosen != project {
             self.choose(project, window, cx);
         }
         self.thread_link = Some((url, held));
@@ -62,6 +63,7 @@ impl Workspace {
     /// the stage in the middle of the window, once that stage is made.
     pub(super) fn open_thread_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open_link) = self
+            .roster
             .centered_folder()
             .and_then(|folder| self.folders.get(&folder))
             .map(|(_, open_link)| Rc::clone(open_link))

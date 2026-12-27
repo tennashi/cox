@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use gpui::{Context, Svg, prelude::*, px, rgb, svg};
 
+use super::roster::Roster;
 use super::{Chat, PROJECT_RADIUS, PROJECT_SIZE, Workspace};
 use coxd::chat::conversation::State;
 use coxd::theme::ACCENT;
@@ -63,31 +64,10 @@ const THICKNESS: f32 = 2.;
 const SHARE: f32 = 0.28;
 
 impl Workspace {
-    /// How the chats of the project at `index` stand, the archived ones
-    /// too, which work all the same.
-    pub(super) fn activity(&self, index: usize) -> Activity {
-        Activity::of_all(
-            self.chats
-                .iter()
-                .chain(&self.archived)
-                .filter(|chat| chat.project == index)
-                .map(Chat::activity),
-        )
-    }
-
-    /// Whether a project on the rail is at work, so that its arc moves.
-    fn rail_moves(&self) -> bool {
-        self.projects
-            .iter()
-            .enumerate()
-            .filter(|(_, project)| !project.archived && !project.deleted)
-            .any(|(index, _)| self.activity(index) == Activity::AtWork)
-    }
-
     /// Moves the arcs on the rail a step at a time while a project on it
     /// is at work, unless they stand still, and stops once none is.
     pub(super) fn keep_rail_moving(&mut self, cx: &mut Context<Self>) {
-        if self.rail_moving || reduce_motion() || !self.rail_moves() {
+        if self.rail_moving || reduce_motion() || !self.roster.rail_moves() {
             return;
         }
         self.rail_moving = true;
@@ -95,7 +75,7 @@ impl Workspace {
             loop {
                 cx.background_executor().timer(STEP).await;
                 let moves = workspace.update(cx, |workspace, cx| {
-                    workspace.rail_moving = workspace.rail_moves();
+                    workspace.rail_moving = workspace.roster.rail_moves();
                     if workspace.rail_moving {
                         workspace.rail_step = (workspace.rail_step + 1) % STEPS;
                         cx.notify();
@@ -113,7 +93,7 @@ impl Workspace {
     /// The arc around the square of a project at work, at the step the
     /// rail is at, or `None` for a project not at work.
     pub(super) fn arc(&self, index: usize) -> Option<Svg> {
-        (self.activity(index) == Activity::AtWork).then(|| {
+        (self.roster.activity(index) == Activity::AtWork).then(|| {
             svg()
                 .path(arc_path(self.rail_step))
                 .absolute()
@@ -168,6 +148,34 @@ fn reduce_motion() -> bool {
 #[cfg(not(target_os = "macos"))]
 fn reduce_motion() -> bool {
     false
+}
+
+impl Roster {
+    /// Whether a chat of the project at `index` is at work.
+    pub(super) fn project_at_work(&self, index: usize) -> bool {
+        self.activity(index) != Activity::Idle
+    }
+
+    /// How the chats of the project at `index` stand, the archived ones
+    /// too, which work all the same.
+    pub(super) fn activity(&self, index: usize) -> Activity {
+        Activity::of_all(
+            self.chats
+                .iter()
+                .chain(&self.archived)
+                .filter(|chat| chat.project == index)
+                .map(Chat::activity),
+        )
+    }
+
+    /// Whether a project on the rail is at work, so that its arc moves.
+    pub(super) fn rail_moves(&self) -> bool {
+        self.projects
+            .iter()
+            .enumerate()
+            .filter(|(_, project)| !project.archived && !project.deleted)
+            .any(|(index, _)| self.activity(index) == Activity::AtWork)
+    }
 }
 
 #[cfg(test)]

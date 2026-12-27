@@ -127,7 +127,7 @@ impl Workspace {
             }
             Act::Pick(pick) => {
                 let rows = match region {
-                    Region::Rail => self.rail_rows().len(),
+                    Region::Rail => self.roster.rail_rows().len(),
                     Region::List => self.list_rows().rows.len(),
                     _ => return,
                 };
@@ -143,8 +143,8 @@ impl Workspace {
                     Region::Rail => self.picked_project(),
                     _ => None,
                 }
-                .unwrap_or(self.chosen);
-                let folder = self.projects[project].folder.clone();
+                .unwrap_or(self.roster.chosen);
+                let folder = self.roster.projects[project].folder.clone();
                 self.open(Some(folder), window, cx);
             }
             Act::NextTab => self.tabs(
@@ -200,12 +200,13 @@ impl Workspace {
             chats: self
                 .findable_chats()
                 .into_iter()
-                .map(|index| self.chats[index].name().to_owned())
+                .map(|index| self.roster.chats[index].name().to_owned())
                 .collect(),
             projects: self
+                .roster
                 .rail_rows()
                 .into_iter()
-                .map(|index| self.projects[index].name().to_owned())
+                .map(|index| self.roster.projects[index].name().to_owned())
                 .collect(),
             actions: cx
                 .all_action_names()
@@ -218,7 +219,7 @@ impl Workspace {
 
     /// Carries out a command of the line at the window's foot.
     pub(super) fn run(&mut self, run: &Run, window: &mut Window, cx: &mut Context<Self>) {
-        let shown = self.chats.shown_index();
+        let shown = self.roster.chats.shown_index();
         let args = run.args.as_str();
         match run.does {
             Does::Quit => self.tabs(Tabs::Close, window, cx),
@@ -234,37 +235,40 @@ impl Workspace {
                 cx,
             ),
             Does::Stop => {
-                if let Some(chat) = self.shown() {
+                if let Some(chat) = self.roster.shown() {
                     self.tell(ToDaemon::Stop { key: chat.key });
                 }
             }
             Does::New => {
                 let folder = self
+                    .roster
                     .projects
-                    .get(self.chosen)
+                    .get(self.roster.chosen)
                     .map(|project| project.folder.clone());
                 self.open(folder, window, cx);
             }
             Does::Settings => self.open_settings(window, cx),
             Does::Resolve => match shown {
                 Some(index) => {
-                    let resolved = self.chats[index].is_resolved();
+                    let resolved = self.roster.chats[index].is_resolved();
                     self.resolve(index, !resolved, cx);
                 }
                 None => self.say("No chat is shown", cx),
             },
             Does::Chat => match self.fitting(&self.findable_chats(), args, |index, workspace| {
-                workspace.chats[index].name()
+                workspace.roster.chats[index].name()
             }) {
                 Some(index) => self.show(index, window, cx),
                 None => self.say(format!("No chat fits {args}"), cx),
             },
-            Does::Project => match self.fitting(&self.rail_rows(), args, |index, workspace| {
-                workspace.projects[index].name()
-            }) {
-                Some(index) => self.choose(index, window, cx),
-                None => self.say(format!("No project fits {args}"), cx),
-            },
+            Does::Project => {
+                match self.fitting(&self.roster.rail_rows(), args, |index, workspace| {
+                    workspace.roster.projects[index].name()
+                }) {
+                    Some(index) => self.choose(index, window, cx),
+                    None => self.say(format!("No project fits {args}"), cx),
+                }
+            }
             Does::Restart => self.restart(cx),
             Does::Help => {}
         }
@@ -292,16 +296,6 @@ impl Workspace {
         self.line.update(cx, |line, cx| line.say(said, cx));
     }
 
-    /// The rows of the rail, by their indices among the projects.
-    pub(super) fn rail_rows(&self) -> Vec<usize> {
-        self.projects
-            .iter()
-            .enumerate()
-            .filter(|(_, project)| !project.archived && !project.deleted)
-            .map(|(index, _)| index)
-            .collect()
-    }
-
     fn picker(&mut self, region: Region) -> Option<&mut Picker> {
         match region {
             Region::Rail => Some(&mut self.rail),
@@ -312,7 +306,7 @@ impl Workspace {
 
     /// The index of the project selected on the rail.
     fn picked_project(&self) -> Option<usize> {
-        let rows = self.rail_rows();
+        let rows = self.roster.rail_rows();
         rows.get(self.rail.at.min(rows.len().checked_sub(1)?))
             .copied()
     }
@@ -335,7 +329,7 @@ impl Workspace {
                 match rows[self.list.at.min(last)] {
                     ListRow::Chat { index, .. } => self.show(index, window, cx),
                     ListRow::Done { under, .. } => {
-                        if let Some(id) = self.chats[under].kept() {
+                        if let Some(id) = self.roster.chats[under].kept() {
                             self.folds.toggle_done(id);
                         }
                         cx.notify();
@@ -351,10 +345,10 @@ impl Workspace {
     fn go(&mut self, part: Part, window: &mut Window, cx: &mut Context<Self>) {
         match part {
             Part::Rail => {
-                let rows = self.rail_rows();
+                let rows = self.roster.rail_rows();
                 self.rail.at = rows
                     .iter()
-                    .position(|index| *index == self.chosen)
+                    .position(|index| *index == self.roster.chosen)
                     .unwrap_or(0);
                 self.close_list();
                 window.focus(&self.rail.focus);
@@ -376,14 +370,14 @@ impl Workspace {
                 window.focus(&self.focus_handle(cx));
             }
             Part::Reading => {
-                let Some(view) = self.shown().and_then(super::Chat::view).cloned() else {
+                let Some(view) = self.roster.shown().and_then(super::Chat::view).cloned() else {
                     return self.go(Part::List, window, cx);
                 };
                 self.panel = Panel::Chat;
                 view.update(cx, |view, cx| view.read_by_keys(window, cx));
             }
             Part::List => {
-                let shown = self.chats.shown_index();
+                let shown = self.roster.chats.shown_index();
                 self.list.at = self
                     .list_rows()
                     .rows

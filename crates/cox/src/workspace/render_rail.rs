@@ -35,6 +35,7 @@ impl Workspace {
         // from the projects under it, past a line.
         // A project put away, or deleted, is off the rail.
         let shown = self
+            .roster
             .projects
             .iter()
             .enumerate()
@@ -110,7 +111,7 @@ impl Workspace {
     /// one of them asks, and opens the list of them (see
     /// [`super::waits`]); faint, with nothing to open, while none waits.
     fn render_waits_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let waits = self.waits();
+        let waits = self.roster.waits();
         let count = waits.len();
         let asks = waits.iter().any(|(_, needs)| *needs == Needs::Asks);
         let open = self.waits_open();
@@ -164,6 +165,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let count = self
+            .roster
             .projects
             .iter()
             .filter(|project| project.archived && !project.deleted)
@@ -210,6 +212,7 @@ impl Workspace {
     ) -> Option<impl IntoElement + use<>> {
         let at = self.archived_projects?;
         let rows = self
+            .roster
             .projects
             .iter()
             .enumerate()
@@ -282,8 +285,9 @@ impl Workspace {
         project: &Project,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let chosen = self.chosen == index;
+        let chosen = self.roster.chosen == index;
         let needs: Vec<Needs> = self
+            .roster
             .rings()
             .filter(|(chat, _)| chat.project == index)
             .map(|(_, needs)| needs)
@@ -385,10 +389,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let (at, index) = self.project_menu?;
-        self.projects.get(index)?;
+        self.roster.projects.get(index)?;
         // Deleting takes a second click, so that one by mistake does not.
         let delete = match self.deleting {
-            Some(deleting) if deleting == index && self.project_at_work(index) => {
+            Some(deleting) if deleting == index && self.roster.project_at_work(index) => {
                 "A chat of it is at work: delete it once the turn ends"
             }
             Some(deleting) if deleting == index => "Click again to move it to the Trash",

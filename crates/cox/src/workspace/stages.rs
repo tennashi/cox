@@ -34,18 +34,18 @@ impl Workspace {
         if self.staged.contains_key(&key) {
             return;
         }
-        let Some(chat) = self.chat(key) else {
+        let Some(chat) = self.roster.chat(key) else {
             return;
         };
         let Some(view) = chat.view.clone() else {
             return;
         };
-        let cwd = self.stage_folder_of(chat);
-        let works = self.cwd_of(chat);
+        let cwd = self.roster.stage_folder_of(chat);
+        let works = self.roster.cwd_of(chat);
         if !self.folders.contains_key(&cwd) {
             self.new_stage(cwd.clone(), tabs, window, cx);
         }
-        let shown_key = self.shown().map(Chat::key);
+        let shown_key = self.roster.shown().map(Chat::key);
         let tools = self
             .folders
             .get(&cwd)
@@ -84,7 +84,7 @@ impl Workspace {
             .filter_map(|(key, staged)| {
                 let (shown, _) = self.folders.get(&staged.folder)?;
                 let stage = shown.view.clone().downcast::<Stage>().ok()?;
-                Some((stage, *key, self.cwd_of(self.chat(*key)?)))
+                Some((stage, *key, self.roster.cwd_of(self.roster.chat(*key)?)))
             })
             .collect();
         for (stage, key, works) in works {
@@ -94,8 +94,9 @@ impl Workspace {
             .staged
             .iter()
             .filter(|(key, staged)| {
-                self.chat(**key)
-                    .is_some_and(|chat| self.stage_folder_of(chat) != staged.folder)
+                self.roster
+                    .chat(**key)
+                    .is_some_and(|chat| self.roster.stage_folder_of(chat) != staged.folder)
             })
             .map(|(key, _)| *key)
             .collect();
@@ -114,7 +115,11 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(folder) = self.chat(key).map(|chat| self.stage_folder_of(chat)) else {
+        let Some(folder) = self
+            .roster
+            .chat(key)
+            .map(|chat| self.roster.stage_folder_of(chat))
+        else {
             return;
         };
         if self.folders.contains_key(&folder) {
@@ -204,9 +209,10 @@ impl Workspace {
     /// too, whose tabs a stage still shows.
     pub(super) fn tell_names(&self) {
         let names = self
+            .roster
             .chats
             .iter()
-            .chain(&self.archived)
+            .chain(&self.roster.archived)
             .map(|chat| (chat.key, chat.name.clone()))
             .collect();
         *self.chat_names.borrow_mut() = names;
@@ -216,10 +222,10 @@ impl Workspace {
     /// is shown, unless it is made or asked for already: the stage shows
     /// with no chat, as the home's does where Cox lands.
     pub(super) fn stage_chosen(&mut self) {
-        if self.shown().is_some() {
+        if self.roster.shown().is_some() {
             return;
         }
-        let Some(project) = self.projects.get(self.chosen) else {
+        let Some(project) = self.roster.projects.get(self.roster.chosen) else {
             return;
         };
         let folder = project.folder.clone();
@@ -232,25 +238,18 @@ impl Workspace {
     /// The stage in the middle of the window: that of the chat shown, or,
     /// with none shown, of the project chosen, once it is made.
     pub(super) fn centered(&self) -> Option<&StageView> {
-        let folder = self.centered_folder()?;
+        let folder = self.roster.centered_folder()?;
         self.folders.get(&folder).map(|(stage, _)| stage)
-    }
-
-    /// The folder of the stage in the middle of the window, made or not.
-    pub(super) fn centered_folder(&self) -> Option<PathBuf> {
-        match self.shown() {
-            Some(chat) => Some(self.stage_folder_of(chat)),
-            None => Some(self.projects.get(self.chosen)?.folder.clone()),
-        }
     }
 
     /// Tells each stage which chats' agents are at work, taking a turn,
     /// so that the others do not act on their pages.
     pub(super) fn at_work(&self, cx: &mut App) {
         let working: HashSet<u64> = self
+            .roster
             .chats
             .iter()
-            .chain(&self.archived)
+            .chain(&self.roster.archived)
             .filter(|chat| {
                 matches!(
                     chat.state,
@@ -273,10 +272,11 @@ impl Workspace {
     /// close.
     pub(super) fn tell_done(&self, window: &mut Window, cx: &mut App) {
         let done: HashSet<u64> = self
+            .roster
             .chats
             .iter()
             .filter(|chat| chat.is_resolved())
-            .chain(&self.archived)
+            .chain(&self.roster.archived)
             .map(|chat| chat.key)
             .collect();
         for (stage, _) in self.folders.values() {
@@ -291,7 +291,7 @@ impl Workspace {
     /// does now, as its view has the conversation (see
     /// [`crate::stage::commands`]).
     pub(super) fn tell_commands(&self, key: u64, cx: &App) {
-        let Some(chat) = self.chat(key) else {
+        let Some(chat) = self.roster.chat(key) else {
             return;
         };
         let Some(view) = &chat.view else {
@@ -307,6 +307,7 @@ impl Workspace {
     /// what it runs and asks while no one looks at it.
     pub(super) fn follow_commands(&mut self, cx: &mut Context<Self>) {
         let unseen: Vec<u64> = self
+            .roster
             .chats
             .iter()
             .filter(|chat| chat.view.is_none())
@@ -317,9 +318,10 @@ impl Workspace {
             self.view(key, cx);
         }
         let keys: Vec<u64> = self
+            .roster
             .chats
             .iter()
-            .chain(&self.archived)
+            .chain(&self.roster.archived)
             .map(|chat| chat.key)
             .collect();
         crate::stage::commands::keep(&keys);
@@ -341,6 +343,7 @@ impl Workspace {
     /// shown.
     pub(super) fn stage_shows(&self, key: u64, cx: &mut Context<Self>) {
         if let Some(stage) = self
+            .roster
             .chat(key)
             .and_then(Chat::view)
             .and_then(|view| view.read(cx).stage())
@@ -369,6 +372,7 @@ impl Workspace {
             return;
         }
         let stage = self
+            .roster
             .chat(key)
             .and_then(Chat::view)
             .and_then(|view| view.read(cx).stage());

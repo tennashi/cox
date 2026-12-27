@@ -252,10 +252,11 @@ impl Workspace {
     /// `unfolded`, as they would be with nothing folded.
     fn trees_rows(&self, unfolded: bool) -> ListRows {
         let listed = || {
-            self.chats
+            self.roster
+                .chats
                 .iter()
                 .enumerate()
-                .filter(|(_, chat)| chat.project == self.chosen)
+                .filter(|(_, chat)| chat.project == self.roster.chosen)
         };
         let keys: HashSet<u64> = listed().map(|(_, chat)| chat.key).collect();
         let mut kids: HashMap<u64, Vec<usize>> = HashMap::new();
@@ -267,7 +268,7 @@ impl Workspace {
             }
         }
         let trees = Trees {
-            chats: &self.chats,
+            chats: &self.roster.chats,
             kids,
             folds: &self.folds,
             unfolded,
