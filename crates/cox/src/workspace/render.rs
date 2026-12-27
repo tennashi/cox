@@ -1,94 +1,22 @@
 //! How the window draws itself: the rail, the stage and the panel side by
 //! side, and the settings or a project's card over them.
 
-use gpui::{
-    AnyView, App, Context, Div, Focusable as _, MouseButton, Window, deferred, div, prelude::*, px,
-    rgb,
-};
+use gpui::{App, Context, Div, Focusable as _, Window, div, prelude::*, px, rgb};
 
+use super::overlays::Overlays;
 use super::panel::Panel;
-use super::{
-    BACKDROP, NewChat, NewProject, NextChat, OpenCard, PreviousChat, RAIL_WIDTH, ToggleChat,
-    Workspace,
-};
+use super::{NewChat, NewProject, NextChat, PreviousChat, RAIL_WIDTH, ToggleChat, Workspace};
 use crate::chat::region::{self, AddRegionToChat};
 use crate::float::ToggleStanding;
 use crate::settings::view::OpenSettings;
 use crate::stage::{NewPage, NewTerminal, OpenFile, Stage};
 use crate::ui::{card, keys_edge};
 use crate::vim::Region;
-use crate::vim::hints::{self, Part};
+use crate::vim::hints;
 use crate::widths::{self, Boundary, Room};
 use coxd::theme::{
     ASKING, ASKING_EDGE, ASKING_GROUND, FOREGROUND, GAP, GROUND, TEXT_BODY, UI_FONT,
 };
-
-impl Workspace {
-    /// The settings screen, over the window and dimming it, while it is
-    /// open: a click beside it closes it.
-    fn render_settings(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let (view, _) = self.settings.as_ref()?;
-        Some(
-            deferred(
-                div()
-                    .id("settings-backdrop")
-                    .child(hints::cover())
-                    .child(hints::part(Part::Settings))
-                    .occlude()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .p(px(GAP * 2.))
-                    .bg(gpui::rgba(BACKDROP))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|workspace, _, window, cx| {
-                            workspace.close_settings(window, cx);
-                        }),
-                    )
-                    .child(view.clone()),
-            )
-            .with_priority(3),
-        )
-    }
-
-    /// The card of a project, or the one that makes a project, over the
-    /// window and dimming it, while it is open: a click beside it closes
-    /// it.
-    fn render_project_card(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        let card: AnyView = match self.project_card.as_ref()? {
-            OpenCard::Edit { card, .. } => card.clone().into(),
-            OpenCard::Make { card, .. } => card.clone().into(),
-        };
-        Some(
-            deferred(
-                div()
-                    .id("project-card-backdrop")
-                    .child(hints::cover())
-                    .child(hints::part(Part::ProjectCard))
-                    .occlude()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .p(px(GAP * 2.))
-                    .bg(gpui::rgba(BACKDROP))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|workspace, _, window, cx| {
-                            workspace.close_project_card(window, cx);
-                            workspace.close_new_project_card(window, cx);
-                        }),
-                    )
-                    .child(card),
-            )
-            .with_priority(3),
-        )
-    }
-}
 
 impl Workspace {
     /// The stage of the chat shown, or an empty card until it has one.
@@ -214,7 +142,7 @@ impl Workspace {
         hints::forget_marks(window);
         self.rail.keep_moving(&self.roster, cx);
         self.measure(window, cx);
-        let (waits, settings) = (self.waits_open(), self.settings.is_some());
+        let (waits, settings) = (self.waits_open(), self.overlays.settings().is_some());
         let rail = self.rail.render(&self.roster, waits, settings, window, cx);
         let stage = self.render_stage(window, cx);
         let between = self.render_between(cx);
@@ -230,10 +158,10 @@ impl Workspace {
                 workspace.open(None, window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &NewProject, window, cx| {
-                workspace.new_project(window, cx);
+                Overlays::new_project(workspace, window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &OpenSettings, window, cx| {
-                workspace.open_settings(window, cx);
+                Overlays::open_settings(workspace, window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &NextChat, window, cx| {
                 workspace.step(1, window, cx);
@@ -297,8 +225,8 @@ impl Workspace {
             .children(self.rail.render_menu(&self.roster, cx))
             .children(self.rail.render_archived(&self.roster, cx))
             .children(self.waits.render(&self.roster, window, cx))
-            .children(self.render_project_card(cx))
-            .children(self.render_settings(cx))
+            .children(self.overlays.render_project_card(cx))
+            .children(self.overlays.render_settings(cx))
             .children(self.region.render(cx))
             .children(
                 cx.try_global::<crate::ui::translation::Shown>()

@@ -47,16 +47,14 @@ use std::sync::Arc;
 use cox_core::store::{ChatId, Named, ProjectId, Resolved, ResolvedBy, TurnEnd};
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, Image, ImageFormat, KeyBinding, SharedString,
-    Subscription, Task, Window, actions, prelude::*,
+    Task, Window, actions, prelude::*,
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::chat::Stages;
 use crate::chat::view::{ChatView, Row, ShowChat};
 use crate::notices::AppNotices;
-use crate::settings::view::{
-    Asked, Dismissed, HomeChanged, OpenSettings, PhoneChanged, SettingsView, UnpairPhones,
-};
+use crate::settings::view::{OpenSettings, SettingsView};
 use coxd::agent::setup::Setup;
 use coxd::agents::Agents;
 use coxd::chat::conversation::State;
@@ -71,6 +69,7 @@ mod asks;
 mod at_work;
 mod list_rows;
 mod opens;
+mod overlays;
 mod panel;
 pub(crate) mod project_card;
 mod rail;
@@ -85,6 +84,7 @@ mod waits;
 
 use asks::Asks;
 pub use list_rows::{Fold, ListRow, ListRows};
+use overlays::Overlays;
 use panel::Panel;
 use rail::Rail;
 use roster::Roster;
@@ -96,9 +96,7 @@ use crate::stage::{NewPage, NewTerminal, OpenFile};
 use crate::ui::input::{LineInput, Submitted};
 pub use at_work::arc_file;
 pub use project_card::Gives;
-use project_card::{
-    KeepAel, Make, NewProjectCard, ProjectCard, Rename, SetAbout, Standing, ToIcon,
-};
+use project_card::{NewProjectCard, ProjectCard};
 
 actions!(
     cox,
@@ -441,21 +439,6 @@ impl Chat {
     }
 }
 
-/// The card of a project open over the window: one at a time.
-enum OpenCard {
-    /// The card where the human edits a project, and what hears it.
-    Edit {
-        card: Entity<ProjectCard>,
-        _heard: [Subscription; 5],
-    },
-    /// The card where the human makes a project, and what hears it: the
-    /// project is not there until they ask for it there.
-    Make {
-        card: Entity<NewProjectCard>,
-        _heard: [Subscription; 2],
-    },
-}
-
 pub struct Workspace {
     /// The projects and chats, as the daemon lists them, and which of
     /// them the window shows.
@@ -465,14 +448,8 @@ pub struct Workspace {
     panel: Panel,
     /// The list of what waits for the human, beside the rail.
     waits: Waits,
-    /// Whether `--home` gave the home, where Cox's own chats work, for this
-    /// run, ahead of what the settings keep.
-    home_given: bool,
-    /// The settings screen, while it is open.
-    settings: Option<(Entity<SettingsView>, [Subscription; 5])>,
-    /// The card where the human edits a project, or makes one, while it
-    /// is open.
-    project_card: Option<OpenCard>,
+    /// The settings screen and the card of a project, over the window.
+    overlays: Overlays,
     /// The sheet over the window the human drags a region on, for the
     /// chat shown, while it is laid.
     region: Sheet,
@@ -557,9 +534,7 @@ impl Workspace {
             roster: Roster::new(home),
             panel: Panel::new(link.clone(), cx),
             waits: Waits::default(),
-            home_given,
-            settings: None,
-            project_card: None,
+            overlays: Overlays::new(link.clone(), home_given),
             region: Sheet::default(),
             staging: Staging::new(link.clone(), stages),
             agents,
@@ -613,7 +588,7 @@ impl Workspace {
             FromDaemon::Reveal { key } => self.reveal(key, window, cx),
             FromDaemon::ThreadShows { key } => self.reveal_beside_float(key, window, cx),
             FromDaemon::MakeDirectory { project, typed } => {
-                self.make_first_directory(project, &typed, window, cx);
+                Overlays::make_first_directory(self, project, &typed, window, cx);
             }
             FromDaemon::Icon { project } => Rail::read_icon(self, project, cx),
             FromDaemon::News { key, name, body } => {
@@ -639,7 +614,7 @@ impl Workspace {
             } => self.staging.look(id, &folder, tab, after, width, cx),
             FromDaemon::Settled { id } => self.asks.settled(id),
             FromDaemon::Unpaired { failed } => {
-                if let Some((settings, _)) = &self.settings {
+                if let Some(settings) = self.overlays.settings() {
                     settings.update(cx, |settings, cx| settings.phones_unpaired(failed, cx));
                 }
             }
@@ -648,7 +623,7 @@ impl Workspace {
                 unserved,
                 failed,
             } => {
-                if let Some((settings, _)) = &self.settings {
+                if let Some(settings) = self.overlays.settings() {
                     settings.update(cx, |settings, cx| {
                         settings.phone_made(on, unserved, failed, cx);
                     });
@@ -660,7 +635,7 @@ impl Workspace {
             }
             FromDaemon::Map { id, told } => self.asks.map_told(id, told),
             FromDaemon::Mcp(stands) => {
-                if let Some((settings, _)) = &self.settings {
+                if let Some(settings) = self.overlays.settings() {
                     settings.update(cx, |settings, cx| settings.mcp_stands(stands, cx));
                 }
             }
@@ -748,7 +723,7 @@ impl Workspace {
         self.view_waiting(cx);
         self.staging.restage(&self.roster, window, cx);
         self.staging.stage_chosen(&self.roster);
-        self.follow_project_card(cx);
+        Overlays::follow_project_card(self, cx);
         self.staging.sight(&self.roster, cx);
         self.staging.tell_names(&self.roster);
         self.staging.at_work(&self.roster, cx);
@@ -1034,91 +1009,28 @@ impl Workspace {
         cx.notify();
     }
 
+    /// The settings screen, while it is open.
+    #[must_use]
+    pub fn settings(&self) -> Option<&Entity<SettingsView>> {
+        self.overlays.settings()
+    }
+
+    /// The card where the human edits a project, while it is open.
+    #[must_use]
+    pub fn project_card(&self) -> Option<&Entity<ProjectCard>> {
+        self.overlays.project_card()
+    }
+
     /// The card where the human makes a project, while it is open.
     #[must_use]
     pub fn new_project_card(&self) -> Option<&Entity<NewProjectCard>> {
-        match &self.project_card {
-            Some(OpenCard::Make { card, .. }) => Some(card),
-            _ => None,
-        }
+        self.overlays.new_project_card()
     }
 
-    /// Opens the card where the human makes a project over the window,
-    /// with the keyboard in its input: the project, in a folder of its
-    /// own in the projects of Cox's home, with a chat in it, is made
-    /// once they ask for it there, and not before. The settings, while
-    /// they are open, cover it, so it stays closed under them.
-    pub fn new_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.settings.is_some() {
-            return;
-        }
-        self.close_project_card(window, cx);
-        self.rail.close_menu();
-        self.panel.close_menu();
-        self.panel.close_list();
-        if let Some(card) = self.new_project_card() {
-            return window.focus(&card.focus_handle(cx));
-        }
-        let projects = self.roster.home().join(coxd::settings::PROJECTS);
-        let listed = self
-            .roster
-            .projects
-            .iter()
-            .filter(|project| !project.deleted)
-            .map(|project| project.folder.clone())
-            .collect();
-        let card = cx.new(|cx| NewProjectCard::new(projects, listed, window, cx));
-        let made = cx.subscribe_in(&card, window, |workspace, _, Make(draft), window, cx| {
-            workspace.tell(ToDaemon::NewProject(draft.clone()));
-            workspace.close_new_project_card(window, cx);
-        });
-        let dismissed = cx.subscribe_in(
-            &card,
-            window,
-            |workspace, _, project_card::Dismissed, window, cx| {
-                workspace.close_new_project_card(window, cx);
-            },
-        );
-        window.focus(&card.focus_handle(cx));
-        self.project_card = Some(OpenCard::Make {
-            card,
-            _heard: [made, dismissed],
-        });
-        cx.notify();
-    }
-
-    /// Closes the card where the human makes a project, forgetting what
-    /// they typed there, and gives the keyboard back to the chat shown.
-    pub fn close_new_project_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.new_project_card().is_some() {
-            self.project_card = None;
-            window.focus(&self.focus_handle(cx));
-            cx.notify();
-        }
-    }
-
-    /// Opens the card of the project kept as `project`, made with a first
-    /// directory given, and has it make, or clone, what `typed` names.
-    fn make_first_directory(
-        &mut self,
-        project: ProjectId,
-        typed: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(index) = self
-            .roster
-            .projects
-            .iter()
-            .position(|p| p.id == Some(project))
-        else {
-            return;
-        };
-        self.open_project_card(index, window, cx);
-        if let Some(card) = self.project_card() {
-            card.clone()
-                .update(cx, |card, cx| card.make_directory_of(typed, cx));
-        }
+    /// Opens the card of the project at `index` over the window, with the
+    /// keyboard in its input.
+    pub fn open_project_card(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        Overlays::open_project_card(self, index, window, cx);
     }
 
     /// Where Cox's own chats work: Cox's home.
@@ -1132,194 +1044,6 @@ impl Workspace {
     /// this run.
     pub fn follow_home(&mut self, home: PathBuf, _: &mut Context<Self>) {
         self.tell(ToDaemon::Home { home, set: false });
-    }
-
-    /// The settings screen, while it is open.
-    #[must_use]
-    pub fn settings(&self) -> Option<&Entity<SettingsView>> {
-        self.settings.as_ref().map(|(view, _)| view)
-    }
-
-    /// Opens the settings screen over the window, with the keyboard in it.
-    pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.panel.close_menu();
-        self.panel.close_list();
-        let view = if let Some((view, _)) = &self.settings {
-            view.clone()
-        } else {
-            let home = self.roster.home().to_owned();
-            let given = self.home_given;
-            let view = cx.new(|cx| SettingsView::new(home, given, window, cx));
-            let changed = cx.subscribe(&view, |workspace, _, HomeChanged(home), cx| {
-                workspace.home_given = false;
-                workspace.tell(ToDaemon::Home {
-                    home: home.clone(),
-                    set: true,
-                });
-                cx.notify();
-            });
-            let dismissed =
-                cx.subscribe_in(&view, window, |workspace, _, Dismissed, window, cx| {
-                    workspace.close_settings(window, cx);
-                });
-            let unpair = cx.subscribe(&view, |workspace, _, UnpairPhones, _| {
-                workspace.tell(ToDaemon::UnpairPhones);
-            });
-            let asked = cx.subscribe(&view, |workspace, _, Asked(ask), _| {
-                workspace.tell(ToDaemon::Mcp(ask.clone()));
-            });
-            let phone = cx.subscribe(&view, |workspace, _, PhoneChanged, _| {
-                workspace.tell(ToDaemon::PhoneChanged);
-            });
-            self.settings = Some((view.clone(), [changed, dismissed, unpair, phone, asked]));
-            // The screen shows how the MCP servers stand from the first.
-            self.tell(ToDaemon::Mcp(coxd::mcp::Ask::Look));
-            view
-        };
-        window.focus(&view.focus_handle(cx));
-        cx.notify();
-    }
-
-    /// The card where the human edits a project, while it is open.
-    #[must_use]
-    pub fn project_card(&self) -> Option<&Entity<ProjectCard>> {
-        match &self.project_card {
-            Some(OpenCard::Edit { card, .. }) => Some(card),
-            _ => None,
-        }
-    }
-
-    /// How the project at `index` stands, for its card.
-    fn standing(&self, index: usize) -> Standing {
-        let project = &self.roster.projects[index];
-        Standing {
-            folder: project.folder.clone(),
-            missing: project.missing,
-            icon: project.icon.clone(),
-            about: project.about.clone(),
-            ael: project.ael,
-            drawing: self.rail.drawing(project.id, self.agents.is_some()),
-            at_work: self.roster.project_at_work(index),
-            busy: self
-                .chats(index)
-                .filter(|chat| !chat.is_resolved())
-                .filter_map(|chat| chat.kept().map(ChatId::number))
-                .collect(),
-        }
-    }
-
-    /// Opens the card of the project at `index` over the window, with the
-    /// keyboard in its input.
-    pub fn open_project_card(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        self.rail.close_menu();
-        self.panel.close_menu();
-        self.panel.close_list();
-        let Some(project) = self.roster.projects.get(index) else {
-            return;
-        };
-        let Some(id) = project.id else {
-            return;
-        };
-        let standing = self.standing(index);
-        let card = cx.new(|cx| ProjectCard::new(id, standing, window, cx));
-        let renamed = cx.subscribe(&card, move |workspace, _, Rename(name), _| {
-            workspace.tell(ToDaemon::RenameProject {
-                project: id,
-                name: name.clone(),
-            });
-        });
-        let told = cx.subscribe(&card, move |workspace, _, SetAbout(about), _| {
-            workspace.tell(ToDaemon::SetAbout {
-                project: id,
-                about: about.clone(),
-            });
-        });
-        let kept = cx.subscribe(&card, move |workspace, _, &KeepAel(ael), _| {
-            workspace.tell(ToDaemon::KeepAel { project: id, ael });
-        });
-        let dismissed = cx.subscribe_in(
-            &card,
-            window,
-            |workspace, _, project_card::Dismissed, window, cx| {
-                workspace.close_project_card(window, cx);
-            },
-        );
-        let iconed = cx.subscribe_in(
-            &card,
-            window,
-            move |workspace, _, to: &ToIcon, window, cx| {
-                let Some(index) = workspace
-                    .roster
-                    .projects
-                    .iter()
-                    .position(|project| project.id == Some(id))
-                else {
-                    return;
-                };
-                match to {
-                    ToIcon::Choose => Rail::choose_icon(workspace, index, window, cx),
-                    ToIcon::Generate => Rail::generate_icon(workspace, index, cx),
-                    ToIcon::Remove => Rail::remove_icon(workspace, index, cx),
-                }
-            },
-        );
-        window.focus(&card.focus_handle(cx));
-        self.project_card = Some(OpenCard::Edit {
-            card,
-            _heard: [renamed, told, kept, dismissed, iconed],
-        });
-        cx.notify();
-    }
-
-    /// Closes the card of the project, renaming it as the human typed in
-    /// it, and giving the keyboard back to the chat shown.
-    pub fn close_project_card(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(card) = self.project_card().cloned() {
-            self.project_card = None;
-            let card = card.read(cx);
-            let project = card.project();
-            if let Some(SetAbout(about)) = card.told(cx) {
-                self.tell(ToDaemon::SetAbout { project, about });
-            }
-            if let Some(Rename(name)) = card.renamed(cx) {
-                self.tell(ToDaemon::RenameProject { project, name });
-            }
-            window.focus(&self.focus_handle(cx));
-            cx.notify();
-        }
-    }
-
-    /// Has the card of the project follow it as the daemon lists it now,
-    /// or closes it once the project is gone.
-    fn follow_project_card(&mut self, cx: &mut Context<Self>) {
-        let Some(card) = self.project_card().cloned() else {
-            return;
-        };
-        let id = card.read(cx).project();
-        let Some(index) = self
-            .roster
-            .projects
-            .iter()
-            .position(|project| project.id == Some(id))
-        else {
-            self.project_card = None;
-            return;
-        };
-        let standing = self.standing(index);
-        card.update(cx, |card, cx| card.follow(standing, cx));
-    }
-
-    /// Closes the settings screen, giving the keyboard back to the chat
-    /// shown.
-    pub fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((view, subscriptions)) = self.settings.take() {
-            view.update(cx, SettingsView::save_all);
-            // The screen, and what hears it, stay until what keeping told,
-            // as a home set, has reached the window.
-            cx.defer(move |_| drop((view, subscriptions)));
-            window.focus(&self.focus_handle(cx));
-            cx.notify();
-        }
     }
 
     /// Shows the chat at `index` in the list, in the panel, unfolded,
@@ -1629,13 +1353,8 @@ impl Focusable for Workspace {
     /// input, or the window itself while none is open, or the chat is
     /// folded away.
     fn focus_handle(&self, cx: &App) -> FocusHandle {
-        if let Some((settings, _)) = &self.settings {
-            return settings.focus_handle(cx);
-        }
-        match &self.project_card {
-            Some(OpenCard::Edit { card, .. }) => return card.focus_handle(cx),
-            Some(OpenCard::Make { card, .. }) => return card.focus_handle(cx),
-            None => {}
+        if let Some(focus) = self.overlays.focus(cx) {
+            return focus;
         }
         if self.is_folded() {
             return self.focus_handle.clone();

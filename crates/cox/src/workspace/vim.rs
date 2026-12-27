@@ -7,6 +7,7 @@ use gpui::{Context, Entity, Focusable as _, Window};
 
 use super::Workspace;
 use super::list_rows::ListRow;
+use super::overlays::Overlays;
 use crate::stage::Tabs;
 use crate::vim::ex::{Does, Names};
 use crate::vim::keymap::{Act, Toward, Width};
@@ -248,7 +249,7 @@ impl Workspace {
                     .map(|project| project.folder.clone());
                 self.open(folder, window, cx);
             }
-            Does::Settings => self.open_settings(window, cx),
+            Does::Settings => Overlays::open_settings(self, window, cx),
             Does::Resolve => match shown {
                 Some(index) => {
                     let resolved = self.roster.chats[index].is_resolved();

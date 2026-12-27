@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use super::at_work::{Activity, GAP, STEP, STEPS, arc_path, reduce_motion};
+use super::overlays::Overlays;
 use super::project_card::Drawing;
 use super::roster::Roster;
 use super::waits::Waits;
@@ -237,7 +238,7 @@ impl Rail {
                     .tooltip(tip("New project"))
                     .child(icon(Icon::Plus, 16., FAINT))
                     .on_hint_click(cx.listener(|workspace, _, window, cx| {
-                        workspace.new_project(window, cx);
+                        Overlays::new_project(workspace, window, cx);
                     })),
             )
             .child(Self::render_settings_button(settings_open, cx))
@@ -410,7 +411,7 @@ impl Rail {
             .tooltip(tip(format!("Settings ({key})")))
             .child(icon(Icon::Settings, 18., ink))
             .on_hint_click(cx.listener(|workspace, _, window, cx| {
-                workspace.open_settings(window, cx);
+                Overlays::open_settings(workspace, window, cx);
             }))
     }
 
@@ -672,7 +673,7 @@ impl Rail {
         workspace.rail.not_drawn.remove(&id);
         let name = project.name.to_string();
         let folder = project.folder.clone();
-        workspace.follow_project_card(cx);
+        Overlays::follow_project_card(workspace, cx);
         // The agent takes as long as it reads the project, which is no
         // work for the executor's own threads.
         let (drawn, heard) = tokio::sync::oneshot::channel();
@@ -731,7 +732,7 @@ impl Rail {
         {
             project.icon = icon_of(id);
         }
-        workspace.follow_project_card(cx);
+        Overlays::follow_project_card(workspace, cx);
         cx.notify();
     }
 }
