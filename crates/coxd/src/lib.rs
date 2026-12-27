@@ -41,6 +41,8 @@
 //!   learned, for those of every project to find again.
 //! - [`raw`] is what the agents read, kept as they read it, as the
 //!   sources of research, apart from what is made of it.
+//! - [`hosting`] is the pages Cox hosts on the Mac's own address, the
+//!   files of one folder of the home, for the stage to show as a site.
 //! - [`repositories`] is the repositories of a folder Cox works in, and
 //!   [`github`] the pull requests the agents open there, and their CI;
 //!   [`worktrees`] is the other checkouts of a project's repositories,
@@ -88,6 +90,7 @@ pub mod daemon;
 pub mod diagram;
 pub mod github;
 pub mod home;
+pub mod hosting;
 pub mod japanese;
 pub mod login;
 pub mod logs;

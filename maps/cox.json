@@ -414,6 +414,13 @@
     "coxd/raw"
    ]
   },
+  "hosting": {
+   "name": "Hosted pages",
+   "icon": "globe",
+   "claims": [
+    "coxd/hosting"
+   ]
+  },
   "repos": {
    "name": "Repos and PRs",
    "icon": "branch",
@@ -2149,7 +2156,7 @@
    "box": [
     0,
     0,
-    700,
+    1020,
     420
    ],
    "parts": {
@@ -2167,6 +2174,10 @@
     ],
     "knowledge": [
      380,
+     280
+    ],
+    "hosting": [
+     700,
      280
     ]
    },
@@ -2206,6 +2217,14 @@
      "from": "knowledge",
      "to": "folders",
      "both": true
+    },
+    {
+     "from": "window",
+     "to": "hosting"
+    },
+    {
+     "from": "hosting",
+     "to": "folders"
     }
    ]
   },

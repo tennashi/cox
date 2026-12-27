@@ -32,7 +32,9 @@
 //! Cox lists the agents of, as `{"registry":
 //! "https://mirror.example.com/registry.json"}` (see [`crate::agents`]),
 //! and where the Android SDK and its virtual devices are, as `{"android":
-//! {"sdk": "/opt/android-sdk", "avd": "/data/avd"}}` (see [`Android`]).
+//! {"sdk": "/opt/android-sdk", "avd": "/data/avd"}}` (see [`Android`]),
+//! and the port Cox hosts the pages of the home's `pages` on, as
+//! `{"pages": {"port": 7420}}` (see [`pages_port`]).
 //!
 //! The window reads the file again as it changes, as when the human
 //! edits it while Cox runs (see `cox::settings::window`).
@@ -964,6 +966,38 @@ pub fn raw_in_home() -> PathBuf {
     home_for_chats(Saved::read().home).join(crate::raw::RAW)
 }
 
+/// The folder whose pages Cox hosts (see [`crate::hosting`]): `pages` in
+/// the home. No setting moves it alone.
+#[must_use]
+pub fn pages() -> PathBuf {
+    home_for_chats(Saved::read().home).join(crate::hosting::PAGES)
+}
+
+/// The port Cox hosts its pages on: what `settings.json` names, as
+/// `{"pages": {"port": 7420}}`, or else [`crate::hosting::PORT`] for an
+/// installed Cox, and 0, any the system picks, for any other, so that a
+/// Cox being built runs beside the installed one.
+#[must_use]
+pub fn pages_port() -> u16 {
+    pages_port_of(kept_within("pages", "port"), crate::storage::installed())
+}
+
+/// The port [`pages_port`] answers, where the settings hold `said` as
+/// the port, for a Cox that is `installed` or not: what is no port is
+/// said, and is as none named.
+fn pages_port_of(said: Option<Value>, installed: bool) -> u16 {
+    let unsaid = if installed { crate::hosting::PORT } else { 0 };
+    let Some(said) = said else {
+        return unsaid;
+    };
+    said.as_u64()
+        .and_then(|port| u16::try_from(port).ok())
+        .unwrap_or_else(|| {
+            tracing::error!("\"pages.port\": {said} is no port");
+            unsaid
+        })
+}
+
 /// How the human reads the wiki, and what they select, in a language of
 /// their own, if `settings.json` says (see [`Translation`]).
 #[must_use]
@@ -1441,12 +1475,25 @@ mod tests {
     use super::{
         Android, By, IDLE, MACHINE_COX, MACHINE_DATA, Machine, MachineKey, MachineList, Saved,
         SearchEngine, Server, Start, Subagents, Translation, Unchanged, Wrong, add_machine_in,
-        folder_of, keep_home_in, keep_in, remove_machine_in, set_machine_in, within,
+        folder_of, keep_home_in, keep_in, pages_port_of, remove_machine_in, set_machine_in, within,
     };
     use crate::testing::TempDir;
     use crate::translate::dialect::Dialect;
     use crate::translate::engines::{Engine, How, Kind};
     use serde_json::json;
+
+    #[test]
+    fn hosts_the_pages_on_the_port_named_or_on_one_of_its_own() {
+        assert_eq!(pages_port_of(None, true), crate::hosting::PORT);
+        assert_eq!(pages_port_of(None, false), 0, "beside the installed Cox");
+        assert_eq!(pages_port_of(Some(json!(8000)), true), 8000);
+        assert_eq!(pages_port_of(Some(json!(8000)), false), 8000);
+        assert_eq!(
+            pages_port_of(Some(json!(70000)), true),
+            crate::hosting::PORT
+        );
+        assert_eq!(pages_port_of(Some(json!("8000")), false), 0);
+    }
 
     #[test]
     fn androids_folders_are_read_where_they_are_absolute_paths() {

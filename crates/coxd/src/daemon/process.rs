@@ -43,6 +43,7 @@ use tokio::sync::oneshot;
 
 use super::wire::{FromDaemon, Hello, ToDaemon};
 use super::{Daemon, Internal, Spawns};
+use crate::hosting::Hosting;
 use crate::socket::Listener;
 use crate::telemetry::{Counter, Gauge, Telemetry};
 
@@ -156,6 +157,7 @@ pub fn run(
         daemon.unkept = chats.unkept;
         daemon.telemetry = telemetry.clone();
         daemon.make_phone(true);
+        let _hosting = Hosting::start(crate::settings::pages_port(), crate::settings::pages);
         daemon.awake = crate::awake::Awake::caffeinate();
         daemon.tells_start();
         daemon
