@@ -52,7 +52,6 @@ export const NEEDS = {
   met: { glyph: "▸", word: "No rule decides it", counted: (n) => `${count(n, "undecided case")} met` },
   unverified: { glyph: "○", word: "Not verified", counted: (n) => `${n} not verified` },
   stale: { glyph: "◐", word: "Out of date", counted: (n) => `${n} out of date` },
-  drift: { glyph: "≠", word: "Map drift", counted: () => "map drift" },
   inconclusive: { glyph: "~", word: "Could not tell", counted: (n) => `${n} could not be told` },
   survived: { glyph: "◇", word: "Tests let it pass", counted: (n) => `${count(n, "break")} the tests let pass` },
   no_way_out: { glyph: "⊘", word: "No way out", counted: (n) => `${count(n, "case")} with no way out in time` },
@@ -340,21 +339,16 @@ export function leads(names, next) {
   return `${state} · ${view}`;
 }
 
-// What the evidence says of a rule, an invariant or a way out, the
-// mutations that guard it, and the drift of the states it names.
+// What the evidence says of a rule, an invariant or a way out, and the
+// mutations that guard it.
 function proof(contract, target) {
   const guards = (target.guarded_by ?? []).map((id) => {
     const mutation = contract.mutations.find((one) => one.id === id);
     return el("li", "", ref(id, el("code", "", id)), mutation ? outcomes(mutation) : null);
   });
-  const drifts = (target.drift ?? []).map((id) => {
-    const drift = contract.map?.drift?.find((one) => one.id === id);
-    return el("li", "drifted", el("span", "g", "≠"), drift?.text ?? id);
-  });
   return [
     section("Evidence", marks(target, true), records(target)),
     section("Guarded by", guards.length ? el("ul", "refs", ...guards) : null),
-    section("Drift from the map", drifts.length ? el("ul", "refs", ...drifts) : null),
     section("Watches", codes(target.watches)),
   ];
 }

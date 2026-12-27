@@ -46,14 +46,23 @@ impl Project {
     /// The order contract, the lens of its model's runs, the two runs
     /// Quint wrote, and the two histories, not yet taken in.
     fn order() -> Self {
-        Self::with(&[
+        Self::order_in(TempDir::new())
+    }
+
+    /// The same, in a project's folder that is there.
+    fn order_in(folder: TempDir) -> Self {
+        let project = Self(folder);
+        for (file, text) in [
             ("contracts/order/contract.json", CONTRACT),
             ("contracts/order/runs/order.lens.json", LENS),
             ("contracts/order/runs/order-retry.itf.json", RETRY),
             ("contracts/order/runs/order-held.itf.json", HELD),
             ("target/histories/lost-answer.jsonl", LOST),
             ("target/histories/late-retry.jsonl", LATE),
-        ])
+        ] {
+            project.write(file, text);
+        }
+        project
     }
 
     fn check(&self, asked: &TraceAsked, now: &str) -> Result<Checked, Refused> {
@@ -503,7 +512,7 @@ fn a_trace_that_meets_an_impossible_cell_is_a_non_conformant_record_of_a_rule_th
         ("contracts/order/contract.json", CONTRACT),
         ("contracts/order/runs/retried-first.json", retried_first),
     ]);
-    let drawn = || match crate::contract::told_in(&project.0, "order", None, None).told {
+    let drawn = || match crate::contract::told(&project.0, "order", None) {
         crate::contract::Told::Drawn { contract, .. } => *contract,
         other => panic!("the contract is not drawn: {other:?}"),
     };
@@ -1045,7 +1054,7 @@ fn what_a_mutation_changed_is_kept_in_its_record_and_told_with_it() {
         (Some(commit.as_str()), Some(DIFF))
     );
     let told = crate::contract::told(&project.0, "order", None);
-    let crate::contract::Told::Drawn { contract, .. } = told.told else {
+    let crate::contract::Told::Drawn { contract, .. } = told else {
         panic!("{told:?}");
     };
     let mutations = contract.mutations.iter();
@@ -1913,7 +1922,7 @@ fn the_contract_a_check_was_against_is_named_as_show_contract_takes_it() {
 
 /// The order contract as the Contracts page is told it.
 fn contract_drawn(project: &Project) -> crate::contract::Contract {
-    match crate::contract::told_in(&project.0, "order", None, None).told {
+    match crate::contract::told(&project.0, "order", None) {
         crate::contract::Told::Drawn { contract, .. } => *contract,
         other => panic!("the contract is not drawn: {other:?}"),
     }

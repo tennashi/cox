@@ -18,10 +18,9 @@
 //! `judge` here), which is kept beside the trace alone.
 //! What reading works out is what the table
 //! decides and leaves undecided, which situations the rules reach,
-//! whether each unknown situation has a way out within a deadline,
-//! whether each record still holds of the code as Git has it, and the
-//! drift of the states of the Map the contract names. A contract reads
-//! alone, in a project with no map and no trace.
+//! whether each unknown situation has a way out within a deadline, and
+//! whether each record still holds of the code as Git has it. A contract
+//! reads alone, in a project with no map and no trace.
 //!
 //! - [`table`] is what the contract says, resolved, and what follows
 //!   from it alone.
@@ -34,12 +33,6 @@
 //! - [`drawn`] is what the page draws, and the one place it is worked
 //!   out.
 //! - [`attention`] is what of that a person is to look at first.
-//!
-//! The Map is never waited for. Who writes the states a contract names
-//! is read from what coxd kept when it drew the map last (see
-//! [`crate::map::writers`]); when that is missing or of an earlier
-//! commit, [`Answer::map_wanted`] names the map for the caller to have
-//! drawn, and the contract is told again once it is.
 
 mod attention;
 mod bound;
@@ -55,10 +48,8 @@ mod table;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
-use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
@@ -68,13 +59,13 @@ pub(crate) use self::bound::{
     Bound, OfModel, OfPattern, Patternless, Stamp, Unbound, bound, hash_named, hash_of, home_named,
     of_model, of_pattern,
 };
+use self::drawn::Drawing;
 pub use self::drawn::{
-    At, Cell, Cells, Column, Contract, Decided, Does, Drift, EvidenceIs, EvidenceNote, Exit,
-    Finding, FreshnessNote, Group, Invariant, ItemKind, MapIs, MapNote, Matrix, Met, Mutation,
-    Named, Next, Node, Outcomes, Owed, PathDrawn, Proof, Protected, Record, Recovery, Row, Rule,
-    Shown, Situations, StateNote, Summary, Tally, Unknown, Unknowns, Way, When, WriterNote,
+    At, Cell, Cells, Column, Contract, Decided, Does, EvidenceIs, EvidenceNote, Exit, Finding,
+    FreshnessNote, Group, Invariant, ItemKind, Matrix, Met, Mutation, Named, Next, Outcomes, Owed,
+    PathDrawn, Proof, Protected, Record, Recovery, Row, Rule, Shown, Situations, Summary, Tally,
+    Unknown, Unknowns, Way, When,
 };
-use self::drawn::{Drawing, Mapped};
 use self::evidence::Evidence;
 pub(crate) use self::evidence::{BY, Key, has_none, replaced_keeping};
 pub use self::evidence::{Baseline, Orphan, Outcome};
@@ -105,7 +96,6 @@ pub use self::table::Kind;
 pub(crate) use self::table::{MutationSaid, id_wrong, path_wrong};
 use crate::ael::contract::Written;
 use crate::japanese::Phrase;
-use crate::map::writers::{self, Writers};
 use crate::named::{Kept, Project, stamp, stats, tagged};
 use crate::pattern::Pattern;
 use crate::refs::{Atlas, Link};
@@ -116,10 +106,6 @@ use crate::trace::{Which, quoted};
 /// What the file of a contract's evidence ended in before a contract had
 /// a folder of its own.
 pub(crate) const EVIDENCE_BEFORE: &str = ".evidence.json";
-
-/// How long a caller waits before it asks again for a map to be drawn
-/// that a contract wants (see [`map_due`]).
-const MAP_AGAIN: Duration = Duration::from_secs(20);
 
 // The form of a contract, part by part, so that [`FORMAT`] and
 // [`MODEL_FORMAT`] say what they share in the same words.
@@ -460,21 +446,6 @@ pub const MODEL_FORMAT: &str = concat!(
      read.\n",
 );
 
-/// What a caller is answered of one contract: what the page is told,
-/// and the map to have drawn, if the contract waits for one.
-#[derive(Debug, PartialEq, Serialize)]
-pub struct Answer {
-    #[serde(flatten)]
-    pub told: Told,
-    /// The map whose states the contract names, when what coxd kept of
-    /// its writers is missing or of an earlier vocabulary or commit: the
-    /// caller asks coxd to draw it, without waiting (see [`map_due`]),
-    /// and the contract is told again once that is kept. It is on a
-    /// `Same` answer too, and is no part of the JSON.
-    #[serde(skip)]
-    pub map_wanted: Option<String>,
-}
-
 /// What the Contracts page, and `show_contract`, are told of one
 /// contract.
 #[derive(Debug, PartialEq, Serialize)]
@@ -552,8 +523,7 @@ pub struct Listed {
 }
 
 /// What a list says of a contract: what its two files say alone, with
-/// no Git run and nothing read of the Map, so nothing of freshness or
-/// drift.
+/// no Git run and nothing read of the Map, so nothing of freshness.
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum Glance {
@@ -643,7 +613,6 @@ fn glance(project: &Project, named: &File) -> Glance {
         measured: &measured,
         watch: &Watch::default(),
         facts: &Facts::untold(Phrase::as_said("a list tells no freshness")),
-        map: None,
         atlas: &Atlas::bare(&named.home.within),
         root: &project.root,
         trace: &|name| Link {
@@ -670,54 +639,37 @@ fn glance(project: &Project, named: &File) -> Glance {
     }
 }
 
-/// The contract named `name` of the project in `folder`, read and
-/// drawn, with how each record of its evidence stands against Git, and
-/// what coxd kept of who writes the Map's states it names; or `Same`,
-/// with no evidence read and no Git run, when `seen` is its tag still. A
-/// chat that works in a checkout of a repository names its contracts
-/// without the repository's name too. It never waits for a map (see
-/// [`Answer::map_wanted`]).
-#[must_use]
-pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Answer {
-    told_in(folder, name, seen, writers::folder().as_deref())
-}
-
 /// What the model of its own that the contract `name` of the project in
 /// `folder` has names that is not there, as [`told`] finds it, with the
 /// contract's file from the project's folder. None of a contract with no
 /// model of its own, of which nothing more is read, and none of one that
-/// does not read. Who writes the Map's states is not asked: a check is
-/// told by the project's files alone.
+/// does not read.
 pub(crate) fn unpaired(folder: &Path, name: &str) -> Option<(String, Unpaired)> {
     let project = Project::of(folder);
     let own = of_model(&project, name, project.directory.as_deref())?;
-    let Told::Drawn { file, contract, .. } = told_in(folder, &own.name, None, None).told else {
+    let Told::Drawn { file, contract, .. } = told(folder, &own.name, None) else {
         return None;
     };
     Some((file, contract.model?.unpaired()))
 }
 
-/// [`told`], with the folder who writes the maps' states is kept in,
-/// for a test to keep them in one of its own.
+/// The contract named `name` of the project in `folder`, read and
+/// drawn, with how each record of its evidence stands against Git; or
+/// `Same`, with no evidence read and no Git run, when `seen` is its tag
+/// still. A chat that works in a checkout of a repository names its
+/// contracts without the repository's name too.
+#[must_use]
 #[expect(
     clippy::too_many_lines,
     reason = "the one telling of a contract: each thing it is told from, read in turn"
 )]
-pub(crate) fn told_in(
-    folder: &Path,
-    name: &str,
-    seen: Option<&str>,
-    kept_in: Option<&Path>,
-) -> Answer {
+pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
     let project = Project::of(folder);
     let all = named(&project);
     let Some(named) = project.find(&all, name, |named| &named.name) else {
-        return Answer {
-            told: Told::Missing {
-                name: name.to_owned(),
-                names: all.into_iter().map(|named| named.name).collect(),
-            },
-            map_wanted: None,
+        return Told::Missing {
+            name: name.to_owned(),
+            names: all.into_iter().map(|named| named.name).collect(),
         };
     };
     let name = named.name.clone();
@@ -737,7 +689,7 @@ pub(crate) fn told_in(
         Ok(read) => read,
         Err(problems) => {
             let tag = tagged(sum);
-            let told = if seen == Some(tag.as_str()) {
+            return if seen == Some(tag.as_str()) {
                 Told::Same { tag }
             } else {
                 let evidence = evidence_file;
@@ -749,8 +701,6 @@ pub(crate) fn told_in(
                     problems,
                 }
             };
-            let map_wanted = None;
-            return Answer { told, map_wanted };
         }
     };
     let place = &project.places[named.place];
@@ -761,30 +711,8 @@ pub(crate) fn told_in(
         &named.home.within,
     );
     let measured = Measured::of(&project, place, &named.path, table.repository.as_deref());
-    let names_a_state = std::iter::once(None)
-        .chain(table.items().map(Some))
-        .any(|item| table.states_named(item).next().is_some());
-    let map = atlas.map().filter(|_| names_a_state).zip(kept_in);
-    let kept = map.and_then(|((map, _), kept_in)| writers::kept(kept_in, &project.root, map));
-    let mapped = map.map(|((map, vocabulary), kept_in)| {
-        let (is, wanted) = map_stands(&project.root, kept.as_ref(), vocabulary, &measured);
-        stamp_file(&mut sum, &writers::file(kept_in, &project.root, map));
-        sum.update(format!("{is:?}\0{wanted}\0"));
-        (
-            Mapped {
-                name: map,
-                is,
-                writers: kept.as_ref(),
-            },
-            wanted,
-        )
-    });
-    let map_wanted = mapped
-        .as_ref()
-        .and_then(|(mapped, wanted)| wanted.then(|| mapped.name.to_owned()));
-    let watch = Watch::of(&table, &measured, kept.as_ref());
+    let watch = Watch::of(&table, &measured);
 
-    project.stamp_maps(&mut sum);
     crate::trace::stamp_all(&project, &mut sum);
     let mut standing = Sha256::new();
     fresh::stamp(&mut standing, &measured, &watch);
@@ -804,10 +732,7 @@ pub(crate) fn told_in(
     }
     let tag = tagged(sum);
     if seen == Some(tag.as_str()) {
-        return Answer {
-            told: Told::Same { tag },
-            map_wanted,
-        };
+        return Told::Same { tag };
     }
 
     let (found, met) = crate::trace::found_of(&project, &named.home);
@@ -828,7 +753,6 @@ pub(crate) fn told_in(
         measured: &measured,
         watch: &watch,
         facts: &facts,
-        map: mapped.map(|(mapped, _)| mapped),
         atlas: &atlas,
         root: &project.root,
         trace: &trace,
@@ -839,18 +763,13 @@ pub(crate) fn told_in(
         side: &|trace| crate::trace::side_of(&project, trace),
         alone: false,
     });
-    Answer {
-        told: Told::Drawn {
-            name,
-            file,
-            evidence: evidence_file,
-            tag,
-            contract: Box::new(contract),
-            runs: crate::trace::listed(&project, |shelf| {
-                shelf.home().as_ref() == Some(&named.home)
-            }),
-        },
-        map_wanted,
+    Told::Drawn {
+        name,
+        file,
+        evidence: evidence_file,
+        tag,
+        contract: Box::new(contract),
+        runs: crate::trace::listed(&project, |shelf| shelf.home().as_ref() == Some(&named.home)),
     }
 }
 
@@ -877,75 +796,6 @@ fn trace_link(traces: &[String], contract: &str, repository: Option<&str>, trace
             missing: true,
         },
     }
-}
-
-/// Whether a caller that was answered [`Answer::map_wanted`] for the
-/// map `map` of the project in `root` is to ask coxd to draw it now: at
-/// most once every twenty seconds for each map, however often the page
-/// asks meanwhile, in this process.
-#[must_use]
-pub fn map_due(root: &Path, map: &str) -> bool {
-    static ASKED: Mutex<BTreeMap<(PathBuf, String), Instant>> = Mutex::new(BTreeMap::new());
-    let mut asked = ASKED.lock().unwrap_or_else(PoisonError::into_inner);
-    due(&mut asked, root, map, Instant::now())
-}
-
-fn due(
-    asked: &mut BTreeMap<(PathBuf, String), Instant>,
-    root: &Path,
-    map: &str,
-    now: Instant,
-) -> bool {
-    let key = (root.to_owned(), map.to_owned());
-    let due = asked
-        .get(&key)
-        .is_none_or(|last| now.saturating_duration_since(*last) >= MAP_AGAIN);
-    if due {
-        asked.insert(key, now);
-    }
-    due
-}
-
-/// How what coxd kept of a map's writers stands, and whether a drawing
-/// is wanted: none is kept, it was drawn of another vocabulary, of
-/// another commit than a repository has checked out, or while an index
-/// was being made. The commits are read from Git's files, with no Git
-/// run.
-fn map_stands(
-    root: &Path,
-    kept: Option<&Writers>,
-    vocabulary: &str,
-    measured: &Measured,
-) -> (MapIs, bool) {
-    let Some(kept) = kept else {
-        return (MapIs::Wanted, true);
-    };
-    let moved = kept.vocabulary != vocabulary
-        || kept.of.iter().any(|of| {
-            let head = cox_git::stamp::of(&root.join(&of.directory)).and_then(|stamp| stamp.head);
-            head.is_some() && head != of.commit
-        });
-    if moved {
-        return (MapIs::Wanted, true);
-    }
-    if !kept.whole {
-        return (MapIs::Partial, kept.indexing);
-    }
-    let behind = match measured {
-        Measured::In(checkout) => kept
-            .of
-            .iter()
-            .find(|of| of.directory == checkout.directory)
-            .zip(checkout.stamp.head.as_ref())
-            .is_some_and(|(of, head)| of.drawn != [head.clone()]),
-        Measured::Nowhere { .. } => false,
-    };
-    let is = if behind {
-        MapIs::Behind
-    } else {
-        MapIs::Current
-    };
-    (is, kept.indexing)
 }
 
 /// Adds the size and time of `file` as it is now to `sum`, or that

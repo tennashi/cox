@@ -1,31 +1,17 @@
 //! `show_contract`, on the contracts of a project in a folder of the
 //! test's own: the fixtures of [`crate::contract`].
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde_json::{Value, json};
 use tokio::sync::mpsc::unbounded_channel;
 
 use super::*;
-use crate::map::writers::{self, Of, Site, Writer, Writers, Written};
 use crate::testing::{TempDir, run_git};
 
 const ORDER: &str = include_str!("../../../../contract/fixtures/order.json");
 const EVIDENCE: &str = include_str!("../../../../contract/fixtures/order.evidence.json");
 const DRAFT: &str = include_str!("../../../../contract/fixtures/order-draft.json");
-
-/// A map with the state the order contract names.
-const MAP: &str = r#"{
-  "nodes": {
-    "shop": { "name": "Shop" },
-    "web": { "name": "Web page" },
-    "orders": { "name": "Orders service" }
-  },
-  "top": { "center": "shop" },
-  "levels": { "shop": { "box": [0, 0, 600, 300], "parts": { "web": [40, 40], "orders": [300, 40] } } },
-  "states": { "orders": { "name": "Orders table", "in": "orders" } }
-}"#;
 
 /// A project whose `contracts` holds `files`.
 fn project(files: &[(&str, &str)]) -> TempDir {
@@ -54,8 +40,7 @@ async fn shown(
     arguments: Value,
 ) -> (Result<String, String>, Vec<(String, Option<String>)>) {
     let (requests, mut asked) = unbounded_channel();
-    let (chats, _maps) = unbounded_channel();
-    let answered = shown_in(&arguments, project, &requests, &chats, None).await;
+    let answered = show_contract(&arguments, project, &requests).await;
     (answered, asked_of(&mut asked))
 }
 
@@ -642,145 +627,6 @@ async fn a_name_the_project_has_no_contract_of_shows_nothing() {
         "{why}"
     );
     assert!(why.ends_with(FORMAT), "{why}");
-}
-
-/// A project with a map and a repository, `shop`, that has the order
-/// contract, where the writers of maps are kept, and the repository's
-/// commit.
-fn mapped() -> (TempDir, TempDir, String) {
-    let project = TempDir::new();
-    let shop = project.join("directories/shop");
-    for (file, text) in [
-        ("maps/use.json", MAP),
-        ("directories/shop/contracts/order/contract.json", ORDER),
-        ("directories/shop/lib/web.ts", "one\n"),
-    ] {
-        let file = project.join(file);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, text).unwrap();
-    }
-    run_git(&shop, &["init", "--quiet"]).unwrap();
-    run_git(&shop, &["add", "--all"]).unwrap();
-    run_git(&shop, &["commit", "--quiet", "-m", "c"]).unwrap();
-    let commit = run_git(&shop, &["rev-parse", "HEAD"]).unwrap();
-    (project, TempDir::new(), commit.trim().to_owned())
-}
-
-/// Keeps in `kept` what a drawing of the map of `project` at `commit`
-/// keeps: a writer of the orders the vocabulary does not list.
-fn keep(kept: &Path, project: &Path, commit: &str) {
-    let writers = Writers {
-        map: "use".to_owned(),
-        vocabulary: writers::sum(MAP),
-        of: vec![Of {
-            directory: "directories/shop".to_owned(),
-            commit: Some(commit.to_owned()),
-            drawn: vec![commit.to_owned()],
-        }],
-        whole: true,
-        indexing: false,
-        states: BTreeMap::from([(
-            "orders".to_owned(),
-            Written {
-                name: "Orders table".to_owned(),
-                writers: vec![Writer {
-                    node: "web".to_owned(),
-                    owner: Some("web".to_owned()),
-                    listed: false,
-                    agreed: None,
-                    sites: vec![Site {
-                        file: "directories/shop/lib/web.ts".to_owned(),
-                        line: 3,
-                    }],
-                }],
-            },
-        )]),
-    };
-    std::fs::write(
-        writers::file(kept, project, "use"),
-        serde_json::to_string(&writers).unwrap(),
-    )
-    .unwrap();
-}
-
-#[tokio::test]
-async fn a_contract_that_waits_for_a_map_has_it_drawn_and_tells_its_drift() {
-    let (project, kept, commit) = mapped();
-    let (requests, mut asked) = unbounded_channel();
-    let (chats, mut maps) = unbounded_channel();
-    let arguments = json!({ "contract": "shop/order" });
-
-    // The chat's maps, which keep who writes the states as they draw.
-    let drawing = async {
-        let Some(ChatRequest::Map {
-            folder,
-            name,
-            answer,
-        }) = maps.recv().await
-        else {
-            panic!("no map is asked for");
-        };
-        assert_eq!(folder, *project);
-        assert_eq!(name.as_deref(), Some("use"));
-        keep(&kept, &project, &commit);
-        answer.send(Err("drawn".to_owned())).ok();
-    };
-    let showing = shown_in(&arguments, &project, &requests, &chats, Some(&kept));
-    let (answered, ()) = tokio::join!(showing, drawing);
-
-    assert_eq!(asked_of(&mut asked), [("shop/order".to_owned(), None)]);
-    assert!(maps.try_recv().is_err(), "the map is asked for once");
-    let told = answered.unwrap();
-    says(
-        &told,
-        &[
-            "Freshness is told against directories/shop at ",
-            "\nDrift: 1, on the map use.",
-            "\nDrift:\n- ",
-            "(unlisted-write:orders|web), at lib/web.ts:3. Named by the contract",
-        ],
-    );
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_map_that_is_not_drawn_in_time_leaves_the_drift_untold() {
-    let (project, kept, _) = mapped();
-    let (requests, mut asked) = unbounded_channel();
-    let (chats, mut maps) = unbounded_channel();
-    let arguments = json!({ "contract": "shop/order", "at": "place-new" });
-
-    let answered = shown_in(&arguments, &project, &requests, &chats, Some(&kept)).await;
-
-    // The map was asked for, and its answer is still awaited.
-    let waited = maps.try_recv();
-    assert!(matches!(waited, Ok(ChatRequest::Map { .. })));
-    assert_eq!(
-        asked_of(&mut asked),
-        [("shop/order".to_owned(), Some("place-new".to_owned()))]
-    );
-    let told = answered.unwrap();
-    says(
-        &told,
-        &[
-            "\nDrift is not told: the map use is not drawn of the code as it is yet.",
-            "\nAt the rule place-new: ",
-        ],
-    );
-    assert!(!told.contains("\nDrift:"), "{told}");
-}
-
-#[tokio::test]
-async fn a_contract_whose_map_is_kept_as_it_is_asks_for_no_drawing() {
-    let (project, kept, commit) = mapped();
-    keep(&kept, &project, &commit);
-    let (requests, _asked) = unbounded_channel();
-    let (chats, mut maps) = unbounded_channel();
-    let arguments = json!({ "contract": "shop/order" });
-
-    let answered = shown_in(&arguments, &project, &requests, &chats, Some(&kept)).await;
-
-    assert!(maps.try_recv().is_err());
-    says(&answered.unwrap(), &["\nDrift: 1, on the map use."]);
 }
 
 /// The text of the prompt `make_contract` with `arguments`, with the

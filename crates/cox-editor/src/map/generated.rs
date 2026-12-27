@@ -1,49 +1,42 @@
-//! A map as generated: its vocabulary's nodes and levels, with what the
-//! code's index says below the boxes that own code, and where the two
-//! disagree. It is all a page needs to draw the map, and it comes out the
-//! same, byte for byte, from the same index, vocabulary and files (see
-//! [`super::generate`]). A page is told it in parts: its [`Outline`]
-//! first, which the map is drawn from, then the [`Detail`] of each type
-//! the human chooses.
+//! A map as generated: its nodes and levels, with what the code's index
+//! says below the boxes that own code (see [`super::generate`]), and
+//! what was found wrong in what tells the map. It is all a page needs to
+//! draw the map. A page is told it in parts: its [`Outline`] first, which
+//! the map is drawn from, then the [`Detail`] of each type the human
+//! chooses.
 //!
-//! What the vocabulary says of where the boxes run, and of what they
-//! share, comes with it: each node's place, each line's effect, and for
-//! each state a [`State`], which holds every place in the code that
-//! writes it, by the node that code is in, and whether the vocabulary
-//! lists that writer. A state's id, a place's id and a node's id are the
-//! vocabulary's, and stay the same from one generation to the next.
+//! Where the boxes run, and what they share, comes with it: each node's
+//! place, each line's effect, and for each state a [`State`], with who
+//! writes it. A state's id, a place's id and a box's id are those of
+//! what tells the map, and stay the same from one generation to the
+//! next.
 //!
-//! Every id is the index's: a module is its package and namespaces, as
-//! `cox/daemon/chat`; a type is its module and its name, as
-//! `cox/daemon/chat/Chat`; a field is its type's id, `.` and its name; a
-//! function is its type's id, `::` and its name.
+//! What is of the code has the index's id: a module is its package and
+//! namespaces, as `cox/daemon/chat`; a type is its module and its name,
+//! as `cox/daemon/chat/Chat`; a field is its type's id, `.` and its
+//! name; a function is its type's id, `::` and its name.
 
 use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use super::vocabulary::{Effect, Outer, Place, Side};
-
 /// The map as generated.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Generated {
     pub says: String,
-    /// Where the boxes run, by id, as the vocabulary has them.
+    /// Where the boxes run, by id.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub places: BTreeMap<String, Place>,
-    /// The vocabulary's nodes, and a node for each type of a box that
-    /// opens, by its type's id.
+    /// The boxes, and the people and systems around them, by id, and a
+    /// node for each type of a box that opens, by its type's id.
     pub nodes: BTreeMap<String, Node>,
     pub top: Top,
-    /// The levels, by the node each is inside of: those the vocabulary
-    /// placed, with the lines the code gives between their boxes, and one
-    /// for each box that opens on its types.
+    /// The levels, by the node each is inside of: those of boxes, and
+    /// one for each box that opens on its types.
     pub levels: BTreeMap<String, Level>,
     /// The types of the boxes that open, by id.
     pub types: BTreeMap<String, Type>,
-    /// How often the code of each two boxes meets, outside tests.
-    pub edges: Vec<Edge>,
-    /// Where the vocabulary and the code disagree.
+    /// What was found wrong in what tells the map.
     pub drift: Vec<Drift>,
     /// The box that owns each file of the code, by its path from the
     /// project's folder, of the files some box owns: for what changed in
@@ -74,7 +67,6 @@ pub struct Outline<'m> {
     top: &'m Top,
     levels: &'m BTreeMap<String, Level>,
     types: BTreeMap<&'m str, Head<'m>>,
-    edges: &'m [Edge],
     drift: &'m [Drift],
     #[serde(skip_serializing_if = "<[Slice]>::is_empty")]
     slices: &'m [Slice],
@@ -134,7 +126,6 @@ impl Generated {
                 .iter()
                 .map(|(id, ty)| (id.as_str(), ty.head()))
                 .collect(),
-            edges: &self.edges,
             drift: &self.drift,
             slices: &self.slices,
             states: &self.states,
@@ -171,14 +162,13 @@ impl Generated {
 /// What a driver sets working: the map with what the driver does not
 /// reach left out, placed anew, so that what is left sits together.
 ///
-/// The driver starts at the types the lines a person drew from it go on
+/// The driver starts at the types the lines between the boxes lead it
 /// to, each line from the end that starts it, through the people and
 /// systems on the way, and from there follows the code, the way it goes:
 /// what a type's functions call and name, and what its fields hold. A
-/// line a person drew from a box that owns code is followed once the code
-/// comes into the box, as from one process to another. Coming to a type
-/// another driver starts at, it shows the type and goes no further from
-/// it.
+/// line from a box that owns code is followed once the code comes into
+/// the box, as from one process to another. Coming to a type another
+/// driver starts at, it shows the type and goes no further from it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Slice {
     /// The driver's node.
@@ -192,7 +182,7 @@ pub struct Slice {
     /// Of the types it shows, those no other driver's slice shows.
     pub own: Vec<String>,
     /// The nodes its walk ended at, shown and not gone into: the types
-    /// another driver starts at, and the ends of the lines that stop.
+    /// another driver starts at.
     pub ends: Vec<String>,
     /// How many boxes it shows, how many types, and how many people and
     /// systems around the project, itself not counted.
@@ -208,9 +198,8 @@ pub struct Node {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
     pub kind: NodeKind,
-    /// The place it runs in, by id, of a node of the vocabulary: its
-    /// own, or that of the nearest box it is inside of. A type is in its
-    /// box's.
+    /// The place it runs in, by id, of a box: its own, or that of the
+    /// nearest box it is inside of. A type is in its box's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
     /// What it is to the code, drawn under its name: for a type, what
@@ -222,15 +211,13 @@ pub struct Node {
     /// say them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub owns: Vec<String>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub many: bool,
 }
 
 /// What a node is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NodeKind {
-    /// A part of the project, as the vocabulary has it.
+    /// A part of the project.
     Part,
     /// A system around the project, or of a map that does not tell them
     /// apart, a person.
@@ -242,7 +229,7 @@ pub enum NodeKind {
     Type,
 }
 
-/// The top level, as the vocabulary has it.
+/// The top level: the project in the middle, and what is around it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Top {
     pub center: String,
@@ -260,11 +247,11 @@ pub struct Top {
     pub lines: Vec<Line>,
 }
 
-/// A level: one the vocabulary placed, with `area`, or one generated for
-/// a box's types, with `size`, which grows out of the box where it sits.
+/// A level: one of boxes, with `area`, or one generated for a box's
+/// types, with `size`, which grows out of the box where it sits.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Level {
-    /// Where the node opened sits, in a placed level: `[x, y, width,
+    /// Where the node opened sits, in a level of boxes: `[x, y, width,
     /// height]`.
     #[serde(rename = "box", skip_serializing_if = "Option::is_none")]
     pub area: Option<[i32; 4]>,
@@ -272,10 +259,15 @@ pub struct Level {
     /// from its top left.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub size: Option<[i32; 2]>,
+    /// The nodes of the top level around it, by the side they are on
+    /// and how far along it.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub outer: BTreeMap<String, Outer>,
+    /// The nodes of the levels above around it, by where each sits.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub at: BTreeMap<String, [i32; 2]>,
+    /// The edges of the nodes above that it is inside of, by node, as
+    /// `box` is written.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub frames: BTreeMap<String, [i32; 4]>,
     /// The nodes inside it, by where each sits: `[x, y]`.
@@ -291,18 +283,12 @@ pub struct Line {
     /// Whether it is drawn both ways: it is `from` that starts it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub both: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub sides: Option<[Side; 2]>,
-    /// Whether it is drawn only while one of its ends is chosen: a line
-    /// the code gives that is not among either end's two heaviest, or one
+    /// Whether it is drawn only while one of its ends is chosen: one
     /// between two types that no field gives, only a name in a function.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub weak: bool,
-    /// Whether what a driver sets working ends at `to`.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub stops: bool,
-    /// What is done once `to` has taken what it carries: a commit, or an
-    /// effect that cannot be taken back.
+    /// What is done once `to` has taken what it carries, if that is to
+    /// be told.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effect: Option<Effect>,
     /// What draws it, for what a driver sets working to follow: it stays
@@ -314,7 +300,8 @@ pub struct Line {
 /// What draws a line.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum By {
-    /// A person, in the vocabulary, or a rule a person wrote there.
+    /// What tells the boxes: it is a line between two of them, or to
+    /// what is around them.
     #[default]
     Hand,
     /// The code.
@@ -432,23 +419,14 @@ pub enum CallKind {
     Field,
 }
 
-/// How often the code of two boxes meets: the references from either
-/// one's code to the other's, outside tests and imports.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Edge {
-    pub a: String,
-    pub b: String,
-    pub count: usize,
-}
-
-/// What several boxes share and change, as the vocabulary declares it,
-/// with every place in the code that writes it.
+/// What several boxes share and change, as what tells the map declares
+/// it, with every place in the code that writes it.
 ///
 /// Its code is the functions of its types, and, when it is kept in a box
 /// rather than picked by a rule, the functions of no type that the box
 /// owns. A function of its code changes it when it writes a field of one
-/// of its types, names one of the names the vocabulary says change it,
-/// or calls a function of its code that does. A write is a place outside
+/// of its types, names one of the names said to change it, or
+/// calls a function of its code that does. A write is a place outside
 /// its code, and outside tests, that writes a field of one of its types
 /// or calls a function that changes it. A call the code makes through a
 /// trait or an interface is of the trait's function, not of what
@@ -468,7 +446,7 @@ pub struct State {
     /// The functions of its code that change it: a function of a type
     /// by its key, one of no type by its name, as `store::put`.
     pub changing: Vec<String>,
-    /// Who may write it, as the vocabulary lists them.
+    /// Who may write it, as they are listed.
     pub allowed: Vec<Allowed>,
     /// The drivers that may set a write of it working, if not any.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -477,8 +455,8 @@ pub struct State {
     pub writers: Vec<Writer>,
 }
 
-/// A writer the vocabulary lists for a state: a box, or the types a
-/// rule picks inside it.
+/// A writer listed for a state: a box, or the types a rule picks
+/// inside it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Allowed {
     pub node: String,
@@ -496,7 +474,7 @@ pub struct Writer {
     /// The box that owns the code, if one does.
     #[serde(rename = "box", skip_serializing_if = "Option::is_none")]
     pub owner: Option<String>,
-    /// Whether the vocabulary lists it among the state's writers.
+    /// Whether it is listed among the state's writers.
     pub listed: bool,
     /// The drivers that reach it, in the top's order: those whose slice
     /// shows the type, or reaches one of the functions that write.
@@ -524,8 +502,7 @@ pub struct Write {
     pub key: Option<String>,
 }
 
-/// A place the vocabulary and the code disagree, to talk through: to fix
-/// the vocabulary, change the code, or agree to leave it.
+/// Something found wrong in what tells the map, to talk through.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Drift {
     /// What it is about, stable from one generation to the next: its
@@ -535,48 +512,20 @@ pub struct Drift {
     /// The nodes it is on.
     pub nodes: Vec<String>,
     pub text: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub count: Option<usize>,
-    /// Places in the code that show it.
+    /// The places that show it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub at: Vec<Site>,
-    /// Why it was agreed to leave it, if it was.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub agreed: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DriftKind {
-    /// A box claims a module or a file the code no longer has.
-    ClaimGone,
-    /// A box that opens owns no types: its code is only functions of
-    /// types other boxes own.
-    NoTypes,
-    /// No box owns a module that the boxes use often.
-    Unowned,
-    /// The code of two boxes meets, but no level shows them together.
-    Undrawn,
-    /// A line's end at a box is a rule that picks none of its types.
-    RuleEmpty,
-    /// Code writes a state from a box its vocabulary does not list among
-    /// the state's writers.
-    UnlistedWrite,
-    /// A driver the vocabulary does not list for a state reaches code
-    /// that writes it.
-    UnlistedDriver,
-    /// A state names what the code no longer has: where it is kept
-    /// holds no code, a name that changes it is named nowhere in it, or
-    /// a writer's rule picks no type.
-    StateStale,
-    /// An agreement that no drift matches any longer.
-    AgreedStale,
-    /// What the checker of a map that is no vocabulary's found wrong, as
-    /// `ael check` of an AEL repository's.
+    /// What the checker of what tells the map found wrong, as `ael
+    /// check` of an AEL repository's.
     Spec,
 }
 
-/// A place in the code.
+/// A place in a file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Site {
     pub file: String,
@@ -584,4 +533,34 @@ pub struct Site {
     /// The function it is in, if any.
     #[serde(rename = "in", skip_serializing_if = "String::is_empty")]
     pub within: String,
+}
+
+/// Where boxes run: a process, a device or a service, which fails as one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Place {
+    pub name: String,
+}
+
+/// Where a node of the top level sits around a level: the side of its
+/// box, and how far along that side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Outer(pub Side, pub i32);
+
+/// A side of a box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+/// What is done once a line's `to` end has taken what the line carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Effect {
+    /// An effect outside the project that cannot be taken back, as a
+    /// message sent or a payment made.
+    Irreversible,
 }

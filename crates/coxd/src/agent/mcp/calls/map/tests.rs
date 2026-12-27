@@ -5,9 +5,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use cox_editor::map::Named;
+use cox_editor::map::boxes::{self, Boxes};
 use cox_editor::map::generate::generate;
-use cox_editor::map::generated::{Drift, DriftKind, Site, Use, Write, Writer};
-use cox_editor::map::vocabulary::Vocabulary;
+use cox_editor::map::generated::{
+    Allowed, Drift, DriftKind, Level, Node, NodeKind, Outer, Place, Side, Site, Top, Use, Write,
+    Writer,
+};
 use cox_editor::scip::Index;
 use prost::Message as _;
 use serde_json::json;
@@ -21,46 +24,156 @@ const FIXTURE: &[u8] =
     include_bytes!("../../../../../../cox-editor/src/scip/fixtures/cart-rust.scip");
 const LIB: &str = include_str!("../../../../../../cox-editor/src/scip/fixtures/cart-rust.txt");
 
-/// A map whose box `cart` owns the crate's code, and whose box `gone`
-/// claims code the crate does not have.
-const VOCABULARY: &str = r#"{
-  "says": "The shop",
-  "nodes": {
-    "shop": { "name": "Shop" },
-    "buyer": { "name": "Buyer", "icon": "person", "kind": "outside" },
-    "cart": { "name": "Cart", "claims": ["shop"] },
-    "gone": { "name": "Gone", "claims": ["shop/gone"] }
-  },
-  "top": { "center": "shop", "left": ["buyer"], "lines": [{ "from": "buyer", "to": "shop", "both": true }] },
-  "levels": {
-    "shop": {
-      "box": [0, 0, 400, 300],
-      "outer": { "buyer": ["left", 0] },
-      "parts": { "cart": [20, 20], "gone": [200, 20] },
-      "lines": [{ "from": "buyer", "to": "cart" }]
-    }
-  }
-}"#;
-
 const ROOT: &str = "/work/shop";
+
+/// A line of a map from `from` to `to`, as a specification tells it.
+fn line(from: &str, to: &str) -> Line {
+    Line {
+        from: from.to_owned(),
+        to: to.to_owned(),
+        both: false,
+        weak: false,
+        effect: None,
+        by: cox_editor::map::generated::By::Hand,
+    }
+}
+
+/// The shop's map, as its specification tells it, before the code is
+/// read: a buyer comes in at its box `cart`, and its box `gone` owns
+/// code the crate does not have, which the check found.
+fn shop() -> Generated {
+    let node = |name: &str, kind, code: Option<&str>| Node {
+        name: name.to_owned(),
+        icon: (kind != NodeKind::Part).then(|| "person".to_owned()),
+        kind,
+        place: None,
+        code: code.map(str::to_owned),
+        owns: Vec::new(),
+    };
+    let nodes = [
+        ("shop", node("Shop", NodeKind::Part, None)),
+        ("buyer", node("Buyer", NodeKind::Outside, None)),
+        ("cart", node("Cart", NodeKind::Part, Some("shop"))),
+        ("gone", node("Gone", NodeKind::Part, Some("shop/gone"))),
+    ];
+    let inside = Level {
+        area: Some([0, 0, 400, 300]),
+        size: None,
+        outer: BTreeMap::from([("buyer".to_owned(), Outer(Side::Left, 0))]),
+        at: BTreeMap::new(),
+        frames: BTreeMap::new(),
+        parts: BTreeMap::from([
+            ("cart".to_owned(), [20, 20]),
+            ("gone".to_owned(), [200, 20]),
+        ]),
+        lines: vec![line("buyer", "cart")],
+    };
+    Generated {
+        says: "The shop".to_owned(),
+        places: BTreeMap::new(),
+        nodes: nodes.map(|(id, node)| (id.to_owned(), node)).into(),
+        top: Top {
+            center: "shop".to_owned(),
+            drivers: Vec::new(),
+            left: vec!["buyer".to_owned()],
+            rows: BTreeMap::new(),
+            right: Vec::new(),
+            lines: vec![Line {
+                both: true,
+                ..line("buyer", "shop")
+            }],
+        },
+        levels: BTreeMap::from([("shop".to_owned(), inside)]),
+        types: BTreeMap::new(),
+        drift: vec![Drift {
+            id: "claim-gone:shop/gone".to_owned(),
+            kind: DriftKind::Spec,
+            nodes: vec!["gone".to_owned()],
+            text: "Gone claims shop/gone, which the code no longer has".to_owned(),
+            at: Vec::new(),
+        }],
+        files: BTreeMap::new(),
+        slices: Vec::new(),
+        states: Vec::new(),
+    }
+}
+
+/// The boxes of `map`, as it places them, with the files each owns:
+/// `cart` the crate's, and `gone` a folder it does not have.
+fn boxes_of(map: &Generated) -> Boxes {
+    let files = |id: &str| match id {
+        "cart" => vec!["src".to_owned()],
+        "gone" => vec!["src/gone".to_owned()],
+        _ => Vec::new(),
+    };
+    let lines = |lines: &[Line]| -> Vec<boxes::Line> {
+        let line = |line: &Line| boxes::Line {
+            from: line.from.clone(),
+            to: line.to.clone(),
+            both: line.both,
+            effect: line.effect,
+        };
+        lines.iter().map(line).collect()
+    };
+    let node = |(id, node): (&String, &Node)| {
+        let node = boxes::Node {
+            outside: node.kind != NodeKind::Part,
+            files: files(id),
+        };
+        (id.clone(), node)
+    };
+    let level = |(id, level): (&String, &Level)| {
+        let level = boxes::Level {
+            area: level.area.unwrap(),
+            outer: level.outer.clone(),
+            parts: level.parts.clone(),
+            lines: lines(&level.lines),
+        };
+        (id.clone(), level)
+    };
+    let driver = |id: &&String| map.top.drivers.contains(id);
+    Boxes {
+        nodes: map.nodes.iter().map(node).collect(),
+        top: boxes::Top {
+            center: map.top.center.clone(),
+            drivers: map.top.drivers.clone(),
+            left: map
+                .top
+                .left
+                .iter()
+                .filter(|id| !driver(id))
+                .cloned()
+                .collect(),
+            right: map.top.right.clone(),
+            lines: lines(&map.top.lines),
+        },
+        levels: map.levels.iter().map(level).collect(),
+    }
+}
 
 /// The map `shop` of a project that has it and the maps `others`, drawn
 /// from the crate's index, as coxd tells it when it is ready.
 fn told(others: &[&str]) -> Told {
-    told_of(VOCABULARY, others)
+    told_of(shop(), others)
 }
 
-/// The same, of the map whose vocabulary is `vocabulary`.
-fn told_of(vocabulary: &str, others: &[&str]) -> Told {
-    let index = Index::decode(FIXTURE).unwrap();
-    let vocabulary = Vocabulary::parse(vocabulary).unwrap();
-    let sources = BTreeMap::from([("src/lib.rs".to_owned(), LIB.to_owned())]);
-    let map = generate(&index, &vocabulary, "", &[], &sources);
+/// The same, of `map`, which the specification tells: with what the
+/// crate's index gives of it.
+fn told_of(mut map: Generated, others: &[&str]) -> Told {
+    let mut index = Index::decode(FIXTURE).unwrap();
+    for document in &mut index.documents {
+        document.text = LIB.to_owned();
+    }
+    let found = generate(&index, &boxes_of(&map), "");
+    map.nodes.extend(found.nodes);
+    map.levels.extend(found.levels);
+    map.types = found.types;
+    map.slices = found.slices;
     let mut maps: Vec<Named> = others
         .iter()
         .map(|name| Named {
             name: (*name).to_owned(),
-            file: format!("maps/{name}.json"),
+            file: format!("directories/{name}/.ael"),
             files_from: String::new(),
             says: format!("The {name}"),
         })
@@ -69,7 +182,7 @@ fn told_of(vocabulary: &str, others: &[&str]) -> Told {
         0,
         Named {
             name: "shop".to_owned(),
-            file: "maps/shop.json".to_owned(),
+            file: crate::ael::AEL.to_owned(),
             files_from: String::new(),
             says: "The shop".to_owned(),
         },
@@ -79,7 +192,7 @@ fn told_of(vocabulary: &str, others: &[&str]) -> Told {
         root: PathBuf::from(ROOT),
         maps,
         name: Some("shop".to_owned()),
-        file: Some(Path::new(ROOT).join("maps/shop.json")),
+        file: Some(Path::new(ROOT).join(crate::ael::AEL)),
         state: State::Ready,
         whole: true,
         problems: Vec::new(),
@@ -157,10 +270,9 @@ async fn shows_the_map_at_its_top_and_tells_what_is_there_and_its_drift() {
          At the top:\n\
          `buyer` Buyer\n\
          `shop` Shop; opens\n\
-         Lines, with how often the code of their ends meets: `buyer` ↔ `shop`\n\
-         Drift, where the vocabulary, maps/shop.json, and the code disagree, 1: talk each \
-         through with the human, then fix the vocabulary, change the code, or agree to leave \
-         it, as {\"id\", \"why\"} in the vocabulary's `agreed`.\n\
+         Lines: `buyer` ↔ `shop`\n\
+         What `ael check` found of the specification, .ael, 1: talk each through with the \
+         human, then fix the specification or change the code.\n\
          - `claim-gone:shop/gone`: Gone claims shop/gone, which the code no longer has"
     );
 }
@@ -187,7 +299,7 @@ async fn opens_inside_a_box_with_its_parts_lines_and_drift() {
              Inside `shop` Shop:\n\
              `cart` Cart (shop); opens on its 1 type; changed: +3 -1 in 1 file\n\
              `gone` Gone (shop/gone); drift: 1\n\
-             Lines, with how often the code of their ends meets: `buyer` → `cart`"
+             Lines: `buyer` → `cart`"
         ),
         "{answered}"
     );
@@ -251,7 +363,7 @@ async fn a_type_in_no_level_opens_the_level_of_the_box_that_owns_it() {
             "\nInside `shop` Shop:\n\
              `cart` Cart (shop)\n\
              `gone` Gone (shop/gone); drift: 1\n\
-             Lines, with how often the code of their ends meets: `buyer` → `cart`\n\
+             Lines: `buyer` → `cart`\n\
              Chosen: `shop/Cart` struct Cart, at src/lib.rs:2: Holds the items.\n"
         ),
         "{answered}"
@@ -280,7 +392,7 @@ async fn a_type_in_no_level_opens_the_level_of_the_box_that_owns_it() {
     assert!(
         answered.contains(
             "\nAt the top:\n`buyer` Buyer\n`shop` Shop; opens\n\
-             Lines, with how often the code of their ends meets: `buyer` ↔ `shop`\n\
+             Lines: `buyer` ↔ `shop`\n\
              Chosen: `shop/Cart` struct Cart,"
         ),
         "{answered}"
@@ -364,7 +476,7 @@ async fn a_map_the_project_has_not_is_an_error_naming_those_it_has() {
 }
 
 #[tokio::test]
-async fn tells_how_to_write_a_vocabulary_when_the_project_has_none() {
+async fn tells_how_to_draft_a_map_when_the_project_has_none() {
     let mut told = told(&[]);
     told.maps.clear();
     told.name = None;
@@ -378,12 +490,15 @@ async fn tells_how_to_write_a_vocabulary_when_the_project_has_none() {
         answered.starts_with("The project has no map yet"),
         "{answered}"
     );
-    assert!(answered.contains(MAP_FORMAT), "{answered}");
+    assert!(
+        answered.contains("Draft one with the tool `draft_map`"),
+        "{answered}"
+    );
     assert_eq!(opened_at(&asked), Some((None, Vec::new())));
 }
 
 #[tokio::test]
-async fn a_vocabulary_that_does_not_read_is_told_with_its_problems() {
+async fn a_specification_that_does_not_read_is_told_with_its_problems() {
     let mut told = told(&[]);
     told.map = None;
     told.state = State::Invalid;
@@ -393,9 +508,9 @@ async fn a_vocabulary_that_does_not_read_is_told_with_its_problems() {
     let answered = answered.unwrap();
     assert!(
         answered.starts_with(
-            "The map of the project is on the stage, but its vocabulary, maps/shop.json, does \
-             not read, as the Map tab says too:\nnodes.cart: unknown field `claim`\nFix it, \
-             and show it again. "
+            "The map of the project is on the stage, but the specification it is drawn from, \
+             .ael, does not read, as the Map tab says too:\nnodes.cart: unknown field \
+             `claim`\nFix it, and show it again. "
         ),
         "{answered}"
     );
@@ -406,7 +521,6 @@ async fn a_vocabulary_that_does_not_read_is_told_with_its_problems() {
 async fn how_the_indexes_stand_is_told_until_they_are_ready() {
     let mut told = told(&[]);
     told.state = State::Indexing;
-    told.whole = false;
     told.indexes[0].state = IndexState::Indexing { since: 0 };
     told.indexes[0].drawn = Some("fedcba9876543210".to_owned());
     told.indexes.push(Indexed {
@@ -431,18 +545,15 @@ async fn how_the_indexes_stand_is_told_until_they_are_ready() {
             "\nThe Rust code at 0123456 is being indexed by rust-analyzer: the map is drawn \
              from fedcba9 meanwhile.\n\
              The Go code of directories/web is not in the map: go is not on Cox's PATH: \
-             install Go: https://go.dev/doc/install\n\
-             The drift is told once all the code is indexed.\n"
+             install Go: https://go.dev/doc/install\n"
         ),
         "{answered}"
     );
-    assert!(!answered.contains("Drift,"), "{answered}");
 }
 
 #[tokio::test]
 async fn what_the_check_found_of_a_declared_map_is_told_whatever_its_indexes() {
     let mut told = told(&[]);
-    told.file = Some(Path::new(ROOT).join(".ael"));
     told.state = State::Indexing;
     told.indexes[0].state = IndexState::Indexing { since: 0 };
     told.indexes[0].drawn = None;
@@ -459,7 +570,6 @@ async fn what_the_check_found_of_a_declared_map_is_told_whatever_its_indexes() {
         ),
         "{answered}"
     );
-    assert!(!answered.contains("The drift is told once"), "{answered}");
     assert!(
         answered.contains("\nWhat `ael check` found of the specification, .ael, 1:"),
         "{answered}"
@@ -478,35 +588,6 @@ async fn a_declared_map_the_check_found_nothing_of_says_so_whatever_its_indexes(
         answered.contains("\n`ael check` found nothing wrong with the specification, .ael."),
         "{answered}"
     );
-    // A vocabulary's map says nothing of its drift until its code is
-    // indexed: what is not indexed yet may disagree.
-    let mut of_words = declared(told(&[]), Vec::new());
-    of_words.file = Some(Path::new(ROOT).join("maps/shop.json"));
-    let (answered, _) = shown(json!({}), of_words.clone()).await;
-    assert!(answered.unwrap().contains("\nNo drift: "));
-    of_words.state = State::Indexing;
-    of_words.whole = false;
-    of_words.indexes[0].state = IndexState::Indexing { since: 0 };
-    let (answered, _) = shown(json!({}), of_words).await;
-    assert!(!answered.unwrap().contains("No drift"));
-}
-
-#[tokio::test]
-async fn agreed_drift_is_told_with_why() {
-    let mut told = told(&[]);
-    if let Some(map) = told.map.as_mut().map(std::sync::Arc::make_mut) {
-        map.drift[0].agreed = Some("Kept for the next release.".to_owned());
-    }
-    let (answered, _) = shown(json!({}), told).await;
-
-    let answered = answered.unwrap();
-    assert!(
-        answered.ends_with(
-            "\nAgreed to leave as it is, 1:\n- `claim-gone:shop/gone`: Kept for the next release."
-        ),
-        "{answered}"
-    );
-    assert!(!answered.contains("Drift,"), "{answered}");
 }
 
 #[tokio::test]
@@ -532,15 +613,13 @@ async fn drift_on_what_is_shown_comes_first_and_the_rest_is_counted() {
         for number in 0..20 {
             map.drift.push(Drift {
                 id: format!("unowned:far/{number}"),
-                kind: DriftKind::Unowned,
+                kind: DriftKind::Spec,
                 nodes: vec!["far".to_owned()],
                 text: format!("No box claims far/{number}"),
-                count: Some(20),
                 at: Vec::new(),
-                agreed: None,
             });
         }
-        // Last, as the generator gives it, but on a box the level shows.
+        // Last, but on a box the level shows.
         map.drift.push(gone);
     }
     let (answered, _) = shown(json!({ "at": ["shop"] }), told).await;
@@ -600,25 +679,19 @@ async fn callers_are_told_a_function_once_and_tests_as_a_count() {
 /// The map with two drivers: the buyer, who comes in at the cart, and
 /// the clerk, who comes in at the box that owns nothing.
 fn driven() -> Told {
-    let vocabulary = VOCABULARY
-        .replace(
-            r#""buyer": { "name": "Buyer", "icon": "person", "kind": "outside" },"#,
-            r#""buyer": { "name": "Buyer", "icon": "person", "kind": "outside" },
-               "clerk": { "name": "Clerk", "icon": "person", "kind": "outside" },"#,
-        )
-        .replace(
-            r#""left": ["buyer"], "lines": ["#,
-            r#""drivers": ["buyer", "clerk"], "lines": [{ "from": "clerk", "to": "shop" }, "#,
-        )
-        .replace(
-            r#""outer": { "buyer": ["left", 0] },"#,
-            r#""outer": { "buyer": ["left", 0], "clerk": ["left", 100] },"#,
-        )
-        .replace(
-            r#""lines": [{ "from": "buyer", "to": "cart" }]"#,
-            r#""lines": [{ "from": "buyer", "to": "cart" }, { "from": "clerk", "to": "gone" }]"#,
-        );
-    told_of(&vocabulary, &[])
+    let mut map = shop();
+    let mut clerk = map.nodes["buyer"].clone();
+    clerk.name = "Clerk".to_owned();
+    map.nodes.insert("clerk".to_owned(), clerk);
+    map.top.drivers = vec!["buyer".to_owned(), "clerk".to_owned()];
+    map.top.left.clone_from(&map.top.drivers);
+    map.top.lines.insert(0, line("clerk", "shop"));
+    let inside = map.levels.get_mut("shop").unwrap();
+    inside
+        .outer
+        .insert("clerk".to_owned(), Outer(Side::Left, 100));
+    inside.lines.push(line("clerk", "gone"));
+    told_of(map, &[])
 }
 
 #[tokio::test]
@@ -703,30 +776,37 @@ async fn a_driver_that_does_not_reach_what_is_asked_says_who_does() {
     );
 }
 
-/// The map with two places, a line that commits, and a state kept in
-/// the cart, which the vocabulary lists the cart alone to write.
+/// The map with two places, a line that does what cannot be taken
+/// back, and a state kept in the cart, which the specification lists
+/// the cart alone to write.
 fn shared() -> Told {
-    let vocabulary = VOCABULARY
-        .replace(
-            r#""says": "The shop","#,
-            r#""says": "The shop",
-               "places": { "cloud": { "name": "Cloud" }, "home": { "name": "Home" },
-                           "spare": { "name": "Spare" } },
-               "states": { "items": { "name": "Items", "in": "cart", "writers": ["cart"] } },"#,
-        )
-        .replace(
-            r#""shop": { "name": "Shop" }"#,
-            r#""shop": { "name": "Shop", "place": "cloud" }"#,
-        )
-        .replace(
-            r#""kind": "outside" }"#,
-            r#""kind": "outside", "place": "home" }"#,
-        )
-        .replace(
-            r#"{ "from": "buyer", "to": "cart" }"#,
-            r#"{ "from": "buyer", "to": "cart", "effect": "commit" }"#,
-        );
-    told_of(&vocabulary, &[])
+    let mut map = shop();
+    let place = |name: &str| Place {
+        name: name.to_owned(),
+    };
+    map.places = BTreeMap::from([
+        ("cloud".to_owned(), place("Cloud")),
+        ("home".to_owned(), place("Home")),
+        ("spare".to_owned(), place("Spare")),
+    ]);
+    map.nodes.get_mut("shop").unwrap().place = Some("cloud".to_owned());
+    map.nodes.get_mut("buyer").unwrap().place = Some("home".to_owned());
+    map.levels.get_mut("shop").unwrap().lines[0].effect = Some(Effect::Irreversible);
+    map.states = vec![cox_editor::map::generated::State {
+        id: "items".to_owned(),
+        name: "Items".to_owned(),
+        node: "cart".to_owned(),
+        rule: None,
+        types: vec!["shop/Cart".to_owned()],
+        changing: vec!["shop/Cart::add".to_owned()],
+        allowed: vec![Allowed {
+            node: "cart".to_owned(),
+            rule: None,
+        }],
+        drivers: None,
+        writers: Vec::new(),
+    }];
+    told_of(map, &[])
 }
 
 #[tokio::test]
@@ -735,30 +815,28 @@ async fn tells_the_places_the_lines_with_an_effect_and_who_writes_each_state() {
     let answered = answered.unwrap();
     assert!(
         answered.contains(
-            "Lines, with how often the code of their ends meets: `buyer` → `cart`, commit\n\
+            "Lines: `buyer` → `cart`, irreversible\n\
              Places, where the boxes run, each a process, a device or a service that fails as \
              one, with the nodes in it, and all inside them:\n\
              - `cloud` Cloud: `shop`\n\
              - `home` Home: `buyer`\n\
              - `spare` Spare: nothing\n\
              Lines with an effect, what is done once the line's `to` has taken what it \
-             carries: `commit`, kept from there on whatever fails after; `irreversible`, \
-             outside the project and not to be taken back:\n\
-             - `buyer` → `cart`, inside `shop`: commit\n\
+             carries: `irreversible`, outside the project and not to be taken back:\n\
+             - `buyer` → `cart`, inside `shop`: irreversible\n\
              States, what the boxes share and change, each with every box whose code writes \
              it: a place outside the state's own code that writes a field of its types, or \
-             calls a function that changes it. A writer the vocabulary's `states` does not \
-             list is drift.\n\
+             calls a function that changes it.\n\
              - `items` Items, kept in `cart` Cart: 1 type, changed by 1 function; writers \
              listed: `cart`\n  \
              - no code outside its own writes it\n\
-             Drift, "
+             What `ael check` found"
         ),
         "{answered}"
     );
 
     // Writers are told box by box: how much each writes, whether the
-    // vocabulary lists it, and, of a map with drivers, who reaches it.
+    // specification lists it, and, of a map with drivers, who reaches it.
     let mut told = driven();
     let writer = |node: &str, owner: Option<&str>, listed: bool, drivers: &[&str]| Writer {
         node: node.to_owned(),
@@ -787,12 +865,11 @@ async fn tells_the_places_the_lines_with_an_effect_and_who_writes_each_state() {
     map.states.push(state);
     told.map = Some(map.into());
     told.state = State::Incomplete;
-    told.whole = false;
     let (answered, _) = shown(json!({}), told).await;
     let answered = answered.unwrap();
     assert!(
         answered.contains(
-            "list is drift. Not all the code is indexed yet, so writers may be missing.\n\
+            "calls a function that changes it.\n\
              - `items` Items, kept in `cart` Cart (uses Cart/add): 1 type, changed by 1 \
              function; writers listed: `cart`; drivers listed: `buyer`\n  \
              - `cart` Cart: 2 places in 2 nodes, listed, but for `cart`; reached by `buyer`, \
@@ -814,7 +891,6 @@ async fn tells_the_places_the_lines_with_an_effect_and_who_writes_each_state() {
 /// `told` as the map an AEL repository declares, of which `ael check`
 /// found `found`.
 fn declared(mut told: Told, found: Vec<Drift>) -> Told {
-    told.file = Some(Path::new(ROOT).join(crate::ael::AEL));
     let mut map = (**told.map.as_ref().unwrap()).clone();
     map.drift = found;
     told.map = Some(std::sync::Arc::new(map));
@@ -830,13 +906,11 @@ async fn what_ael_check_found_of_a_declared_map_is_told_one_by_one() {
         text: "bind/unowned-file (error): source file `lib/b.ts` has no component ownership \
                glob"
             .to_owned(),
-        count: None,
         at: vec![Site {
             file: "lib/b.ts".to_owned(),
             line: 1,
             within: String::new(),
         }],
-        agreed: None,
     };
     let (answered, _) = shown(json!({}), declared(told(&[]), vec![unowned])).await;
 
@@ -926,7 +1000,6 @@ fn the_map_prompt_is_filled_with_its_argument_or_its_default() {
         "{placed}"
     );
     assert!(placed.contains("`git status`"), "{placed}");
-    assert!(!given.contains(MAP_FORMAT), "a vocabulary's format");
 
     let defaulted = make_map_says(None, &json!({}));
     assert!(

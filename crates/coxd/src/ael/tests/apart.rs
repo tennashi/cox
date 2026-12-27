@@ -229,7 +229,7 @@ fn a_contract_the_project_keeps_is_told_with_its_files_in_the_projects_folder() 
         (worktree.clone(), worktree),
     ] {
         let told = untouched(&checkout, || {
-            crate::contract::told(&folder, "shop/order", None).told
+            crate::contract::told(&folder, "shop/order", None)
         });
         let crate::contract::Told::Drawn { file, contract, .. } = &told else {
             panic!("{told:?}");
@@ -288,7 +288,7 @@ fn a_project_that_keeps_its_ael_elsewhere_from_now_on_is_told_anew_and_no_file_m
     shop.write(".ael/system.k", &format!("{own}\n# The repository's.\n"));
     let before = (files(&root.join("ael")), files(&shop.repository()));
     let tag = |folder: &Path| {
-        let told = crate::contract::told(folder, "shop/order", None).told;
+        let told = crate::contract::told(folder, "shop/order", None);
         let crate::contract::Told::Drawn { file, tag, .. } = told else {
             panic!("{told:?}");
         };

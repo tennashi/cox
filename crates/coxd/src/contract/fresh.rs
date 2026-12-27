@@ -32,9 +32,7 @@ use super::evidence::Record;
 use super::model::{VALS, is_val_run};
 use super::table::{Item, Table};
 use crate::japanese::{Phrase, named};
-use crate::map::writers::Writers;
 use crate::named::{Kept, Project};
-use crate::refs::Link;
 use crate::settings::DIRECTORIES;
 use crate::shelf::{EVIDENCE, MODEL, TRACES, within_home};
 use crate::trace::written_by_a_check;
@@ -193,11 +191,6 @@ pub(super) struct Checkout {
     pub top: PathBuf,
     /// The checkout from the project's folder, as the human reads it.
     pub shown: String,
-    /// The repository's own checkout from the project's folder, as the
-    /// Map names it: `directories/shop`, or empty for the project's
-    /// folder. A chat in a worktree is measured in the worktree, and
-    /// this is still its repository's.
-    pub directory: String,
     pub stamp: Stamp,
     /// The checkout from the folder that holds `contracts`: empty, or
     /// as `directories/shop/` for a contract of the project's folder.
@@ -213,7 +206,7 @@ impl Measured {
     /// or the project's folder itself when that is a checkout.
     pub fn of(project: &Project, place: &Kept, file: &Path, repository: Option<&str>) -> Self {
         let within = match (&place.repository, repository) {
-            (Some(own), _) => Some((own.as_str(), place.within.clone(), Base::default())),
+            (Some(_), _) => Some((place.within.clone(), Base::default())),
             (None, Some(named)) => {
                 let mut places = project.places.iter();
                 let place = places.find(|place| place.repository.as_deref() == Some(named));
@@ -221,14 +214,11 @@ impl Measured {
                     || project.root.join(DIRECTORIES).join(named),
                     |place| place.within.clone(),
                 );
-                Some((named, within, Base(format!("{DIRECTORIES}/{named}/"))))
+                Some((within, Base(format!("{DIRECTORIES}/{named}/"))))
             }
             (None, None) => None,
         };
-        let (top, directory, paths) = match within {
-            Some((name, top, paths)) => (top, format!("{DIRECTORIES}/{name}"), paths),
-            None => (project.root.clone(), String::new(), Base::default()),
-        };
+        let (top, paths) = within.unwrap_or_else(|| (project.root.clone(), Base::default()));
         let shown = match project.shown(&top) {
             shown if shown.is_empty() => ".".to_owned(),
             shown => shown,
@@ -241,7 +231,6 @@ impl Measured {
                     .map(|file| file.to_string_lossy().into_owned()),
                 top,
                 shown,
-                directory,
                 stamp,
                 paths,
             }),
@@ -258,35 +247,6 @@ impl Measured {
                     format!("{}は Git のチェックアウトではない", folder(&shown)),
                 ),
             },
-        }
-    }
-
-    /// A place the Map names, `file` from the project's folder `root`
-    /// and `line`, as a link that opens it: in the checkout the
-    /// contract is measured in, the worktree for a chat that works in
-    /// one, where the file is of it.
-    pub fn opened(&self, root: &Path, file: &str, line: usize) -> Link {
-        let (text, path) = match (self, self.sites().within(file)) {
-            (Self::In(checkout), Some(within)) => {
-                (checkout.paths.named(within), checkout.top.join(within))
-            }
-            _ => (file.to_owned(), root.join(file)),
-        };
-        Link {
-            text: format!("{text}:{line}"),
-            href: Some(format!("cox://open{}#L{line}", path.display())),
-            missing: false,
-        }
-    }
-
-    /// The checkout from the project's folder, which the Map's sites
-    /// are from.
-    fn sites(&self) -> Base {
-        match self {
-            Self::In(checkout) if !checkout.directory.is_empty() => {
-                Base(format!("{}/", checkout.directory))
-            }
-            Self::In(_) | Self::Nowhere { .. } => Base::default(),
         }
     }
 }
@@ -315,10 +275,9 @@ pub(super) struct Watch {
 const TOP: &str = ".";
 
 impl Watch {
-    /// An item watches the contract's `paths`, its own, the file a
-    /// mutation breaks, and the files of who writes each state of the
-    /// Map that the contract or the item names, as `writers` has them.
-    pub fn of(table: &Table, measured: &Measured, writers: Option<&Writers>) -> Self {
+    /// An item watches the contract's `paths`, its own, and the file a
+    /// mutation breaks.
+    pub fn of(table: &Table, measured: &Measured) -> Self {
         let (paths, top) = match measured {
             Measured::In(checkout) => (checkout.paths.clone(), Some(checkout.top.as_path())),
             Measured::Nowhere { .. } => (Base::default(), None),
@@ -328,34 +287,14 @@ impl Watch {
             ..Self::default()
         };
         let written = Written { base: &paths, top };
-        let sites = measured.sites();
-        let site = Written {
-            base: &sites,
-            top: None,
-        };
-        let files_of = |state: &str| -> Vec<&str> {
-            writers
-                .and_then(|writers| writers.states.get(state))
-                .into_iter()
-                .flat_map(|state| &state.writers)
-                .flat_map(|writer| &writer.sites)
-                .map(|site| site.file.as_str())
-                .collect()
-        };
         let mut shared = BTreeSet::new();
         for path in &table.paths {
             watch.take(&mut shared, &written, path);
-        }
-        for file in table.states_named(None).flat_map(files_of) {
-            watch.take(&mut shared, &site, file);
         }
         for item in table.items() {
             let mut watched = shared.clone();
             for path in table.paths_of(item) {
                 watch.take(&mut watched, &written, path);
-            }
-            for file in table.states_named(Some(item)).flat_map(files_of) {
-                watch.take(&mut watched, &site, file);
             }
             watch.items.insert(item, watched);
         }

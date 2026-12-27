@@ -257,7 +257,7 @@ impl Bound {
                 dirty: false,
             };
         }
-        let watch = Watch::of(&self.table, &self.measured, None);
+        let watch = Watch::of(&self.table, &self.measured);
         match fresh::standing(&self.measured, &watch) {
             Some((commit, dirty)) => Stamp {
                 commit: Some(commit),
@@ -273,7 +273,7 @@ impl Bound {
     /// a check run again on the commit that committed it keeps what it
     /// wrote.
     pub fn unchanged_since(&self, commit: &str) -> bool {
-        let watch = Watch::of(&self.table, &self.measured, None);
+        let watch = Watch::of(&self.table, &self.measured);
         fresh::unchanged_since(&self.measured, &watch, commit)
     }
 

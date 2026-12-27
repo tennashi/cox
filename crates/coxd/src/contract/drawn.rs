@@ -1,11 +1,11 @@
 //! A contract as the Contracts page draws it, [`Contract`], and
 //! [`finish`], the one place it is worked out: the matrix cell by cell,
 //! what each record says of its target and how it stands against the
-//! code, what each way out does from each unknown situation, the drift
-//! of the states named, and the summary and what needs attention
-//! ([`super::attention`]), which are told from those parts and never
-//! beside them, so that they cannot disagree. The page judges nothing,
-//! and `show_contract` tells the agent the same.
+//! code, what each way out does from each unknown situation, and the
+//! summary and what needs attention ([`super::attention`]), which are
+//! told from those parts and never beside them, so that they cannot
+//! disagree. The page judges nothing, and `show_contract` tells the agent
+//! the same.
 //!
 //! Verdicts are never folded: a target keeps how many of its current
 //! records say each word. A target with no current record is
@@ -26,14 +26,10 @@ use super::model::{self, Model};
 use super::patterned::{self, OfPattern, Patterned};
 use super::recovery::{self, By, Going, Via};
 use super::table::{self, Cover, Decision, Item, Kind, Situation, Table};
-use crate::map::writers::Writers;
 use crate::pattern::{Checking, Pattern, Standing};
 use crate::refs::{Atlas, Link, Ref};
 use crate::shelf::Home;
 use crate::trace::{Judged, Stands, Which};
-
-/// How many places a drift names: the rest are counted.
-const SITES: usize = 8;
 
 /// A contract as the page draws it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -65,10 +61,6 @@ pub struct Contract {
     pub mutations: Vec<Mutation>,
     pub evidence: EvidenceNote,
     pub freshness: FreshnessNote,
-    /// What the Map says of the states the contract names; none for a
-    /// contract that names no state, and in a project with no map.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub map: Option<MapNote>,
 }
 
 /// Every number counted from the parts of the contract.
@@ -92,9 +84,6 @@ pub struct Summary {
     pub unknowns: Unknowns,
     /// The ways out that say no deadline.
     pub paths_no_deadline: usize,
-    /// The drift of the states named that no one agreed to; none while
-    /// the Map cannot tell, and for a contract that names no state.
-    pub drift: Option<usize>,
 }
 
 /// How many current records of a target say each verdict, and how many
@@ -327,9 +316,6 @@ pub struct Proof {
     /// The mutations that break a guard of it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub guarded_by: Vec<String>,
-    /// The drift of the states it names, by id (see [`MapNote::drift`]).
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub drift: Vec<String>,
     /// What its records' freshness watches, as the contract names it.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub watches: Vec<String>,
@@ -552,91 +538,6 @@ pub struct FreshnessNote {
     pub misplaced: Vec<Misplaced>,
 }
 
-/// What the Map says of the states a contract names, as coxd kept it
-/// when it drew the map last.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct MapNote {
-    pub name: String,
-    pub is: MapIs,
-    /// The states named that the map has none of.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub no_state: Vec<String>,
-    pub states: Vec<StateNote>,
-    /// The writers of those states the map's vocabulary does not list;
-    /// none while the map cannot tell.
-    pub drift: Option<Vec<Drift>>,
-}
-
-/// How what was kept of the map stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum MapIs {
-    /// Drawn of the code and the vocabulary as they are.
-    Current,
-    /// Not drawn yet, or of an earlier vocabulary or commit: a drawing
-    /// is asked for, and neither drift nor writers are told meanwhile
-    /// beyond what was kept.
-    Wanted,
-    /// Drawn of another commit than the contract's repository has
-    /// checked out, as for a chat in a worktree: the writers are that
-    /// commit's.
-    Behind,
-    /// Not all the code is in the map, as while it is indexed: drift is
-    /// not counted.
-    Partial,
-    /// The map has none of the states named.
-    NoState,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct StateNote {
-    pub id: String,
-    pub name: String,
-    pub writers: Vec<WriterNote>,
-}
-
-/// A node of the Map: its id, and its name as the Map names it, or
-/// its id again where the Map's vocabulary does not read.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Node {
-    pub id: String,
-    pub name: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct WriterNote {
-    pub node: Node,
-    #[serde(rename = "box", skip_serializing_if = "Option::is_none")]
-    pub owner: Option<Node>,
-    pub listed: bool,
-    /// The files it writes the state in, as the Map has them, from the
-    /// project's folder.
-    pub files: Vec<String>,
-}
-
-/// A writer of a state the contract names that the map's vocabulary
-/// does not list.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Drift {
-    /// As the Map page names it: `unlisted-write:<state>|<box>`.
-    pub id: String,
-    pub state: String,
-    /// What writes it, as the Map names it.
-    #[serde(skip)]
-    pub by: String,
-    pub text: String,
-    pub sites: Vec<Link>,
-    /// How many more places there are than `sites` names.
-    pub more: usize,
-    /// Why it was agreed to leave it, if it was: then it is not counted.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub agreed: Option<String>,
-    /// Whether the contract itself names the state, and which of its
-    /// items do.
-    pub contract: bool,
-    pub items: Vec<String>,
-}
-
 /// What `at` names in a contract, for `show_contract` to tell.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shown<'c> {
@@ -737,16 +638,8 @@ impl Contract {
     }
 }
 
-/// What the Map kept of its states' writers, and how that stands, for
-/// the contract being drawn.
-pub(super) struct Mapped<'d> {
-    pub name: &'d str,
-    pub is: MapIs,
-    pub writers: Option<&'d Writers>,
-}
-
 /// All a contract is drawn from. Nothing here is read or asked as it is
-/// drawn: Git's answers and the Map's are among them.
+/// drawn: Git's answers are among them.
 pub(super) struct Drawing<'d> {
     pub title: &'d str,
     pub table: &'d Table,
@@ -754,9 +647,8 @@ pub(super) struct Drawing<'d> {
     pub measured: &'d Measured,
     pub watch: &'d Watch,
     pub facts: &'d Facts,
-    pub map: Option<Mapped<'d>>,
     pub atlas: &'d Atlas,
-    /// The project's folder, which the Map's sites are from.
+    /// The project's folder.
     pub root: &'d Path,
     /// A trace a record names, as a link to it.
     pub trace: &'d dyn Fn(&str) -> Link,
@@ -779,7 +671,6 @@ pub(super) struct Drawing<'d> {
 pub(super) fn finish(drawing: &Drawing<'_>) -> Contract {
     let table = drawing.table;
     let reached = table.reached();
-    let map = drawing.map.as_ref().map(|mapped| map_note(drawing, mapped));
     let matrix = matrix(table, &reached, drawing.met);
     let rules: Vec<Rule> = table
         .rules
@@ -818,7 +709,7 @@ pub(super) fn finish(drawing: &Drawing<'_>) -> Contract {
                 reached: reached.iter().map(mine).sum(),
                 see: links(drawing, &rule.see),
                 note: rule.note.clone(),
-                proof: proof(drawing, item, map.as_ref()),
+                proof: proof(drawing, item),
             }
         })
         .collect();
@@ -830,10 +721,10 @@ pub(super) fn finish(drawing: &Drawing<'_>) -> Contract {
             id: invariant.id.clone(),
             says: invariant.says.clone(),
             see: links(drawing, &invariant.see),
-            proof: proof(drawing, Item::Invariant(index), map.as_ref()),
+            proof: proof(drawing, Item::Invariant(index)),
         })
         .collect();
-    let recovery = recovery(drawing, &reached, map.as_ref());
+    let recovery = recovery(drawing, &reached);
     let mutations: Vec<Mutation> = (0..table.mutations.len())
         .map(|index| mutation(drawing, index))
         .collect();
@@ -846,7 +737,6 @@ pub(super) fn finish(drawing: &Drawing<'_>) -> Contract {
         &recovery,
         &mutations,
         &evidence,
-        map.as_ref(),
         !table.start.is_empty(),
     );
     let mut contract = Contract {
@@ -866,7 +756,6 @@ pub(super) fn finish(drawing: &Drawing<'_>) -> Contract {
         mutations,
         evidence,
         freshness,
-        map,
     };
     contract.model = modelled(drawing, &contract).map(Box::new);
     contract.attention = attention::of(&contract, drawing.side, drawing.alone);
@@ -1141,7 +1030,7 @@ fn records<F: Copy>(
         .collect()
 }
 
-fn proof(drawing: &Drawing<'_>, item: Item, map: Option<&MapNote>) -> Proof {
+fn proof(drawing: &Drawing<'_>, item: Item) -> Proof {
     let table = drawing.table;
     let records = records(drawing, item, |said| match said {
         Said::Verdict(verdict) => Some(Finding::Verdict(verdict)),
@@ -1161,7 +1050,6 @@ fn proof(drawing: &Drawing<'_>, item: Item, map: Option<&MapNote>) -> Proof {
             Fresh::Unknown { .. } => tally.freshness_unknown += 1,
         }
     }
-    let named: BTreeSet<&str> = table.states_named(Some(item)).collect();
     let impossible = matches!(
         item,
         Item::Rule(rule) if matches!(table.rules[rule.0].decision, Decision::Impossible { .. })
@@ -1184,13 +1072,6 @@ fn proof(drawing: &Drawing<'_>, item: Item, map: Option<&MapNote>) -> Proof {
             .iter()
             .filter(|mutation| mutation.protects.contains(&item))
             .map(|mutation| mutation.id.clone())
-            .collect(),
-        drift: map
-            .and_then(|map| map.drift.as_ref())
-            .into_iter()
-            .flatten()
-            .filter(|drift| named.contains(drift.state.as_str()))
-            .map(|drift| drift.id.clone())
             .collect(),
         watches: drawing.watch.told_of(item),
     }
@@ -1246,11 +1127,7 @@ fn mutation(drawing: &Drawing<'_>, index: usize) -> Mutation {
     }
 }
 
-fn recovery(
-    drawing: &Drawing<'_>,
-    reached: &BTreeSet<Situation>,
-    map: Option<&MapNote>,
-) -> Recovery {
+fn recovery(drawing: &Drawing<'_>, reached: &BTreeSet<Situation>) -> Recovery {
     let table = drawing.table;
     let rule = |rule: table::RuleIx| table.rules[rule.0].id.clone();
     let unknowns = recovery::ways_out(table, reached)
@@ -1328,132 +1205,12 @@ fn recovery(
             within: path.within.as_ref().map(|within| within.text.clone()),
             says: path.says.clone(),
             see: links(drawing, &path.see),
-            proof: proof(drawing, Item::Path(index), map),
+            proof: proof(drawing, Item::Path(index)),
         })
         .collect();
     Recovery { unknowns, paths }
 }
 
-/// What the Map kept says of the states the contract names.
-fn map_note(drawing: &Drawing<'_>, mapped: &Mapped<'_>) -> MapNote {
-    let table = drawing.table;
-    let by_contract: BTreeSet<&str> = table.states_named(None).collect();
-    let mut named: Vec<&str> = by_contract.iter().copied().collect();
-    for item in table.items() {
-        for state in table.states_named(Some(item)) {
-            if !named.contains(&state) {
-                named.push(state);
-            }
-        }
-    }
-    let kept = |state: &str| mapped.writers.and_then(|writers| writers.states.get(state));
-    let no_state: Vec<String> = match mapped.writers {
-        Some(_) => named
-            .iter()
-            .filter(|state| kept(state).is_none())
-            .map(|state| (*state).to_owned())
-            .collect(),
-        None => Vec::new(),
-    };
-    let states = named
-        .iter()
-        .filter_map(|id| {
-            let state = kept(id)?;
-            Some(StateNote {
-                id: (*id).to_owned(),
-                name: state.name.clone(),
-                writers: state
-                    .writers
-                    .iter()
-                    .map(|writer| writer_note(drawing.atlas, writer))
-                    .collect(),
-            })
-        })
-        .collect();
-    let told = matches!(mapped.is, MapIs::Current | MapIs::Behind);
-    let drift = told.then(|| {
-        let mut all: Vec<Drift> = Vec::new();
-        for id in &named {
-            let Some(state) = kept(id) else {
-                continue;
-            };
-            for writer in state.writers.iter().filter(|writer| !writer.listed) {
-                let drift = writer.drift(id);
-                let sites = writer
-                    .sites
-                    .iter()
-                    .map(|site| drawing.measured.opened(drawing.root, &site.file, site.line));
-                if let Some(of_box) = all.iter_mut().find(|one| one.id == drift) {
-                    of_box.sites.extend(sites);
-                    continue;
-                }
-                let owner = writer.owner.as_deref().unwrap_or(&writer.node);
-                let by = drawing.atlas.node(owner).unwrap_or(owner);
-                all.push(Drift {
-                    id: drift,
-                    state: (*id).to_owned(),
-                    by: by.to_owned(),
-                    text: format!(
-                        "Code of {by} writes {}, which its writers do not list",
-                        state.name
-                    ),
-                    sites: sites.collect(),
-                    more: 0,
-                    agreed: writer.agreed.clone(),
-                    contract: by_contract.contains(id),
-                    items: table
-                        .items()
-                        .filter(|item| table.states_named(Some(*item)).any(|state| state == *id))
-                        .map(|item| table.id(item).to_owned())
-                        .collect(),
-                });
-            }
-        }
-        for drift in &mut all {
-            drift.more = drift.sites.len().saturating_sub(SITES);
-            drift.sites.truncate(SITES);
-        }
-        all
-    });
-    let is = match mapped.is {
-        MapIs::Current if mapped.writers.is_some() && states_none(&named, &no_state) => {
-            MapIs::NoState
-        }
-        is => is,
-    };
-    MapNote {
-        name: mapped.name.to_owned(),
-        is,
-        no_state,
-        states,
-        drift,
-    }
-}
-
-fn writer_note(atlas: &Atlas, writer: &crate::map::writers::Writer) -> WriterNote {
-    let mut files: Vec<String> = writer.sites.iter().map(|site| site.file.clone()).collect();
-    files.dedup();
-    let named = |id: &String| Node {
-        id: id.clone(),
-        name: atlas.node(id).unwrap_or(id).to_owned(),
-    };
-    WriterNote {
-        node: named(&writer.node),
-        owner: writer.owner.as_ref().map(named),
-        listed: writer.listed,
-        files,
-    }
-}
-
-/// Whether the map has none of the states named.
-fn states_none(named: &[&str], no_state: &[String]) -> bool {
-    !named.is_empty() && named.len() == no_state.len()
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each part of the contract drawn, to count from"
-)]
 fn summary(
     matrix: &Matrix,
     rules: &[Rule],
@@ -1461,7 +1218,6 @@ fn summary(
     recovery: &Recovery,
     mutations: &[Mutation],
     evidence: &EvidenceNote,
-    map: Option<&MapNote>,
     started: bool,
 ) -> Summary {
     let mut cells = Cells::default();
@@ -1541,8 +1297,5 @@ fn summary(
             .iter()
             .filter(|path| path.within.is_none())
             .count(),
-        drift: map
-            .and_then(|map| map.drift.as_ref())
-            .map(|drift| drift.iter().filter(|drift| drift.agreed.is_none()).count()),
     }
 }

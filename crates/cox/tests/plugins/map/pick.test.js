@@ -17,7 +17,7 @@ test("a map drawn stays while coxd gives no answer; one not drawn yet, and what 
   const unanswered = { state: "unanswered", problems: ["coxd did not answer in time"] };
   assert.equal(keepsDrawn(unanswered, true), true);
   assert.equal(keepsDrawn(unanswered, false), false);
-  assert.equal(keepsDrawn({ state: "invalid", problems: ["maps/use.json: no top"] }, true), false);
+  assert.equal(keepsDrawn({ state: "invalid", problems: [".ael/main.k: no component"] }, true), false);
   assert.equal(keepsDrawn({ state: "ready", tag: "a363cd811a2303ac" }, true), false);
 });
 

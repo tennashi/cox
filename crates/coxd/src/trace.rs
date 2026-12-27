@@ -659,20 +659,19 @@ fn named(project: &Project) -> Vec<Named> {
 
 /// The tag of `named` as it is drawn now: another once its file, a file
 /// of its name, a lens of its folder, its check, a contract of the
-/// project or a map of the project changed, and, of a run of a pattern,
+/// project or the `.ael/` of a repository of it changed, and, of a run of a pattern,
 /// which is told with the others of its contract, any trace. It is told
 /// from the files' sizes and times, with none read but a run's own.
 fn tag(project: &Project, named: &Named) -> String {
     let is_run = named.form == FileForm::Cox
         && std::fs::read_to_string(&named.file).is_ok_and(|text| pattern::run_of(&text).is_some());
-    let mut sum = stamped(project, |shelf, file| {
+    let sum = stamped(project, |shelf, file| {
         let its_own = *shelf == named.shelf
             && (file.ends_with(LENS)
                 || file.strip_suffix(CHECK) == Some(&named.stem)
                 || traced(file).is_some_and(|(stem, _)| stem == named.stem));
         its_own || is_run
     });
-    project.stamp_maps(&mut sum);
     tagged(sum)
 }
 

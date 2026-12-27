@@ -328,36 +328,6 @@ fn a_generic_contract_s_unknown_with_no_way_out_or_no_deadline_is_told() {
 }
 
 #[test]
-fn a_writer_that_the_map_does_not_list_and_a_map_not_drawn_are_told() {
-    let (project, kept, commit) = mapped();
-    let of = |kind| {
-        let contract = contract_of(project.answer("shop/order", Some(&kept)).told);
-        let all = of_kind(&contract, kind).into_iter();
-        all.map(|one| (one.says.clone(), one.at.clone(), one.links.len()))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(of(Needs::Drift), []);
-    let undrawn = "Who writes the data is not known until the map is drawn.".to_owned();
-    assert!(of(Needs::NotTold).contains(&(undrawn.clone(), Vec::new(), 0)));
-
-    keep(&project, &kept, &writers(&commit));
-    assert_eq!(
-        of(Needs::Drift),
-        [(
-            "Web page writes Orders table, and the map does not list it.".to_owned(),
-            vec!["one-order-per-key".to_owned()],
-            2
-        )]
-    );
-    assert!(!of(Needs::NotTold).contains(&(undrawn, Vec::new(), 0)));
-
-    let mut agreed = writers(&commit);
-    agreed.states.get_mut("orders").unwrap().writers[1].agreed = Some("Its draft".to_owned());
-    keep(&project, &kept, &agreed);
-    assert_eq!(of(Needs::Drift), []);
-}
-
-#[test]
 fn evidence_that_does_not_read_is_told_and_nothing_is_called_unverified() {
     let project = Project::with(&[
         ("contracts/order/contract.json", ORDER),

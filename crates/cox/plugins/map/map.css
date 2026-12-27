@@ -196,15 +196,9 @@
 /* What a line does once its `to` end has taken what it carries. */
 svg .fx rect {
   fill: var(--surface);
-  stroke: var(--accent);
-}
-svg .fx text {
-  fill: var(--accent);
-}
-svg .fx.irreversible rect {
   stroke: var(--failed);
 }
-svg .fx.irreversible text {
+svg .fx text {
   fill: var(--failed);
 }
 /* A driver's card, while the drivers alone are drawn, is pressed to
@@ -704,13 +698,6 @@ svg .mono {
   font-family: var(--mono);
   font-size: 10.5px;
   color: var(--dim);
-}
-#dr .di.ok {
-  opacity: 0.55;
-}
-#dr .di .why {
-  font-size: 11.5px;
-  color: var(--accent);
 }
 .pane .hd2 {
   padding: 16px 18px 8px;

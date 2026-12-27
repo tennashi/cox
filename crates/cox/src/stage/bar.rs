@@ -738,7 +738,8 @@ mod tests {
         write("contracts/order/contract.json", "{}");
         assert_eq!(owned(&project), ["map"]);
         std::fs::remove_dir_all(project.join("contracts")).unwrap();
-        write("maps/use.json", "{}");
+        // A folder that declares a map, which is read only once shown.
+        write(".ael/kcl.mod", "");
         assert_eq!(owned(&project), ["map"]);
 
         // A tab of a page shows its button with no file of it, and no

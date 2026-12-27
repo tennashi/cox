@@ -1,10 +1,10 @@
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde_json::{Value, json};
 
 use super::*;
-use crate::map::writers::{Of, Site, Writer, Written};
+use crate::ael::tests::Shop;
+use crate::refs::Link;
 use crate::testing::{TempDir, run_git};
 use crate::trace::Judged;
 
@@ -20,26 +20,22 @@ const ORDER: &str = include_str!("fixtures/order.json");
 const EVIDENCE_OF_ORDER: &str = include_str!("fixtures/order.evidence.json");
 const DRAFT: &str = include_str!("fixtures/order-draft.json");
 
-/// A map the order contract points at.
-const MAP: &str = r#"{
-  "places": { "browser": { "name": "Browser" }, "server": { "name": "Server" } },
-  "nodes": {
-    "shop": { "name": "Shop" },
-    "web": { "name": "Web page", "place": "browser" },
-    "orders": { "name": "Orders service", "place": "server" },
-    "db": { "name": "Database", "kind": "outside" }
-  },
-  "top": { "center": "shop", "right": ["db"] },
-  "levels": { "shop": { "box": [0, 0, 600, 300], "parts": { "web": [40, 40], "orders": [300, 40] } } },
-  "states": { "orders": { "name": "Orders table", "in": "orders" } }
-}"#;
-
 /// A project in a folder of the test's own.
 struct Project(TempDir);
 
 impl Project {
     fn with(files: &[(&str, &str)]) -> Self {
         let project = Self(TempDir::new());
+        for (file, text) in files {
+            project.write(file, text);
+        }
+        project
+    }
+
+    /// A project whose repository `shop` declares the map of [`Shop`],
+    /// with `files` in the project's folder.
+    fn mapped(files: &[(&str, &str)]) -> Self {
+        let project = Self(Shop::new().into_folder());
         for (file, text) in files {
             project.write(file, text);
         }
@@ -77,14 +73,9 @@ impl Project {
             .to_owned()
     }
 
-    /// The answer of `name` to a page that has nothing, with the
-    /// writers of maps kept in `kept`.
-    fn answer(&self, name: &str, kept: Option<&Path>) -> Answer {
-        told_in(&self.0, name, None, kept)
-    }
-
+    /// What a page that has nothing is told of `name`.
     fn told(&self, name: &str) -> Told {
-        self.answer(name, None).told
+        told(&self.0, name, None)
     }
 
     fn drawn(&self, name: &str) -> Contract {
@@ -138,13 +129,6 @@ fn order_with(records: &Value) -> Contract {
         ),
     ])
     .drawn("order")
-}
-
-fn node(id: &str, name: &str) -> Node {
-    Node {
-        id: id.to_owned(),
-        name: name.to_owned(),
-    }
 }
 
 fn rule<'c>(contract: &'c Contract, id: &str) -> &'c Rule {
@@ -236,8 +220,6 @@ fn the_sample_is_counted_cell_by_cell() {
         }
     );
     assert_eq!(summary.paths_no_deadline, 0);
-    assert_eq!(summary.drift, None);
-    assert_eq!(contract.map, None);
     assert_eq!(contract.matrix.rows.len(), 12);
     assert!(contract.matrix.rows.iter().all(|row| row.cells.len() == 6));
 
@@ -1183,7 +1165,7 @@ fn the_tag_moves_on_a_commit_and_on_a_saved_watched_file_and_git_is_asked_once()
     // A page that has it is told nothing, and one that has not is told
     // it again with no Git run.
     assert_eq!(
-        told_in(&project.0, "order", Some(&tag), None).told,
+        told(&project.0, "order", Some(&tag)),
         Told::Same { tag: tag.clone() }
     );
     assert_eq!(project.tag("order"), tag);
@@ -1335,360 +1317,36 @@ fn what_paths_name_first_is_looked_at_first() {
     assert_ne!(project.tag("order"), first);
 }
 
-/// A project with a map and a repository, `directories/shop`, that
-/// holds the order contract and the code committed: the project, the
-/// folder the writers are kept in, and the commit.
-fn mapped() -> (Project, TempDir, String) {
-    let project = Project::with(&[
-        ("maps/use.json", MAP),
-        ("directories/shop/contracts/order/contract.json", ORDER),
-        ("directories/shop/src/orders/service.ts", "one\n"),
-        ("directories/shop/lib/web.ts", "one\n"),
-        ("directories/shop/lib/store.ts", "one\n"),
-    ]);
-    project.init("directories/shop");
-    let commit = project.commit("directories/shop");
-    (project, TempDir::new(), commit)
-}
-
-/// What a drawing of the map at `commit` keeps: a listed writer of the
-/// orders and one the vocabulary does not list.
-fn writers(commit: &str) -> Writers {
-    let site = |file: &str, line| Site {
-        file: format!("directories/shop/{file}"),
-        line,
-    };
-    Writers {
-        map: "use".to_owned(),
-        vocabulary: writers::sum(MAP),
-        of: vec![Of {
-            directory: "directories/shop".to_owned(),
-            commit: Some(commit.to_owned()),
-            drawn: vec![commit.to_owned()],
-        }],
-        whole: true,
-        indexing: false,
-        states: BTreeMap::from([(
-            "orders".to_owned(),
-            Written {
-                name: "Orders table".to_owned(),
-                writers: vec![
-                    Writer {
-                        node: "orders".to_owned(),
-                        owner: Some("orders".to_owned()),
-                        listed: true,
-                        agreed: None,
-                        sites: vec![site("lib/store.ts", 12)],
-                    },
-                    Writer {
-                        node: "web".to_owned(),
-                        owner: Some("web".to_owned()),
-                        listed: false,
-                        agreed: None,
-                        sites: vec![site("lib/web.ts", 3), site("lib/web.ts", 9)],
-                    },
-                ],
-            },
-        )]),
-    }
-}
-
-fn keep(project: &Project, kept: &TempDir, writers: &Writers) {
-    std::fs::write(
-        writers::file(kept, &project.0, "use"),
-        serde_json::to_string(writers).unwrap(),
-    )
-    .unwrap();
-}
-
-fn map_of(project: &Project, kept: &TempDir) -> (MapNote, Option<String>, Summary) {
-    let answer = project.answer("shop/order", Some(kept));
-    let contract = contract_of(answer.told);
-    (
-        contract.map.expect("the contract names a state of the map"),
-        answer.map_wanted,
-        contract.summary,
-    )
-}
-
 #[test]
-fn the_kept_writers_tell_the_drift_of_the_states_named_and_what_to_watch() {
-    let (project, kept, commit) = mapped();
-    keep(&project, &kept, &writers(&commit));
-    let answer = project.answer("shop/order", Some(&kept));
-    assert_eq!(answer.map_wanted, None);
-    let contract = contract_of(answer.told);
-    let map = contract.map.as_ref().unwrap();
-    assert_eq!((map.name.as_str(), map.is), ("use", MapIs::Current));
-    assert_eq!(map.no_state, Vec::<String>::new());
-    assert_eq!(
-        map.states,
-        [StateNote {
-            id: "orders".to_owned(),
-            name: "Orders table".to_owned(),
-            writers: vec![
-                WriterNote {
-                    node: node("orders", "Orders service"),
-                    owner: Some(node("orders", "Orders service")),
-                    listed: true,
-                    files: vec!["directories/shop/lib/store.ts".to_owned()],
-                },
-                WriterNote {
-                    node: node("web", "Web page"),
-                    owner: Some(node("web", "Web page")),
-                    listed: false,
-                    files: vec!["directories/shop/lib/web.ts".to_owned()],
-                },
-            ],
-        }]
-    );
-    let drift = map.drift.as_ref().unwrap();
-    assert_eq!(drift.len(), 1);
-    assert_eq!(drift[0].id, "unlisted-write:orders|web");
-    assert_eq!(
-        drift[0].text,
-        "Code of Web page writes Orders table, which its writers do not list"
-    );
-    assert!(drift[0].contract);
-    assert_eq!(drift[0].items, ["one-order-per-key"]);
-    let top = project.0.join("directories/shop");
-    assert_eq!(
-        drift[0].sites,
-        [
-            Link {
-                text: "lib/web.ts:3".to_owned(),
-                href: Some(format!("cox://open{}/lib/web.ts#L3", top.display())),
-                missing: false,
-            },
-            Link {
-                text: "lib/web.ts:9".to_owned(),
-                href: Some(format!("cox://open{}/lib/web.ts#L9", top.display())),
-                missing: false,
-            },
-        ]
-    );
-    assert_eq!(contract.summary.drift, Some(1));
-    assert_eq!(
-        contract.invariants[0].proof.drift,
-        ["unlisted-write:orders|web"]
-    );
-
-    // The writers' files are watched as the contract's paths are, and
-    // after them.
-    assert_eq!(
-        contract.freshness.watched,
-        [
-            "src/orders",
-            "lib/store.ts",
-            "lib/web.ts",
-            "src/orders/service.ts"
-        ]
-    );
-    records_of_shop(&project, &commit);
-    assert_eq!(fresh_of_shop(&project, &kept), Fresh::Fresh);
-    project.write("directories/shop/lib/web.ts", "two two\n");
-    assert_eq!(
-        fresh_of_shop(&project, &kept),
-        Fresh::Stale {
-            why: vec![Why::Uncommitted {
-                files: vec!["lib/web.ts".to_owned()],
-                more: 0,
-            }],
-        }
-    );
-
+fn what_a_contract_sees_links_to_the_map_it_names_and_is_text_without_one() {
+    let shop = Shop::new();
+    let kept = json!({
+        "title": "Kept",
+        "map": "ael",
+        "see": [{ "node": "orders" }, { "state": "orders::accepted" }],
+        "invariants": [{ "id": "one", "says": "One." }]
+    });
+    shop.write("contracts/kept/contract.json", &kept.to_string());
+    let contract = contract_of(told(shop.root(), "shop/kept", None));
     assert_eq!(
         contract.see,
         [
             Link {
-                text: "Orders service".to_owned(),
-                href: Some("cox://map/#use:shop/orders".to_owned()),
+                text: "Orders".to_owned(),
+                href: Some("cox://map/#shop%2Fael:shop/core/orders".to_owned()),
                 missing: false,
             },
             Link {
-                text: "Orders table".to_owned(),
+                text: "Accepted orders".to_owned(),
                 href: None,
                 missing: false,
             },
         ]
     );
-}
 
-fn records_of_shop(project: &Project, commit: &str) {
-    project.write(
-        "directories/shop/contracts/order/evidence.json",
-        &json!({ "records": [
-            { "for": "place-new", "verdict": "conformant", "commit": commit, "test": "a" }
-        ] })
-        .to_string(),
-    );
-}
-
-fn fresh_of_shop(project: &Project, kept: &TempDir) -> Fresh {
-    let contract = contract_of(project.answer("shop/order", Some(kept)).told);
-    rule(&contract, "place-new").proof.records[0].fresh.clone()
-}
-
-#[test]
-fn a_drift_that_was_agreed_is_told_and_not_counted() {
-    let (project, kept, commit) = mapped();
-    let mut writers = writers(&commit);
-    writers.states.get_mut("orders").unwrap().writers[1].agreed =
-        Some("The page writes its draft".to_owned());
-    keep(&project, &kept, &writers);
-    let (map, _, summary) = map_of(&project, &kept);
-    assert_eq!(map.drift.as_ref().map(Vec::len), Some(1));
-    assert_eq!(summary.drift, Some(0));
-}
-
-#[test]
-fn a_map_not_kept_or_kept_of_other_code_is_wanted() {
-    let (project, kept, commit) = mapped();
-    // Nothing is kept yet: the contract reads all the same.
-    let (map, wanted, summary) = map_of(&project, &kept);
-    assert_eq!(map.is, MapIs::Wanted);
-    assert_eq!(map.drift, None);
-    assert_eq!(map.states, Vec::new());
-    assert_eq!(wanted.as_deref(), Some("use"));
-    assert_eq!(summary.drift, None);
-    assert_eq!(summary.cells.all, 72);
-
-    // Kept of another vocabulary.
-    let mut other = writers(&commit);
-    other.vocabulary = "0000000000000000".to_owned();
-    keep(&project, &kept, &other);
-    let (map, wanted, _) = map_of(&project, &kept);
-    assert_eq!((map.is, wanted.as_deref()), (MapIs::Wanted, Some("use")));
-    assert_eq!(map.drift, None);
-
-    // Kept as it is, then the repository moves on.
-    keep(&project, &kept, &writers(&commit));
-    let before = project.answer("shop/order", Some(&kept));
-    assert_eq!(before.map_wanted, None);
-    project.write("directories/shop/src/orders/service.ts", "two two\n");
-    let next = project.commit("directories/shop");
-    let (map, wanted, summary) = map_of(&project, &kept);
-    assert_eq!((map.is, wanted.as_deref()), (MapIs::Wanted, Some("use")));
-    assert_eq!(summary.drift, None);
-    // A page that has the contract is still told the map is wanted.
-    let Told::Drawn { tag, .. } = project.answer("shop/order", Some(&kept)).told else {
-        panic!("the contract reads");
-    };
-    let same = told_in(&project.0, "shop/order", Some(&tag), Some(&kept));
-    assert_eq!(same.told, Told::Same { tag: tag.clone() });
-    assert_eq!(same.map_wanted.as_deref(), Some("use"));
-
-    // Once the drawing is kept, the tag moves and the drift is told.
-    keep(&project, &kept, &writers(&next));
-    let after = project.answer("shop/order", Some(&kept));
-    assert_eq!(after.map_wanted, None);
-    assert!(matches!(&after.told, Told::Drawn { tag: now, .. } if *now != tag));
-    assert_eq!(contract_of(after.told).summary.drift, Some(1));
-}
-
-#[test]
-fn a_map_drawn_in_part_or_of_another_commit_says_so() {
-    let (project, kept, commit) = mapped();
-    let mut partial = writers(&commit);
-    partial.whole = false;
-    partial.indexing = true;
-    keep(&project, &kept, &partial);
-    let (map, wanted, summary) = map_of(&project, &kept);
-    assert_eq!((map.is, wanted.as_deref()), (MapIs::Partial, Some("use")));
-    assert_eq!(map.drift, None);
-    assert_eq!(summary.drift, None);
-    // The writers it has are told, and watched.
-    assert_eq!(map.states.len(), 1);
-
-    partial.indexing = false;
-    keep(&project, &kept, &partial);
-    let (map, wanted, _) = map_of(&project, &kept);
-    assert_eq!((map.is, wanted), (MapIs::Partial, None));
-
-    // The index is of an earlier commit than is checked out.
-    let mut behind = writers(&commit);
-    behind.of[0].drawn = vec!["1111111111111111111111111111111111111111".to_owned()];
-    keep(&project, &kept, &behind);
-    let (map, wanted, summary) = map_of(&project, &kept);
-    assert_eq!((map.is, wanted), (MapIs::Behind, None));
-    assert_eq!(summary.drift, Some(1));
-}
-
-#[test]
-fn a_state_the_map_has_not_is_told_and_no_state_named_tells_no_map() {
-    let (project, kept, commit) = mapped();
-    let mut none = writers(&commit);
-    none.states.clear();
-    keep(&project, &kept, &none);
-    let (map, wanted, summary) = map_of(&project, &kept);
-    assert_eq!((map.is, wanted), (MapIs::NoState, None));
-    assert_eq!(map.no_state, ["orders"]);
-    assert_eq!(summary.drift, Some(0));
-
-    let stateless = edited(ORDER, |contract| {
-        contract["see"] = json!([{ "node": "orders" }]);
-        contract["invariants"][0]
-            .as_object_mut()
-            .unwrap()
-            .remove("see");
-    });
-    project.write("directories/shop/contracts/order/contract.json", &stateless);
-    let answer = project.answer("shop/order", Some(&kept));
-    assert_eq!(answer.map_wanted, None);
-    let contract = contract_of(answer.told);
-    assert_eq!(contract.map, None);
-    assert_eq!(contract.summary.drift, None);
-    // The map is still what its links lead to.
-    assert_eq!(
-        contract.see[0].href.as_deref(),
-        Some("cox://map/#use:shop/orders")
-    );
-
-    // With no map in the project, the states named are text.
-    let alone = Project::order();
-    let answer = alone.answer("order", Some(&kept));
-    assert_eq!(answer.map_wanted, None);
-    let contract = contract_of(answer.told);
-    assert_eq!(contract.map, None);
+    // With no map in the project, what is named is text.
+    let contract = Project::order().drawn("order");
     assert!(contract.see.iter().all(|see| see.href.is_none()));
-}
-
-#[test]
-fn a_caller_asks_for_a_wanted_map_once_in_a_while() {
-    let mut asked = BTreeMap::new();
-    let root = Path::new("/project");
-    let start = Instant::now();
-    assert!(due(&mut asked, root, "use", start));
-    assert!(!due(
-        &mut asked,
-        root,
-        "use",
-        start + Duration::from_secs(5)
-    ));
-    assert!(due(
-        &mut asked,
-        root,
-        "deploy",
-        start + Duration::from_secs(5)
-    ));
-    assert!(!due(
-        &mut asked,
-        root,
-        "use",
-        start + Duration::from_secs(19)
-    ));
-    assert!(due(
-        &mut asked,
-        root,
-        "use",
-        start + Duration::from_secs(20)
-    ));
-    assert!(!due(
-        &mut asked,
-        root,
-        "use",
-        start + Duration::from_secs(25)
-    ));
 }
 
 fn needed(kind: Needs, count: usize) -> Needed {
@@ -1810,13 +1468,12 @@ fn a_project_of_traces_alone_has_the_page() {
 #[test]
 fn what_is_told_is_what_the_page_reads() {
     let project = Project::order();
-    let told = serde_json::to_value(project.answer("order", None)).unwrap();
+    let told = serde_json::to_value(project.told("order")).unwrap();
     assert_eq!(told["state"], "drawn");
     assert_eq!(told["name"], "order");
     assert_eq!(told["file"], "contracts/order/contract.json");
     assert_eq!(told["evidence"], "contracts/order/evidence.json");
     assert!(told["tag"].is_string());
-    assert_eq!(told.get("map_wanted"), None);
     let contract = &told["contract"];
     assert_eq!(
         contract["summary"]["cells"],
@@ -1872,11 +1529,10 @@ fn what_is_told_is_what_the_page_reads() {
     );
     assert_eq!(contract["recovery"]["paths"][2]["by"], "person");
     assert_eq!(contract["evidence"]["is"], "read");
-    assert_eq!(told["contract"].get("map"), None);
 
     // A record's trace the project has is a link to it.
     project.write("traces/order-commit-lost.json", "{}");
-    let told = serde_json::to_value(project.answer("order", None)).unwrap();
+    let told = serde_json::to_value(project.told("order")).unwrap();
     assert_eq!(
         told["contract"]["rules"][4]["records"][0]["trace"],
         json!({ "text": "order-commit-lost", "href": "cox://contract/#trace/order-commit-lost", "missing": false })
@@ -2135,14 +1791,13 @@ fn dump_what_the_page_is_told_of_the_fixtures() {
     let into = std::path::PathBuf::from(std::env::var("COX_CONTRACT_DUMP").unwrap());
     std::fs::create_dir_all(&into).unwrap();
 
-    // A repository with a map: the sample with one check run before the
-    // code changed last, and a writer the map does not list.
+    // A repository: the sample with one check run before the code
+    // changed last.
     let broken = edited(ORDER, |contract| {
         contract["rules"][0]["on"] = json!("plaec");
         contract["recovery"][0]["within"] = json!("soon");
     });
     let project = Project::with(&[
-        ("maps/use.json", MAP),
         ("traces/order-commit-lost.json", "{}"),
         ("directories/shop/contracts/order/contract.json", ORDER),
         (
@@ -2162,43 +1817,18 @@ fn dump_what_the_page_is_told_of_the_fixtures() {
         .replace("3a4fe4ef", &ran[..8])
         .replace("1f0c9e2a", &old[..8]);
     project.write("directories/shop/contracts/order/evidence.json", &evidence);
-    let kept = TempDir::new();
-    let mut writers = writers(&ran);
-    writers.states.get_mut("orders").unwrap().writers = vec![
-        Writer {
-            node: "orders".to_owned(),
-            owner: Some("orders".to_owned()),
-            listed: true,
-            agreed: None,
-            sites: vec![Site {
-                file: "directories/shop/src/orders/store.ts".to_owned(),
-                line: 12,
-            }],
-        },
-        Writer {
-            node: "web".to_owned(),
-            owner: Some("web".to_owned()),
-            listed: false,
-            agreed: None,
-            sites: vec![Site {
-                file: "directories/shop/src/web/cart.ts".to_owned(),
-                line: 31,
-            }],
-        },
-    ];
-    keep(&project, &kept, &writers);
     write(&into, "listing.json", &listed(&project.0, None));
     for name in ["order", "order-draft", "broken"] {
         write(
             &into,
             &format!("{name}.json"),
-            &project.answer(&format!("shop/{name}"), Some(&kept)),
+            &project.told(&format!("shop/{name}")),
         );
     }
-    write(&into, "missing.json", &project.answer("ordre", Some(&kept)));
+    write(&into, "missing.json", &project.told("ordre"));
 
     // A small project: no repository, no map, no trace.
     let alone = Project::order();
     write(&into, "listing-alone.json", &listed(&alone.0, None));
-    write(&into, "order-alone.json", &alone.answer("order", None));
+    write(&into, "order-alone.json", &alone.told("order"));
 }

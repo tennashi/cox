@@ -1,4 +1,4 @@
-//! The types of the boxes that open, found in the index, with their
+//! The types of the boxes that own code, found in the index, with their
 //! fields and functions, and what each field's type names.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -10,7 +10,7 @@ use crate::scip::symbol::{self, Suffix};
 use crate::scip::{SymbolInformation, role};
 
 impl Map<'_, '_> {
-    /// Finds the types of the boxes that open.
+    /// Finds the types of the boxes: those defined in a file a box owns.
     pub(super) fn find_types(&mut self) {
         let code = self.code;
         let mut defined: Vec<SymbolId> = (0..code.symbols.len())
@@ -31,9 +31,6 @@ impl Map<'_, '_> {
             let Some(owner) = self.box_of_symbol(id) else {
                 continue;
             };
-            if !self.node(owner).open {
-                continue;
-            }
             let chain: Vec<&str> = sym
                 .parsed
                 .iter()

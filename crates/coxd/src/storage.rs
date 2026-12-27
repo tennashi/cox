@@ -141,10 +141,6 @@ pub enum Kept {
     /// What the indexers build to read the code, kept from one commit to
     /// the next (see [`crate::map`]).
     IndexBuilds,
-    /// Who writes each state of the maps, as coxd drew them last, for
-    /// what reads them without a map drawn (see
-    /// [`crate::map::writers`]).
-    StateWriters,
     /// How wide the human made the parts of the window (see
     /// `cox::widths`).
     Window,
@@ -158,7 +154,7 @@ pub enum Kept {
 
 impl Kept {
     /// All that Cox keeps.
-    pub const ALL: [Self; 36] = [
+    pub const ALL: [Self; 35] = [
         Self::Settings,
         Self::Agents,
         Self::Mcp,
@@ -191,7 +187,6 @@ impl Kept {
         Self::Indexes,
         Self::IndexerDownloads,
         Self::IndexBuilds,
-        Self::StateWriters,
         Self::Window,
         Self::Float,
         Self::ListFolds,
@@ -233,7 +228,6 @@ impl Kept {
             Self::Indexes => "cache/indexes",
             Self::IndexerDownloads => "cache/indexers",
             Self::IndexBuilds => "cache/index-builds",
-            Self::StateWriters => "cache/state-writers",
             Self::Window => "state/window.json",
             Self::Float => "state/float.json",
             Self::ListFolds => "state/list.json",

@@ -1,4 +1,4 @@
-//! The level inside a box that opens on its types: the types, placed,
+//! The level inside a box that owns types: the types, placed,
 //! and the lines between them and to the boxes around. Between two types
 //! a line is drawn where a field of one names the other; where only a
 //! function of one names the other, as a handler names the action it is
@@ -7,7 +7,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::code::SymbolId;
-use super::rules::Reach;
 use super::{Map, layout};
 use crate::map::generated::{By, Level, Line};
 use crate::scip::role;
@@ -33,17 +32,15 @@ impl<'c> Map<'c, '_> {
             .collect()
     }
 
-    /// The level inside each box that opens on its types and sits in a
-    /// level of the vocabulary: its types, placed, and the lines between
-    /// them and to the boxes around; those that `reaches` pick placed
-    /// toward the other end of their lines too. A box that shows as many
-    /// types as its level of `placed` has, all of them, has them where
-    /// that level does.
+    /// The level inside each box that owns types and sits in a level of
+    /// boxes, of `levels`, where `slots` has it: its types, placed, and
+    /// the lines between them and to the boxes around. A box that shows
+    /// as many types as its level of `placed` has, all of them, has them
+    /// where that level does.
     pub(super) fn type_levels(
         &self,
         slots: &HashMap<&'c str, (&'c str, [i32; 2])>,
         levels: &BTreeMap<String, Level>,
-        reaches: &[Reach<'_>],
         placed: Option<&BTreeMap<String, Level>>,
     ) -> Vec<(&'c str, Level)> {
         let owners: BTreeSet<&str> = (0..self.types.len())
@@ -88,22 +85,12 @@ impl<'c> Map<'c, '_> {
                     name: &self.types[index].name,
                 })
                 .collect();
-            // A box the level shows only by its edge, as `outer`, has no
-            // place to pull a type toward; a rule's line to it still
-            // wires the types it picks.
-            let shown: BTreeSet<&str> = around
-                .keys()
-                .copied()
-                .chain(level.outer.keys().map(String::as_str))
-                .collect();
-            let mut placing = lines.clone();
-            placing.extend(self.reached_types(reaches, owner, &shown));
             let as_placed = placed
                 .and_then(|placed| placed.get(owner))
                 .filter(|level| level.parts.len() == types.len())
                 .and_then(|level| Some((level.size?, level.parts.clone())));
             let (size, parts) =
-                as_placed.unwrap_or_else(|| layout::types(&cards, &placing, &named, &around, me));
+                as_placed.unwrap_or_else(|| layout::types(&cards, &lines, &named, &around, me));
             out.push((
                 owner,
                 Level {
@@ -121,9 +108,7 @@ impl<'c> Map<'c, '_> {
                             from,
                             to,
                             both: false,
-                            sides: None,
                             weak,
-                            stops: false,
                             effect: None,
                             by: By::Code,
                         })
@@ -163,7 +148,7 @@ impl<'c> Map<'c, '_> {
     /// The lines inside the box `owner`: between two of its `types` where
     /// a field of one names the other, once for both ways; and to each box
     /// `around`, from the type whose fields name it most, and to the type
-    /// it uses most, a box around standing for the boxes inside it.
+    /// it uses most.
     pub(super) fn type_lines(
         &self,
         owner: &str,
@@ -192,9 +177,8 @@ impl<'c> Map<'c, '_> {
                     Some(other) => Some(self.types[self.type_ids[&other]].owner),
                     None => self.box_of_symbol(id),
                 };
-                if let Some(other) = other
-                    .and_then(|other| self.shown_as(other, |at| around.contains_key(at)))
-                    .filter(|&other| other != owner)
+                if let Some(other) =
+                    other.filter(|&other| around.contains_key(other) && other != owner)
                 {
                     *out.entry((other, ty.id.as_str())).or_default() += 1;
                 }
@@ -213,11 +197,9 @@ impl<'c> Map<'c, '_> {
                             .get(node)
                             .map_or(node, |&other| self.types[other].owner)
                     });
-                    if let Some(other) = other
-                        .filter(|_| !found.test)
-                        .and_then(|other| self.shown_as(other, |at| around.contains_key(at)))
-                        .filter(|&other| other != owner)
-                    {
+                    if let Some(other) = other.filter(|&other| {
+                        !found.test && around.contains_key(other) && other != owner
+                    }) {
                         *into.entry((other, ty.id.as_str())).or_default() += 1;
                     }
                 }

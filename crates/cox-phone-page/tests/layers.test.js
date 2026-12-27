@@ -1,8 +1,8 @@
 // The page's scripts are in folders, one over another: a script imports
 // from its own folder and from the folders under it, never from one over
 // it, and no script imports, through others, itself. So what a folder
-// draws with is read without reading what draws with it, and the map of
-// Cox draws the folders as boxes whose lines all go one way.
+// draws with is read without reading what draws with it, and a map of
+// the repository draws the folders as boxes whose lines all go one way.
 
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";

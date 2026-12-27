@@ -9,18 +9,15 @@ mod attention;
 
 use std::fmt::Write as _;
 use std::path::Path;
-use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
-use tokio::sync::oneshot;
 
 use super::ask;
-use crate::agent::mcp::{ChatRequest, ToolRequest};
+use crate::agent::mcp::ToolRequest;
 use crate::contract::{
-    Answer, At, Baseline, By, Cell, Contract, Decided, Does, EvidenceIs, Exit, Finding, Fresh,
-    Invariant, ItemKind, MapIs, MapNote, Met, Mutation, Outcome, Owed, PathDrawn, Proof, Record,
-    Row, Rule, Shown, Told, When,
+    At, Baseline, By, Cell, Contract, Decided, Does, EvidenceIs, Exit, Finding, Fresh, Invariant,
+    ItemKind, Met, Mutation, Outcome, Owed, PathDrawn, Proof, Record, Row, Rule, Shown, Told, When,
 };
 use crate::contract::{FORMAT, Kind, MODEL_FORMAT};
 use crate::trace::{Judged, Stands};
@@ -93,10 +90,6 @@ pub(super) fn make_contract_in(
     }))
 }
 
-/// How long the agent waits for a map the contract wants to be drawn:
-/// what the map says of its states' writers is then in the answer.
-const MAP_PATIENCE: Duration = Duration::from_secs(20);
-
 /// How many situations with undecided cells, and how many records of a
 /// kind, the agent is told: the page shows the rest.
 const TOLD: usize = 12;
@@ -122,7 +115,7 @@ pub(super) fn tool() -> Value {
             contract, how each property stands in each scenario, why, and what to change; then \
             the counts, the undecided cells of the situations the rules reach, the targets no \
             record is of, the unknown \
-            situations with no way out or no deadline, the drift from the Map, and what is \
+            situations with no way out or no deadline, and what is \
             at the place shown; for a contract that does not read, its problems and how one \
             is written, which a name the project has no contract of answers too.",
         "inputSchema": {
@@ -147,27 +140,11 @@ pub(super) fn tool() -> Value {
 
 /// Reads the contract `arguments` name, asks the stage to show it where
 /// they say, and answers what is there; an error, with nothing shown,
-/// for a name there is no contract of or a place it does not have. A
-/// contract that waits for a map has the chat's maps draw it, and is
-/// read again once that is done, or after [`MAP_PATIENCE`].
+/// for a name there is no contract of or a place it does not have.
 pub(super) async fn show_contract(
     arguments: &Value,
     cwd: &Path,
     requests: &UnboundedSender<ToolRequest>,
-    chats: &UnboundedSender<ChatRequest>,
-) -> Result<String, String> {
-    let kept_in = crate::map::writers::folder();
-    shown_in(arguments, cwd, requests, chats, kept_in.as_deref()).await
-}
-
-/// [`show_contract`], with the folder who writes the maps' states is
-/// kept in (see [`crate::contract::told_in`]).
-async fn shown_in(
-    arguments: &Value,
-    cwd: &Path,
-    requests: &UnboundedSender<ToolRequest>,
-    chats: &UnboundedSender<ChatRequest>,
-    kept_in: Option<&Path>,
 ) -> Result<String, String> {
     let asked = arguments
         .get("contract")
@@ -179,21 +156,7 @@ async fn shown_in(
         Some(Value::String(at)) => Some(at.clone()),
         Some(_) => return Err(format!("at is to be a string: {AT_TAKES}")),
     };
-    let mut answer = read(cwd, &asked, kept_in).await?;
-    if let Some(map) = answer.map_wanted.take() {
-        let (drawn, waited) = oneshot::channel();
-        let asking = chats.send(ChatRequest::Map {
-            folder: cwd.to_owned(),
-            name: Some(map),
-            answer: drawn,
-        });
-        if asking.is_ok() {
-            // Whatever the map answers, what it kept is read below.
-            let _ = tokio::time::timeout(MAP_PATIENCE, waited).await;
-            answer = read(cwd, &asked, kept_in).await?;
-        }
-    }
-    match answer.told {
+    match read(cwd, &asked).await? {
         Told::Missing { name, names } if names.is_empty() => Err(format!(
             "the project has no contracts yet, so none named {name}. {FORMAT}"
         )),
@@ -274,14 +237,11 @@ async fn shown_in(
 const AT_TAKES: &str = "the id of a rule, an invariant, a way out or a mutation, a situation as \
     `state/view`, or a cell as `state/view/event`";
 
-async fn read(cwd: &Path, asked: &str, kept_in: Option<&Path>) -> Result<Answer, String> {
+async fn read(cwd: &Path, asked: &str) -> Result<Told, String> {
     let (folder, asked) = (cwd.to_owned(), asked.to_owned());
-    let kept_in = kept_in.map(Path::to_owned);
-    tokio::task::spawn_blocking(move || {
-        crate::contract::told_in(&folder, &asked, None, kept_in.as_deref())
-    })
-    .await
-    .map_err(|error| format!("the contract could not be read: {error}"))
+    tokio::task::spawn_blocking(move || crate::contract::told(&folder, &asked, None))
+        .await
+        .map_err(|error| format!("the contract could not be read: {error}"))
 }
 
 /// That the contract `name` has nothing at `at`, with what it has.
@@ -326,8 +286,8 @@ struct Files<'t> {
 /// pattern's contract stands, the counts, each verdict apart, what is at
 /// `at`, then what the page marks, each kind at most [`TOLD`]: the undecided cells of the situations the rules reach, the
 /// unknown situations with no way out or no deadline, the records that
-/// do not say conformant, the stale ones, the mutations that survived
-/// or were not run, and the drift.
+/// do not say conformant, the stale ones, and the mutations that survived
+/// or were not run.
 fn told_at(files: &Files<'_>, contract: &Contract, at: Option<(&str, Shown<'_>)>) -> String {
     let Files {
         name,
@@ -409,8 +369,8 @@ fn matrix_counts(contract: &Contract) -> String {
 }
 
 /// The counts: the matrix, if it has one, the evidence with each verdict
-/// apart, what freshness is told against, the mutations, the unknown
-/// situations and the drift.
+/// apart, what freshness is told against, the mutations and the unknown
+/// situations.
 fn counts(contract: &Contract) -> String {
     let summary = &contract.summary;
     let tabled = !contract.matrix.events.is_empty();
@@ -436,9 +396,6 @@ fn counts(contract: &Contract) -> String {
     }
     if tabled {
         let _ = write!(text, "\n{}", unknowns(contract));
-    }
-    if let Some(map) = &contract.map {
-        let _ = write!(text, "\n{}", map_said(map, summary.drift));
     }
     text
 }
@@ -700,38 +657,6 @@ fn way_said(path: &str, does: &Does) -> String {
     }
 }
 
-/// What the Map says of the states the contract names, and the count of
-/// their drift.
-fn map_said(map: &MapNote, drift: Option<usize>) -> String {
-    let name = &map.name;
-    let mut text = match map.is {
-        MapIs::Current => match drift {
-            Some(0) | None => format!("Drift: none, on the map {name}."),
-            Some(drift) => format!("Drift: {drift}, on the map {name}."),
-        },
-        MapIs::Wanted => format!(
-            "Drift is not told: the map {name} is not drawn of the code as it is yet. Cox was \
-             asked to draw it; show the contract again for the drift."
-        ),
-        MapIs::Behind => format!(
-            "Drift: {}, on the map {name}, which is drawn of another commit than the \
-             contract's checkout has: the writers are that commit's.",
-            drift.map_or_else(|| "not told".to_owned(), |drift| drift.to_string())
-        ),
-        MapIs::Partial => format!(
-            "Drift is not counted: not all the code is in the map {name}, as while it is \
-             indexed."
-        ),
-        MapIs::NoState => {
-            format!("Drift is not told: the map {name} has none of the states named.")
-        }
-    };
-    if !map.no_state.is_empty() {
-        let _ = write!(text, " Not states of the map: {}.", map.no_state.join(", "));
-    }
-    text
-}
-
 /// What the page marks, for the agent to talk of: each kind headed, and
 /// left out when there is none of it.
 fn marked(contract: &Contract) -> String {
@@ -816,7 +741,6 @@ fn marked(contract: &Contract) -> String {
         );
     }
     parts.extend(listed("Mutations not run", &not_run));
-    parts.extend(listed("Drift", &drift_said(contract)));
     parts.join("\n")
 }
 
@@ -865,41 +789,6 @@ fn shared_unknown(contract: &Contract) -> Option<&str> {
     let mut rest = whys.peekable();
     rest.peek()?;
     rest.all(|why| why == first).then_some(first)
-}
-
-/// The drift of the states the contract names, a line each: what
-/// writes what, where, who names the state, and why it was agreed to,
-/// if it was.
-fn drift_said(contract: &Contract) -> Vec<String> {
-    let Some(drift) = contract.map.as_ref().and_then(|map| map.drift.as_ref()) else {
-        return Vec::new();
-    };
-    drift
-        .iter()
-        .map(|drift| {
-            let mut named = Vec::new();
-            if drift.contract {
-                named.push("the contract".to_owned());
-            }
-            named.extend(drift.items.iter().cloned());
-            let sites: Vec<&str> = drift.sites.iter().map(|site| site.text.as_str()).collect();
-            let more = match drift.more {
-                0 => String::new(),
-                more => format!(" and {more} more"),
-            };
-            let agreed = drift
-                .agreed
-                .as_ref()
-                .map_or_else(String::new, |why| format!(" Agreed, so not counted: {why}"));
-            format!(
-                "{} ({}), at {}{more}. Named by {}.{agreed}",
-                drift.text,
-                drift.id,
-                sites.join(", "),
-                named.join(", ")
-            )
-        })
-        .collect()
 }
 
 /// `lines` under `head`, at most [`TOLD`] of them; nothing for none.
@@ -1203,7 +1092,7 @@ fn rule_said(rule: &Rule) -> String {
 
 /// What the evidence says of a target, after what it is: its records,
 /// the current ones and the earlier runs, the mutations that guard it,
-/// its drift, and what its freshness watches.
+/// and what its freshness watches.
 fn proof_said(contract: &Contract, proof: &Proof) -> String {
     let untold = contract.freshness.unknown.as_deref();
     let mut text = String::new();
@@ -1244,13 +1133,6 @@ fn proof_said(contract: &Contract, proof: &Proof) -> String {
             ended.join("\nand ")
         };
         let _ = write!(text, "\nGuarded by the mutation {id}: {ended}");
-    }
-    if !proof.drift.is_empty() {
-        let _ = write!(
-            text,
-            "\nDrift of a state it names: {}.",
-            proof.drift.join(", ")
-        );
     }
     if !proof.watches.is_empty() {
         let _ = write!(

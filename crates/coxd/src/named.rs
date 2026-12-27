@@ -2,9 +2,9 @@
 //! and its contracts: in a folder of that kind's name in the project's
 //! folder, and in each repository's. One is named by its file, without
 //! what it ends in, after its repository's name and `/` for a
-//! repository's, as `cox/order`. Unlike a map, a chat that works in a
-//! worktree Cox made has its repository's files as the worktree has
-//! them, so that an agent shows what it just wrote on its branch.
+//! repository's, as `cox/order`. A chat that works in a worktree Cox made
+//! has its repository's files as the worktree has them, so that an agent
+//! shows what it just wrote on its branch.
 //!
 //! A page that asks every few seconds is told a file again only once it
 //! changed: [`stamp`] and [`tagged`] make the tag it gives back, from the
@@ -14,7 +14,6 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use cox_editor::map::MAPS_FOLDER;
 use sha2::{Digest as _, Sha256};
 
 use crate::ael::Workspace;
@@ -201,18 +200,6 @@ impl Project {
         all.iter()
             .find(|one| name_of(one) == name)
             .or_else(|| all.iter().find(|one| Some(name_of(one)) == own.as_deref()))
-    }
-
-    /// Adds the maps as they are now to `sum`: the project's, and its
-    /// repositories' as their own checkouts have them, for a chat in a
-    /// worktree too.
-    pub fn stamp_maps(&self, sum: &mut Sha256) {
-        stamp(sum, &self.root.join(MAPS_FOLDER), |_| true);
-        for (name, checkout) in crate::repositories::of(&self.root) {
-            if name.is_some() {
-                stamp(sum, &checkout.join(MAPS_FOLDER), |_| true);
-            }
-        }
     }
 }
 

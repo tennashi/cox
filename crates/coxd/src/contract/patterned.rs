@@ -95,7 +95,6 @@ pub enum Of {
     Gap,
     /// A check could not tell.
     Inconclusive,
-    Drift,
     /// Rests on code whose changes are not seen.
     NotWatched,
     /// Anything else, or what Cox cannot tell.
@@ -315,7 +314,6 @@ impl<'p> Rows<'p> {
                 Needs::Broken => Of::Broken,
                 Needs::Mismatch => Of::Mismatch,
                 Needs::Stale => Of::Stale,
-                Needs::Drift => Of::Drift,
                 Needs::Inconclusive => Of::Inconclusive,
                 Needs::Survived => Of::Gap,
                 Needs::Unverified => Of::NotVerified,

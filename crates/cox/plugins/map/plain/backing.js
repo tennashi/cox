@@ -1,11 +1,11 @@
 // What the results above rest on, and what is watched for a change: the
-// deliberate breaks the tests are to catch, who writes the data, the
-// files watched, and the records. Each is a fold whose line already says
-// what matters. A pattern's page says the first at each scenario.
+// deliberate breaks the tests are to catch, the files watched, and the
+// records. Each is a fold whose line already says what matters. A
+// pattern's page says the first at each scenario.
 
 import { count, el } from "./detail.js";
 import { fold, folds } from "./folds.js";
-import { map, mutations } from "./items.js";
+import { mutations } from "./items.js";
 
 const codes = (all) => el("ul", "plain", ...all.map((one) => el("li", "", el("code", "", one))));
 
@@ -22,19 +22,6 @@ function breaks(contract) {
     el("p", "how", "A mutation breaks one guard in the code on purpose and runs the tests. When a test fails, the guard is tested."),
     mutations(contract),
   );
-}
-
-function writers(contract) {
-  const note = contract.map;
-  if (!note) return null;
-  const all = note.states.reduce((n, state) => n + state.writers.length, 0);
-  const unlisted = contract.summary.drift;
-  const told = {
-    wanted: "not known until the map is drawn",
-    no_state: "not known: the map does not have the data",
-  }[note.is];
-  const off = unlisted ? `, ${unlisted} not on the map` : unlisted === 0 ? ", all on the map or agreed to" : "";
-  return fold("map", "Who writes the data", told ?? `${count(all, "writer")}${off}`, ...map(note));
 }
 
 function watched({ freshness }) {
@@ -90,7 +77,7 @@ function records(told) {
   );
 }
 
-export const sources = (told) => [writers(told.contract), watched(told.contract), records(told)].filter(Boolean);
+export const sources = (told) => [watched(told.contract), records(told)].filter(Boolean);
 
 export function draw(told) {
   const all = [breaks(told.contract), ...sources(told)].filter(Boolean);

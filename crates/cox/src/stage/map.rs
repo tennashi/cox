@@ -1,7 +1,7 @@
 //! A map of the chat's project, as a page of the stage draws it: coxd
-//! draws it from the map's vocabulary, a file of the project's `maps`,
-//! or of one of its repositories', and the indexes of the project's code
-//! (see [`coxd::map`]), and the Map page reads it as JSON from
+//! draws it from what the `.ael/` of a repository of the project
+//! declares, and the indexes of the repository's code (see
+//! [`coxd::map`]), and the Map page reads it as JSON from
 //! `cox://api/map/<name>` (see [`crate::stage::plugins`]), which asks
 //! coxd for it through the window (see [`told`]). The agent's `show_map`
 //! tool opens the page where it talks of.
@@ -58,14 +58,6 @@ pub fn told(root: &Path, name: Option<&str>, again: bool, part: Part) -> String 
     answered
         .recv_timeout(PATIENCE)
         .unwrap_or_else(|_| unanswered("coxd did not answer in time"))
-}
-
-/// Has coxd draw the map of the project in `root` named `name`, without
-/// waiting for it and with nothing of it answered: for a page that reads
-/// what coxd keeps as it draws a map, who writes its states, and not the
-/// map (see [`coxd::contract::Answer::map_wanted`]).
-pub fn wanted(root: &Path, name: &str) {
-    drop(asked(root, Some(name), false, Part::Nothing));
 }
 
 /// Asks the window for a map, answering where coxd's answer comes; none

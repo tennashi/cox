@@ -1,6 +1,6 @@
 //! Where the boxes of a level sit, worked out from its lines alone, and
 //! the same each time: in columns from left to right as the lines flow,
-//! on the grid a person places the boxes of a vocabulary's level on.
+//! on the grid the boxes of a level are placed on.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -135,8 +135,7 @@ pub(super) struct Shown {
 /// shows, where each card sits and each edge is, as that level's own
 /// places tell it. The box grows from the middle of its card, and what
 /// is past the card moves aside by as much as the box grows that way,
-/// as the page has a level of types grow, and the map of a vocabulary a
-/// level a person placed nothing around. None when `above` has no card
+/// as the page has a level of types grow. None when `above` has no card
 /// of `opened`.
 #[expect(
     clippy::type_complexity,

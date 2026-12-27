@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use cox_editor::map::generated::Side;
 use cox_editor::map::generated::{DriftKind, Generated, Level, NodeKind, Type};
-use cox_editor::map::vocabulary::Side;
 use cox_editor::scip::{Document, Index, Occurrence, SymbolInformation, kind, role};
 use prost::Message as _;
 use serde_json::Value;
@@ -414,7 +414,6 @@ fn the_map_stays_as_the_ael_folder_tells_it_but_for_the_types() {
     assert_ne!(map.drift, []);
     assert_eq!(map.drift, told.drift);
     assert!(map.drift.iter().all(|drift| drift.kind == DriftKind::Spec));
-    assert_eq!(map.edges, []);
     // A system and a person around the shop, and a component that owns
     // no code the index has, open on nothing.
     for leaf in ["handy", "staff", "printers", "slips"] {
@@ -619,12 +618,23 @@ fn a_map_with_no_index_of_its_code_has_the_slices_its_lines_give() {
 }
 
 #[test]
-fn a_map_that_reads_as_no_vocabulary_says_why() {
+fn a_map_whose_boxes_do_not_hold_together_says_why() {
     let files: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
-    let mut told = super::super::map::generated(&bundle(), &files, &Shown::default());
-    told.top.right.push("nobody".to_owned());
-    let why = typed(&bundle(), &told, &files, "", &index()).unwrap_err();
-    assert_eq!(why, "top: no node `nobody`");
+    let why = |component: &str, parent: &str| {
+        let mut bundle = bundle();
+        bundle.components.get_mut(component).unwrap().parent = Some(parent.to_owned());
+        let told = super::super::map::generated(&bundle, &files, &Shown::default());
+        typed(&bundle, &told, &files, "", &index()).unwrap_err()
+    };
+    // A component that is its own parent, and two that are each other's.
+    assert_eq!(
+        why("orders", "orders"),
+        "levels.orders.parts: `orders` is inside itself"
+    );
+    assert_eq!(
+        why("core", "orders"),
+        "levels.core: `core` is inside itself; levels.orders: `orders` is inside itself"
+    );
 }
 
 /// The shop with [`FILES`] committed, as a crate of Rust, and maps whose
@@ -688,7 +698,6 @@ impl Indexed {
         };
         Maps::new(
             kept.join("cache"),
-            kept.join("writers"),
             Some(kept.join("scratch")),
             vec![indexer],
         )

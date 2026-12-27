@@ -22,10 +22,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use cox_editor::map::generated::{
-    Allowed, By, Drift, DriftKind, Generated, Level, Line, Node, NodeKind, Site, Slice, State, Top,
-    Writer,
+    Allowed, By, Drift, DriftKind, Effect, Generated, Level, Line, Node, NodeKind, Outer, Place,
+    Side, Site, Slice, State, Top, Writer,
 };
-use cox_editor::map::vocabulary::{Effect, Outer, Place, Side};
 use globset::{GlobBuilder, GlobMatcher};
 
 use super::read::{Bundle, C4Kind};
@@ -193,9 +192,7 @@ impl Bundle {
                 from: from.to_owned(),
                 to: to.to_owned(),
                 both: said.both,
-                sides: None,
                 weak: false,
-                stops: false,
                 effect,
                 by: By::Hand,
             });
@@ -561,7 +558,6 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], shown: &Shown) -> Gen
             owns: (component.owns.iter())
                 .map(|glob| face::path(glob).to_owned())
                 .collect(),
-            many: false,
         };
         (id.clone(), node)
     });
@@ -618,7 +614,6 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], shown: &Shown) -> Gen
         },
         levels,
         types: BTreeMap::new(),
-        edges: Vec::new(),
         drift: drift(bundle, shown),
         files: owners(bundle, files, shown.code()),
         slices: Vec::new(),
@@ -650,7 +645,6 @@ fn drift(bundle: &Bundle, shown: &Shown) -> Vec<Drift> {
                 .into_iter()
                 .collect(),
             text: format!("{} ({}): {}", found.rule, found.severity, found.message),
-            count: None,
             at: (found.loc.iter())
                 .map(|loc| Site {
                     file: shown.file(&loc.file),
@@ -658,7 +652,6 @@ fn drift(bundle: &Bundle, shown: &Shown) -> Vec<Drift> {
                     within: String::new(),
                 })
                 .collect(),
-            agreed: None,
         }
     });
     told.collect()
