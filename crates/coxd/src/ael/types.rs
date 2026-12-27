@@ -10,6 +10,11 @@
 //! placed as the map's are, of those it shows. The rest of the map stays
 //! as `.ael/` tells it, its drift too.
 //!
+//! A library, which sits in the level of each box that holds it, and a
+//! box inside one open on a level under each holder: of boxes as the
+//! map has them, and of types as the code gives them, the same types
+//! under each (see [`Generated::shared`]).
+//!
 //! A box that opens on the boxes inside it and owns code itself, as
 //! what those share, keeps its level: the types of that code are its
 //! own, on the map and in no level, found from the types that use them.
@@ -61,7 +66,7 @@ pub(crate) fn typed(
         return Ok(map.clone());
     }
     let stands: BTreeMap<String, &str> = (claimed.keys())
-        .filter(|owner| map.levels.contains_key(**owner))
+        .filter(|owner| opens_on_boxes(map, owner))
         .map(|owner| (format!("{owner}{CODE}"), *owner))
         .collect();
     let boxes = boxes(map, &claimed, &stands);
@@ -70,6 +75,12 @@ pub(crate) fn typed(
     let mut typed = map.clone();
     for (owner, level) in found.levels {
         typed.levels.entry(owner).or_insert(level);
+    }
+    for (owner, under) in found.shared {
+        let shared = typed.shared.entry(owner).or_default();
+        for (holder, level) in under {
+            shared.entry(holder).or_insert(level);
+        }
     }
     typed.nodes.extend(found.nodes);
     for (id, mut ty) in found.types {
@@ -88,16 +99,20 @@ pub(crate) fn typed(
     Ok(typed)
 }
 
+/// Whether the box `id` of `map` opens on a level of boxes: its own, or,
+/// of a library and a box inside one, one under each holder.
+fn opens_on_boxes(map: &Generated, id: &str) -> bool {
+    map.levels.contains_key(id) || map.shared.contains_key(id)
+}
+
 /// Whether `slice` shows the node `id`: at its top, or in a level.
 fn shows(slice: &Slice, id: &str) -> bool {
     let top = &slice.top;
     let mut around = top.left.iter().chain(&top.right);
+    let shared = slice.shared.values().flat_map(BTreeMap::values);
     top.center == id
         || around.any(|at| at == id)
-        || slice
-            .levels
-            .values()
-            .any(|level| level.parts.contains_key(id))
+        || (slice.levels.values().chain(shared)).any(|level| level.parts.contains_key(id))
 }
 
 /// Names in `ty`, for each node of `stands` it names, the box that node
@@ -159,7 +174,8 @@ pub(super) fn claims<'f>(
 
 /// The boxes of `map`, as it places them: its nodes, each with the files
 /// it owns, of `claimed`, its top, with its drivers, and its levels of
-/// components, each with its lines.
+/// components, each with its lines: those of a library and of a box
+/// inside one under each holder, as the map has them.
 ///
 /// A box opens on a level or owns code, not both: each node of `stands`,
 /// by id, is in no level, and owns there what the box it stands for
@@ -181,7 +197,7 @@ fn boxes(
         (id.clone(), node)
     });
     let nodes = map.nodes.iter().map(|(id, node)| {
-        let owns = !map.levels.contains_key(id);
+        let owns = !opens_on_boxes(map, id);
         let node = boxes::Node {
             outside: node.kind != NodeKind::Part,
             files: if owns { files(id) } else { Vec::new() },
@@ -207,19 +223,25 @@ fn boxes(
             .map(|end| (end.clone(), Outer(Side::Left, 0)))
             .collect()
     };
-    let levels = map.levels.iter().filter_map(|(id, level)| {
+    let placed = |level: &Level| -> Option<boxes::Level> {
         let outer = if level.at.is_empty() {
             level.outer.clone()
         } else {
             reached(level)
         };
-        let level = boxes::Level {
+        Some(boxes::Level {
             area: level.area?,
             outer,
             parts: level.parts.clone(),
             lines: lines(&level.lines),
-        };
-        Some((id.clone(), level))
+        })
+    };
+    let levels = map.levels.iter();
+    let levels = levels.filter_map(|(id, level)| Some((id.clone(), placed(level)?)));
+    let shared = map.shared.iter().map(|(id, under)| {
+        let under = under.iter();
+        let under = under.filter_map(|(holder, level)| Some((holder.clone(), placed(level)?)));
+        (id.clone(), under.collect())
     });
     let driver = |id: &&String| map.top.drivers.contains(id);
     let others = map.top.left.iter().filter(|id| !driver(id));
@@ -233,7 +255,7 @@ fn boxes(
             lines: lines(&map.top.lines),
         },
         levels: levels.collect(),
-        shared: BTreeMap::new(),
+        shared: shared.collect(),
     }
 }
 

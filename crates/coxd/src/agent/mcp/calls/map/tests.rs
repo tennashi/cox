@@ -17,6 +17,7 @@ use serde_json::json;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use super::*;
+use crate::ael::tests::library::Kitted;
 
 /// The index rust-analyzer wrote of `src/lib.rs` of the crate `shop`, and
 /// that file.
@@ -171,6 +172,12 @@ fn told_of(mut map: Generated, others: &[&str]) -> Told {
     map.levels.extend(found.levels);
     map.types = found.types;
     map.slices = found.slices;
+    told_as(map, others)
+}
+
+/// What coxd tells of `map`, the map `shop` of a project that has it and
+/// the maps `others`, once its indexes are ready.
+fn told_as(map: Generated, others: &[&str]) -> Told {
     let mut maps: Vec<Named> = others
         .iter()
         .map(|name| Named {
@@ -1019,13 +1026,21 @@ fn the_map_prompt_is_filled_with_its_argument_or_its_default() {
 }
 
 #[test]
-fn the_format_of_a_c4_map_names_the_package_cox_by_the_version_it_has() {
+fn the_format_of_a_c4_map_names_the_package_cox_by_the_versions_a_draft_writes() {
     let module = include_str!("../../../../../../../kcl/cox/kcl.mod");
     let version = module
         .lines()
         .find_map(|line| line.strip_prefix("version = "))
         .unwrap()
         .trim_matches('"');
+    // The package's own version is the one a map with a library needs,
+    // which the format names beside the role.
+    assert_eq!(version, crate::ael::draft::PACKAGE_WITH_LIBRARIES);
+    assert!(
+        C4_FORMAT.contains(&format!("the package `cox` of `kcl-cox-v{version}`")),
+        "what a library needs"
+    );
+    let version = crate::ael::draft::PACKAGE;
     let depends = format!(
         "cox = {{ git = \"https://github.com/tennashi/cox\", tag = \"kcl-cox-v{version}\", \
          version = \"{version}\" }}"
@@ -1114,4 +1129,179 @@ fn a_map_prompt_the_human_keeps_still_ends_with_where_the_project_keeps_the_spec
     );
     assert!(!placed.contains(&spec), "{placed}");
     assert!(placed.contains("See with `git status`"), "{placed}");
+}
+
+/// The shop with a kit, a library that its core and its printer driver
+/// both hold (see [`Kitted`]), as coxd tells its map: with `parts`, the
+/// kit has two components inside it; without, it owns a type, on which
+/// it opens under each of the two.
+fn kitted(parts: bool) -> Told {
+    let bundle = Kitted::new(parts).bundle();
+    let mut map = crate::ael::map::generated(&bundle, &[], &crate::ael::Shown::default());
+    if !parts {
+        let types = Level {
+            area: None,
+            size: Some([300, 200]),
+            outer: BTreeMap::new(),
+            at: BTreeMap::new(),
+            frames: BTreeMap::new(),
+            parts: BTreeMap::from([("kit/Code".to_owned(), [20, 20])]),
+            lines: Vec::new(),
+        };
+        let under = ["core", "printer_driver"].map(|holder| (holder.to_owned(), types.clone()));
+        map.shared.insert("kit".to_owned(), under.into());
+        let node = Node {
+            name: "Code".to_owned(),
+            icon: None,
+            kind: NodeKind::Type,
+            place: None,
+            code: Some("struct".to_owned()),
+            owns: Vec::new(),
+        };
+        map.nodes.insert("kit/Code".to_owned(), node);
+        let ty = Type {
+            id: "kit/Code".to_owned(),
+            name: "Code".to_owned(),
+            module: "kit".to_owned(),
+            owner: "kit".to_owned(),
+            kind: "struct".to_owned(),
+            file: "packages/kit/code.ts".to_owned(),
+            line: 3,
+            doc: String::new(),
+            fields: Vec::new(),
+            functions: Vec::new(),
+            uses: Vec::new(),
+        };
+        map.types.insert("kit/Code".to_owned(), ty);
+    }
+    told_as(map, &[])
+}
+
+fn way(way: &[&str]) -> (Option<String>, Vec<String>) {
+    (None, way.iter().map(|id| (*id).to_owned()).collect())
+}
+
+#[tokio::test]
+async fn a_library_opens_under_the_first_box_that_holds_it_or_the_one_named_before_it() {
+    let (answered, asked) = shown(json!({ "at": ["kit"] }), kitted(true)).await;
+    assert_eq!(opened_at(&asked), Some(way(&["shop", "core", "kit"])));
+    let answered = answered.unwrap();
+    assert!(
+        answered.contains(
+            "open at `shop` Shop › `core` Store core › `kit` Kit, for the human to see where \
+             things are.\n\
+             It shows: Shop, as `.ael/` tells it\n\
+             Inside `kit` Kit, as `core` holds it:\n\
+             `kit_codes` Kit codes (codes)\n\
+             `kit_paper` Kit paper (paper)\n\
+             Lines: `kit_codes` → `kit_paper`, `kit_paper` → `ledger`, `slips` → `kit_codes`"
+        ),
+        "{answered}"
+    );
+
+    let at = json!({ "at": ["printer_driver", "kit"] });
+    let (answered, asked) = shown(at, kitted(true)).await;
+    assert_eq!(
+        opened_at(&asked),
+        Some(way(&["shop", "printer_driver", "kit"]))
+    );
+    let answered = answered.unwrap();
+    assert!(
+        answered.contains(
+            "Inside `kit` Kit, as `printer_driver` holds it:\n\
+             `kit_codes` Kit codes (codes)\n\
+             `kit_paper` Kit paper (paper)\n\
+             Lines: `kit_codes` → `kit_paper`, `kit_paper` → `ledger`, `spool` → `kit_paper`"
+        ),
+        "{answered}"
+    );
+
+    // A box inside it goes the same two ways.
+    let at = json!({ "at": ["printer_driver", "kit_paper"] });
+    let (answered, asked) = shown(at, kitted(true)).await;
+    assert_eq!(
+        opened_at(&asked),
+        Some(way(&["shop", "printer_driver", "kit", "kit_paper"]))
+    );
+    let answered = answered.unwrap();
+    assert!(
+        answered.contains("as `printer_driver` holds it:")
+            && answered.contains("\nChosen:\n`kit_paper` Kit paper"),
+        "{answered}"
+    );
+
+    // A box that holds it not is on no way to it.
+    let (answered, asked) = shown(json!({ "at": ["orders", "kit"] }), kitted(true)).await;
+    assert_eq!(
+        answered.unwrap_err(),
+        "`orders` is not on the way to `kit`, which opens at `shop` › `core` › `kit`, or at \
+         `shop` › `printer_driver` › `kit`"
+    );
+    assert!(asked.is_empty());
+}
+
+#[tokio::test]
+async fn a_level_tells_of_a_library_in_it_which_boxes_hold_it() {
+    let (answered, asked) = shown(json!({ "at": ["printer_driver"] }), kitted(true)).await;
+    assert_eq!(opened_at(&asked), Some(way(&["shop", "printer_driver"])));
+    let answered = answered.unwrap();
+    assert!(
+        answered.contains(
+            "Inside `printer_driver` Printer driver:\n\
+             `spool` Spool (spool)\n\
+             `kit` Kit (packages/kit); a library, the same box in `core`, `printer_driver`: \
+             put one of them before it in `at` to open it there; opens\n\
+             Lines: `kit` → `ledger`, `spool` → `kit`"
+        ),
+        "{answered}"
+    );
+    // The system's level has no library.
+    let (answered, _) = shown(json!({ "at": ["shop"] }), kitted(true)).await;
+    let answered = answered.unwrap();
+    assert!(
+        answered.contains(
+            "Inside `shop` Shop:\n\
+             `core` Store core (Bun container); opens\n\
+             `printer_driver` Printer driver (apps/printer/src); opens\n\
+             Lines:"
+        ),
+        "{answered}"
+    );
+}
+
+#[tokio::test]
+async fn a_type_of_a_library_opens_through_a_box_that_holds_it() {
+    let (answered, asked) = shown(json!({ "at": ["kit/Code"] }), kitted(false)).await;
+    assert_eq!(
+        opened_at(&asked),
+        Some(way(&["shop", "core", "kit", "kit/Code"]))
+    );
+    let answered = answered.unwrap();
+    assert!(
+        answered.contains(
+            "Inside `kit` Kit, as `core` holds it:\n\
+             `kit/Code` struct Code: 0 fields, 0 functions\n\
+             Chosen: `kit/Code` struct Code, at packages/kit/code.ts:3"
+        ),
+        "{answered}"
+    );
+    let at = json!({ "at": ["printer_driver", "kit/Code"] });
+    let (answered, asked) = shown(at, kitted(false)).await;
+    assert_eq!(
+        opened_at(&asked),
+        Some(way(&["shop", "printer_driver", "kit", "kit/Code"]))
+    );
+    let answered = answered.unwrap();
+    assert!(
+        answered.contains("Inside `kit` Kit, as `printer_driver` holds it:\n`kit/Code` struct"),
+        "{answered}"
+    );
+    // The level that holds it says that it opens on its type.
+    let (answered, _) = shown(json!({ "at": ["core"] }), kitted(false)).await;
+    let answered = answered.unwrap();
+    assert!(
+        answered
+            .contains("put one of them before it in `at` to open it there; opens on its 1 type\n"),
+        "{answered}"
+    );
 }

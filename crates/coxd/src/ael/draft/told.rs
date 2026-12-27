@@ -26,8 +26,9 @@ const FORM: &str = r#"Answer with `draft_map {"meaning": {...}}`. Every field is
 
 {
   "system": { "id": "shop", "title": "Shop", "statement": "one sentence" },
-  "roles": [ { "key": "<a candidate's key>", "role": "container" | "library" | "left_out" | "outside" | { "part_of": "<a container's key>" }, "why": "what you read that says so" } ],
+  "roles": [ { "key": "<a candidate's key>", "role": "container" | "library" | "shared_library" | "left_out" | "outside" | { "part_of": "<a container's key>" }, "why": "what you read that says so" } ],
   "containers": { "<id>": { "title": "...", "statement": "...", "runtime": "...", "icon": "...", "place": { "id": "mac", "name": "The developer's Mac" } } },
+  "libraries": { "<id>": { "title": "...", "statement": "..." } },
   "stores": { "<id>": { "title": "...", "statement": "...", "used_by": ["<container id>"] } },
   "more_stores": [ { "of": "<container id>", "kind": "files" | "db" | "bucket" | "queue" | "cache", "title": "Data folder", "statement": "..." } ],
   "people": [ { "id": "staff", "title": "...", "statement": "...", "uses": [ { "to": "<container id>", "purpose": "..." } ] } ],
@@ -41,6 +42,7 @@ const FORM: &str = r#"Answer with `draft_map {"meaning": {...}}`. Every field is
 What is checked, and answered as problems with nothing written:
 - A key, an id or a folder is one told above. A role's key may also be a folder or a file of the repository, to make it a container of its own or to leave it out.
 - Each role has a `why`. `part_of` names the key of a container. `outside` is for a store another system owns, and for a system outside the rules left out that the system does call or start, as a program told above that is another product's; `left_out` takes a system outside off the map, as a host that is only an example.
+- `library` is the rule's answer for a package nothing starts: no box, its code its one user's or the system's. Say `shared_library` of such a package only when it has a responsibility and a structure of its own and two or more containers depend on it: it is then a box inside each container whose parts import it, the same box in each, named in `libraries` by the id told back. A thin one, as shared types or helpers, stays `library`. A container has parts when it owns more than 40 source files, and a `shared_library` no part imports is a problem.
 - The system, each container, store, person and system outside that is drawn has a `title`, of two to six words, and a `statement`, one sentence in the present tense of 10 to 25 words that says what it is responsible for. `containers` and `stores` are named by the ids told above. Those ids are made by rule and none is yours to change: the `title` is what a reader sees.
 - A system outside is a candidate told above, with the id told there: you do not name it. An entry of `outside` says more of the candidates in its `of`: one candidate, to give it its title and statement, or several the system treats alike, as one box. It takes an `id` only with two or more candidates in `of`, where the `id` says what they are together, or with none: one candidate keeps its id, and an `id` given for it is a problem. A candidate is in one entry. An entry with no `of` is a system that leaves no trace in the dependencies or the hosts, drawn on your word: it has an `id`, and either a `to`, when it calls in, or a line of `lines` from the container that starts or calls it, as a child process that speaks a protocol on its standard streams, with its `evidence` as any line has. A problem at `outside[of <key>]` asks for an entry of `outside` with that key in its `of`.
 - `outside[].from` is the containers that call a system outside, and `stores.<id>.used_by` the containers that use a store: each one whose code, or code it depends on, holds a trace of it. Left out, it is the container whose own code holds the trace, and it is asked for, as a problem, when the trace is in code several containers share. A store the infrastructure declares and no code reaches takes any container in `used_by`. `to` is the containers a system outside calls: no trace is asked for that, and it is taken on your word.
@@ -449,6 +451,7 @@ fn boxes(text: &mut String, plan: &Plan) {
     let listed = [
         ("Containers", ids(plan, Kind::Container)),
         ("Stores", ids(plan, Kind::Store)),
+        ("Libraries", ids(plan, Kind::Library)),
         ("People", ids(plan, Kind::Person)),
         ("Outside", ids(plan, Kind::Outside)),
     ];
@@ -465,6 +468,7 @@ fn boxes(text: &mut String, plan: &Plan) {
 enum Kind {
     Container,
     Store,
+    Library,
     Person,
     Outside,
 }
@@ -487,7 +491,9 @@ fn ids(plan: &Plan, kind: Kind) -> Vec<&str> {
         };
         (kind, one.named.id.as_str())
     });
-    let of = containers.chain(around).filter(|(of, _)| *of == kind);
+    let libraries = plan.libraries.iter();
+    let libraries = libraries.map(|one| (Kind::Library, one.named.id.as_str()));
+    let of = (containers.chain(libraries).chain(around)).filter(|(of, _)| *of == kind);
     of.map(|(_, id)| id).collect()
 }
 
@@ -499,7 +505,9 @@ fn told_under<'p>(plan: &'p Plan, about: &str) -> Option<&'p str> {
         let has = parts.iter().any(|part| part.named.id == about);
         has.then_some(container.as_str())
     });
+    let library = plan.libraries.iter().find(|one| one.named.id == about);
     (plan.container(about).map(|one| one.named.id.as_str()))
+        .or(library.map(|one| one.named.id.as_str()))
         .or(around.map(|one| one.named.id.as_str()))
         .or(parted)
 }
@@ -537,7 +545,13 @@ pub(crate) fn problems(refused: &Refused) -> String {
     for problem in whole {
         let _ = write!(text, "\n- {}", problem.told);
     }
-    let kinds = [Kind::Container, Kind::Store, Kind::Person, Kind::Outside];
+    let kinds = [
+        Kind::Container,
+        Kind::Store,
+        Kind::Library,
+        Kind::Person,
+        Kind::Outside,
+    ];
     for id in kinds.iter().flat_map(|kind| ids(plan, *kind)) {
         let mut of = (problems.iter()).filter(|problem| under(&problem.about) == Some(id));
         if let Some(first) = of.next() {

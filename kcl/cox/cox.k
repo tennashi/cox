@@ -50,7 +50,7 @@ decision = lambda slug: str -> DecisionRef {
 
 QUINT_NAME = "^[A-Za-z_][A-Za-z0-9_]*$"
 
-type C4Kind = "person" | "system" | "container" | "external"
+type C4Kind = "person" | "system" | "container" | "external" | "library"
 type Direction = "one_way" | "both"
 type Sync = "sync" | "async"
 type FaultStatus = "active" | "partial" | "off"
@@ -166,6 +166,7 @@ schema C4Role[ref: ComponentRef]:
     check:
         regex.match(quint_module, QUINT_NAME) if quint_module, "quint_module must be a Quint identifier"
         quint_file.endswith(".qnt") if quint_file, "quint_file must be a .qnt file"
+        not place and not place_name and not runs_on if role == "library", "a library runs where each container that links it runs: take place, place_name and runs_on out of its C4Role"
 
 schema BoundaryProfile[ref: InterfaceRef]:
     target: InterfaceRef = ref

@@ -790,3 +790,27 @@ fn the_page_is_the_files_of_its_folder() {
     page.sort_unstable();
     assert_eq!(found, page);
 }
+
+#[test]
+fn what_changed_in_a_library_falls_on_it_and_once_on_each_box_around_each_that_holds_it() {
+    let files = [
+        "packages/kit/codes/ean.ts",
+        "packages/kit/index.ts",
+        "apps/core/src/slips/queue.ts",
+    ]
+    .map(str::to_owned);
+    let bundle = crate::ael::tests::library::Kitted::new(true).bundle();
+    let map = crate::ael::map::generated(&bundle, &files, &crate::ael::Shown::default());
+    let lines = BTreeMap::from([(files[0].clone(), (3, 1)), (files[1].clone(), (1, 0))]);
+    let changed = changed(&map, &lines);
+    let on: Vec<&str> = changed.keys().map(String::as_str).collect();
+    // The kit is in the core and in the printer driver, which link what
+    // changed, and both are in the shop, which is told of it once.
+    assert_eq!(on, ["core", "kit", "kit_codes", "printer_driver", "shop"]);
+    let files = |id: &str| (changed[id].files, changed[id].added, changed[id].removed);
+    assert_eq!(files("kit_codes"), (1, 3, 1));
+    assert_eq!(files("kit"), (2, 4, 1));
+    assert_eq!(files("core"), (2, 4, 1));
+    assert_eq!(files("printer_driver"), (2, 4, 1));
+    assert_eq!(files("shop"), (2, 4, 1));
+}

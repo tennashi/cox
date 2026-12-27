@@ -20,6 +20,9 @@ pub(crate) enum Role {
     Container,
     /// No box: its files are its one user's, or the system's.
     Library,
+    /// A box inside each container that links it: a library with a
+    /// responsibility and a structure of its own.
+    SharedLibrary,
     /// No box: a helper or a mode of the container of the key.
     PartOf(String),
     /// In `ignore`.
@@ -34,6 +37,7 @@ impl Role {
         match self {
             Self::Container => "container".to_owned(),
             Self::Library => "library".to_owned(),
+            Self::SharedLibrary => "shared_library".to_owned(),
             Self::PartOf(of) => format!("part_of {of}"),
             Self::LeftOut => "left_out".to_owned(),
             Self::Outside => "outside".to_owned(),
@@ -251,6 +255,10 @@ pub(crate) struct Meaning {
     pub roles: Vec<Said>,
     #[serde(default)]
     pub containers: BTreeMap<String, Container>,
+    /// What is said of each library that is a box, by the id the rules
+    /// gave it.
+    #[serde(default)]
+    pub libraries: BTreeMap<String, System>,
     #[serde(default)]
     pub stores: BTreeMap<String, Store>,
     #[serde(default)]

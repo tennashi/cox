@@ -13,6 +13,7 @@
 pub(crate) mod contract;
 pub(crate) mod draft;
 mod face;
+mod held;
 mod layout;
 pub(crate) mod map;
 pub mod placement;
