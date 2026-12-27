@@ -5,8 +5,8 @@
 use cox_editor::fuzzy;
 use gpui::{Context, Entity, Focusable as _, Window};
 
+use super::Workspace;
 use super::list_rows::ListRow;
-use super::{Panel, Workspace};
 use crate::stage::Tabs;
 use crate::vim::ex::{Does, Names};
 use crate::vim::keymap::{Act, Toward, Width};
@@ -198,7 +198,8 @@ impl Workspace {
         let line = self.line.clone();
         let names = Names {
             chats: self
-                .findable_chats()
+                .panel
+                .findable(&self.roster)
                 .into_iter()
                 .map(|index| self.roster.chats[index].name().to_owned())
                 .collect(),
@@ -255,9 +256,11 @@ impl Workspace {
                 }
                 None => self.say("No chat is shown", cx),
             },
-            Does::Chat => match self.fitting(&self.findable_chats(), args, |index, workspace| {
-                workspace.roster.chats[index].name()
-            }) {
+            Does::Chat => match self.fitting(
+                &self.panel.findable(&self.roster),
+                args,
+                |index, workspace| workspace.roster.chats[index].name(),
+            ) {
                 Some(index) => self.show(index, window, cx),
                 None => self.say(format!("No chat fits {args}"), cx),
             },
@@ -299,7 +302,7 @@ impl Workspace {
     fn picker(&mut self, region: Region) -> Option<&mut Picker> {
         match region {
             Region::Rail => Some(&mut self.rail.picker),
-            Region::List => Some(&mut self.list),
+            Region::List => Some(&mut self.panel.picker),
             _ => None,
         }
     }
@@ -326,11 +329,11 @@ impl Workspace {
                 let Some(last) = rows.len().checked_sub(1) else {
                     return;
                 };
-                match rows[self.list.at.min(last)] {
+                match rows[self.panel.picker.at.min(last)] {
                     ListRow::Chat { index, .. } => self.show(index, window, cx),
                     ListRow::Done { under, .. } => {
                         if let Some(id) = self.roster.chats[under].kept() {
-                            self.folds.toggle_done(id);
+                            self.panel.toggle_done(id);
                         }
                         cx.notify();
                     }
@@ -350,35 +353,35 @@ impl Workspace {
                     .iter()
                     .position(|index| *index == self.roster.chosen)
                     .unwrap_or(0);
-                self.close_list();
+                self.panel.close_list();
                 window.focus(&self.rail.picker.focus);
             }
             Part::Tabs => {
-                self.close_list();
+                self.panel.close_list();
                 self.tabs(Tabs::FocusColumn, window, cx);
             }
             Part::Tree => {
-                self.close_list();
+                self.panel.close_list();
                 self.tabs(Tabs::FocusFiles, window, cx);
             }
             Part::Stage => {
-                self.close_list();
+                self.panel.close_list();
                 self.tabs(Tabs::Focus, window, cx);
             }
             Part::Chat => {
-                self.panel = Panel::Chat;
+                self.panel.show_chat();
                 window.focus(&self.focus_handle(cx));
             }
             Part::Reading => {
                 let Some(view) = self.roster.shown().and_then(super::Chat::view).cloned() else {
                     return self.go(Part::List, window, cx);
                 };
-                self.panel = Panel::Chat;
+                self.panel.show_chat();
                 view.update(cx, |view, cx| view.read_by_keys(window, cx));
             }
             Part::List => {
                 let shown = self.roster.chats.shown_index();
-                self.list.at = self
+                self.panel.picker.at = self
                     .list_rows()
                     .rows
                     .iter()
@@ -386,8 +389,8 @@ impl Workspace {
                         |row| matches!(row, ListRow::Chat { index, .. } if Some(*index) == shown),
                     )
                     .unwrap_or(0);
-                self.panel = Panel::List;
-                window.focus(&self.list.focus);
+                self.panel.open_list();
+                window.focus(&self.panel.picker.focus);
             }
         }
         cx.notify();

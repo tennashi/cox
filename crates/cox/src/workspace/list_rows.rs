@@ -10,7 +10,8 @@ use cox_core::store::ChatId;
 use coxd::storage;
 use serde::{Deserialize, Serialize};
 
-use super::{Chat, Workspace};
+use super::Chat;
+use super::roster::Roster;
 
 /// A row of the list of chats.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -232,62 +233,47 @@ impl Trees<'_> {
     }
 }
 
-impl Workspace {
-    /// The rows of the list of chats, for the project chosen. A chat
-    /// whose opener is not among the project's chats is a top chat, and
-    /// chats under one chat keep the order of the chats.
-    #[must_use]
-    pub fn list_rows(&self) -> ListRows {
-        self.trees_rows(false)
+/// The rows of the list of chats, for the project chosen in `roster`,
+/// as `folds` fold them, or, `unfolded`, as they would be with nothing
+/// folded. A chat whose opener is not among the project's chats is a
+/// top chat, and chats under one chat keep the order of the chats.
+pub(super) fn rows(roster: &Roster, folds: &Folds, unfolded: bool) -> ListRows {
+    let listed = || {
+        roster
+            .chats
+            .iter()
+            .enumerate()
+            .filter(|(_, chat)| chat.project == roster.chosen)
+    };
+    let keys: HashSet<u64> = listed().map(|(_, chat)| chat.key).collect();
+    let mut kids: HashMap<u64, Vec<usize>> = HashMap::new();
+    let mut tops = Vec::new();
+    for (index, chat) in listed() {
+        match chat.parent.filter(|parent| keys.contains(parent)) {
+            Some(parent) => kids.entry(parent).or_default().push(index),
+            None => tops.push(index),
+        }
     }
-
-    /// The chats `:chat` finds, by their indices among the chats, in the
-    /// order of the list: those the list draws and those its folds and
-    /// closed "n done" lines hide, but not those of a closed "Resolved".
-    pub(super) fn findable_chats(&self) -> Vec<usize> {
-        self.trees_rows(true).chats().collect()
+    let trees = Trees {
+        chats: &roster.chats,
+        kids,
+        folds,
+        unfolded,
+    };
+    let (settled, live): (Vec<usize>, Vec<usize>) =
+        tops.into_iter().partition(|top| trees.settled(*top));
+    let mut rows = Vec::new();
+    for top in live {
+        trees.rows(top, 0, &mut rows);
     }
-
-    /// The rows of the list of chats, as [`Self::list_rows`] says, or,
-    /// `unfolded`, as they would be with nothing folded.
-    fn trees_rows(&self, unfolded: bool) -> ListRows {
-        let listed = || {
-            self.roster
-                .chats
-                .iter()
-                .enumerate()
-                .filter(|(_, chat)| chat.project == self.roster.chosen)
-        };
-        let keys: HashSet<u64> = listed().map(|(_, chat)| chat.key).collect();
-        let mut kids: HashMap<u64, Vec<usize>> = HashMap::new();
-        let mut tops = Vec::new();
-        for (index, chat) in listed() {
-            match chat.parent.filter(|parent| keys.contains(parent)) {
-                Some(parent) => kids.entry(parent).or_default().push(index),
-                None => tops.push(index),
-            }
-        }
-        let trees = Trees {
-            chats: &self.roster.chats,
-            kids,
-            folds: &self.folds,
-            unfolded,
-        };
-        let (settled, live): (Vec<usize>, Vec<usize>) =
-            tops.into_iter().partition(|top| trees.settled(*top));
-        let mut rows = Vec::new();
-        for top in live {
-            trees.rows(top, 0, &mut rows);
-        }
-        let live = rows.len();
-        for &top in settled.iter().filter(|_| self.folds.resolved_open) {
-            trees.rows(top, 0, &mut rows);
-        }
-        ListRows {
-            rows,
-            live,
-            settled: settled.len(),
-        }
+    let live = rows.len();
+    for &top in settled.iter().filter(|_| folds.resolved_open) {
+        trees.rows(top, 0, &mut rows);
+    }
+    ListRows {
+        rows,
+        live,
+        settled: settled.len(),
     }
 }
 

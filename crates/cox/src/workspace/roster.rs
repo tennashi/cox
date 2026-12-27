@@ -141,6 +141,17 @@ impl Roster {
 }
 
 impl Roster {
+    /// Names the chat `key` of the list `name`, as the human did, and
+    /// says whether the list has the chat.
+    pub(super) fn name(&mut self, key: u64, name: &str) -> bool {
+        let Some(chat) = self.chats.iter_mut().find(|chat| chat.key == key) else {
+            return false;
+        };
+        chat.name = name.to_owned().into();
+        chat.named = cox_core::store::Named::Human;
+        true
+    }
+
     /// The chat that goes by `key` for this run, in the list or archived.
     #[must_use]
     pub(super) fn chat(&self, key: u64) -> Option<&Chat> {

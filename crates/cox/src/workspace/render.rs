@@ -1,8 +1,12 @@
 //! How the window draws itself: the rail, the stage and the panel side by
 //! side, and the settings or a project's card over them.
 
-use gpui::{AnyView, App, Context, Div, MouseButton, Window, deferred, div, prelude::*, px, rgb};
+use gpui::{
+    AnyView, App, Context, Div, Focusable as _, MouseButton, Window, deferred, div, prelude::*, px,
+    rgb,
+};
 
+use super::panel::Panel;
 use super::{
     BACKDROP, NewChat, NewProject, NextChat, OpenCard, PreviousChat, RAIL_WIDTH, ToggleChat,
     Workspace,
@@ -160,9 +164,11 @@ impl Workspace {
     /// The panel of the chat shown, or what it is folded to.
     fn render_chat(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         if self.is_folded() {
-            self.render_folded(cx).into_any_element()
+            Panel::render_folded(&self.roster, cx).into_any_element()
         } else {
-            self.render_panel(window, cx).into_any_element()
+            self.panel
+                .render(&self.roster, window, cx)
+                .into_any_element()
         }
     }
 }
@@ -242,7 +248,8 @@ impl Workspace {
                 workspace.on_stage(window, cx, Stage::new_terminal);
             }))
             .on_action(cx.listener(|workspace, _: &ToggleChat, window, cx| {
-                workspace.fold(!workspace.is_folded(), window, cx);
+                workspace.panel.fold(!workspace.is_folded(), cx);
+                window.focus(&workspace.focus_handle(cx));
             }))
             .on_action(cx.listener(|workspace, _: &OpenFile, window, cx| {
                 workspace.on_stage(window, cx, Stage::new_files);
@@ -284,7 +291,7 @@ impl Workspace {
                     ),
             )
             .children(self.render_unkept())
-            .children(self.render_menu(cx))
+            .children(self.panel.render_menu(&self.roster, cx))
             .children(self.rail.render_menu(&self.roster, cx))
             .children(self.rail.render_archived(&self.roster, cx))
             .children(self.render_waits(window, cx))
