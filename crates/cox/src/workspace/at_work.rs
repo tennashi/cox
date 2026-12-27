@@ -67,9 +67,10 @@ impl Workspace {
     /// too, which work all the same.
     pub(super) fn activity(&self, index: usize) -> Activity {
         Activity::of_all(
-            self.chats
+            self.roster
+                .chats
                 .iter()
-                .chain(&self.archived)
+                .chain(&self.roster.archived)
                 .filter(|chat| chat.project == index)
                 .map(Chat::activity),
         )
@@ -77,7 +78,8 @@ impl Workspace {
 
     /// Whether a project on the rail is at work, so that its arc moves.
     fn rail_moves(&self) -> bool {
-        self.projects
+        self.roster
+            .projects
             .iter()
             .enumerate()
             .filter(|(_, project)| !project.archived && !project.deleted)

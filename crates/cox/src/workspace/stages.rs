@@ -204,9 +204,10 @@ impl Workspace {
     /// too, whose tabs a stage still shows.
     pub(super) fn tell_names(&self) {
         let names = self
+            .roster
             .chats
             .iter()
-            .chain(&self.archived)
+            .chain(&self.roster.archived)
             .map(|chat| (chat.key, chat.name.clone()))
             .collect();
         *self.chat_names.borrow_mut() = names;
@@ -219,7 +220,7 @@ impl Workspace {
         if self.shown().is_some() {
             return;
         }
-        let Some(project) = self.projects.get(self.chosen) else {
+        let Some(project) = self.roster.projects.get(self.roster.chosen) else {
             return;
         };
         let folder = project.folder.clone();
@@ -240,7 +241,7 @@ impl Workspace {
     pub(super) fn centered_folder(&self) -> Option<PathBuf> {
         match self.shown() {
             Some(chat) => Some(self.stage_folder_of(chat)),
-            None => Some(self.projects.get(self.chosen)?.folder.clone()),
+            None => Some(self.roster.projects.get(self.roster.chosen)?.folder.clone()),
         }
     }
 
@@ -248,9 +249,10 @@ impl Workspace {
     /// so that the others do not act on their pages.
     pub(super) fn at_work(&self, cx: &mut App) {
         let working: HashSet<u64> = self
+            .roster
             .chats
             .iter()
-            .chain(&self.archived)
+            .chain(&self.roster.archived)
             .filter(|chat| {
                 matches!(
                     chat.state,
@@ -273,10 +275,11 @@ impl Workspace {
     /// close.
     pub(super) fn tell_done(&self, window: &mut Window, cx: &mut App) {
         let done: HashSet<u64> = self
+            .roster
             .chats
             .iter()
             .filter(|chat| chat.is_resolved())
-            .chain(&self.archived)
+            .chain(&self.roster.archived)
             .map(|chat| chat.key)
             .collect();
         for (stage, _) in self.folders.values() {
@@ -307,6 +310,7 @@ impl Workspace {
     /// what it runs and asks while no one looks at it.
     pub(super) fn follow_commands(&mut self, cx: &mut Context<Self>) {
         let unseen: Vec<u64> = self
+            .roster
             .chats
             .iter()
             .filter(|chat| chat.view.is_none())
@@ -317,9 +321,10 @@ impl Workspace {
             self.view(key, cx);
         }
         let keys: Vec<u64> = self
+            .roster
             .chats
             .iter()
-            .chain(&self.archived)
+            .chain(&self.roster.archived)
             .map(|chat| chat.key)
             .collect();
         crate::stage::commands::keep(&keys);

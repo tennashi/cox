@@ -169,7 +169,7 @@ impl Workspace {
     /// is kept, and why, for as long as coxd runs so: no one closes it,
     /// since what they do meanwhile is lost with coxd.
     fn render_unkept(&self) -> Option<impl IntoElement + use<>> {
-        let why = self.unkept.as_ref()?;
+        let why = self.roster.unkept.as_ref()?;
         Some(
             div()
                 .debug_selector(|| "unkept".to_owned())

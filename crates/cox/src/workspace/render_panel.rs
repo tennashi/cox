@@ -62,7 +62,7 @@ impl Workspace {
                 .text_color(rgb(FAINT))
                 .flex_col()
                 .gap(px(GAP))
-                .child(if self.chats(self.chosen).next().is_some() {
+                .child(if self.chats(self.roster.chosen).next().is_some() {
                     "Choose a chat from the list above."
                 } else {
                     "No chat here yet: the list above opens one."
@@ -135,11 +135,11 @@ impl Workspace {
     /// project's other chats need the human, as the bell counts them. A double click renames
     /// the chat shown, and the right button opens its menu.
     fn render_switcher(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let shown = self.chats.shown_index();
+        let shown = self.roster.chats.shown_index();
         let others: Vec<Needs> = self
             .waits()
             .into_iter()
-            .filter(|(chat, _)| chat.project == self.chosen)
+            .filter(|(chat, _)| chat.project == self.roster.chosen)
             .map(|(_, needs)| needs)
             .collect();
         let asking = others.contains(&Needs::Asks);
@@ -235,8 +235,8 @@ impl Workspace {
     /// of it is settled, and "Archived" at its foot, if the human
     /// archived a chat.
     fn render_list(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let chosen = self.chosen;
-        let folder = self.projects[chosen].folder.clone();
+        let chosen = self.roster.chosen;
+        let folder = self.roster.projects[chosen].folder.clone();
         let listed = self.list_rows();
         let picked = self.list.picked(listed.rows.len(), window);
         let mut rows: Vec<Stateful<Div>> = listed
@@ -372,10 +372,10 @@ impl Workspace {
         fold: Option<&Fold>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let chat = &self.chats[index];
+        let chat = &self.roster.chats[index];
         let key = chat.key;
         let number = index + 1;
-        let shown = self.chats.shown_index() == Some(index);
+        let shown = self.roster.chats.shown_index() == Some(index);
         let name = self.render_name(chat, false, cx);
         let below = match fold {
             Some(Fold::Folded { below }) => Some(self.render_rollup(number, below)),
@@ -438,7 +438,7 @@ impl Workspace {
     /// its click is not the row's, which shows the chat.
     fn render_fold(&self, index: usize, open: bool, cx: &mut Context<Self>) -> AnyElement {
         let number = index + 1;
-        let kept = self.chats[index].kept();
+        let kept = self.roster.chats[index].kept();
         div()
             .id(("chat-fold", number))
             .debug_selector(move || format!("chat-{number}-fold"))
@@ -470,7 +470,7 @@ impl Workspace {
     fn render_rollup(&self, number: usize, below: &[usize]) -> Div {
         let mut dots: Vec<(u32, bool, &'static str)> = below
             .iter()
-            .map(|index| &self.chats[*index])
+            .map(|index| &self.roster.chats[*index])
             .filter(|chat| !chat.is_resolved())
             .filter_map(dot)
             .collect();
@@ -518,7 +518,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let number = under + 1;
-        let kept = self.chats[under].kept();
+        let kept = self.roster.chats[under].kept();
         div()
             .id(("chat-done", number))
             .debug_selector(move || format!("chat-{number}-done"))
@@ -550,15 +550,16 @@ impl Workspace {
     /// unfolds it, and a dot for each chat of the project chosen, which
     /// shows the chat.
     pub(super) fn render_folded(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let chosen = self.chosen;
+        let chosen = self.roster.chosen;
         let dots = self
+            .roster
             .chats
             .iter()
             .enumerate()
             .filter(|(_, chat)| chat.project == chosen)
             .map(|(index, chat)| {
                 let number = index + 1;
-                let shown = self.chats.shown_index() == Some(index);
+                let shown = self.roster.chats.shown_index() == Some(index);
                 let (color, filled) =
                     dot(chat).map_or((BORDER_STRONG, false), |(color, filled, _)| (color, filled));
                 let circle = div().size(px(10.)).rounded_full();
@@ -661,7 +662,7 @@ impl Workspace {
     /// a chat, and under it, while it is open, the archived chats: each
     /// with its project's name, brought back by a click.
     fn render_archived(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
-        if self.archived.is_empty() {
+        if self.roster.archived.is_empty() {
             return None;
         }
         let open = self.archived_open;
@@ -679,7 +680,7 @@ impl Workspace {
             .text_color(rgb(FAINT))
             .cursor_pointer()
             .hover(|style| style.bg(rgb(HOVER)).text_color(rgb(FOREGROUND)))
-            .child(format!("Archived ({})", self.archived.len()))
+            .child(format!("Archived ({})", self.roster.archived.len()))
             .child(if open { "▴" } else { "▾" })
             .on_hint_click(cx.listener(|workspace, _, window, cx| {
                 workspace.archived_open = !workspace.archived_open;
@@ -687,6 +688,7 @@ impl Workspace {
                 cx.notify();
             }));
         let rows = self
+            .roster
             .archived
             .iter()
             .enumerate()
@@ -720,7 +722,7 @@ impl Workspace {
                             .flex_shrink_0()
                             .text_size(px(11.))
                             .text_color(rgb(FAINT))
-                            .child(self.projects[chat.project].name.clone()),
+                            .child(self.roster.projects[chat.project].name.clone()),
                     )
                     .on_hint_click(cx.listener(move |workspace, _, window, cx| {
                         workspace.archived_open = false;
@@ -748,7 +750,11 @@ impl Workspace {
         let (at, key) = self.menu?;
         let index = self.index_of(key)?;
         let saves_to_wiki = self.saves_to_wiki(index);
-        let resolved = self.chats.get(index).is_some_and(super::Chat::is_resolved);
+        let resolved = self
+            .roster
+            .chats
+            .get(index)
+            .is_some_and(super::Chat::is_resolved);
         let item = |id: &'static str, label: &'static str| crate::ui::menu::item(id, label, "");
         let menu = crate::ui::menu::menu()
             .min_w(px(160.))

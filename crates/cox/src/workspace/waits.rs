@@ -99,8 +99,8 @@ impl Workspace {
     /// with what, in the order of the list, those archived too (see
     /// [`Needs::of`]).
     pub(super) fn rings(&self) -> impl Iterator<Item = (&Chat, Needs)> {
-        let listed = self.chats.iter().map(|chat| (chat, false));
-        let archived = self.archived.iter().map(|chat| (chat, true));
+        let listed = self.roster.chats.iter().map(|chat| (chat, false));
+        let archived = self.roster.archived.iter().map(|chat| (chat, true));
         listed
             .chain(archived)
             .filter_map(|(chat, archived)| Some((chat, chat.needs(archived)?)))
@@ -137,13 +137,16 @@ impl Workspace {
     /// card answered in the list leaves it.
     fn keys_unseen(&self, window: &Window, cx: &App) -> bool {
         let shown = self.shown().map(Chat::key);
-        self.chats.iter().chain(&self.archived).any(|chat| {
-            Some(chat.key) != shown
-                && chat
-                    .view
-                    .as_ref()
-                    .is_some_and(|view| view.read(cx).input().focus_handle(cx).is_focused(window))
-        })
+        self.roster
+            .chats
+            .iter()
+            .chain(&self.roster.archived)
+            .any(|chat| {
+                Some(chat.key) != shown
+                    && chat.view.as_ref().is_some_and(|view| {
+                        view.read(cx).input().focus_handle(cx).is_focused(window)
+                    })
+            })
     }
 
     /// Closes the list, giving the keyboard back to the chat shown if the
@@ -247,7 +250,7 @@ impl Workspace {
     /// or why it needs them and a button that shows it.
     fn render_waiting(&self, chat: &Chat, needs: Needs, cx: &mut Context<Self>) -> AnyElement {
         let key = chat.key;
-        let project = self.projects[chat.project].name.clone();
+        let project = self.roster.projects[chat.project].name.clone();
         let name = div()
             .id(gpui::SharedString::from(format!("waiting-{key}")))
             .debug_selector(move || format!("waiting-{key}"))
