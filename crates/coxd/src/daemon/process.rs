@@ -157,6 +157,7 @@ pub fn run(
         daemon.telemetry = telemetry.clone();
         daemon.make_phone(true);
         daemon.awake = crate::awake::Awake::caffeinate();
+        daemon.tells_start();
         daemon
             .serve(None, from_window, heard, from_homes, stopped)
             .await;

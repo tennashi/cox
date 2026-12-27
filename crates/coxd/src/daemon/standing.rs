@@ -35,6 +35,9 @@
 //!   within [`GATHERS`] in one wake ([`LOOK_OVER`]), of the chats the
 //!   human does not look at, and never of its own turns nor of the chats
 //!   it opened, which report to it;
+//! - how a start of coxd wakes it ([`Standing::wake_on_start`]): by
+//!   itself too, on the chats that stopped with the last coxd, which is
+//!   [`super::start`]'s to say;
 //! - when the human talks with it ([`Talk`]): while they do, what the
 //!   chats came to, and the reports of the chats it opened, start no turn
 //!   of it, and are held until the talk has rested for [`SETTLES`];
@@ -1715,6 +1718,28 @@ impl Standing {
             },
             now,
             self.projects(brief, zone),
+        )
+    }
+
+    /// The wake on a start of coxd, going at `now`, whose line starts as
+    /// `line` says (see [`super::start`]), which tells of the chats
+    /// `named`, as the human knows each, that stopped with the last
+    /// coxd: then what a schedule's wake says (see [`Self::wake`]).
+    pub(super) fn wake_on_start(
+        &self,
+        line: String,
+        named: Vec<String>,
+        now: &Zoned,
+        brief: &Brief,
+    ) -> Waking {
+        Self::waking(
+            line,
+            WokenBy::Start {
+                chats: named.len(),
+                named,
+            },
+            now,
+            self.projects(brief, now.time_zone()),
         )
     }
 
