@@ -40,7 +40,6 @@
 //! and the app's icon counts the chats that need them: a turn that only
 //! ended unseen counts nowhere. A click on what a chat told shows it.
 
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -52,15 +51,14 @@ use gpui::{
     PathPromptOptions, Pixels, Point, SharedString, Subscription, Task, Window, actions,
     prelude::*,
 };
-use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::chat::Stages;
-use crate::chat::view::{ChatView, OpenLink, Row, ShowChat, StageView};
+use crate::chat::view::{ChatView, Row, ShowChat};
 use crate::notices::AppNotices;
 use crate::settings::view::{
     Asked, Dismissed, HomeChanged, OpenSettings, PhoneChanged, SettingsView, UnpairPhones,
 };
-use coxd::agent::mcp::ToolRequest;
 use coxd::agent::setup::Setup;
 use coxd::agents::Agents;
 use coxd::chat::conversation::State;
@@ -89,6 +87,7 @@ mod waits;
 pub use list_rows::{Fold, ListRow, ListRows};
 use roster::Roster;
 use sheet::Sheet;
+use stages::Staging;
 
 use crate::stage::{NewPage, NewTerminal, OpenFile};
 use crate::ui::input::{LineInput, Submitted};
@@ -439,15 +438,6 @@ impl Chat {
     }
 }
 
-/// A chat's stage, and what it hears of the agent's tools through.
-struct Staged {
-    /// The folder of the stage.
-    folder: PathBuf,
-    /// Where the chat's agent's tools ask the stage, when the chat has a
-    /// stage.
-    tools: Option<UnboundedSender<ToolRequest>>,
-}
-
 /// What the panel of the chat shows, at the window's right.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Panel {
@@ -521,30 +511,10 @@ pub struct Workspace {
     region: Option<Sheet>,
     /// Where what the human does goes.
     link: Link,
-    /// What makes the chats' stages.
-    stages: Rc<dyn Stages>,
+    /// The stages of the projects, and what the daemon asks of them.
+    staging: Staging,
     /// The agents the chats can talk to.
     agents: Option<Agents>,
-    /// The chats whose stages are made, by their keys.
-    staged: HashMap<u64, Staged>,
-    /// The stages made, by the folder each is of, a project's or where a
-    /// chat works apart from one, with what opens the links of their
-    /// conversations there.
-    folders: HashMap<PathBuf, (StageView, OpenLink)>,
-    /// The folders whose stages the daemon was asked for, to show with no
-    /// chat, until they are made.
-    asked_stages: HashSet<PathBuf>,
-    /// The chats, by their keys, to give the stage of each folder the
-    /// daemon was asked for, once it is made: of chats that are on it
-    /// now (see [`Self::restage`]).
-    restaging: HashMap<PathBuf, Vec<u64>>,
-    /// What the daemon asked of the stages of chats whose stages are not
-    /// made yet, by their keys, to carry out once they are.
-    waiting: HashMap<u64, Vec<FromDaemon>>,
-    /// The commands the stages run for the daemon, and the looks at
-    /// their tabs they answer it, by their numbers. Dropping one lets go
-    /// of its answer, which stops the command, or lets the look go.
-    running: HashMap<u64, Task<()>>,
     /// Whether the arcs of the projects at work move on the rail, and the
     /// step they are at (see [`at_work`]).
     rail_moving: bool,
@@ -572,16 +542,6 @@ pub struct Workspace {
     /// The standing thread, apart from the chats: its float over the
     /// stage.
     pub(crate) float: crate::float::Float,
-    /// The link the human clicked in the standing thread, with what had
-    /// the keyboard if the float had it, until the stage it opens on is
-    /// made (see [`thread_links`]).
-    thread_link: Option<(String, Option<FocusHandle>)>,
-    /// Show the chat of a stage's tab that the human asks a stage to.
-    shows_chats: Vec<Subscription>,
-    /// The chats' names, by their keys, as the stages read them: told
-    /// them as the list changes, for the stages never to read the
-    /// workspace, which may be updating as it asks them something.
-    chat_names: Rc<RefCell<HashMap<u64, SharedString>>>,
     _from_daemon: Task<()>,
     /// What sends the chats the lines the human writes on the steps of
     /// their plans on the Activity page.
@@ -662,14 +622,8 @@ impl Workspace {
             project_card: None,
             region: None,
             link,
-            stages,
+            staging: Staging::new(stages),
             agents,
-            staged: HashMap::new(),
-            folders: HashMap::new(),
-            asked_stages: HashSet::new(),
-            restaging: HashMap::new(),
-            waiting: HashMap::new(),
-            running: HashMap::new(),
             rail_moving: false,
             rail_step: 0,
             syncs: HashMap::new(),
@@ -683,9 +637,6 @@ impl Workspace {
             stage_card: cx.focus_handle(),
             chat_card: cx.focus_handle(),
             float,
-            thread_link: None,
-            shows_chats: Vec::new(),
-            chat_names: Rc::default(),
             _from_daemon: heard,
             _said_on_steps: said_on_steps,
             _asking_maps: asking_maps,
@@ -760,7 +711,7 @@ impl Workspace {
             FromDaemon::Tabs { key, tabs } => self.make_stage(key, tabs, window, cx),
             FromDaemon::StageOf { folder, tabs } => {
                 self.new_stage(folder.clone(), tabs, window, cx);
-                for key in self.restaging.remove(&folder).unwrap_or_default() {
+                for key in self.staging.restaging.remove(&folder).unwrap_or_default() {
                     // A chat that moved on since asks for where it is now.
                     if self
                         .roster
@@ -793,7 +744,7 @@ impl Workspace {
                 self.ask_stage(asked, window, cx);
             }
             FromDaemon::Cancel { id } => {
-                self.running.remove(&id);
+                self.staging.running.remove(&id);
             }
             FromDaemon::Look {
                 id,
@@ -872,7 +823,7 @@ impl Workspace {
     /// Gives each chat the daemon asked a stage of before it listed it
     /// the view that what was asked waits for.
     fn view_waiting(&mut self, cx: &mut Context<Self>) {
-        let waiting: Vec<u64> = self.waiting.keys().copied().collect();
+        let waiting: Vec<u64> = self.staging.waiting.keys().copied().collect();
         for key in waiting {
             self.view(key, cx);
         }
@@ -1007,10 +958,10 @@ impl Workspace {
                 .map(|chat| chat.key)
                 .collect();
             for key in keys {
-                self.staged.remove(&key);
+                self.staging.staged.remove(&key);
             }
-            self.folders.remove(&from);
-            self.asked_stages.remove(&from);
+            self.staging.folders.remove(&from);
+            self.staging.asked_stages.remove(&from);
         }
     }
 

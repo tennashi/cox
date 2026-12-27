@@ -55,7 +55,7 @@ impl Workspace {
         if self.roster.chosen != project {
             self.choose(project, window, cx);
         }
-        self.thread_link = Some((url, held));
+        self.staging.thread_link = Some((url, held));
         self.open_thread_link(window, cx);
     }
 
@@ -65,12 +65,12 @@ impl Workspace {
         let Some(open_link) = self
             .roster
             .centered_folder()
-            .and_then(|folder| self.folders.get(&folder))
+            .and_then(|folder| self.staging.folders.get(&folder))
             .map(|(_, open_link)| Rc::clone(open_link))
         else {
             return;
         };
-        let Some((url, held)) = self.thread_link.take() else {
+        let Some((url, held)) = self.staging.thread_link.take() else {
             return;
         };
         open_link(&url, window, cx);

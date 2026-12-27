@@ -3,21 +3,87 @@
 //! making them, telling them how the chats stand, and carrying out what
 //! the daemon asks of them for the chats' agents.
 
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use cox_core::tabs::{KeptTabs, TabId};
-use gpui::{App, Context, Window};
+use gpui::{App, Context, FocusHandle, SharedString, Subscription, Task, Window};
+use tokio::sync::mpsc::UnboundedSender;
 
-use super::{Chat, NO_TAB, NO_TERMINAL, Staged, Workspace};
-use crate::chat::view::StageView;
+use super::{Chat, NO_TAB, NO_TERMINAL, Workspace};
+use crate::chat::Stages;
+use crate::chat::view::{OpenLink, StageView};
 use crate::stage::Stage;
 use crate::stage::changes::{CompareWith, ShowTurn};
 use crate::stage::owners::ShowChat;
 use coxd::agent::mcp::ToolRequest;
 use coxd::chat::conversation::State;
 use coxd::daemon::wire::{FromDaemon, StageAsk, ToDaemon, Unlooked};
+
+/// A chat's stage, and what it hears of the agent's tools through.
+pub(super) struct Staged {
+    /// The folder of the stage.
+    folder: PathBuf,
+    /// Where the chat's agent's tools ask the stage, when the chat has a
+    /// stage.
+    tools: Option<UnboundedSender<ToolRequest>>,
+}
+
+/// The stages of the projects, and what the daemon asks of them.
+pub(super) struct Staging {
+    /// What makes the chats' stages.
+    pub(super) stages: Rc<dyn Stages>,
+    /// The chats whose stages are made, by their keys.
+    pub(super) staged: HashMap<u64, Staged>,
+    /// The stages made, by the folder each is of, a project's or where a
+    /// chat works apart from one, with what opens the links of their
+    /// conversations there.
+    pub(super) folders: HashMap<PathBuf, (StageView, OpenLink)>,
+    /// The folders whose stages the daemon was asked for, to show with no
+    /// chat, until they are made.
+    pub(super) asked_stages: HashSet<PathBuf>,
+    /// The chats, by their keys, to give the stage of each folder the
+    /// daemon was asked for, once it is made: of chats that are on it
+    /// now (see [`Self::restage`]).
+    pub(super) restaging: HashMap<PathBuf, Vec<u64>>,
+    /// What the daemon asked of the stages of chats whose stages are not
+    /// made yet, by their keys, to carry out once they are.
+    pub(super) waiting: HashMap<u64, Vec<FromDaemon>>,
+    /// The commands the stages run for the daemon, and the looks at
+    /// their tabs they answer it, by their numbers. Dropping one lets go
+    /// of its answer, which stops the command, or lets the look go.
+    pub(super) running: HashMap<u64, Task<()>>,
+    /// The link the human clicked in the standing thread, with what had
+    /// the keyboard if the float had it, until the stage it opens on is
+    /// made (see [`thread_links`]).
+    pub(super) thread_link: Option<(String, Option<FocusHandle>)>,
+    /// Show the chat of a stage's tab that the human asks a stage to.
+    pub(super) shows_chats: Vec<Subscription>,
+    /// The chats' names, by their keys, as the stages read them: told
+    /// them as the list changes, for the stages never to read the
+    /// workspace, which may be updating as it asks them something.
+    pub(super) chat_names: Rc<RefCell<HashMap<u64, SharedString>>>,
+}
+
+impl Staging {
+    /// No stage yet, of those `stages` makes.
+    pub(super) fn new(stages: Rc<dyn Stages>) -> Self {
+        Self {
+            stages,
+            staged: HashMap::new(),
+            folders: HashMap::new(),
+            asked_stages: HashSet::new(),
+            restaging: HashMap::new(),
+            waiting: HashMap::new(),
+            running: HashMap::new(),
+            thread_link: None,
+            shows_chats: Vec::new(),
+            chat_names: Rc::default(),
+        }
+    }
+}
 
 impl Workspace {
     /// Gives the chat `key` its stage (see [`Self::stage_folder_of`]),
@@ -31,7 +97,7 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.staged.contains_key(&key) {
+        if self.staging.staged.contains_key(&key) {
             return;
         }
         let Some(chat) = self.roster.chat(key) else {
@@ -42,11 +108,12 @@ impl Workspace {
         };
         let cwd = self.roster.stage_folder_of(chat);
         let works = self.roster.cwd_of(chat);
-        if !self.folders.contains_key(&cwd) {
+        if !self.staging.folders.contains_key(&cwd) {
             self.new_stage(cwd.clone(), tabs, window, cx);
         }
         let shown_key = self.roster.shown().map(Chat::key);
         let tools = self
+            .staging
             .folders
             .get(&cwd)
             .cloned()
@@ -66,9 +133,11 @@ impl Workspace {
                 });
                 Some(tools)
             });
-        self.staged.insert(key, Staged { folder: cwd, tools });
+        self.staging
+            .staged
+            .insert(key, Staged { folder: cwd, tools });
         self.sight(cx);
-        for asked in self.waiting.remove(&key).unwrap_or_default() {
+        for asked in self.staging.waiting.remove(&key).unwrap_or_default() {
             self.ask_stage(asked, window, cx);
         }
     }
@@ -79,10 +148,11 @@ impl Workspace {
     /// its project's folder, and as Cox made it again, the worktree.
     pub(super) fn restage(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let works: Vec<(gpui::Entity<Stage>, u64, PathBuf)> = self
+            .staging
             .staged
             .iter()
             .filter_map(|(key, staged)| {
-                let (shown, _) = self.folders.get(&staged.folder)?;
+                let (shown, _) = self.staging.folders.get(&staged.folder)?;
                 let stage = shown.view.clone().downcast::<Stage>().ok()?;
                 Some((stage, *key, self.roster.cwd_of(self.roster.chat(*key)?)))
             })
@@ -91,6 +161,7 @@ impl Workspace {
             stage.update(cx, |stage, _| stage.set_works(key, works));
         }
         let moved: Vec<u64> = self
+            .staging
             .staged
             .iter()
             .filter(|(key, staged)| {
@@ -101,7 +172,7 @@ impl Workspace {
             .map(|(key, _)| *key)
             .collect();
         for key in moved {
-            self.staged.remove(&key);
+            self.staging.staged.remove(&key);
             self.stage_where_it_works(key, window, cx);
         }
     }
@@ -122,12 +193,16 @@ impl Workspace {
         else {
             return;
         };
-        if self.folders.contains_key(&folder) {
+        if self.staging.folders.contains_key(&folder) {
             self.make_stage(key, None, window, cx);
             return;
         }
-        self.restaging.entry(folder.clone()).or_default().push(key);
-        if self.asked_stages.insert(folder.clone()) {
+        self.staging
+            .restaging
+            .entry(folder.clone())
+            .or_default()
+            .push(key);
+        if self.staging.asked_stages.insert(folder.clone()) {
             self.tell(ToDaemon::StageOf { folder });
         }
     }
@@ -143,14 +218,16 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.asked_stages.remove(&folder);
-        if self.folders.contains_key(&folder) {
+        self.staging.asked_stages.remove(&folder);
+        if self.staging.folders.contains_key(&folder) {
             return;
         }
-        let Some((made, open_link)) = self.stages.stage(folder.clone(), tabs, window, cx) else {
+        let Some((made, open_link)) = self.staging.stages.stage(folder.clone(), tabs, window, cx)
+        else {
             return;
         };
-        self.folders
+        self.staging
+            .folders
             .insert(folder.clone(), (made.clone(), open_link));
         let Ok(stage) = made.view.downcast::<Stage>() else {
             return;
@@ -172,7 +249,7 @@ impl Workspace {
         let shows = cx.subscribe_in(&stage, window, |workspace, _, ShowChat(key), window, cx| {
             workspace.reveal(*key, window, cx);
         });
-        self.shows_chats.push(shows);
+        self.staging.shows_chats.push(shows);
         let turns = cx.subscribe_in(
             &stage,
             window,
@@ -180,7 +257,7 @@ impl Workspace {
                 workspace.show_turn(chat, entry, window, cx);
             },
         );
-        self.shows_chats.push(turns);
+        self.staging.shows_chats.push(turns);
         let compares = cx.subscribe(&stage, |workspace, _, compare: &CompareWith, _| {
             workspace.tell(ToDaemon::CompareWith {
                 folder: compare.folder.clone(),
@@ -188,7 +265,7 @@ impl Workspace {
                 base: compare.base.clone(),
             });
         });
-        self.shows_chats.push(compares);
+        self.staging.shows_chats.push(compares);
         self.tell_names();
         self.at_work(cx);
         self.tell_done(window, cx);
@@ -201,7 +278,7 @@ impl Workspace {
     /// the daemon asking a new chat's stage to work is heard in one.
     #[must_use]
     pub fn chat_names(&self) -> crate::stage::owners::Names {
-        let names = Rc::clone(&self.chat_names);
+        let names = Rc::clone(&self.staging.chat_names);
         Rc::new(move |key, _: &App| names.borrow().get(&key).cloned())
     }
 
@@ -215,7 +292,7 @@ impl Workspace {
             .chain(&self.roster.archived)
             .map(|chat| (chat.key, chat.name.clone()))
             .collect();
-        *self.chat_names.borrow_mut() = names;
+        *self.staging.chat_names.borrow_mut() = names;
     }
 
     /// Asks the daemon for the stage of the project chosen, while no chat
@@ -229,7 +306,9 @@ impl Workspace {
             return;
         };
         let folder = project.folder.clone();
-        if self.folders.contains_key(&folder) || !self.asked_stages.insert(folder.clone()) {
+        if self.staging.folders.contains_key(&folder)
+            || !self.staging.asked_stages.insert(folder.clone())
+        {
             return;
         }
         self.tell(ToDaemon::StageOf { folder });
@@ -239,7 +318,7 @@ impl Workspace {
     /// with none shown, of the project chosen, once it is made.
     pub(super) fn centered(&self) -> Option<&StageView> {
         let folder = self.roster.centered_folder()?;
-        self.folders.get(&folder).map(|(stage, _)| stage)
+        self.staging.folders.get(&folder).map(|(stage, _)| stage)
     }
 
     /// Tells each stage which chats' agents are at work, taking a turn,
@@ -258,7 +337,7 @@ impl Workspace {
             })
             .map(|chat| chat.key)
             .collect();
-        for (stage, _) in self.folders.values() {
+        for (stage, _) in self.staging.folders.values() {
             if let Ok(stage) = stage.view.clone().downcast::<Stage>() {
                 let working = working.clone();
                 stage.update(cx, |stage, cx| stage.set_working(working, cx));
@@ -279,7 +358,7 @@ impl Workspace {
             .chain(&self.roster.archived)
             .map(|chat| chat.key)
             .collect();
-        for (stage, _) in self.folders.values() {
+        for (stage, _) in self.staging.folders.values() {
             if let Ok(stage) = stage.view.clone().downcast::<Stage>() {
                 let done = done.clone();
                 stage.update(cx, |stage, cx| stage.set_done(done, window, cx));
@@ -333,7 +412,7 @@ impl Workspace {
     /// Tells each stage whether it is in sight now.
     pub(super) fn sight(&self, cx: &mut App) {
         let centered = self.centered().map(|stage| stage.panel.clone());
-        for (stage, _) in self.folders.values() {
+        for (stage, _) in self.staging.folders.values() {
             let in_sight = centered.as_ref() == Some(&stage.panel);
             stage.panel.update(cx, |panel, cx| panel.set(in_sight, cx));
         }
@@ -366,8 +445,8 @@ impl Workspace {
             FromDaemon::Stage { key, .. } | FromDaemon::Prepare { key, .. } => *key,
             _ => return,
         };
-        if !self.staged.contains_key(&key) {
-            self.waiting.entry(key).or_default().push(asked);
+        if !self.staging.staged.contains_key(&key) {
+            self.staging.waiting.entry(key).or_default().push(asked);
             self.view(key, cx);
             return;
         }
@@ -378,7 +457,7 @@ impl Workspace {
             .and_then(|view| view.read(cx).stage());
         match asked {
             FromDaemon::Prepare { id, .. } => {
-                let relay = stage.as_ref().and_then(|_| self.stages.relay());
+                let relay = stage.as_ref().and_then(|_| self.staging.stages.relay());
                 let port = relay.as_ref().map(|relay| relay.port);
                 if let (Some(stage), Some(relay)) = (stage, relay) {
                     stage.update(cx, |stage, cx| {
@@ -390,6 +469,7 @@ impl Workspace {
             FromDaemon::Stage { ask, .. } => {
                 let request = self.request(ask, cx);
                 match self
+                    .staging
                     .staged
                     .get(&key)
                     .and_then(|staged| staged.tools.as_ref())
@@ -397,7 +477,7 @@ impl Workspace {
                     Some(tools) => {
                         let _ = tools.send(request);
                     }
-                    None => self.stages.unstaged(request),
+                    None => self.staging.stages.unstaged(request),
                 }
             }
             _ => {}
@@ -426,9 +506,9 @@ impl Workspace {
                 let waits = cx.spawn(async move |this, cx| {
                     let ran = ran.await.unwrap_or_else(|_| Err(NO_TERMINAL.to_owned()));
                     link.send(ToDaemon::Ran { id, ran });
-                    let _ = this.update(cx, |workspace, _| workspace.running.remove(&id));
+                    let _ = this.update(cx, |workspace, _| workspace.staging.running.remove(&id));
                 });
-                self.running.insert(id, waits);
+                self.staging.running.insert(id, waits);
                 ToolRequest::RunCommand {
                     command,
                     cwd,
@@ -459,9 +539,9 @@ impl Workspace {
         let waits = cx.spawn(async move |this, cx| {
             let seen = seen.await.unwrap_or_else(|_| Err(NO_TAB.to_owned()));
             link.send(ToDaemon::Seen { id, seen });
-            let _ = this.update(cx, |workspace, _| workspace.running.remove(&id));
+            let _ = this.update(cx, |workspace, _| workspace.staging.running.remove(&id));
         });
-        self.running.insert(id, waits);
+        self.staging.running.insert(id, waits);
         answer
     }
 
@@ -481,6 +561,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let stage = self
+            .staging
             .folders
             .get(folder)
             .and_then(|(shown, _)| shown.view.clone().downcast::<Stage>().ok());
@@ -497,9 +578,9 @@ impl Workspace {
             if let Ok(looked) = looked.await {
                 link.send(ToDaemon::Looked { id, looked });
             }
-            let _ = this.update(cx, |workspace, _| workspace.running.remove(&id));
+            let _ = this.update(cx, |workspace, _| workspace.staging.running.remove(&id));
         });
-        self.running.insert(id, waits);
+        self.staging.running.insert(id, waits);
         stage.update(cx, |stage, cx| stage.look(tab, after, width, answer, cx));
     }
 
