@@ -814,3 +814,37 @@ fn what_changed_in_a_library_falls_on_it_and_once_on_each_box_around_each_that_h
     assert_eq!(files("printer_driver"), (2, 4, 1));
     assert_eq!(files("shop"), (2, 4, 1));
 }
+
+#[test]
+fn a_line_the_specification_says_anew_is_another_map_to_draw() {
+    let bundle = |inspected: &str| {
+        crate::ael::read::Bundle::of(inspected, r#"{ "diagnostics": [] }"#, None).unwrap()
+    };
+    let before = bundle(&inspected_with(|_, _| {}));
+    let lines = crate::ael::structure::declared(&before);
+    let ids = || before.components.keys().map(String::as_str);
+    let apart = |from: &str, to: &str| {
+        let siblings = before.components[from].parent == before.components[to].parent;
+        from != to && siblings && !lines.contains(&(from, to))
+    };
+    let (from, to) = ids()
+        .flat_map(|from| ids().map(move |to| (from, to)))
+        .find(|(from, to)| apart(from, to))
+        .unwrap();
+    let after = bundle(&inspected_with(|id, found| {
+        if id == from {
+            let uses = &mut found["entity"]["body"]["Component"]["uses"];
+            let target = serde_json::json!({ "target": { "kind": "component", "id": to } });
+            match uses.as_array_mut() {
+                Some(uses) => uses.push(target),
+                None => *uses = serde_json::json!([target]),
+            }
+        }
+    }));
+    // The same map, as of a `uses` that goes by a boundary drawn already.
+    let map = crate::ael::map::generated(&before, &[], &crate::ael::Shown::default());
+    assert_ne!(
+        declared_sum(&before, &map, &[]),
+        declared_sum(&after, &map, &[])
+    );
+}

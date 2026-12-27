@@ -204,6 +204,16 @@ the screenshot shows, its title bar included.
 tool `draft_map` answers of a repository, without a running Cox, and
 `write <repo> <meaning.json>` what it answers with a meaning.
 
+### Telling a map's drift from a shell
+
+`cargo run -p coxd --example map_drift -- beside <checkout> <index>...`
+answers the drift the Map tab lists of a checkout that keeps its own
+`.ael/`, without a running Cox, and `apart <project> <repository>
+<checkout> <index>...` of one whose project keeps it in
+`ael/<repository>`. Each index is a SCIP index of the checkout's code,
+as Cox keeps them, gzipped, in `cache/indexes` in its data folder, by
+commit.
+
 ### Logs
 
 Each run's log is a file of JSON lines in `logs` in the data folder, such

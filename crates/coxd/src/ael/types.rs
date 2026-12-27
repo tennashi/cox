@@ -72,6 +72,7 @@ pub(crate) fn typed(
     let boxes = boxes(map, &claimed, &stands);
     boxes.check().map_err(|problems| problems.join("; "))?;
     let found = cox_editor::map::generate::generate(index, &boxes, files_from);
+    let structure = found.structure;
     let mut typed = map.clone();
     for (owner, level) in found.levels {
         typed.levels.entry(owner).or_insert(level);
@@ -96,6 +97,8 @@ pub(crate) fn typed(
     for slice in &mut typed.slices {
         bundle.place(slice);
     }
+    let laid = super::structure::drift(bundle, &typed, &structure);
+    typed.drift.extend(laid);
     Ok(typed)
 }
 

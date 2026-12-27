@@ -411,10 +411,15 @@ fn the_map_stays_as_the_ael_folder_tells_it_but_for_the_types() {
     for (id, node) in &told.nodes {
         assert_eq!(&map.nodes[id], node, "{id}");
     }
-    // The drift is what `ael check` found, and nothing of the code's.
-    assert_ne!(map.drift, []);
-    assert_eq!(map.drift, told.drift);
-    assert!(map.drift.iter().all(|drift| drift.kind == DriftKind::Spec));
+    // The drift is what `ael check` found, then where the code is not
+    // laid out as `.ael/` tells: the core owns its entry itself, a
+    // module beside those of the components inside it.
+    assert_ne!(told.drift, []);
+    assert!(told.drift.iter().all(|drift| drift.kind == DriftKind::Spec));
+    let (checked, laid) = map.drift.split_at(told.drift.len());
+    assert_eq!(checked, told.drift);
+    let laid: Vec<&str> = laid.iter().map(|drift| drift.id.as_str()).collect();
+    assert_eq!(laid, ["unmapped-submodule:core"]);
     // A system and a person around the shop, and a component that owns
     // no code the index has, open on nothing.
     for leaf in ["handy", "staff", "printers", "slips"] {
@@ -732,8 +737,7 @@ fn assert_told_as_the_ael_folder_tells(told: &Told) {
     let parts: Vec<&String> = map.levels["core"].parts.keys().collect();
     assert_eq!(parts, ["orders", "slips"]);
     assert!(map.levels["shop"].parts.contains_key("printer_driver"));
-    assert_ne!(map.drift, []);
-    assert!(map.drift.iter().all(|drift| drift.kind == DriftKind::Spec));
+    assert!(map.drift.iter().any(|drift| drift.kind == DriftKind::Spec));
     assert_eq!(told.problems, [] as [&str; 0]);
     // Nor are its drivers and their slices, which the lines alone give.
     assert_eq!(map.top.drivers, ["staff"]);
@@ -768,8 +772,14 @@ fn the_types_of_an_ael_repository_fill_in_once_its_code_is_indexed() {
     assert_told_as_the_ael_folder_tells(&told);
     assert_ne!(told.tag, before.tag);
     let (map, c4) = (told.map.as_ref().unwrap(), before.map.as_ref().unwrap());
-    // The drift is as before: the code adds none to what the check found.
-    assert_eq!(map.drift, c4.drift);
+    // The drift is what the check found, as before, then what the
+    // index shows of how the code is laid out.
+    assert!(c4.drift.iter().all(|drift| drift.kind == DriftKind::Spec));
+    assert_eq!(map.drift[..c4.drift.len()], c4.drift);
+    let laid: Vec<&str> = (map.drift[c4.drift.len()..].iter())
+        .map(|drift| drift.id.as_str())
+        .collect();
+    assert_eq!(laid, ["unmapped-submodule:core"]);
     for (id, level) in &c4.levels {
         assert_eq!(&map.levels[id], level, "{id}");
     }

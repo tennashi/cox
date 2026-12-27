@@ -206,7 +206,8 @@ pub struct Told {
     pub file: Option<PathBuf>,
     pub state: State,
     /// Whether the map's drift, and who writes each of its states, are
-    /// all there: its `.ael/` says both, whatever its indexes.
+    /// all there: its `.ael/` says them, but the drift of how the code
+    /// is laid out, which the indexes kept tell.
     pub whole: bool,
     /// Why there is no map: each problem of its `.ael/`, or that the
     /// project has no map of the name asked. Of a map that is there, what
@@ -378,15 +379,17 @@ struct Source<'s> {
 }
 
 /// The sum of `map`, the map an AEL repository's `.ael/` tells, of who
-/// owns each file, and of `files`, the repository's: what the types put
-/// on the map are of, beside the indexes.
-fn declared_sum(map: &Generated, files: &[String]) -> String {
+/// owns each file, of `files`, the repository's, and of the lines
+/// `bundle` says: what the types put on the map, and the drift of how
+/// the code is laid out, are of, beside the indexes.
+fn declared_sum(bundle: &crate::ael::read::Bundle, map: &Generated, files: &[String]) -> String {
     let mut sum = Sha256::new();
     // Writing into a sum does not fail, and none of these has a key that
     // is no string.
     let _ = serde_json::to_writer(&mut sum, map);
     let _ = serde_json::to_writer(&mut sum, &map.files);
     let _ = serde_json::to_writer(&mut sum, files);
+    let _ = serde_json::to_writer(&mut sum, &crate::ael::structure::declared(bundle));
     format!("{:x}", sum.finalize())
 }
 
@@ -529,7 +532,7 @@ impl Maps {
         indexes: Vec<(String, Key)>,
     ) -> (Drawn, Vec<Key>) {
         let drawing = Drawing {
-            sum: declared_sum(source.map, source.files),
+            sum: declared_sum(source.bundle, source.map, source.files),
             files_from,
             indexes,
         };

@@ -130,4 +130,5 @@ pub mod workflow;
 pub mod worktrees;
 
 pub use self::ael::placement;
+pub use self::ael::structure::in_shell as map_drift;
 pub use self::agent::mcp::draft_map_in_shell as draft_map;
