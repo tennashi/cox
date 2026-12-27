@@ -5,6 +5,7 @@ use gpui::{App, Context, Div, Focusable as _, Window, div, prelude::*, px, rgb};
 
 use super::overlays::Overlays;
 use super::panel::Panel;
+use super::vim::Vim;
 use super::{NewChat, NewProject, NextChat, PreviousChat, RAIL_WIDTH, ToggleChat, Workspace};
 use crate::chat::region::{self, AddRegionToChat};
 use crate::float::ToggleStanding;
@@ -170,17 +171,23 @@ impl Workspace {
                 workspace.step(-1, window, cx);
             }))
             .on_action(cx.listener(|workspace, _: &NewPage, window, cx| {
-                workspace.on_stage(window, cx, Stage::new_tab);
+                workspace
+                    .staging
+                    .on_centered(&workspace.roster, window, cx, Stage::new_tab);
             }))
             .on_action(cx.listener(|workspace, _: &NewTerminal, window, cx| {
-                workspace.on_stage(window, cx, Stage::new_terminal);
+                workspace
+                    .staging
+                    .on_centered(&workspace.roster, window, cx, Stage::new_terminal);
             }))
             .on_action(cx.listener(|workspace, _: &ToggleChat, window, cx| {
                 workspace.panel.fold(!workspace.is_folded(), cx);
                 window.focus(&workspace.focus_handle(cx));
             }))
             .on_action(cx.listener(|workspace, _: &OpenFile, window, cx| {
-                workspace.on_stage(window, cx, Stage::new_files);
+                workspace
+                    .staging
+                    .on_centered(&workspace.roster, window, cx, Stage::new_files);
             }))
             .on_action(cx.listener(|workspace, _: &AddRegionToChat, window, cx| {
                 if let Some(chat) = workspace.handed_to(window, cx) {
@@ -188,9 +195,9 @@ impl Workspace {
                 }
             }))
             .on_action(cx.listener(Self::toggle_standing))
-            .on_action(cx.listener(Self::act))
-            .on_action(cx.listener(Self::open_line))
-            .on_action(cx.listener(Self::run))
+            .on_action(cx.listener(Vim::act))
+            .on_action(cx.listener(Vim::open_line))
+            .on_action(cx.listener(Vim::run))
             .relative()
             .size_full()
             .flex()
@@ -232,7 +239,7 @@ impl Workspace {
                 cx.try_global::<crate::ui::translation::Shown>()
                     .and_then(|shown| shown.0.clone()),
             )
-            .child(self.line.clone())
+            .child(self.vim.line().clone())
             .children(hints::overlay(window))
     }
 }

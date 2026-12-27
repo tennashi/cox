@@ -13,6 +13,7 @@ use gpui::{
 use super::at_work::{Activity, GAP, STEP, STEPS, arc_path, reduce_motion};
 use super::overlays::Overlays;
 use super::project_card::Drawing;
+use super::restarting;
 use super::roster::Roster;
 use super::waits::Waits;
 use super::{PROJECT_RADIUS, PROJECT_SIZE, Project, RAIL, RAIL_WIDTH, Workspace, icon_of};
@@ -70,6 +71,14 @@ impl Rail {
             step: 0,
             picker: Picker::new(cx),
         }
+    }
+
+    /// The index of the project Vim's keys select on the rail, among
+    /// the projects of `roster`.
+    pub(super) fn picked(&self, roster: &Roster) -> Option<usize> {
+        let rows = roster.rail_rows();
+        rows.get(self.picker.at.min(rows.len().checked_sub(1)?))
+            .copied()
     }
 
     /// Closes the menu of a project.
@@ -216,7 +225,7 @@ impl Rail {
             .child(Self::render_waits_button(roster, waits_open, cx))
             .children(projects)
             .child(div().flex_1())
-            .children(Workspace::render_restart_button(cx))
+            .children(restarting::render_button(cx))
             .children(self.render_archived_button(roster, cx))
             .child(
                 div()

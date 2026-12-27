@@ -585,6 +585,91 @@ impl Staging {
         self.sight(roster, cx);
     }
 
+    /// Tells the stages' Activity pages what the agent of the chat `key`
+    /// does now, as its view has the conversation (see
+    /// [`crate::stage::commands`]).
+    pub(super) fn tell_commands(roster: &Roster, key: u64, cx: &App) {
+        let Some(chat) = roster.chat(key) else {
+            return;
+        };
+        let Some(view) = &chat.view else {
+            return;
+        };
+        let entries = view.read(cx).conversation().entries();
+        crate::stage::commands::tell(crate::stage::commands::Chat::of(key, entries));
+    }
+
+    /// Tells the stages' Activity pages of every chat with a view, as the
+    /// list of chats changed, having the conversation of each chat at
+    /// work, or that asks the human something, told, for the pages to show
+    /// what it runs and asks while no one looks at it.
+    pub(super) fn follow_commands(workspace: &mut Workspace, cx: &mut Context<Workspace>) {
+        let unseen: Vec<u64> = workspace
+            .roster
+            .chats
+            .iter()
+            .filter(|chat| chat.view.is_none())
+            .filter(|chat| matches!(chat.state, State::Busy | State::Checking | State::Asking))
+            .map(|chat| chat.key)
+            .collect();
+        for key in unseen {
+            workspace.view(key, cx);
+        }
+        let keys: Vec<u64> = workspace
+            .roster
+            .chats
+            .iter()
+            .chain(&workspace.roster.archived)
+            .map(|chat| chat.key)
+            .collect();
+        crate::stage::commands::keep(&keys);
+        for &key in &keys {
+            Self::tell_commands(&workspace.roster, key, cx);
+        }
+    }
+
+    /// Tells the stage of the chat `key`, if it has one, that the chat is
+    /// shown.
+    pub(super) fn shows(roster: &Roster, key: u64, cx: &mut App) {
+        if let Some(stage) = roster
+            .chat(key)
+            .and_then(Chat::view)
+            .and_then(|view| view.read(cx).stage())
+        {
+            stage.update(cx, |stage, cx| stage.showing(key, cx));
+        }
+    }
+
+    /// Does `act` on the stage in the middle of the window, which opens.
+    pub(super) fn on_centered(
+        &self,
+        roster: &Roster,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+        act: impl FnOnce(&mut Stage, &mut Window, &mut Context<Stage>),
+    ) {
+        if let Some(stage) = self
+            .centered(roster)
+            .and_then(|stage| stage.view.clone().downcast::<Stage>().ok())
+        {
+            stage.update(cx, |stage, cx| act(stage, window, cx));
+        }
+    }
+
+    /// Asks `tabs`, as Vim's keys do, of the stage in the middle of the
+    /// window.
+    pub(super) fn by_keys(
+        &self,
+        roster: &Roster,
+        tabs: crate::stage::Tabs,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        if let Some(stage) = self.centered(roster) {
+            (stage.by_keys)(tabs, window, cx);
+        }
+    }
+
     /// Lets go of the stage of `folder`, made or asked for, and of the
     /// hold the chats `keys` have on it.
     pub(super) fn forget(&mut self, folder: &Path, keys: impl IntoIterator<Item = u64>) {
@@ -621,91 +706,5 @@ impl Workspace {
     #[must_use]
     pub fn chat_names(&self) -> crate::stage::owners::Names {
         self.staging.chat_names()
-    }
-
-    /// Carries out what the daemon asks of a chat's stage (see
-    /// [`Staging::ask_stage`]), giving the chat its view while its stage
-    /// is not made, which what is asked waits for.
-    pub(super) fn ask_stage(
-        &mut self,
-        asked: FromDaemon,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(key) = self.staging.ask_stage(&self.roster, asked, window, cx) {
-            self.view(key, cx);
-        }
-    }
-
-    /// Tells the stages' Activity pages what the agent of the chat `key`
-    /// does now, as its view has the conversation (see
-    /// [`crate::stage::commands`]).
-    pub(super) fn tell_commands(&self, key: u64, cx: &App) {
-        let Some(chat) = self.roster.chat(key) else {
-            return;
-        };
-        let Some(view) = &chat.view else {
-            return;
-        };
-        let entries = view.read(cx).conversation().entries();
-        crate::stage::commands::tell(crate::stage::commands::Chat::of(key, entries));
-    }
-
-    /// Tells the stages' Activity pages of every chat with a view, as the
-    /// list of chats changed, having the conversation of each chat at
-    /// work, or that asks the human something, told, for the pages to show
-    /// what it runs and asks while no one looks at it.
-    pub(super) fn follow_commands(&mut self, cx: &mut Context<Self>) {
-        let unseen: Vec<u64> = self
-            .roster
-            .chats
-            .iter()
-            .filter(|chat| chat.view.is_none())
-            .filter(|chat| matches!(chat.state, State::Busy | State::Checking | State::Asking))
-            .map(|chat| chat.key)
-            .collect();
-        for key in unseen {
-            self.view(key, cx);
-        }
-        let keys: Vec<u64> = self
-            .roster
-            .chats
-            .iter()
-            .chain(&self.roster.archived)
-            .map(|chat| chat.key)
-            .collect();
-        crate::stage::commands::keep(&keys);
-        for &key in &keys {
-            self.tell_commands(key, cx);
-        }
-    }
-
-    /// Tells the stage of the chat `key`, if it has one, that the chat is
-    /// shown.
-    pub(super) fn stage_shows(&self, key: u64, cx: &mut Context<Self>) {
-        if let Some(stage) = self
-            .roster
-            .chat(key)
-            .and_then(Chat::view)
-            .and_then(|view| view.read(cx).stage())
-        {
-            stage.update(cx, |stage, cx| stage.showing(key, cx));
-        }
-    }
-
-    /// Does `act` on the stage in the middle of the window, which opens.
-    pub(super) fn on_stage(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        act: impl FnOnce(&mut Stage, &mut Window, &mut Context<Stage>),
-    ) {
-        if let Some(stage) = self
-            .staging
-            .centered(&self.roster)
-            .and_then(|stage| stage.view.clone().downcast::<Stage>().ok())
-        {
-            stage.update(cx, |stage, cx| act(stage, window, cx));
-        }
     }
 }

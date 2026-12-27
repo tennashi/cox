@@ -90,6 +90,8 @@ use rail::Rail;
 use roster::Roster;
 pub(crate) use sheet::Sheet;
 use stages::Staging;
+pub(crate) use thread_links::opens_for_thread;
+use vim::Vim;
 use waits::Waits;
 
 use crate::stage::{NewPage, NewTerminal, OpenFile};
@@ -464,8 +466,8 @@ pub struct Workspace {
     focus_handle: FocusHandle,
     /// The rail of projects down the window's left side.
     rail: Rail,
-    /// The line at the window's foot that Vim's `:` and `/` open.
-    line: Entity<crate::vim::line::Line>,
+    /// Vim's keys, and the line at the window's foot they open.
+    vim: Vim,
     /// What the stage's card holds, for its edge while it has the
     /// keyboard.
     stage_card: FocusHandle,
@@ -542,7 +544,7 @@ impl Workspace {
             link,
             focus_handle: cx.focus_handle(),
             rail: Rail::new(cx),
-            line: cx.new(|cx| crate::vim::line::Line::new(window, cx)),
+            vim: Vim::new(window, cx),
             stage_card: cx.focus_handle(),
             float,
             _hearing: [heard, said_on_steps],
@@ -600,7 +602,11 @@ impl Workspace {
                 }
             }
             asked @ (FromDaemon::Stage { .. } | FromDaemon::Prepare { .. }) => {
-                self.ask_stage(asked, window, cx);
+                // The chat gets the view its stage is made for, which
+                // what is asked waits for.
+                if let Some(key) = self.staging.ask_stage(&self.roster, asked, window, cx) {
+                    self.view(key, cx);
+                }
             }
             FromDaemon::Cancel { id } => {
                 self.staging.cancel(id);
@@ -728,10 +734,10 @@ impl Workspace {
         self.staging.tell_names(&self.roster);
         self.staging.at_work(&self.roster, cx);
         self.staging.tell_done(&self.roster, window, cx);
-        self.follow_commands(cx);
+        Staging::follow_commands(self, cx);
         self.badge(cx);
         Waits::follow(self, window, cx);
-        self.follow_queue(window, cx);
+        crate::float::Float::follow_queue(self, window, cx);
         cx.notify();
     }
 
@@ -839,7 +845,7 @@ impl Workspace {
         // The list of chats redraws as the chat changes, and the Activity
         // pages follow what its agent runs.
         cx.observe(&view, move |workspace, _, cx| {
-            workspace.tell_commands(key, cx);
+            Staging::tell_commands(&workspace.roster, key, cx);
             cx.notify();
         })
         .detach();
@@ -918,6 +924,12 @@ impl Workspace {
     #[must_use]
     pub fn is_folded(&self) -> bool {
         self.panel.is_folded()
+    }
+
+    /// The line at the window's foot.
+    #[must_use]
+    pub fn line(&self) -> &Entity<crate::vim::line::Line> {
+        self.vim.line()
     }
 
     /// The rows of the list of chats, for the project chosen.
@@ -1062,7 +1074,7 @@ impl Workspace {
             project: self.roster.chosen,
         });
         self.view(key, cx);
-        self.stage_shows(key, cx);
+        Staging::shows(&self.roster, key, cx);
         self.staging.sight(&self.roster, cx);
         // The stages' pages mark the chat shown.
         self.badge(cx);

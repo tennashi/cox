@@ -18,46 +18,51 @@ use crate::chat::view::OpenLink;
 use coxd::daemon::wire::ProjectPull;
 use coxd::github::{Pull, repo_of_remote};
 
-impl Workspace {
-    /// What the standing thread's view opens the links the human clicks
-    /// with: this window, once the view is done with the click, as
-    /// showing a project may update the view clicked in.
-    pub(crate) fn opens_for_thread(cx: &Context<Self>) -> OpenLink {
-        let workspace = cx.weak_entity();
-        Rc::new(move |url, window, cx| {
-            let (workspace, url) = (workspace.clone(), url.to_owned());
-            window.defer(cx, move |window, cx| {
-                let _ = workspace.update(cx, |workspace, cx| {
-                    workspace.open_for_thread(url, window, cx);
-                });
+/// What the standing thread's view opens the links the human clicks
+/// with: this window, once the view is done with the click, as
+/// showing a project may update the view clicked in.
+pub(crate) fn opens_for_thread(cx: &Context<Workspace>) -> OpenLink {
+    let workspace = cx.weak_entity();
+    Rc::new(move |url, window, cx| {
+        let (workspace, url) = (workspace.clone(), url.to_owned());
+        window.defer(cx, move |window, cx| {
+            let _ = workspace.update(cx, |workspace, cx| {
+                open_for_thread(workspace, url, window, cx);
             });
-        })
-    }
+        });
+    })
+}
 
-    /// Opens `url`, clicked in the standing thread, on the stage of the
-    /// project it is of, the window showing that project, and leaves the
-    /// keyboard where it was if the float had it.
-    fn open_for_thread(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
-        let folders: Vec<(usize, &Path)> = self
-            .roster
-            .projects
-            .iter()
-            .enumerate()
-            .filter(|(_, project)| !project.archived && !project.deleted && !project.missing)
-            .map(|(index, project)| (index, project.folder.as_path()))
-            .collect();
-        let project = project_of_link(&url, &folders, &self.roster.pulls).unwrap_or(0);
-        let held = self
-            .float
-            .has_keyboard(window, cx)
-            .then(|| window.focused(cx))
-            .flatten();
-        if self.roster.chosen != project {
-            self.choose(project, window, cx);
-        }
-        self.staging.hold_thread_link(url, held);
-        self.staging.open_thread_link(&self.roster, window, cx);
+/// Opens `url`, clicked in the standing thread, on the stage of the
+/// project it is of, the window showing that project, and leaves the
+/// keyboard where it was if the float had it.
+fn open_for_thread(
+    workspace: &mut Workspace,
+    url: String,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let folders: Vec<(usize, &Path)> = workspace
+        .roster
+        .projects
+        .iter()
+        .enumerate()
+        .filter(|(_, project)| !project.archived && !project.deleted && !project.missing)
+        .map(|(index, project)| (index, project.folder.as_path()))
+        .collect();
+    let project = project_of_link(&url, &folders, &workspace.roster.pulls).unwrap_or(0);
+    let held = workspace
+        .float
+        .has_keyboard(window, cx)
+        .then(|| window.focused(cx))
+        .flatten();
+    if workspace.roster.chosen != project {
+        workspace.choose(project, window, cx);
     }
+    workspace.staging.hold_thread_link(url, held);
+    workspace
+        .staging
+        .open_thread_link(&workspace.roster, window, cx);
 }
 
 /// The project, by its place on the rail, of `folders`, each a project's
