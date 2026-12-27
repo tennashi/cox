@@ -153,7 +153,7 @@ impl Bundle {
 
     /// Whether the components `one` and `other` are the same, or one is
     /// inside the other.
-    fn meets(&self, one: &str, other: &str) -> bool {
+    pub(super) fn meets(&self, one: &str, other: &str) -> bool {
         self.outwards(one).any(|at| at == other) || self.outwards(other).any(|at| at == one)
     }
 

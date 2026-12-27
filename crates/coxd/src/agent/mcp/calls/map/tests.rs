@@ -650,6 +650,52 @@ async fn drift_on_what_is_shown_comes_first_and_the_rest_is_counted() {
 }
 
 #[tokio::test]
+async fn where_the_code_is_not_laid_out_as_told_follows_what_the_check_found() {
+    let mut told = told(&[]);
+    if let Some(map) = told.map.as_mut().map(std::sync::Arc::make_mut) {
+        let laid = |id: &str, kind, nodes: &[&str]| Drift {
+            id: id.to_owned(),
+            kind,
+            nodes: nodes.iter().map(|node| (*node).to_owned()).collect(),
+            text: format!("Of {id}"),
+            at: vec![Site {
+                file: "src/cart.rs".to_owned(),
+                line: 7,
+                within: "add".to_owned(),
+            }],
+        };
+        let dependency = DriftKind::UndeclaredDependency;
+        map.drift.extend([
+            laid("mixed-modules:far", DriftKind::MixedModules, &["far"]),
+            laid("undeclared-dependency:far->cart", dependency, &["far"]),
+            laid("undeclared-dependency:cart->far", dependency, &["cart"]),
+        ]);
+    }
+    let (answered, _) = shown(json!({ "at": ["shop"] }), told).await;
+
+    let answered = answered.unwrap();
+    let (checked, laid) = answered
+        .split_once(
+            "\nWhere the indexes show the code is not laid out as the specification tells, ",
+        )
+        .unwrap_or_else(|| panic!("{answered}"));
+    assert!(
+        checked.contains("\nWhat `ael check` found of the specification, .ael, 1:"),
+        "{answered}"
+    );
+    assert!(
+        laid.starts_with(
+            "3: 1 mixed-modules, 2 undeclared-dependency. None of it fails a check: talk each \
+             through with the human, then say it in the specification or move the code.\n\
+             - `undeclared-dependency:cart->far`: Of undeclared-dependency:cart->far; at \
+             src/cart.rs:7 in add\n\
+             - `mixed-modules:far`: Of mixed-modules:far"
+        ),
+        "what is on a box the level shows first: {answered}"
+    );
+}
+
+#[tokio::test]
 async fn callers_are_told_a_function_once_and_tests_as_a_count() {
     let mut told = told(&[]);
     let called = |line, within: &str, function: Option<&str>, test| Use {

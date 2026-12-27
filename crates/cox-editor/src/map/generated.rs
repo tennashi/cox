@@ -539,6 +539,20 @@ pub enum DriftKind {
     /// What the checker of what tells the map found wrong, as `ael
     /// check` of an AEL repository's.
     Spec,
+    /// A box with boxes inside it owns the code of modules itself that
+    /// none of them owns, beside its root and its entry points.
+    UnmappedSubmodule,
+    /// A box with none inside it owns several trees of modules that are
+    /// apart.
+    MixedModules,
+    /// A level shows more boxes than are read at a glance.
+    CrowdedLevel,
+    /// A box with none inside it opens on more types than are read at a
+    /// glance.
+    LargeLeaf,
+    /// The code of one box names the code of another, and no line is
+    /// said from the one to the other.
+    UndeclaredDependency,
 }
 
 /// A place in a file.

@@ -32,9 +32,12 @@ mod layout;
 mod members;
 mod references;
 mod slices;
+mod structure;
 mod text;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+pub use self::structure::{File, Reference, Structure};
 
 use self::code::{Code, SymbolId, under};
 use super::boxes::{self, Boxes, Opened, Sits};
@@ -60,6 +63,8 @@ pub struct Found {
     pub shared: BTreeMap<String, BTreeMap<String, Level>>,
     /// What each driver of the top sets working, in the top's order.
     pub slices: Vec<Slice>,
+    /// How the code is laid out, whatever the boxes.
+    pub structure: Structure,
 }
 
 /// What the code `index` has gives of the map of `boxes`. The files the
@@ -252,23 +257,9 @@ impl<'c, 'a> Map<'c, 'a> {
         self.box_of_file(self.code.documents[document].path)
     }
 
-    /// The innermost of `spans` around `line`: the shortest, then the
-    /// last to start.
+    /// The innermost of `spans` around `line` (see [`Code::inner`]).
     fn inner(&self, spans: &[code::Spanned], line: usize) -> Option<SymbolId> {
-        spans
-            .iter()
-            .filter(|spanned| spanned.start <= line && line <= spanned.end)
-            .min_by(|a, b| {
-                (a.end - a.start)
-                    .cmp(&(b.end - b.start))
-                    .then(b.start.cmp(&a.start))
-                    .then(
-                        self.code.symbols[a.symbol]
-                            .text
-                            .cmp(self.code.symbols[b.symbol].text),
-                    )
-            })
-            .map(|spanned| spanned.symbol)
+        self.code.inner(spans, line)
     }
 
     /// The key of the type or member `id` is, if it is one of the map.
@@ -489,6 +480,7 @@ impl<'c, 'a> Map<'c, 'a> {
             levels: whole.levels.levels,
             shared: whole.levels.shared,
             slices,
+            structure: Structure::read(map.code),
         };
         found.levels.retain(|_, level| level.size.is_some());
         for under in found.shared.values_mut() {

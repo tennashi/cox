@@ -19,6 +19,7 @@ pub(crate) mod map;
 pub mod placement;
 pub(crate) mod read;
 mod stand;
+pub(crate) mod structure;
 pub(crate) mod tools;
 pub(crate) mod types;
 mod workspace;

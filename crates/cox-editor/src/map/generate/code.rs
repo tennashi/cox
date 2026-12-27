@@ -519,6 +519,21 @@ impl<'a> Code<'a> {
         }
     }
 
+    /// The innermost of `spans` around `line`: the shortest, then the
+    /// last to start.
+    pub fn inner(&self, spans: &[Spanned], line: usize) -> Option<SymbolId> {
+        spans
+            .iter()
+            .filter(|spanned| spanned.start <= line && line <= spanned.end)
+            .min_by(|a, b| {
+                (a.end - a.start)
+                    .cmp(&(b.end - b.start))
+                    .then(b.start.cmp(&a.start))
+                    .then(self.symbols[a.symbol].text.cmp(self.symbols[b.symbol].text))
+            })
+            .map(|spanned| spanned.symbol)
+    }
+
     /// Whether the line `line` of `document`, and `symbol` if given, is
     /// tests': its file, its symbol's namespace, or a namespace of tests
     /// around it.

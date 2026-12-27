@@ -1,8 +1,9 @@
 //! `show_map`: shows the human a map of the project on the stage, opens
 //! it where the agent talks of, and tells the agent what is there, how
-//! the indexes of the code stand, and what `ael check` found of the
-//! map's specification, for the agent to talk it through with the human
-//! (see [`crate::map`]). It also tells the places the boxes run in, the
+//! the indexes of the code stand, and the map's drift, what `ael check`
+//! found of its specification and where the code is not laid out as that
+//! tells, for the agent to talk it through with the human (see
+//! [`crate::map`]). It also tells the places the boxes run in, the
 //! lines with an effect, and each state the boxes share with who writes
 //! it.
 
@@ -13,7 +14,8 @@ use std::path::Path;
 use cox_editor::map::EVERYTHING;
 use cox_editor::map::generated::Effect;
 use cox_editor::map::generated::{
-    CallKind, Function, Generated, Level, Line, NodeKind, Slice, Top, Type, Use, Writer,
+    CallKind, Drift, DriftKind, Function, Generated, Level, Line, NodeKind, Slice, Top, Type, Use,
+    Writer,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
@@ -132,9 +134,10 @@ pub(super) fn tool() -> Value {
             from an index of the code of each commit. Use it to show the human where what you \
             talk of is in the project, before you talk it through or show the diff: open it \
             at the box or the type you talk of. Answers what the map shows there, how the \
-            indexes of the code stand, and what `ael check` found of the specification, each \
-            by its id, to talk through with the human: to fix the specification or change \
-            the code. It also answers the places the boxes run in, as processes and devices, \
+            indexes of the code stand, and the drift, what `ael check` found of the \
+            specification and where the code is not laid out as it tells, as modules no box \
+            shows and dependencies no line says, each by its id, to talk through with the \
+            human: to fix the specification or change the code. It also answers the places the boxes run in, as processes and devices, \
             the lines that cannot be taken back, and each state the boxes share, with every \
             box that writes it and the drivers that reach it. A map whose top names drivers, \
             who starts the project working, is shown for one of them at a time, what that \
@@ -1407,45 +1410,86 @@ const DECLARED: &str = "The map is drawn from the repository's AEL specification
      repository without `.cox/kcl.mod` has them in `.ael/cox/`, by the schemas in \
      `.ael/ext/cox.k`.";
 
-/// What `ael check` found of `file`, the specification of `map`, as the
-/// agent is told it to talk through with the human: that on the nodes
-/// `shown` first, as many as [`DRIFT_TOLD`].
+/// The drift of `map`, whose specification is `file`, as the agent is
+/// told it to talk through with the human: what `ael check` found, then
+/// where the indexes show the code is not laid out as the specification
+/// tells (see [`crate::ael::structure`]), how many of each kind; of both,
+/// that on the nodes `shown` first, as many as [`DRIFT_TOLD`] in all.
 fn drift(map: &Generated, file: &str, shown: &BTreeSet<&str>) -> String {
-    let mut open: Vec<_> = map.drift.iter().collect();
-    open.sort_by_key(|drift| !drift.nodes.iter().any(|node| shown.contains(node.as_str())));
-    if open.is_empty() {
-        return format!("\n`ael check` found nothing wrong with the specification, {file}.");
+    let (mut checked, mut laid): (Vec<&Drift>, Vec<&Drift>) =
+        (map.drift.iter()).partition(|drift| drift.kind == DriftKind::Spec);
+    for open in [&mut checked, &mut laid] {
+        open.sort_by_key(|drift| !drift.nodes.iter().any(|node| shown.contains(node.as_str())));
     }
-    let mut text = format!(
-        "\nWhat `ael check` found of the specification, {file}, {}: talk each through \
-         with the human, then fix the specification or change the code.",
-        open.len()
-    );
-    for drift in open.iter().take(DRIFT_TOLD) {
-        let _ = write!(text, "\n- `{}`: {}", drift.id, drift.text);
-        let sites: Vec<String> = drift
-            .at
-            .iter()
-            .take(SITES)
-            .map(|site| {
-                if site.within.is_empty() {
-                    format!("{}:{}", site.file, site.line)
-                } else {
-                    format!("{}:{} in {}", site.file, site.line, site.within)
-                }
-            })
-            .collect();
-        if !sites.is_empty() {
-            let _ = write!(text, "; at {}", sites.join(", "));
+    let mut text = if checked.is_empty() {
+        format!("\n`ael check` found nothing wrong with the specification, {file}.")
+    } else {
+        format!(
+            "\nWhat `ael check` found of the specification, {file}, {}: talk each through \
+             with the human, then fix the specification or change the code.",
+            checked.len()
+        )
+    };
+    let told = checked.len().min(DRIFT_TOLD);
+    for drift in &checked[..told] {
+        let _ = write!(text, "{}", item(drift));
+    }
+    if !laid.is_empty() {
+        let mut kinds: Vec<(&str, usize)> = Vec::new();
+        for drift in &map.drift {
+            let kind = drift.id.split(':').next().unwrap_or_default();
+            match kinds.iter_mut().find(|(seen, _)| *seen == kind) {
+                Some((_, count)) => *count += 1,
+                None if drift.kind != DriftKind::Spec => kinds.push((kind, 1)),
+                None => {}
+            }
         }
-    }
-    if open.len() > DRIFT_TOLD {
+        let kinds: Vec<String> = kinds
+            .iter()
+            .map(|(kind, count)| format!("{count} {kind}"))
+            .collect();
         let _ = write!(
             text,
-            "\n- and {} more, which the Map tab's Drift lists, as the next show_map at \
-             the boxes they are on tells",
-            open.len() - DRIFT_TOLD
+            "\nWhere the indexes show the code is not laid out as the specification tells, \
+             {}: {}. None of it fails a check: talk each through with the human, then say it \
+             in the specification or move the code.",
+            laid.len(),
+            kinds.join(", ")
         );
+    }
+    let also = laid.len().min(DRIFT_TOLD - told);
+    for drift in &laid[..also] {
+        let _ = write!(text, "{}", item(drift));
+    }
+    let more = map.drift.len() - told - also;
+    if more > 0 {
+        let _ = write!(
+            text,
+            "\n- and {more} more, which the Map tab's Drift lists, as the next show_map at \
+             the boxes they are on tells"
+        );
+    }
+    text
+}
+
+/// An item of drift, as the agent is told it: with its first places, as
+/// many as [`SITES`].
+fn item(drift: &Drift) -> String {
+    let mut text = format!("\n- `{}`: {}", drift.id, drift.text);
+    let sites: Vec<String> = drift
+        .at
+        .iter()
+        .take(SITES)
+        .map(|site| {
+            if site.within.is_empty() {
+                format!("{}:{}", site.file, site.line)
+            } else {
+                format!("{}:{} in {}", site.file, site.line, site.within)
+            }
+        })
+        .collect();
+    if !sites.is_empty() {
+        let _ = write!(text, "; at {}", sites.join(", "));
     }
     text
 }
