@@ -1,150 +1,96 @@
-//! The pages an agent has served to the phone, as the human asked it
-//! to: an HTML page of the Mac's files, which the stage shows the phone
-//! as a picture alone, served with its folder for the human to touch it
-//! there (see [`super::phone::mocks`]). The human's paired phone alone
-//! reaches it, through the relay.
+//! The tabs of the Mac's stages that the human has passed on to their
+//! phone: a page served on the Mac's own address, as a web app being made
+//! is, or one Cox hosts (see [`crate::hosting`]), which the stage shows
+//! the phone as a picture alone until the human turns its tab on, in the
+//! phone's list of the stage's tabs, to touch it there. The human's
+//! paired phone alone reaches it, through the relay.
 //!
-//! A folder is served for the chat that asked, until that chat stops it,
-//! or is marked done, or coxd stops: what is served is kept in memory
-//! alone, so that nothing is served that no chat at hand asked for.
+//! The human alone turns a tab on. It stays on until they turn it off,
+//! or the stage has it no more, or at another port, as when it closes
+//! with a chat marked done: every change of a stage's tabs is kept in one
+//! place, [`Daemon::keep_stage`], which lets go there. What is chosen is
+//! kept in memory alone, with the phone's page (see
+//! [`super::phone::chosen`]).
 
-use std::fmt::Write as _;
 use std::path::Path;
 
-use super::Daemon;
-use super::phone::mocks::{self, Serving};
-use super::wire::FromDaemon;
-use crate::agent::mcp::ServedAt;
+use cox_core::tabs::{KeptTabs, TabId};
 
-/// How a serving is told: its folder, and where it is served.
-fn told(serving: &Serving) -> String {
-    format!("{} (`/served/{}/`)", serving.folder.display(), serving.name)
-}
+use super::phone::chosen::{Tab, Unchosen};
+use super::wire::FromDaemon;
+use super::{Daemon, WhoseFolder};
 
 impl Daemon {
-    /// Serves the HTML page at `page`, a file or a folder with an
-    /// `index.html`, to the phone, for the chat `key`, with `folder`, or
-    /// else the folder it is in, and answers where the phone opens it.
+    /// Has the page of the tab `tab`, of the stage `of` names, passed on
+    /// to the phone, `on`, or no more, as the human turned it there, and
+    /// answers the port it is passed on at, once on. The tab is looked up
+    /// and chosen in one step of the daemon's loop, so that no word of
+    /// the window comes in between. Twice is once, and what was not
+    /// chosen, or is there no more, is turned off without a word.
     ///
     /// # Errors
     ///
-    /// When coxd serves the phone nothing, or `page` is no HTML page
-    /// that the folder serves.
-    pub(super) fn serve_page(
-        &mut self,
-        key: u64,
-        page: &Path,
-        folder: Option<&Path>,
-    ) -> Result<ServedAt, String> {
-        let mocks = self.mocks().cloned().ok_or(
-            "Nothing is served to the phone: Cox's page for the phone is off, or the port \
-             after its relay's is taken. The human turns the page on in Cox's settings, \
-             under Phone.",
-        )?;
-        if !page.exists() {
-            return Err(format!("there is no file at {}", page.display()));
-        }
-        let folder = match folder {
-            Some(folder) => folder,
-            None if page.is_dir() => page,
-            None => page.parent().unwrap_or(page),
-        };
-        let before = mocks.served.of(key);
-        let name = mocks.served.serve(key, folder)?;
-        let Some(path) = mocks::address(&mocks.served, Some(key), page) else {
-            if before.iter().all(|serving| serving.name != name) {
-                mocks.served.stop(key, Some(&name), None);
+    /// When there is no such chat or project; or, to turn it on, no
+    /// relay runs, the stage has no such tab, or it is no page served on
+    /// the Mac's own address.
+    pub(super) fn serve_tab(
+        &self,
+        of: WhoseFolder,
+        tab: TabId,
+        on: bool,
+    ) -> Result<Option<u16>, Unchosen> {
+        let stage = self.stage_of(of).ok_or(Unchosen::NoStage)?;
+        let choosing = self.choosing();
+        let tab = Tab { stage, tab };
+        if !on {
+            if choosing.is_some_and(|choosing| choosing.turn_off(&tab)) {
+                tracing::info!(
+                    stage = %tab.stage.display(),
+                    tab = %tab.tab,
+                    "a tab is passed on to the phone no more"
+                );
+                self.tell_phones(&FromDaemon::Staged {});
             }
-            return Err(format!(
-                "{} is not served from {}: only an HTML page is, a file named `.html` or \
-                 `.htm`, or a folder with an `index.html`, that is in the folder, not hidden \
-                 by a name that starts with a dot, and no link out of the folder",
-                page.display(),
-                folder.display()
-            ));
-        };
-        let folder = mocks
-            .served
-            .found(Some(&name), None)
-            .pop()
-            .map_or_else(|| folder.to_owned(), |serving| serving.folder);
-        tracing::info!(key, name, folder = %folder.display(), "a folder is served to the phone");
-        self.tell_phones(&FromDaemon::Staged {});
-        Ok(ServedAt {
-            port: mocks.port,
-            path,
-            folder,
-        })
-    }
-
-    /// Stops serving what the chat `key` serves to the phone as `named`,
-    /// or at `at`, a folder or a file in it; all it serves, when neither
-    /// is given. Answers what stopped: what was not served stops none,
-    /// and is no error.
-    pub(super) fn stop_serving(
-        &mut self,
-        key: u64,
-        named: Option<&str>,
-        at: Option<&Path>,
-    ) -> String {
-        let Some(mocks) = self.mocks().cloned() else {
-            return "Nothing is served to the phone.".to_owned();
-        };
-        let stopped = mocks.served.stop(key, named, at);
-        let list = |servings: &[Serving]| servings.iter().map(told).collect::<Vec<_>>().join(", ");
-        let mut said = if !stopped.is_empty() {
-            self.served_less(key, &stopped);
-            format!("Stopped serving {} to the phone.", list(&stopped))
-        } else if named.is_none() && at.is_none() {
-            return "This chat serves nothing to the phone.".to_owned();
-        } else {
-            match mocks.served.found(named, at).first() {
-                Some(other) => {
-                    let whose = self
-                        .slot(other.chat)
-                        .and_then(|slot| slot.kept)
-                        .map_or_else(
-                            || "another chat".to_owned(),
-                            |kept| format!("chat {}", kept.number()),
-                        );
-                    format!(
-                        "This chat does not serve it: {whose} serves {}, until it stops it or \
-                         is marked done.",
-                        told(other)
-                    )
-                }
-                None => "Nothing is served there, so nothing stopped.".to_owned(),
-            }
-        };
-        let still = mocks.served.of(key);
-        if !still.is_empty() {
-            let _ = write!(said, " This chat still serves {}.", list(&still));
+            return Ok(None);
         }
-        said
-    }
-
-    /// Stops serving all the chat `key` serves to the phone, as it is
-    /// marked done.
-    pub(super) fn end_servings(&mut self, key: u64) {
-        let Some(mocks) = self.mocks() else {
-            return;
-        };
-        let stopped = mocks.served.stop(key, None, None);
-        if !stopped.is_empty() {
-            self.served_less(key, &stopped);
-        }
-    }
-
-    /// Says that the chat `key` serves `stopped` no more, to the log and
-    /// to the phones, whose list of the stage's tabs told where each
-    /// opened.
-    fn served_less(&self, key: u64, stopped: &[Serving]) {
-        for serving in stopped {
+        let choosing = choosing.ok_or(Unchosen::NoRelay)?;
+        let tabs = self
+            .kept_stage(&tab.stage)
+            .inspect_err(|error| tracing::error!("the stage's tabs cannot be read: {error:#}"))
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        let was = choosing.read().on(&tab);
+        let port = choosing.turn_on(tab.clone(), &tabs)?;
+        if !was {
             tracing::info!(
-                key,
-                name = serving.name,
-                folder = %serving.folder.display(),
-                "a folder is served to the phone no more"
+                stage = %tab.stage.display(),
+                tab = %tab.tab,
+                port,
+                "a tab is passed on to the phone"
+            );
+            self.tell_phones(&FromDaemon::Staged {});
+        }
+        Ok(Some(port))
+    }
+
+    /// Keeps `tabs` as those of the stage of `folder`, lets go of what
+    /// was passed on to the phone of the tabs it has no more, or at
+    /// another port, and tells the phones that a stage changed. Nothing
+    /// else keeps a stage's tabs, so that every way a tab goes, closed in
+    /// the window, with a chat marked done, or with no window there, lets
+    /// go alike.
+    pub(super) fn keep_stage(&self, folder: &Path, tabs: &KeptTabs) {
+        if let Err(error) = self.store.keep_stage(folder, tabs) {
+            tracing::error!("the stage's tabs are not kept: {error:#}");
+        }
+        if self
+            .choosing()
+            .is_some_and(|choosing| choosing.follow(folder, tabs))
+        {
+            tracing::info!(
+                stage = %folder.display(),
+                "tabs the stage has no more are passed on to the phone no more"
             );
         }
         self.tell_phones(&FromDaemon::Staged {});

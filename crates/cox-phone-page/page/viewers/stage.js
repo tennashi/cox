@@ -3,10 +3,11 @@
 
 import { el, shut } from "../kit/dom.js";
 import { SIDES, chat, listing } from "../kit/state.js";
+import { post } from "../kit/wire.js";
 import { drawnDiagram } from "../parts/markdown.js";
 import { changesShown, drawChanges, showChanges } from "./changes.js";
+import { openPage } from "./frame.js";
 import { openLook } from "./look.js";
-import { openPage } from "./pages.js";
 import { TAB_KINDS, openFlow, openMap, openReading, openTabText, openTree, readTab } from "./shown.js";
 
 // What opens a tab of the Mac's stage on the phone, by how coxd says the
@@ -41,17 +42,40 @@ const SEEN = {
   text: openLook,
 };
 
+// The switch that puts `tab`, a page at the Mac's own address, of what
+// `whose` names, on the phone, or takes it off. It keeps no state: coxd
+// says how the tab stands, in the list `read` reads again.
+function phoneSwitch(tab, whose, read) {
+  const turn = () => {
+    button.disabled = true;
+    post(`/stage/serve?${whose}&tab=${tab.id}`, { on: !tab.local.on })
+      .catch(() => {})
+      .finally(() => { button.disabled = false; read(); });
+  };
+  const button = el("button", {
+    type: "button",
+    class: "stage-switch",
+    role: "switch",
+    "aria-checked": String(tab.local.on),
+    "aria-label": `${tab.label} on phone`,
+    onclick: turn,
+  }, "On phone");
+  return button;
+}
+
 // A tab of the stage `told`, of what `whose` names, as a row: its kind,
 // what it goes by and the chat it is of, marked when the Mac shows it. A
 // tab the phone opens is a button, which opens it; one only the window
-// has says where it stands instead, on the Mac or with its window closed,
-// unless it is a page the phone opens itself, at the Mac's own address,
-// which then opens so.
-function stageRow(tab, told, whose) {
-  const tried = tab.opens ? () => openPage({ name: tab.label, ...tab.opens }) : null;
+// has says where it stands instead, on the Mac or with its window closed.
+// A page at the Mac's own address has a switch beside it, which puts it
+// on the phone: on, the row opens the page itself, in a frame; off, as
+// any page, a picture of it. `read` reads the list again.
+function stageRow(tab, told, whose, read) {
   const live = tab.seen === "text" || tab.seen === "picture";
   const shows = !live || told.window;
-  const opens = SEEN[tab.seen] && shows ? () => SEEN[tab.seen](tab, whose) : tried;
+  const opens = tab.local?.on ? () => openPage({ name: tab.label, ...tab.local })
+    : SEEN[tab.seen] && shows ? () => SEEN[tab.seen](tab, whose) : null;
+  const turns = tab.local ? phoneSwitch(tab, whose, read) : null;
   const kind = TAB_KINDS[tab.kind] || tab.kind;
   const of = tab.of === null ? null
     : listing && listing.chats.concat(listing.archived).find((row) => row.kept === tab.of);
@@ -61,10 +85,10 @@ function stageRow(tab, told, whose) {
   const shown = told.shown === tab.id ? el("span", { class: "state shown" }, "Shown on Mac") : null;
   if (opens) {
     return el("li", {}, el("button", { type: "button", class: "shown-file stage-tab", onclick: opens },
-      words, shown, el("span", { class: "go" }, "›")));
+      words, shown, el("span", { class: "go" }, "›")), turns);
   }
   return el("li", {}, el("div", { class: "shown-file stage-tab apart" },
-    words, shown, el("span", { class: "state" }, told.window ? "On Mac" : "Window closed")));
+    words, shown, el("span", { class: "state" }, told.window ? "On Mac" : "Window closed")), turns);
 }
 
 // Reads the tabs of the stage shown again, while one is shown: called as
@@ -93,7 +117,7 @@ function openStage(whose = `kept=${chat.kept}`) {
         tag = told.tag;
         state.hidden = told.window;
         list.replaceChildren(told.tabs.length
-          ? el("ul", { class: "stage-tabs" }, told.tabs.map((tab) => stageRow(tab, told, whose)))
+          ? el("ul", { class: "stage-tabs" }, told.tabs.map((tab) => stageRow(tab, told, whose, read)))
           : el("p", { class: "empty" }, "No tabs"));
       })
       .catch((error) => { tag = null; list.replaceChildren(el("p", { class: "empty" }, `Cannot read it: ${error.message}`)); })

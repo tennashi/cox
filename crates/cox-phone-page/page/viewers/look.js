@@ -2,7 +2,6 @@
 // chat: a picture that follows it, which the human taps and types into.
 
 import { el, shut } from "../kit/dom.js";
-import { openPage } from "./pages.js";
 
 // How long the page waits to look again at a tab that nothing shows now,
 // or whose look was not answered, in milliseconds.
@@ -112,8 +111,7 @@ const LOOKS = {
 // what it mirrored, which it asks again after a while; and `Tab closed`,
 // after which it asks no more. Where nothing shows the tab, the view
 // shows nothing of it either, only the bar's label: what the Mac no
-// longer shows would read as if it did. A page the phone opens itself,
-// at the Mac's own address, has a button for that in the bar.
+// longer shows would read as if it did.
 function openLook(tab, whose) {
   const drawn = LOOKS[tab.seen](tab);
   const body = drawn.body;
@@ -180,15 +178,11 @@ function openLook(tab, whose) {
     stopLooking = null;
     shut(viewer);
   };
-  const tried = tab.opens
-    ? el("button", { type: "button", class: "icon-button", "aria-label": "Open on the phone", onclick: () => { stop(); openPage({ name: tab.label, ...tab.opens }); } }, "↗")
-    : null;
   const viewer = el("div", { id: "look", role: "dialog", "aria-label": tab.label },
     el("div", { class: "bar" },
       el("button", { type: "button", class: "icon-button", "aria-label": "Back", onclick: stop }, "‹"),
       el("span", { class: "page" }, tab.label),
-      state,
-      tried),
+      state),
     body);
   if (stopLooking) stopLooking();
   stopLooking = stop;

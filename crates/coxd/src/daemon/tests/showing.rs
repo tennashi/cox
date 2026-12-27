@@ -1,9 +1,8 @@
 //! A subagent that has something for the human to look at, a page it
-//! showed them on the stage or serves to their phone, stays open once
-//! its report is heard, until the human or the agent that opened it
-//! marks it done; one that has nothing is marked done as before.
+//! showed them on the stage, stays open once its report is heard, until
+//! the human or the agent that opened it marks it done; one that has
+//! nothing is marked done as before.
 
-use super::phone::mocks::{Mocks, Served};
 use super::*;
 use crate::agent::mcp::PageSaid;
 use crate::hosting::Hosting;
@@ -38,16 +37,6 @@ fn show(daemon: &mut Daemon, key: u64, page: PageSaid) -> Result<String, String>
 fn kept_shows(daemon: &Daemon, key: u64) -> bool {
     let kept = daemon.slot(key).unwrap().kept.unwrap();
     kept_chat(&daemon.store, kept).shows
-}
-
-/// Has `opener`'s daemon serve the phone, and answers what it serves.
-fn serves_phone(opener: &mut Opener) -> Rc<Served> {
-    let served = Rc::new(Served::default());
-    opener.daemon.phone = Phone::Still(Some(phone::Serving::of_mocks(Mocks {
-        port: 7423,
-        served: Rc::clone(&served),
-    })));
-    served
 }
 
 /// A page in a folder `mock` of `home`.
@@ -226,65 +215,6 @@ fn a_file_is_shown_where_cox_hosts_it_and_nowhere_else() {
             "{refused}"
         );
         assert!(told.try_recv().is_err(), "the stage is asked for nothing");
-    });
-}
-
-#[test]
-fn a_subagent_stays_open_while_it_serves_the_phone_a_page() {
-    on_daemon(async {
-        let (mut opener, _told) = with_window().await;
-        let served = serves_phone(&mut opener);
-        let mock = opener.subagents[0];
-        let page = a_page(&opener.home);
-        opener.daemon.serve_page(mock, &page, None).unwrap();
-
-        opener.ends(0, "The mock is served.");
-        opener.pump().await;
-        opener.daemon.rest_heard(Instant::now() + QUIET);
-
-        let report = &opener.prompts()[0];
-        assert!(
-            report.contains("Its chat stays open, with what it serves to the human's phone"),
-            "{report}"
-        );
-        assert_eq!(resolved(&opener.daemon, mock), None);
-        assert_eq!(served.of(mock).len(), 1);
-
-        // Once it serves nothing, it is done as any other.
-        let (answer, _stopped) = oneshot::channel();
-        opener.daemon.asked(
-            mock,
-            ChatRequest::StopServing {
-                named: None,
-                at: None,
-                answer,
-            },
-        );
-        opener.daemon.rest_heard(Instant::now() + QUIET);
-
-        assert_eq!(resolved(&opener.daemon, mock), Some(ResolvedBy::Agent));
-    });
-}
-
-#[test]
-fn a_subagent_that_serves_the_phone_a_page_serves_no_more_once_the_human_marks_it_done() {
-    on_daemon(async {
-        let (mut opener, _told) = with_window().await;
-        let served = serves_phone(&mut opener);
-        let mock = opener.subagents[0];
-        let page = a_page(&opener.home);
-        opener.daemon.serve_page(mock, &page, None).unwrap();
-        opener.ends(0, "The mock is served.");
-        opener.pump().await;
-        assert_eq!(resolved(&opener.daemon, mock), None);
-
-        opener.daemon.act(ToDaemon::Resolve {
-            key: mock,
-            resolved: true,
-        });
-
-        assert_eq!(resolved(&opener.daemon, mock), Some(ResolvedBy::Human));
-        assert_eq!(served.of(mock), []);
     });
 }
 

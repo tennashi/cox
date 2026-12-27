@@ -298,15 +298,6 @@ pub enum ChatRequest {
         chat: i64,
         answer: oneshot::Sender<Result<String, String>>,
     },
-    /// Serve the HTML page at `page`, a file of the Mac or a folder with
-    /// an `index.html`, to the human's phone, with `folder`, or else the
-    /// folder it is in, until the chat stops it or is marked done; answer
-    /// where the phone opens it, or why it is not served.
-    ServePage {
-        page: PathBuf,
-        folder: Option<PathBuf>,
-        answer: oneshot::Sender<Result<ServedAt, String>>,
-    },
     /// Show the human `page` on a tab of the stage, which stays for
     /// them: Cox does not mark the chat done by itself from then on.
     /// Answer the address shown, once it is asked of the stage, or why it
@@ -315,14 +306,6 @@ pub enum ChatRequest {
     ShowPage {
         page: PageSaid,
         answer: oneshot::Sender<Result<String, String>>,
-    },
-    /// Stop serving what the chat serves to the phone as `named`, or at
-    /// `at`, a folder or a file in it, or all it serves, when neither is
-    /// given; answer what stopped.
-    StopServing {
-        named: Option<String>,
-        at: Option<PathBuf>,
-        answer: oneshot::Sender<String>,
     },
     /// Name the chat `name`, as its agent names it, unless the human named
     /// it; answer what it is named now, or why it is not renamed.
@@ -452,18 +435,6 @@ pub enum PageSaid {
     /// A file of the Mac, said as a path or a `file://` address, with
     /// what follows its path there, as a query.
     File { path: PathBuf, after: String },
-}
-
-/// Where the phone opens a page an agent asked served.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ServedAt {
-    /// The port of the Mac's own address it is served on, which the
-    /// relay passes on at the same port of the Mac's name in the tailnet.
-    pub port: u16,
-    /// Its path there.
-    pub path: String,
-    /// The folder served for it.
-    pub folder: PathBuf,
 }
 
 /// Where a chat is, as a page of the wiki its agent writes notes it.
@@ -1432,7 +1403,7 @@ mod tests {
         let cwd = Path::new("/");
         let listed = answer_now(&ask("tools/list", &json!({})), cwd, &sent).unwrap();
         // Cox's own, the Android emulator's, and the Mac's windows' on macOS.
-        let tools = 38 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
+        let tools = 36 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
         assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), tools);
         let called = ask("tools/call", &json!({ "name": "no_such_tool" }));
         let called = answer_now(&called, cwd, &sent).unwrap();

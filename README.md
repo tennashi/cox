@@ -35,9 +35,9 @@ things change often.
   you read into your language.
 - **On the phone.** See what goes on in every project, and follow and
   answer your chats, from your phone, over Tailscale, and try the web app
-  you are making there too, or open the map an agent showed you. An HTML
-  file on the stage is a picture there, until you ask an agent to serve
-  it to your phone. The page for the phone is off until you
+  you are making there too, or open the map an agent showed you. A page
+  on the stage is a picture there, until you turn its tab on in the
+  phone's list of the stage's tabs. The page for the phone is off until you
   [turn it on](#the-page-for-the-phone).
 
 ## Installing
@@ -167,12 +167,15 @@ settings (Cmd-, or Ctrl-,), or write `{"phone": true}` in
 `settings.json`, which `coxd` reads the next time it starts. Turned on,
 it does this:
 
-- `coxd` serves the page on `127.0.0.1:7421`, and uses the two ports
-  after it for the pages it passes on to the phone. Nothing outside the
-  machine reaches `127.0.0.1`.
+- `coxd` serves the page on `127.0.0.1:7421`, and a relay on the port
+  after it. Nothing outside the machine reaches `127.0.0.1`.
 - With Tailscale, an installed Cox runs `tailscale serve --bg`. The
   devices of your tailnet then reach the page over HTTPS at port 443 of
   this machine's name there.
+- The relay passes on to a paired phone the pages of the stage's tabs
+  that you turn on in the phone's list of them, each at its own port,
+  and nothing else. See
+  [The tabs on the phone](docs/configuration.md#the-tabs-on-the-phone).
 - The page lets in only a phone that you paired, with the pairing code
   the settings show or the link `cox --phone-link` prints. A paired
   phone reads and answers your chats.
@@ -198,7 +201,7 @@ has the keys of `phone`.
    ```
 
    `tailscale serve status` lists what is still served. Cox also handed
-   out the ports of the pages you opened on the phone.
+   out the ports of the tabs you turned on in the phone's list.
 2. On macOS, turn **Start at login** off in the settings, or run
    `cox --start-at-login off`. If Cox is gone already, run:
 

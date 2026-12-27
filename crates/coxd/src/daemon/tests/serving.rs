@@ -1,23 +1,19 @@
-//! The pages an agent has served to the phone, through the daemon.
+//! The tabs the human has passed on to the phone, through the daemon.
 
-use super::phone::mocks::{Mocks, Served};
+use super::phone::chosen::Unchosen;
 use super::*;
-use crate::agent::mcp::ServedAt;
 
-/// A daemon of a project with two chats, by their keys, that serves the
-/// phone on port 7423, with what it serves there, and how often the
-/// phones were told a stage changed since last asked.
-fn serving(home: &Path) -> (Daemon, [u64; 2], Rc<Served>, impl FnMut() -> usize) {
+/// A daemon of a project with two chats, by their keys, whose phone's
+/// page has a relay, with the project's folder, where its stage is, and
+/// how often the phones were told a stage changed since last asked.
+fn relaying(home: &Path) -> (Daemon, PathBuf, [u64; 2], impl FnMut() -> usize) {
     storage::keep_on_this_thread(Some(home.join("data")));
     let store = Rc::new(Store::in_memory().unwrap());
-    let project = store.project(&home.join("project"), "Project").unwrap();
+    let folder = home.join("project");
+    let project = store.project(&folder, "Project").unwrap();
     let chats = ["One", "Two"].map(|name| store.add_chat(Some(project), name).unwrap());
     let (mut daemon, _told) = daemon_of(&store, home);
-    let served = Rc::new(Served::default());
-    daemon.phone = Phone::Still(Some(phone::Serving::of_mocks(Mocks {
-        port: 7423,
-        served: Rc::clone(&served),
-    })));
+    daemon.phone = Phone::Still(Some(phone::Serving::relaying()));
     let (phone, mut heard) = unbounded_channel();
     daemon.hear(Internal::View { id: 1, phone });
     let staged = move || {
@@ -26,156 +22,174 @@ fn serving(home: &Path) -> (Daemon, [u64; 2], Rc<Served>, impl FnMut() -> usize)
             .count()
     };
     let keys = chats.map(|chat| kept_as(&daemon, chat));
-    (daemon, keys, served, staged)
+    (daemon, folder, keys, staged)
 }
 
-/// A page in a folder `report` of `home`, with a file that is no page
-/// and a hidden one beside it.
-fn a_page(home: &Path) -> PathBuf {
-    let folder = home.join("report");
-    std::fs::create_dir_all(&folder).unwrap();
-    std::fs::write(folder.join("index.html"), "<p>report</p>").unwrap();
-    std::fs::write(folder.join("notes.txt"), "notes").unwrap();
-    std::fs::write(folder.join(".secret.html"), "secret").unwrap();
-    folder.canonicalize().unwrap()
+/// Has the window tell the daemon that the stage of `folder` has a page
+/// at each of `pages`, named 1 and up, each of the chat beside it.
+fn stage(daemon: &mut Daemon, folder: &Path, pages: &[(&str, Option<u64>)]) {
+    let ids: Vec<u64> = (1..).take(pages.len()).collect();
+    daemon.act(ToDaemon::Tabs {
+        folder: folder.to_owned(),
+        tabs: KeptTabs {
+            tabs: (pages.iter())
+                .map(|(url, _)| KeptTab::Page {
+                    url: (*url).to_owned(),
+                    title: String::new(),
+                })
+                .collect(),
+            shown: 0,
+            owners: pages.iter().map(|(_, owner)| *owner).collect(),
+            ids: serde_json::from_value(serde_json::json!(ids)).unwrap(),
+            given: None,
+        },
+    });
 }
 
-#[test]
-fn serves_a_page_with_its_folder_once_and_tells_the_phones() {
-    let home = TempDir::new();
-    let (mut daemon, [one, two], served, mut staged) = serving(&home);
-    let folder = a_page(&home);
-    let page = folder.join("index.html");
+/// Turns the tab named `tab` of the stage `of` names on or off, as the
+/// phone's page asks the daemon to.
+fn serve(
+    daemon: &mut Daemon,
+    of: WhoseFolder,
+    tab: u64,
+    on: bool,
+) -> Result<Option<u16>, Unchosen> {
+    let (answer, mut served) = oneshot::channel();
+    daemon.hear(Internal::Serve {
+        of,
+        tab: serde_json::from_value(serde_json::json!(tab)).unwrap(),
+        on,
+        answer,
+    });
+    served.try_recv().unwrap()
+}
 
-    let at = daemon.serve_page(one, &page, None).unwrap();
-    assert_eq!(
-        at,
-        ServedAt {
-            port: 7423,
-            path: "/served/report/index.html".to_owned(),
-            folder: folder.clone(),
-        }
-    );
-    assert_eq!(staged(), 1);
-    assert_eq!(daemon.serve_page(one, &page, None).unwrap(), at, "again");
-    assert_eq!(served.of(one).len(), 1);
-    // The folder itself, for its `index.html`, and with the folder above.
-    let whole = daemon.serve_page(one, &folder, None).unwrap();
-    assert_eq!(whole.path, "/served/report/");
-    let above = daemon.serve_page(two, &page, Some(&home)).unwrap();
-    assert!(above.path.ends_with("/report/index.html"), "{above:?}");
-    assert_eq!(above.folder, home.canonicalize().unwrap());
-
-    // What is no page, or hidden, or not there, is not served, and
-    // leaves nothing served for it.
-    served.stop(one, None, None);
-    for refused in ["notes.txt", ".secret.html", "none.html"] {
-        let told = daemon.serve_page(one, &folder.join(refused), None);
-        assert!(told.is_err(), "{refused}: {told:?}");
-    }
-    assert!(
-        daemon
-            .serve_page(one, &page, Some(&home.join("data")))
-            .is_err()
-    );
-    assert_eq!(served.of(one), []);
+/// The ports the relay passes on to the phone.
+fn passed(daemon: &Daemon) -> Vec<u16> {
+    let choosing = daemon.choosing().expect("a relay runs");
+    choosing.read().ports().into_iter().collect()
 }
 
 #[test]
-fn a_page_in_a_folder_of_an_older_cox_s_sketches_is_served_as_any_other() {
+fn passes_a_tab_on_to_the_phone_only_once_the_human_turns_it_on() {
     let home = TempDir::new();
-    let (mut daemon, [one, _], served, mut staged) = serving(&home);
-    let sketch = storage::path(storage::Kept::Sketches)
-        .unwrap()
-        .join("scratch-1");
-    std::fs::create_dir_all(&sketch).unwrap();
-    std::fs::write(sketch.join("index.html"), "<p>mock</p>").unwrap();
-    let sketch = sketch.canonicalize().unwrap();
-
-    let at = daemon.serve_page(one, &sketch.join("index.html"), None);
-
-    assert_eq!(
-        at,
-        Ok(ServedAt {
-            port: 7423,
-            path: "/served/scratch-1/index.html".to_owned(),
-            folder: sketch.clone(),
-        })
+    let (mut daemon, folder, [one, _], mut staged) = relaying(&home);
+    let of = WhoseFolder::Chat(one);
+    stage(
+        &mut daemon,
+        &folder,
+        &[
+            ("http://localhost:5173/shop", Some(one)),
+            ("http://127.0.0.1:7420/mock/index.html", None),
+            ("file:///work/index.html", None),
+            ("https://example.com/", None),
+        ],
     );
-    assert_eq!(served.of(one).len(), 1);
-    assert_eq!(staged(), 1);
-}
-
-#[test]
-fn a_chat_stops_what_it_serves_and_no_other_chats() {
-    let home = TempDir::new();
-    let (mut daemon, [one, two], served, mut staged) = serving(&home);
-    let folder = a_page(&home);
-    let page = folder.join("index.html");
-    daemon.serve_page(one, &page, None).unwrap();
-    daemon.serve_page(two, &page, None).unwrap();
     staged();
 
-    let not_its = daemon.stop_serving(two, Some("report"), None);
-    assert!(
-        not_its.starts_with("This chat does not serve it: chat 1 serves"),
-        "{not_its}"
-    );
-    assert!(not_its.contains("This chat still serves"), "{not_its}");
+    assert!(stage_told(&mut daemon, of).is_some());
+    assert_eq!(passed(&daemon), [0u16; 0], "listing passes nothing on");
+
+    assert_eq!(serve(&mut daemon, of, 1, true), Ok(Some(5173)));
+    assert_eq!(passed(&daemon), [5173]);
+    assert_eq!(staged(), 1, "the phones read the list again");
+    assert_eq!(serve(&mut daemon, of, 1, true), Ok(Some(5173)), "again");
+    assert_eq!(staged(), 0, "nothing changed");
+    let project = daemon.projects[daemon.slot(one).unwrap().project].id;
+    let by_project = WhoseFolder::Project(project.unwrap());
+    assert_eq!(serve(&mut daemon, by_project, 2, true), Ok(Some(7420)));
+    assert_eq!(passed(&daemon), [5173, 7420]);
+    staged();
+
+    assert_eq!(serve(&mut daemon, of, 3, true), Err(Unchosen::NotLocal));
+    assert_eq!(serve(&mut daemon, of, 4, true), Err(Unchosen::NotLocal));
+    assert_eq!(serve(&mut daemon, of, 9, true), Err(Unchosen::NoTab));
+    let none = WhoseFolder::Chat(one + 100);
+    assert_eq!(serve(&mut daemon, none, 1, true), Err(Unchosen::NoStage));
+    assert_eq!(serve(&mut daemon, none, 1, false), Err(Unchosen::NoStage));
+    assert_eq!(passed(&daemon), [5173, 7420]);
     assert_eq!(staged(), 0);
-    let stopped = daemon.stop_serving(one, None, Some(&page));
-    assert!(stopped.starts_with("Stopped serving"), "{stopped}");
+
+    assert_eq!(serve(&mut daemon, of, 1, false), Ok(None));
+    assert_eq!(passed(&daemon), [7420]);
     assert_eq!(staged(), 1);
-    assert_eq!(
-        daemon.stop_serving(one, Some("report"), Some(&folder)),
-        "This chat does not serve it: chat 2 serves ".to_owned()
-            + &format!("{} (`/served/report-2/`)", folder.display())
-            + ", until it stops it or is marked done."
-    );
-    assert_eq!(
-        daemon.stop_serving(one, None, None),
-        "This chat serves nothing to the phone."
-    );
-    assert_eq!(served.of(two).len(), 1);
-    let all = daemon.stop_serving(two, None, None);
-    assert!(all.starts_with("Stopped serving"), "{all}");
-    assert_eq!(
-        daemon.stop_serving(two, Some("report-2"), None),
-        "Nothing is served there, so nothing stopped."
-    );
+    assert_eq!(serve(&mut daemon, of, 1, false), Ok(None), "again");
+    assert_eq!(serve(&mut daemon, of, 3, false), Ok(None), "never on");
+    assert_eq!(serve(&mut daemon, of, 9, false), Ok(None), "no such tab");
+    assert_eq!(passed(&daemon), [7420]);
+    assert_eq!(staged(), 0);
 }
 
 #[test]
-fn a_chat_marked_done_serves_no_more() {
+fn passes_a_tab_on_no_more_once_it_closes_or_leaves_its_port() {
     let home = TempDir::new();
-    let (mut daemon, [one, two], served, mut staged) = serving(&home);
-    let page = a_page(&home).join("index.html");
-    daemon.serve_page(one, &page, None).unwrap();
-    daemon.serve_page(two, &page, None).unwrap();
-    staged();
+    let (mut daemon, folder, [one, _], _staged) = relaying(&home);
+    let of = WhoseFolder::Chat(one);
+    let (shop, mock) = ("http://localhost:5173/shop", "http://localhost:7420/mock/");
+    stage(&mut daemon, &folder, &[(shop, None), (mock, None)]);
+    serve(&mut daemon, of, 1, true).unwrap();
+    serve(&mut daemon, of, 2, true).unwrap();
+
+    let cart = "http://localhost:5173/cart";
+    stage(&mut daemon, &folder, &[(cart, None), (mock, None)]);
+    assert_eq!(passed(&daemon), [5173, 7420], "within its port, it stays");
+
+    let elsewhere = "http://localhost:3000/";
+    stage(&mut daemon, &folder, &[(elsewhere, None), (mock, None)]);
+    assert_eq!(passed(&daemon), [7420], "at another port, it is let go");
+    stage(&mut daemon, &folder, &[(shop, None), (mock, None)]);
+    assert_eq!(passed(&daemon), [7420], "back at its port, it stays off");
+
+    stage(&mut daemon, &folder, &[(shop, None)]);
+    assert_eq!(passed(&daemon), [0u16; 0], "closed, it is let go");
+}
+
+#[test]
+fn a_chat_marked_done_has_no_tab_passed_on_to_the_phone_with_no_window_either() {
+    let home = TempDir::new();
+    let (mut daemon, folder, [one, two], _staged) = relaying(&home);
+    stage(
+        &mut daemon,
+        &folder,
+        &[
+            ("http://localhost:5173/", Some(one)),
+            ("http://localhost:3000/", Some(two)),
+            ("http://localhost:8080/", Some(two)),
+        ],
+    );
+    for tab in 1..=3 {
+        serve(&mut daemon, WhoseFolder::Chat(one), tab, true).unwrap();
+    }
+    // No window is there to close the tabs.
+    daemon.window = None;
 
     daemon.act(ToDaemon::Resolve {
         key: one,
         resolved: true,
     });
 
-    assert_eq!(served.of(one), []);
-    assert_eq!(served.of(two).len(), 1, "another chat's stays");
-    assert!(staged() >= 1);
+    assert_eq!(passed(&daemon), [3000, 8080], "the other chat's stay");
+    let left = stage_told(&mut daemon, WhoseFolder::Chat(two)).unwrap();
+    assert_eq!(left.tabs.tabs.len(), 2, "its tab is gone from the stage");
+
+    daemon.act(ToDaemon::Archive {
+        key: two,
+        archived: true,
+    });
+
+    assert_eq!(passed(&daemon), [0u16; 0]);
 }
 
 #[test]
-fn nothing_is_served_where_the_phone_is_served_nothing() {
+fn turns_nothing_on_while_no_relay_runs() {
     let home = TempDir::new();
-    let (mut daemon, [one, _], _, _) = serving(&home);
+    let (mut daemon, folder, [one, _], mut staged) = relaying(&home);
+    let of = WhoseFolder::Chat(one);
+    stage(&mut daemon, &folder, &[("http://localhost:5173/", None)]);
+    staged();
     daemon.phone = Phone::Still(None);
-    let page = a_page(&home).join("index.html");
 
-    let told = daemon.serve_page(one, &page, None).unwrap_err();
-
-    assert!(told.contains("Cox's page for the phone is off"), "{told}");
-    assert_eq!(
-        daemon.stop_serving(one, None, None),
-        "Nothing is served to the phone."
-    );
+    assert_eq!(serve(&mut daemon, of, 1, true), Err(Unchosen::NoRelay));
+    assert_eq!(serve(&mut daemon, of, 1, false), Ok(None));
+    assert_eq!(staged(), 0);
 }

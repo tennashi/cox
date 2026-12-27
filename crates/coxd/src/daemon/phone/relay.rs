@@ -1,7 +1,6 @@
 //! The relay: how the phone reaches what is served on the Mac's own
 //! address, as the web app the human works on, `http://localhost:5173`,
-//! open on a stage, and the folders agents have served (see
-//! [`super::mocks`]), each
+//! or a page Cox hosts (see [`crate::hosting`]), open on a stage, each
 //! at the same port of the Mac's name in the tailnet,
 //! `https://<name>:5173`.
 //!
@@ -15,8 +14,10 @@
 //! `localhost` itself does not.
 //!
 //! The relay passes on only what the human's phone sends, as Cox's page
-//! takes it (see [`super::Phones`]), and only to the ports the phone was
-//! told of ([`Ports`]). It passes it on as made on the Mac, to
+//! takes it (see [`super::Phones`]), and only to the ports of the tabs
+//! the human chose in the phone's list of a stage's tabs (see
+//! [`super::chosen`]): what it passes on to a port ends once no tab
+//! chosen is at it. It passes it on as made on the Mac, to
 //! `localhost:<port>`, as a server that lets in only the names it knows,
 //! as a dev server does, takes it; without what is Cox's own, as the
 //! cookie the phone pairs with, and what Tailscale says of who sent it;
@@ -24,11 +25,8 @@
 //! What the relay passes back, Cox's page alone may frame.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
-use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
 
 use bytes::Bytes;
 use http_body_util::combinators::UnsyncBoxBody;
@@ -38,9 +36,9 @@ use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::watch;
 use tokio::task::JoinSet;
 
+use super::chosen::Chosen;
 use super::{COOKIE, Phones};
 
 /// What the relay answers: what the port it passed on to answered, or
@@ -52,108 +50,6 @@ pub type Body = UnsyncBoxBody<Bytes, hyper::Error>;
 #[must_use]
 pub fn port(page: u16) -> Option<u16> {
     page.checked_add(1)
-}
-
-/// How long the phone waits for the tailnet to serve the ports it is
-/// told of, before it is told of them anyway.
-const WAITS: Duration = Duration::from_secs(8);
-
-/// What wants a port passed on to the phone.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Wanting {
-    /// The folders agents have served.
-    Mocks,
-    /// The stage of a folder, which has pages of the Mac's own address
-    /// open, as the phone was last told.
-    Stage(PathBuf),
-}
-
-/// The ports the relay passes on to, by what wants each, and those the
-/// tailnet hands to it.
-pub struct Ports {
-    /// The port the relay listens on.
-    relay: u16,
-    /// The ports never passed on: the page's, and the relay's own.
-    never: [u16; 2],
-    wanted: watch::Sender<BTreeMap<Wanting, BTreeSet<u16>>>,
-    served: watch::Sender<BTreeSet<u16>>,
-    /// Whether coxd has the tailnet serve the ports, so that the phone
-    /// waits for it to.
-    tailnet: bool,
-}
-
-impl Ports {
-    #[must_use]
-    pub fn new(page: u16, relay: u16, tailnet: bool) -> Self {
-        Self {
-            relay,
-            never: [page, relay],
-            wanted: watch::Sender::new(BTreeMap::new()),
-            served: watch::Sender::new(BTreeSet::new()),
-            tailnet,
-        }
-    }
-
-    /// The port the relay listens on.
-    #[must_use]
-    pub fn relay(&self) -> u16 {
-        self.relay
-    }
-
-    /// Has the relay pass `ports` on, as `wanting` wants them now, in
-    /// place of those it wanted before.
-    pub fn want(&self, wanting: Wanting, mut ports: BTreeSet<u16>) {
-        ports.retain(|port| !self.never.contains(port) && *port != 443);
-        self.wanted.send_if_modified(|wanted| {
-            let before = if ports.is_empty() {
-                wanted.remove(&wanting)
-            } else {
-                wanted.insert(wanting, ports.clone())
-            };
-            before.unwrap_or_default() != ports
-        });
-    }
-
-    /// Every port the relay passes on to.
-    #[must_use]
-    pub fn wanted(&self) -> BTreeSet<u16> {
-        self.wanted.borrow().values().flatten().copied().collect()
-    }
-
-    /// Whether the relay passes on to `port`.
-    #[must_use]
-    pub fn passes(&self, port: u16) -> bool {
-        self.wanted
-            .borrow()
-            .values()
-            .any(|ports| ports.contains(&port))
-    }
-
-    /// What is told each time the ports wanted change.
-    #[must_use]
-    pub fn changes(&self) -> watch::Receiver<BTreeMap<Wanting, BTreeSet<u16>>> {
-        self.wanted.subscribe()
-    }
-
-    /// The tailnet hands `ports` to the relay now.
-    pub fn served(&self, ports: BTreeSet<u16>) {
-        self.served.send_if_modified(|served| {
-            let changed = *served != ports;
-            *served = ports;
-            changed
-        });
-    }
-
-    /// Until the tailnet hands `ports` to the relay, or for a while, if
-    /// it does not.
-    pub async fn until_served(&self, ports: &BTreeSet<u16>) {
-        if !self.tailnet || ports.is_empty() {
-            return;
-        }
-        let mut served = self.served.subscribe();
-        let _ =
-            tokio::time::timeout(WAITS, served.wait_for(|served| ports.is_subset(served))).await;
-    }
 }
 
 /// The port of the Mac's own address that `address` names, and the rest
@@ -199,11 +95,11 @@ fn came_for(headers: &HeaderMap) -> Option<(&str, Option<u16>)> {
 
 /// What the relay needs: the human's phones, which it lets in as the
 /// page does, the page's port, which Cox's page is served on, and the
-/// ports it passes on to.
+/// tabs chosen, whose ports it passes on to.
 pub struct Relay {
     phones: Rc<Phones>,
     page: u16,
-    ports: Rc<Ports>,
+    chosen: Chosen,
     /// What passes on what a connection sends once it is no request any
     /// more, as a WebSocket: it ends with the relay.
     passing: RefCell<JoinSet<()>>,
@@ -211,11 +107,11 @@ pub struct Relay {
 
 impl Relay {
     #[must_use]
-    pub fn new(phones: Rc<Phones>, page: u16, ports: Rc<Ports>) -> Self {
+    pub fn new(phones: Rc<Phones>, page: u16, chosen: Chosen) -> Self {
         Self {
             phones,
             page,
-            ports,
+            chosen,
             passing: RefCell::new(JoinSet::new()),
         }
     }
@@ -260,7 +156,7 @@ async fn relayed(request: Request<Incoming>, relay: &Relay) -> Response<Body> {
         return told(StatusCode::BAD_REQUEST, "No port named".to_owned());
     };
     let name = name.to_owned();
-    if !relay.ports.passes(port) {
+    if !relay.chosen.passes(port) {
         return told(
             StatusCode::NOT_FOUND,
             format!("Cox passes nothing on to port {port}"),
@@ -272,7 +168,7 @@ async fn relayed(request: Request<Incoming>, relay: &Relay) -> Response<Body> {
             "Cox does not know this phone: open Cox's page first.".to_owned(),
         );
     }
-    let mut response = match pass_on(request, port, &name, &relay.passing).await {
+    let mut response = match pass_on(request, port, &name, relay).await {
         Ok(response) => response,
         Err(why) => told(
             StatusCode::BAD_GATEWAY,
@@ -294,13 +190,15 @@ async fn relayed(request: Request<Incoming>, relay: &Relay) -> Response<Body> {
 
 /// Passes `request` on to `port` of the Mac's own address, as made
 /// there, and what it answers back, as answered at `name`: and, as a
-/// WebSocket asks, what each then sends the other, in `passing`.
+/// WebSocket asks, what each then sends the other, both until `relay`
+/// passes on to `port` no more.
 async fn pass_on(
     mut request: Request<Incoming>,
     port: u16,
     name: &str,
-    passing: &RefCell<JoinSet<()>>,
+    relay: &Relay,
 ) -> Result<Response<Body>, String> {
+    let passing = &relay.passing;
     let phone = request
         .headers()
         .contains_key(header::UPGRADE)
@@ -313,9 +211,13 @@ async fn pass_on(
     let (mut sender, connection) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
         .await
         .map_err(|error| error.to_string())?;
+    let chosen = relay.chosen.clone();
     passing.borrow_mut().spawn_local(async move {
-        if let Err(error) = connection.with_upgrades().await {
-            tracing::debug!(port, "the relay's connection ended: {error}");
+        tokio::select! {
+            ended = connection.with_upgrades() => if let Err(error) = ended {
+                tracing::debug!(port, "the relay's connection ended: {error}");
+            },
+            () = chosen.until_closed(port) => {}
         }
     });
     let mut response = sender
@@ -326,13 +228,16 @@ async fn pass_on(
         && let Some(phone) = phone
     {
         let there = hyper::upgrade::on(&mut response);
+        let chosen = relay.chosen.clone();
         passing.borrow_mut().spawn_local(async move {
             let (Ok(phone), Ok(there)) = (phone.await, there.await) else {
                 return;
             };
-            let _ =
-                tokio::io::copy_bidirectional(&mut TokioIo::new(phone), &mut TokioIo::new(there))
-                    .await;
+            let (mut phone, mut there) = (TokioIo::new(phone), TokioIo::new(there));
+            tokio::select! {
+                _ = tokio::io::copy_bidirectional(&mut phone, &mut there) => {}
+                () = chosen.until_closed(port) => {}
+            }
         });
     }
     as_answered_at(response.headers_mut(), port, name);
@@ -432,6 +337,8 @@ fn told(status: StatusCode, text: String) -> Response<Body> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::chosen::tests::{pages, tab};
+    use super::super::chosen::{Choosing, chosen};
     use super::*;
 
     #[test]
@@ -477,20 +384,6 @@ mod tests {
         assert_eq!(on_the_mac("http://example.com:5173/"), None);
         assert_eq!(on_the_mac("cox://activity/"), None);
         assert_eq!(on_the_mac("not an address"), None);
-    }
-
-    #[test]
-    fn passes_ports_on_as_wanted() {
-        let ports = Ports::new(7421, 7422, false);
-        ports.want(Wanting::Mocks, BTreeSet::from([7423]));
-        ports.want(
-            Wanting::Stage(PathBuf::from("/app")),
-            BTreeSet::from([5173, 7421, 7422, 443]),
-        );
-        assert_eq!(ports.wanted(), BTreeSet::from([5173, 7423]));
-        assert!(ports.passes(5173) && !ports.passes(7421) && !ports.passes(3000));
-        ports.want(Wanting::Stage(PathBuf::from("/app")), BTreeSet::new());
-        assert_eq!(ports.wanted(), BTreeSet::from([7423]));
     }
 
     #[test]
@@ -573,9 +466,16 @@ mod tests {
     }
 
     /// An app on a port of the Mac's own, which tells on what it is sent
-    /// each request's head, and a relay that passes that port on: the
-    /// app's port and the relay's. A WebSocket's, it echoes five bytes.
-    async fn relayed_app() -> (u16, u16, tokio::sync::mpsc::UnboundedReceiver<String>) {
+    /// each request's head, and a relay that passes that port on, as the
+    /// tab 1 of the stage of `/app`, chosen, is at it: the app's port,
+    /// the relay's, what the app saw, and what chooses. A WebSocket's,
+    /// the app echoes five bytes at a time.
+    async fn relayed_app() -> (
+        u16,
+        u16,
+        tokio::sync::mpsc::UnboundedReceiver<String>,
+        Choosing,
+    ) {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
         let app = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let at = app.local_addr().unwrap().port();
@@ -597,8 +497,9 @@ mod tests {
                             .await
                             .unwrap();
                         let mut said = [0; 5];
-                        stream.read_exact(&mut said).await.unwrap();
-                        stream.write_all(&said).await.unwrap();
+                        while stream.read_exact(&mut said).await.is_ok() {
+                            stream.write_all(&said).await.unwrap();
+                        }
                     } else {
                         let answer = format!(
                             "HTTP/1.1 302 Found\r\nlocation: http://localhost:{at}/in\r\n\
@@ -611,13 +512,14 @@ mod tests {
         });
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let relay = listener.local_addr().unwrap().port();
-        let ports = Rc::new(Ports::new(7421, relay, false));
-        ports.want(Wanting::Stage(PathBuf::from("/app")), BTreeSet::from([at]));
+        let (choosing, chosen, _handing) = chosen(7421, relay, false);
+        let tabs = pages(&[&format!("http://localhost:{at}/")]);
+        choosing.turn_on(tab(1), &tabs).unwrap();
         tokio::task::spawn_local(serve(
             listener,
-            Relay::new(Rc::new(Phones::holding("secret", None)), 7421, ports),
+            Relay::new(Rc::new(Phones::holding("secret", None)), 7421, chosen),
         ));
-        (at, relay, seen)
+        (at, relay, seen, choosing)
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -625,7 +527,7 @@ mod tests {
         let local = tokio::task::LocalSet::new();
         local
             .run_until(async {
-                let (at, relay, mut seen) = relayed_app().await;
+                let (at, relay, mut seen, _choosing) = relayed_app().await;
                 let told = asked(
                     relay,
                     format!(
@@ -668,7 +570,7 @@ mod tests {
         let local = tokio::task::LocalSet::new();
         local
             .run_until(async {
-                let (at, relay, mut seen) = relayed_app().await;
+                let (at, relay, mut seen, _choosing) = relayed_app().await;
                 let told = asked(
                     relay,
                     format!(
@@ -689,7 +591,7 @@ mod tests {
         let local = tokio::task::LocalSet::new();
         local
             .run_until(async {
-                let (at, relay, _seen) = relayed_app().await;
+                let (at, relay, _seen, choosing) = relayed_app().await;
                 let mut stream = TcpStream::connect(("127.0.0.1", relay)).await.unwrap();
                 stream
                     .write_all(
@@ -708,6 +610,20 @@ mod tests {
                 let mut echoed = [0; 5];
                 stream.read_exact(&mut echoed).await.unwrap();
                 assert_eq!(&echoed, b"hello");
+
+                choosing.turn_off(&tab(1));
+                let mut rest = Vec::new();
+                stream.read_to_end(&mut rest).await.unwrap();
+                assert_eq!(rest, b"", "the WebSocket ended");
+                let told = asked(
+                    relay,
+                    format!(
+                        "GET / HTTP/1.1\r\nhost: mac.ts.net:{at}\r\ncookie: cox_phone=secret\r\n\
+                         connection: close\r\n\r\n"
+                    ),
+                )
+                .await;
+                assert!(told.starts_with("HTTP/1.1 404"), "{told}");
             })
             .await;
     }

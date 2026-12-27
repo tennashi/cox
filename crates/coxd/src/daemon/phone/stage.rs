@@ -6,9 +6,12 @@
 //! folder: as coxd keeps them (see [`cox_core::tabs`]), in the window's
 //! order, each by the name the window gave it, with what kind of tab it
 //! is, what it goes by, the chat it is of, and how the phone sees it (see
-//! [`KeptTab::seeing`]), which the page chooses what draws it by, and
-//! where a page served on the Mac's own address opens on the phone, to
-//! be touched there (see [`opens`]). What
+//! [`KeptTab::seeing`]), which the page chooses what draws it by, and,
+//! of a page served on the Mac's own address, where it is there, and
+//! whether the human chose to have it on the phone, to be touched there
+//! (see [`super::chosen`]). Listing them chooses nothing: the page posts
+//! to `/stage/serve?…&tab=<name>`, `{"on": true}` or `{"on": false}`, as
+//! the human turns a tab on or off (see [`Page::stage_serve`]). What
 //! coxd reads itself, as a file, what changed, a diagram, the map, the
 //! tree of files or the flow of a tool call, the page reads whether a
 //! window runs or not; what only the window has, as a page's picture or
@@ -31,7 +34,6 @@
 //! Mac window and an Android device as a picture, no wider than the
 //! page says it draws it, `&width=<pixels>`.
 
-use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
 use base64::Engine as _;
@@ -41,8 +43,10 @@ use hyper::header::{HeaderName, HeaderValue};
 use hyper::{Request, Response, StatusCode};
 use sha2::{Digest as _, Sha256};
 
+use super::chosen::{Chosen, Tab, Unchosen};
 use super::{
-    Body, MOST_LINES, Page, Refused, Staged, TEXT, answer, drawn, relay, text_asked, told_changes,
+    Body, MOST_LINES, Page, Refused, Staged, TEXT, WhoseFolder, answer, drawn, text_asked,
+    told_changes,
 };
 use crate::daemon::wire::{Looked, Unlooked, View};
 use crate::daemon::{Glance, Internal};
@@ -74,11 +78,13 @@ const NARROWEST: u32 = 160;
 /// the page names in its next look.
 pub(super) const SEQ: HeaderName = HeaderName::from_static("cox-seq");
 
+/// Where the page posts that the human turned a tab on or off.
+pub(super) const SERVE: &str = "/stage/serve";
+
 impl Page {
     /// The tabs of the stage `request` names, `?kept=<number>` or
-    /// `?project=<number>`, as JSON (see [`told`]). Told once the tailnet
-    /// hands the ports of its pages of the Mac's own address to the
-    /// relay, or after a while, if it does not, as `/pages` is.
+    /// `?project=<number>`, as JSON (see [`told`]). It only reads: no
+    /// tab is chosen by being listed.
     pub(super) async fn stage(&self, request: &Request<Incoming>) -> Response<Body> {
         if !self.paired(request) {
             return answer(StatusCode::UNAUTHORIZED, TEXT, "Not paired");
@@ -87,10 +93,82 @@ impl Page {
             Ok(staged) => staged,
             Err((status, why)) => return answer(status, TEXT, why),
         };
-        let opens: Vec<_> = staged.tabs.tabs.iter().map(opens).collect();
-        let passed = self.passed(&staged.folder, &opens).await;
-        let told = told(&staged, &opens, &passed);
+        let told = told(&staged, self.relayed.as_ref());
         answer(StatusCode::OK, "application/json", told)
+    }
+
+    /// The tab a post to [`SERVE`] names, `?kept=<number>` or
+    /// `?project=<number>`, and `&tab=<name>`: never an address.
+    pub(super) async fn tab_asked(
+        &self,
+        request: &Request<Incoming>,
+    ) -> Result<(WhoseFolder, TabId), Refused> {
+        let tab = text_asked(request, "tab")
+            .and_then(|tab| tab.parse::<TabId>().ok())
+            .ok_or((StatusCode::BAD_REQUEST, "No tab"))?;
+        Ok((self.whose(request).await?, tab))
+    }
+
+    /// Has the tab `tab` of the stage `of` names passed on to the phone,
+    /// or no more, as `body` says, `{"on": true}` or `{"on": false}`, in
+    /// the human's place, and answers
+    ///
+    /// - 200, with `{"on": true, "port": …}`, once the tab is chosen and
+    ///   the tailnet hands its port to the relay, or after a while, if
+    ///   it does not; or with `{"on": false}`, whether the tab was
+    ///   chosen or not, and whether the stage still has it or not;
+    /// - 404, for a tab the stage has not, to turn on, or for a chat or
+    ///   a project there is none of;
+    /// - 409, with `{"why": …}`, when the tab cannot be turned on: it is
+    ///   no `"page"` at the Mac's own address, or no `"relay"` runs.
+    ///
+    /// Either twice is as once.
+    pub(super) async fn stage_serve(
+        &self,
+        of: WhoseFolder,
+        tab: TabId,
+        body: &[u8],
+    ) -> Response<Body> {
+        let on = serde_json::from_slice::<serde_json::Value>(body)
+            .ok()
+            .and_then(|said| said.get("on")?.as_bool());
+        let Some(on) = on else {
+            return answer(StatusCode::BAD_REQUEST, TEXT, "Not understood");
+        };
+        let (asked, served) = tokio::sync::oneshot::channel();
+        let serve = Internal::Serve {
+            of,
+            tab,
+            on,
+            answer: asked,
+        };
+        if self.internal.send(serve).is_err() {
+            return answer(StatusCode::SERVICE_UNAVAILABLE, TEXT, "coxd is stopping");
+        }
+        let cannot = |why: &str| {
+            answer(
+                StatusCode::CONFLICT,
+                "application/json",
+                serde_json::json!({ "why": why }).to_string(),
+            )
+        };
+        let told = match served.await {
+            Ok(Ok(Some(port))) => {
+                if let Some(chosen) = &self.relayed {
+                    chosen.until_handed(port).await;
+                }
+                serde_json::json!({ "on": true, "port": port })
+            }
+            Ok(Ok(None)) => serde_json::json!({ "on": false }),
+            Ok(Err(Unchosen::NoStage)) => {
+                return answer(StatusCode::NOT_FOUND, TEXT, "No such chat or project");
+            }
+            Ok(Err(Unchosen::NoTab)) => return answer(StatusCode::NOT_FOUND, TEXT, "No such tab"),
+            Ok(Err(Unchosen::NotLocal)) => return cannot("page"),
+            Ok(Err(Unchosen::NoRelay)) => return cannot("relay"),
+            Err(_) => return answer(StatusCode::SERVICE_UNAVAILABLE, TEXT, "coxd is stopping"),
+        };
+        answer(StatusCode::OK, "application/json", told.to_string())
     }
 
     /// What the tab `request` names shows, `?kept=<number>` or
@@ -209,33 +287,6 @@ impl Page {
         let of = self.whose(request).await?;
         self.staged(of).await
     }
-
-    /// The ports of the Mac's own address the relay passes on to the
-    /// phone, of those the pages of the stage of `folder` open on, as
-    /// `opens` says of each tab, once the tailnet hands them to it.
-    async fn passed(&self, folder: &Path, opens: &[Option<(u16, String)>]) -> BTreeSet<u16> {
-        let Some(relayed) = &self.relayed else {
-            return BTreeSet::new();
-        };
-        let mut ports: BTreeSet<u16> = opens.iter().flatten().map(|(port, _)| *port).collect();
-        relayed
-            .ports
-            .want(relay::Wanting::Stage(folder.to_owned()), ports.clone());
-        ports.retain(|port| relayed.ports.passes(*port));
-        relayed.ports.until_served(&ports).await;
-        ports
-    }
-}
-
-/// Where the page `tab` shows opens on the phone, the port of the Mac's
-/// own address it is served on, and its path there, for a tab of such a
-/// page: one served there over plain HTTP, as a web app being made is,
-/// or a page Cox hosts (see [`crate::hosting`]).
-fn opens(tab: &KeptTab) -> Option<(u16, String)> {
-    let KeptTab::Page { url, .. } = tab else {
-        return None;
-    };
-    relay::on_the_mac(url)
 }
 
 /// What kind of tab `tab` is, as it is kept, and what it goes by, as the
@@ -293,12 +344,12 @@ fn named(tab: &KeptTab, folder: &Path) -> (&'static str, String) {
 /// the tab it shows, `shown`, by its name, while one does; and its
 /// `tabs`, in the window's order, each its name, `id`, its `kind` and its
 /// `label` (see [`named`]), the chat it is `of`, by the number the chat
-/// is kept by, how it is `seen` (see [`Seeing::name`]), and, for a page
-/// that `opens` says is served on one of the ports `passed`, where it
-/// `opens` on the phone, its port and path, as `/pages` tells it (see
-/// [`opens`]). With a `tag` of what it says, for a page to tell whether
-/// it changed.
-fn told(staged: &Staged, opens: &[Option<(u16, String)>], passed: &BTreeSet<u16>) -> String {
+/// is kept by, how it is `seen` (see [`Seeing::name`]), and, for a tab
+/// that can be chosen, as `chosen` says (see [`Chosen::local`]), where
+/// its page is `local`: the `port` of the Mac's own address, its `path`
+/// there, and whether the tab is `on`, chosen for the phone. With a `tag`
+/// of what it says, for a page to tell whether it changed.
+fn told(staged: &Staged, chosen: Option<&Chosen>) -> String {
     let tabs = &staged.tabs;
     let rows: Vec<_> = tabs
         .tabs
@@ -313,11 +364,15 @@ fn told(staged: &Staged, opens: &[Option<(u16, String)>], passed: &BTreeSet<u16>
                 "of": tabs.owner(index),
                 "seen": tab.seeing().name(),
             });
-            if let Some((port, path)) = opens[index]
-                .as_ref()
-                .filter(|(port, _)| passed.contains(port))
+            if let Some(chosen) = chosen
+                && let Some(local) = chosen.local(tab)
             {
-                row["opens"] = serde_json::json!({ "port": port, "path": path });
+                let on = chosen.on(&Tab {
+                    stage: staged.folder.clone(),
+                    tab: tabs.id(index),
+                });
+                row["local"] =
+                    serde_json::json!({ "port": local.port, "path": local.path, "on": on });
             }
             row
         })
@@ -621,7 +676,8 @@ mod tests {
     use cox_core::tabs::KeptTabs;
     use tokio::sync::mpsc::UnboundedReceiver;
 
-    use super::super::tests::{ask, served};
+    use super::super::chosen;
+    use super::super::tests::{ask, served, served_relaying};
     use super::*;
     use crate::daemon::{Internal, WhoseFolder};
     use crate::telemetry::Telemetry;
@@ -768,14 +824,13 @@ mod tests {
             assert_eq!(told["tabs"][0]["of"], 12);
             assert_eq!(told["tabs"][1]["of"], serde_json::Value::Null);
             assert_eq!(told["tabs"][2]["of"], 15);
-            // Nothing relays: no page opens on the phone.
             assert!(
                 told["tabs"]
                     .as_array()
                     .unwrap()
                     .iter()
-                    .all(|tab| tab.get("opens").is_none()),
-                "{told}"
+                    .all(|tab| tab.get("local").is_none()),
+                "with no relay, no tab can be put on the phone: {told}"
             );
 
             // With no window, the same tabs, none of them shown; and
@@ -796,6 +851,154 @@ mod tests {
             assert_eq!(told["shown"], 39);
             assert_eq!(told["tabs"][0]["id"], 40);
             assert_eq!(told["tabs"][14]["id"], 26);
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+    }
+
+    /// A post to [`SERVE`] of the chat kept as 12, with `query` after it
+    /// and `headers`, that holds `body`.
+    fn serve_posted(query: &str, headers: &str, body: &str) -> String {
+        format!(
+            "POST {SERVE}?kept=12{query} HTTP/1.1\r\nHost: x\r\n{headers}\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\
+             Connection: close\r\n\r\n{body}",
+            body.len()
+        )
+    }
+
+    /// What the page answers a paired phone's page that turns the tab 2
+    /// of the chat kept as 12 on or off, as `body` says, where coxd
+    /// answers `served`: its head and what it holds.
+    async fn turned(
+        port: u16,
+        heard: &mut UnboundedReceiver<Internal>,
+        on: bool,
+        served: Result<Option<u16>, Unchosen>,
+    ) -> (String, String) {
+        let body = serde_json::json!({ "on": on }).to_string();
+        let request = serve_posted("&tab=2", &format!("{COOKIE}X-Cox: phone\r\n"), &body);
+        let told = tokio::task::spawn_local(async move { ask(port, &request, "").await });
+        let Some(Internal::Key { number: 12, answer }) = heard.recv().await else {
+            panic!("coxd is not asked the key of the chat kept as 12");
+        };
+        answer.send(Some(7)).unwrap();
+        let Some(Internal::Serve {
+            of: WhoseFolder::Chat(7),
+            tab,
+            on: asked,
+            answer,
+        }) = heard.recv().await
+        else {
+            panic!("coxd is not asked to pass the tab on");
+        };
+        assert_eq!(tab, chosen::tests::tab(2).tab);
+        assert_eq!(asked, on);
+        answer.send(served).unwrap();
+        let told = told.await.unwrap();
+        let (top, body) = told.split_once("\r\n\r\n").expect("the answer has a head");
+        (top.to_owned(), body.to_owned())
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn tells_which_tabs_can_be_put_on_the_phone_and_chooses_none_by_listing_them() {
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (choosing, chosen, _handing) = chosen::chosen(7421, 7422, false);
+            let (port, mut heard) = served_relaying(Some(chosen.clone()), Telemetry::off()).await;
+            let tabs = chosen::tests::pages(&[
+                "https://example.com/",
+                "http://localhost:5173/shop?item=2",
+                "http://127.0.0.1:7420/mock/",
+                "http://localhost:7421/",
+                "file:///work/index.html",
+            ]);
+            let staged = Staged {
+                folder: chosen::tests::tab(2).stage,
+                window: true,
+                logs: None,
+                tabs: serde_json::from_value(serde_json::to_value(&tabs).unwrap()).unwrap(),
+            };
+
+            let told = json(port, &mut heard, "/stage?kept=12", &staged).await;
+            let local: Vec<_> = told["tabs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|tab| tab.get("local").cloned())
+                .collect();
+            assert_eq!(
+                local,
+                [
+                    None,
+                    Some(serde_json::json!({"port": 5173, "path": "/shop?item=2", "on": false})),
+                    Some(serde_json::json!({"port": 7420, "path": "/mock/", "on": false})),
+                    None,
+                    None,
+                ]
+            );
+            assert!(chosen.ports().is_empty(), "listing passes nothing on");
+            assert!(heard.try_recv().is_err(), "nor asks coxd to");
+
+            choosing.turn_on(chosen::tests::tab(2), &tabs).unwrap();
+            let on = json(port, &mut heard, "/stage?kept=12", &staged).await;
+            assert_eq!(on["tabs"][1]["local"]["on"], true);
+            assert_eq!(on["tabs"][2]["local"]["on"], false);
+            assert_ne!(on["tag"], told["tag"], "the page sees it changed");
+        });
+        tokio::time::timeout(Duration::from_secs(30), test)
+            .await
+            .expect("the page answers in time");
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn turns_a_tab_on_or_off_for_the_paired_phones_page_alone() {
+        let local = tokio::task::LocalSet::new();
+        let test = local.run_until(async {
+            let (_choosing, chosen, _handing) = chosen::chosen(7421, 7422, false);
+            let (port, mut heard) = served_relaying(Some(chosen), Telemetry::off()).await;
+            let said = format!("{COOKIE}X-Cox: phone\r\n");
+            for (query, headers, body, status) in [
+                ("&tab=2", "X-Cox: phone\r\n", r#"{"on":true}"#, "401"),
+                ("&tab=2", COOKIE, r#"{"on":true}"#, "403"),
+                ("", said.as_str(), r#"{"on":true}"#, "400"),
+                ("&tab=two", said.as_str(), r#"{"on":true}"#, "400"),
+            ] {
+                let refused = ask(port, &serve_posted(query, headers, body), "").await;
+                let line = format!("HTTP/1.1 {status}");
+                assert!(refused.starts_with(&line), "{status}: {refused}");
+            }
+            assert!(heard.try_recv().is_err(), "coxd is asked nothing");
+            // What is not understood is refused once the chat is known.
+            let request = serve_posted("&tab=2", &said, r#"{"on":"yes"}"#);
+            let unclear = tokio::task::spawn_local(async move { ask(port, &request, "").await });
+            let Some(Internal::Key { answer, .. }) = heard.recv().await else {
+                panic!("coxd is not asked the key of the chat");
+            };
+            answer.send(Some(7)).unwrap();
+            assert!(unclear.await.unwrap().starts_with("HTTP/1.1 400"));
+            assert!(heard.try_recv().is_err(), "coxd is asked no more");
+
+            let (top, body) = turned(port, &mut heard, true, Ok(Some(5173))).await;
+            assert!(top.starts_with("HTTP/1.1 200"), "{top}");
+            let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(body, serde_json::json!({"on": true, "port": 5173}));
+            let (top, body) = turned(port, &mut heard, false, Ok(None)).await;
+            assert!(top.starts_with("HTTP/1.1 200"), "{top}");
+            let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(body, serde_json::json!({"on": false}));
+
+            for (why, status) in [(Unchosen::NoTab, "404"), (Unchosen::NoStage, "404")] {
+                let (top, _) = turned(port, &mut heard, true, Err(why)).await;
+                assert!(top.starts_with(&format!("HTTP/1.1 {status}")), "{top}");
+            }
+            for (why, word) in [(Unchosen::NotLocal, "page"), (Unchosen::NoRelay, "relay")] {
+                let (top, body) = turned(port, &mut heard, true, Err(why)).await;
+                assert!(top.starts_with("HTTP/1.1 409"), "{top}");
+                let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(body, serde_json::json!({"why": word}));
+            }
         });
         tokio::time::timeout(Duration::from_secs(30), test)
             .await

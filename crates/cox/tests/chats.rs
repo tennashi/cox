@@ -1167,7 +1167,7 @@ async fn the_agent_gets_the_projects_instructions_with_the_first_line(cx: &mut T
     for agent in agents.borrow().iter() {
         let told = agent.told_by_cox();
         assert_eq!(told.len(), 1, "{told:?}");
-        assert!(told[0].contains("serve_page"), "{told:?}");
+        assert!(told[0].contains("show_page"), "{told:?}");
     }
     click(cx, "project-2");
     click(cx, "chat-2");

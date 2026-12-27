@@ -16,7 +16,6 @@ import { drawHead } from "../regions/head.js";
 import { pulse, pulseJump } from "../regions/pulse.js";
 import { conversation } from "./conversation.js";
 import { changedFiles, changedSummary, changes, drawChangesButton, findChanges, openChanges } from "../viewers/changes.js";
-import { findPages, pageBar } from "../viewers/pages.js";
 import { agentOf } from "../viewers/settings.js";
 import { openShown } from "../viewers/shown.js";
 
@@ -66,12 +65,6 @@ function drawChat() {
   const places = conversation(chat.entries, agent);
   const closes = closing(chat.entries, work);
   if (closes) places.push(place(closes, null, null, false));
-  // The pages to try, where the human reads on.
-  if (work) {
-    findPages(work);
-    const tried = pageBar();
-    if (tried) places.push(place(tried, null, null, false));
-  }
   // In the thread, the turn that runs is Cox's last message.
   if (working(chat.state) && !chat.thread) {
     places.push(place(el("p", { class: "waits" }, el("span", { class: "dot busy" }),

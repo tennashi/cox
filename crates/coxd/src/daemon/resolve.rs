@@ -3,8 +3,9 @@
 //! agent that opened it. A chat marked done
 //! stays in the list, folded away at its end; it is not unread, nor
 //! counted among what waits for the human, and its agent closes, its
-//! turn stopped first if one runs; what it had served to the phone is
-//! served no more (see [`super::serving`]). A line sent to it reopens it, and
+//! turn stopped first if one runs; its tabs on the stage close, and what
+//! the human had passed on to the phone of them is passed on no more
+//! (see [`super::serving`]). A line sent to it reopens it, and
 //! starts its agent again, going on with its session. Its report asked
 //! again does not, as nothing is sent to it, nor does CI that ends on a
 //! pull request it opened: its project holds that (see
@@ -12,7 +13,7 @@
 //!
 //! Cox does not mark done by itself a chat that has something for the
 //! human to look at (see [`Shows`]): marked done, its tabs on the stage
-//! close and what it serves stops, before the human saw them.
+//! close, before the human saw them.
 
 use std::rc::Rc;
 use std::time::Instant;
@@ -58,8 +59,6 @@ pub(super) struct Shows {
     /// A page its agent showed the human on the stage, with `show_page`,
     /// since the chat was last marked done.
     page: bool,
-    /// A page it serves to the human's phone, with `serve_page`.
-    served: bool,
     /// A chat its agent opened has something, which marking this one
     /// done would take away with it.
     below: bool,
@@ -68,7 +67,7 @@ pub(super) struct Shows {
 impl Shows {
     /// Whether there is anything.
     pub(super) const fn any(self) -> bool {
-        self.page || self.served || self.below
+        self.page || self.below
     }
 
     /// What the agent that opened the chat kept as `number` is told of
@@ -79,9 +78,6 @@ impl Shows {
         if self.page {
             has.push("the page it showed the human on the stage");
         }
-        if self.served {
-            has.push("what it serves to the human's phone");
-        }
         if self.below {
             has.push("what a subagent it opened has for the human");
         }
@@ -91,7 +87,7 @@ impl Shows {
         Some(format!(
             "Its chat stays open, with {}, for the human to look at: Cox does not mark it done \
              by itself. Once the human has seen it, mark it done with resolve_chat, giving \
-             {number}, which closes its tabs on the stage and stops what it serves.",
+             {number}, which closes its tabs on the stage.",
             has.join(" and ")
         ))
     }
@@ -164,15 +160,11 @@ const fn by_word(by: ResolvedBy) -> &'static str {
 impl Daemon {
     /// What the chat of `slot` has for the human to look at now.
     pub(super) fn shows(&self, slot: &Slot) -> Shows {
-        let served = self
-            .mocks()
-            .is_some_and(|mocks| !mocks.served.of(slot.key).is_empty());
         let below = self.chats.iter().chain(&self.archived).any(|child| {
             child.parent == Some(slot.key) && child.resolved.is_none() && self.shows(child).any()
         });
         Shows {
             page: slot.shows,
-            served,
             below,
         }
     }
@@ -254,7 +246,9 @@ impl Daemon {
             }
         }
         self.close_away(key);
-        self.end_servings(key);
+        if let Some(stage) = self.slot(key).map(|slot| self.staged_in(slot)) {
+            self.close_tabs_of_the_done(&stage);
+        }
         self.subagent_done(key, by);
         let now = Instant::now();
         let children: Vec<u64> = self
