@@ -2,15 +2,18 @@
 //! and which of them it shows: the project chosen on the rail, and the
 //! chat shown in the panel.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use cox_core::list::List;
-use coxd::daemon::wire::ProjectPull;
+use cox_core::store::ProjectId;
+use coxd::daemon::wire::{ChatRow, ProjectPull, ProjectRow};
 use coxd::placement::Placement;
-use gpui::App;
+use gpui::{App, Entity, Image};
 
-use super::{COX, Chat, Project};
-use crate::chat::view::Row;
+use super::{COX, Chat, Project, icon_of};
+use crate::chat::view::{ChatView, Row};
 use crate::checkouts;
 
 /// The projects and chats, as the daemon lists them, and which of them
@@ -68,6 +71,72 @@ impl Roster {
             unkept: None,
             pulls: Vec::new(),
         }
+    }
+}
+
+impl Roster {
+    /// Takes the projects as the daemon lists them now, `projects`, each
+    /// with the chat of it shown last and its icon; Cox's own is chosen
+    /// once the one chosen is deleted.
+    pub(super) fn list_projects(&mut self, projects: Vec<ProjectRow>) {
+        let lasts: Vec<_> = self.projects.iter().map(|project| project.last).collect();
+        // The icons read already, read again only when they change.
+        let icons: HashMap<ProjectId, Option<Arc<Image>>> = self
+            .projects
+            .iter_mut()
+            .filter_map(|project| Some((project.id?, project.icon.take())))
+            .collect();
+        self.projects = projects
+            .into_iter()
+            .enumerate()
+            .map(|(index, row)| Project {
+                id: row.id,
+                name: row.name.into(),
+                folder: row.folder,
+                // What the window showed in this run is newer than what
+                // the daemon kept of an earlier one.
+                last: lasts.get(index).copied().flatten().or(row.last),
+                icon: row
+                    .id
+                    .and_then(|id| icons.get(&id).cloned().unwrap_or_else(|| icon_of(id))),
+                missing: row.missing,
+                archived: row.archived,
+                deleted: row.deleted,
+                about: row.about,
+                ael: row.ael,
+            })
+            .collect();
+        if self
+            .projects
+            .get(self.chosen)
+            .is_none_or(|project| project.deleted)
+        {
+            self.chosen = 0;
+        }
+    }
+
+    /// Takes the chats as the daemon lists them now, those in the list
+    /// and those archived, each with the view it had.
+    pub(super) fn list_chats(&mut self, chats: Vec<ChatRow>, archived: Vec<ChatRow>) {
+        let mut views: HashMap<u64, Entity<ChatView>> = self
+            .chats
+            .iter_mut()
+            .chain(&mut self.archived)
+            .filter_map(|chat| Some((chat.key, chat.view.take()?)))
+            .collect();
+        let mut list = List::new();
+        for row in chats {
+            let view = views.remove(&row.key);
+            list.push(Chat::listed(row, view), false);
+        }
+        self.chats = list;
+        self.archived = archived
+            .into_iter()
+            .map(|row| {
+                let view = views.remove(&row.key);
+                Chat::listed(row, view)
+            })
+            .collect();
     }
 }
 

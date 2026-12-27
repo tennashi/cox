@@ -46,7 +46,6 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use cox_core::list::List;
 use cox_core::store::{ChatId, Named, ProjectId, Resolved, ResolvedBy, TurnEnd};
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, Image, ImageFormat, KeyBinding,
@@ -898,7 +897,8 @@ impl Workspace {
         self.roster.github = github;
         self.roster.unkept = unkept;
         self.roster.pulls = pulls;
-        self.list_projects(projects);
+        self.forget_moved(&projects);
+        self.roster.list_projects(projects);
         self.project_menu = self.project_menu.filter(|(_, index)| {
             self.roster
                 .projects
@@ -907,26 +907,7 @@ impl Workspace {
         });
         let shown = self.roster.chats.shown_index();
         let shown_key = self.roster.shown().map(Chat::key);
-        let mut views: HashMap<u64, Entity<ChatView>> = self
-            .roster
-            .chats
-            .iter_mut()
-            .chain(&mut self.roster.archived)
-            .filter_map(|chat| Some((chat.key, chat.view.take()?)))
-            .collect();
-        let mut list = List::new();
-        for row in chats {
-            let view = views.remove(&row.key);
-            list.push(Chat::listed(row, view), false);
-        }
-        self.roster.chats = list;
-        self.roster.archived = archived
-            .into_iter()
-            .map(|row| {
-                let view = views.remove(&row.key);
-                Chat::listed(row, view)
-            })
-            .collect();
+        self.roster.list_chats(chats, archived);
         self.forget_folds_of_chats_gone();
         // A chat out of the list has no menu, nor an input that renames it.
         self.menu = self
@@ -936,14 +917,6 @@ impl Workspace {
             .renaming
             .take()
             .filter(|(key, ..)| self.roster.index_of(*key).is_some());
-        if self
-            .roster
-            .projects
-            .get(self.roster.chosen)
-            .is_none_or(|project| project.deleted)
-        {
-            self.roster.chosen = 0;
-        }
         // The chat shown stays shown, or the one in its place is.
         match (shown_key.and_then(|key| self.roster.index_of(key)), shown) {
             (Some(index), _) => {
@@ -1004,45 +977,6 @@ impl Workspace {
             })
             .unwrap_or(0);
         self.choose(chosen, window, cx);
-    }
-
-    /// Shows the projects as the daemon lists them now, `projects`, each
-    /// with the chat of it shown last and its icon.
-    fn list_projects(&mut self, projects: Vec<ProjectRow>) {
-        let lasts: Vec<_> = self
-            .roster
-            .projects
-            .iter()
-            .map(|project| project.last)
-            .collect();
-        self.forget_moved(&projects);
-        // The icons read already, read again only when they change.
-        let icons: HashMap<ProjectId, Option<Arc<Image>>> = self
-            .roster
-            .projects
-            .iter_mut()
-            .filter_map(|project| Some((project.id?, project.icon.take())))
-            .collect();
-        self.roster.projects = projects
-            .into_iter()
-            .enumerate()
-            .map(|(index, row)| Project {
-                id: row.id,
-                name: row.name.into(),
-                folder: row.folder,
-                // What the window showed in this run is newer than what
-                // the daemon kept of an earlier one.
-                last: lasts.get(index).copied().flatten().or(row.last),
-                icon: row
-                    .id
-                    .and_then(|id| icons.get(&id).cloned().unwrap_or_else(|| icon_of(id))),
-                missing: row.missing,
-                archived: row.archived,
-                deleted: row.deleted,
-                about: row.about,
-                ael: row.ael,
-            })
-            .collect();
     }
 
     /// Lets go of the stages of the projects whose folders moved, or that
