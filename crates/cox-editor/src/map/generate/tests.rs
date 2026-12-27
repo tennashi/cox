@@ -2664,3 +2664,176 @@ fn a_box_two_boxes_hold_is_not_inside_itself_unless_its_levels_say_so() {
         ]
     );
 }
+
+/// A symbol as scip-typescript writes it, of the package `site`.
+fn typescript(path: &str) -> String {
+    format!("scip-typescript npm site 1.0.0 {path}")
+}
+
+/// A symbol as scip-go writes it, of the module `example.com/m`.
+fn go(path: &str) -> String {
+    format!("scip-go gomod example.com/m v1 {path}")
+}
+
+/// An app of three languages: a chat above its turns with tests beside
+/// them, a menu of a site, and a linter of two files.
+fn laid_out() -> Index {
+    let mut lib = File::new("src/lib.rs", "pub fn run() {}\n");
+    lib.define(&rust("run()."), kind::FUNCTION, 0, "run", (0, 0));
+    let mut chat = File::new(
+        "src/chat.rs",
+        "use crate::chat::turn::Turn;\n\
+         pub struct Chat;\n\
+         pub fn open() {\n    \
+             let turn = turn::Turn;\n    \
+             Turn::start();\n\
+         }\n\
+         mod tests {\n    \
+             fn opens() { Turn::start(); }\n\
+         }\n",
+    );
+    chat.define(&rust("chat/"), kind::MODULE, 0, "use", (0, 8));
+    chat.refer(&rust("chat/turn/Turn#"), 0, "Turn");
+    chat.define(&rust("chat/Chat#"), kind::STRUCT, 1, "Chat", (1, 1));
+    chat.define(&rust("chat/open()."), kind::FUNCTION, 2, "open", (2, 5));
+    chat.refer(&rust("chat/turn/"), 3, "turn::");
+    chat.refer(&rust("chat/turn/Turn#"), 3, "Turn");
+    chat.refer(&rust("chat/turn/Turn#start()."), 4, "start");
+    chat.define(&rust("chat/tests/"), kind::MODULE, 6, "tests", (6, 8));
+    chat.define(
+        &rust("chat/tests/opens()."),
+        kind::FUNCTION,
+        7,
+        "opens",
+        (7, 7),
+    );
+    chat.refer(&rust("chat/turn/Turn#start()."), 7, "start");
+    let mut turn = File::new(
+        "src/chat/turn.rs",
+        "pub struct Turn;\nimpl Turn {\n    pub fn start() {}\n}\n",
+    );
+    turn.define(&rust("chat/turn/"), kind::MODULE, 0, "pub", (0, 3));
+    turn.define(&rust("chat/turn/Turn#"), kind::STRUCT, 0, "Turn", (0, 0));
+    turn.define(
+        &rust("chat/turn/Turn#start()."),
+        kind::METHOD,
+        2,
+        "start",
+        (2, 2),
+    );
+    let mut mods = File::new("src/chat/parts.rs", "mod inner {}\n");
+    mods.define(&rust("chat/parts/"), kind::MODULE, 0, "mod", (0, 0));
+    mods.define(&rust("chat/parts/inner/"), kind::MODULE, 0, "inner", (0, 0));
+    let mut tests = File::new("src/chat/tests.rs", "fn turns() { Turn::start(); }\n");
+    tests.define(
+        &rust("chat/tests/turns()."),
+        kind::FUNCTION,
+        0,
+        "turns",
+        (0, 0),
+    );
+    tests.refer(&rust("chat/turn/Turn#start()."), 0, "start");
+    let mut suite = File::new("tests/it.rs", "fn it() { run(); }\n");
+    suite.define(
+        "rust-analyzer cargo app 0.1.0 test/it/it().",
+        kind::FUNCTION,
+        0,
+        "it",
+        (0, 0),
+    );
+    suite.refer(&rust("run()."), 0, "run");
+    let mut menu = File::new("site/src/menu.ts", "export class Menu {}\n");
+    menu.define(
+        &typescript("src/`menu.ts`/"),
+        kind::MODULE,
+        0,
+        "export",
+        (0, 0),
+    );
+    menu.define(
+        &typescript("src/`menu.ts`/Menu#"),
+        kind::CLASS,
+        0,
+        "Menu",
+        (0, 0),
+    );
+    let mut one = File::new("lint/a.go", "func Run() {}\n");
+    one.define(
+        &go("`example.com/m/lint`/Run()."),
+        kind::FUNCTION,
+        0,
+        "Run",
+        (0, 0),
+    );
+    let mut other = File::new("lint/b.go", "func Stop() {}\n");
+    other.define(
+        &go("`example.com/m/lint`/Stop()."),
+        kind::FUNCTION,
+        0,
+        "Stop",
+        (0, 0),
+    );
+    index(&[lib, chat, turn, mods, tests, suite, menu, one, other])
+}
+
+#[test]
+fn a_files_module_is_what_it_defines_whatever_its_language_and_its_path() {
+    let structure = Structure::of(&laid_out());
+    let modules: Vec<(&str, String, &str, bool)> = (structure.files.iter())
+        .map(|file| {
+            let module = file.module.join("/");
+            (file.path.as_str(), module, file.indexer.as_str(), file.test)
+        })
+        .collect();
+    let (rust, ts, go) = ("rust-analyzer", "scip-typescript", "scip-go");
+    assert_eq!(
+        modules,
+        [
+            ("lint/a.go", "example/com/m/lint".to_owned(), go, false),
+            ("lint/b.go", "example/com/m/lint".to_owned(), go, false),
+            ("site/src/menu.ts", "site/src/menu/ts".to_owned(), ts, false),
+            // A file above a folder is the module above the folder's.
+            ("src/chat.rs", "app/chat".to_owned(), rust, false),
+            // One that defines modules alone is the one above them.
+            (
+                "src/chat/parts.rs",
+                "app/chat/parts".to_owned(),
+                rust,
+                false
+            ),
+            ("src/chat/tests.rs", String::new(), "", true),
+            ("src/chat/turn.rs", "app/chat/turn".to_owned(), rust, false),
+            ("src/lib.rs", "app".to_owned(), rust, false),
+            ("tests/it.rs", String::new(), "", true),
+        ]
+    );
+    let packages: BTreeSet<&str> = (structure.files.iter())
+        .map(|file| file.package.as_str())
+        .collect();
+    assert_eq!(
+        packages,
+        BTreeSet::from(["", "app", "example.com/m", "site"])
+    );
+}
+
+#[test]
+fn what_a_file_names_of_anothers_is_told_outside_tests_imports_and_modules() {
+    let structure = Structure::of(&laid_out());
+    let at = |path: &str| {
+        let at = structure.files.iter().position(|file| file.path == path);
+        at.unwrap()
+    };
+    // The import, the module named on the way, the `mod tests` of the
+    // file, and the files of tests are none.
+    assert_eq!(
+        structure.references,
+        [Reference {
+            from: at("src/chat.rs"),
+            to: at("src/chat/turn.rs"),
+            count: 2,
+            line: 4,
+            within: "open".to_owned(),
+            name: "Turn".to_owned(),
+        }]
+    );
+}
