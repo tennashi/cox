@@ -6,7 +6,7 @@ use coxd::agent::mcp::ToolRequest;
 
 /// Who has the stage do what it does now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum Acting {
+pub(in crate::stage) enum Acting {
     /// The human, at the window.
     #[default]
     Human,
@@ -23,7 +23,7 @@ pub(super) enum Acting {
 impl Acting {
     /// The chat `chat` showing the human something, or the human when
     /// `None`.
-    pub(super) fn showing(chat: Option<u64>) -> Self {
+    pub(in crate::stage) fn showing(chat: Option<u64>) -> Self {
         chat.map_or(Self::Human, Self::Shows)
     }
 
@@ -51,7 +51,7 @@ impl Acting {
 
     /// The chat whose agent acts, or `None` for the human: whose the tabs
     /// opened now are.
-    pub(super) fn chat(self) -> Option<u64> {
+    pub(in crate::stage) fn chat(self) -> Option<u64> {
         match self {
             Self::Human => None,
             Self::Shows(chat) | Self::Drives(chat) => Some(chat),
@@ -64,7 +64,7 @@ impl Acting {
     /// or none was shown yet. What an agent drives never is: its pages
     /// change behind the tab shown, for the human to look at when they
     /// choose to.
-    pub(super) fn in_sight(self, shown: Option<u64>) -> bool {
+    pub(in crate::stage) fn in_sight(self, shown: Option<u64>) -> bool {
         match self {
             Self::Human => true,
             Self::Shows(chat) => shown.is_none_or(|shown| shown == chat),

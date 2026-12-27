@@ -3,7 +3,7 @@
 use gpui::{Context, IntoElement, div, prelude::*, px, rgb};
 
 use super::Code;
-use crate::stage::tree;
+use crate::stage::files::tree;
 use crate::ui::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
 use coxd::host::paths::shortened;

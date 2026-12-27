@@ -62,7 +62,7 @@ pub enum Kept {
     /// for the human alone (see [`crate::programs::mcp`]).
     McpGrants,
     /// The language servers the human names, over Cox's (see
-    /// `cox::stage::servers`).
+    /// `cox::stage::files::servers`).
     Servers,
     /// The folders the sketches of an older Cox worked in, and what it
     /// kept of those discarded. Cox makes none any more, and leaves
@@ -78,7 +78,7 @@ pub enum Kept {
     /// The agents of the registry that Cox downloaded.
     Downloads,
     /// The language servers that Cox downloaded (see
-    /// `cox::stage::servers`).
+    /// `cox::stage::files::servers`).
     ServerDownloads,
     /// The translations (see [`crate::reading::translate`]).
     Translations,

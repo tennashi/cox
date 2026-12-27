@@ -19,8 +19,8 @@ use super::{Chat, NO_TAB, NO_TERMINAL, Workspace};
 use crate::chat::Stages;
 use crate::chat::view::{OpenLink, StageView};
 use crate::stage::Stage;
-use crate::stage::changes::{CompareWith, ShowTurn};
-use crate::stage::owners::ShowChat;
+use crate::stage::files::changes::{CompareWith, ShowTurn};
+use crate::stage::tabs::owners::ShowChat;
 use crate::ui::{card, keys_edge};
 use crate::vim::Region;
 use coxd::agent::mcp::ToolRequest;
@@ -284,7 +284,7 @@ impl Staging {
     /// stage may be asked to name a chat from inside an update of, as
     /// the daemon asking a new chat's stage to work is heard in one.
     #[must_use]
-    pub(super) fn chat_names(&self) -> crate::stage::owners::Names {
+    pub(super) fn chat_names(&self) -> crate::stage::tabs::owners::Names {
         let names = Rc::clone(&self.chat_names);
         Rc::new(move |key, _: &App| names.borrow().get(&key).cloned())
     }
@@ -595,7 +595,7 @@ impl Staging {
 
     /// Tells the stages' Activity pages what the agent of the chat `key`
     /// does now, as its view has the conversation (see
-    /// [`crate::stage::commands`]).
+    /// [`crate::stage::plugins::commands`]).
     pub(super) fn tell_commands(roster: &Roster, key: u64, cx: &App) {
         let Some(chat) = roster.chat(key) else {
             return;
@@ -604,7 +604,9 @@ impl Staging {
             return;
         };
         let entries = view.read(cx).conversation().entries();
-        crate::stage::commands::tell(crate::stage::commands::Chat::of(key, entries));
+        crate::stage::plugins::commands::tell(crate::stage::plugins::commands::Chat::of(
+            key, entries,
+        ));
     }
 
     /// Tells the stages' Activity pages of every chat with a view, as the
@@ -630,7 +632,7 @@ impl Staging {
             .chain(&workspace.roster.archived)
             .map(|chat| chat.key)
             .collect();
-        crate::stage::commands::keep(&keys);
+        crate::stage::plugins::commands::keep(&keys);
         for &key in &keys {
             Self::tell_commands(&workspace.roster, key, cx);
         }
@@ -696,7 +698,7 @@ impl Staging {
     /// What tells the stage of `folder` which files the agents of its
     /// chats wrote: of the chats whose conversations are read, as those
     /// the window showed.
-    fn wrote_in(folder: PathBuf, cx: &Context<Workspace>) -> crate::stage::tree::Wrote {
+    fn wrote_in(folder: PathBuf, cx: &Context<Workspace>) -> crate::stage::files::tree::Wrote {
         let workspace = cx.entity().downgrade();
         Rc::new(move |cx: &App| {
             let Some(workspace) = workspace.upgrade() else {
@@ -786,7 +788,7 @@ impl Workspace {
     /// What names the chats, by their keys, for the stages (see
     /// [`Staging::chat_names`]).
     #[must_use]
-    pub fn chat_names(&self) -> crate::stage::owners::Names {
+    pub fn chat_names(&self) -> crate::stage::tabs::owners::Names {
         self.staging.chat_names()
     }
 }

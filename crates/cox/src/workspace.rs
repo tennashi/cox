@@ -508,7 +508,7 @@ impl Workspace {
                 }
             }
         });
-        let mut says = crate::stage::activity::listen();
+        let mut says = crate::stage::plugins::activity::listen();
         let said_on_steps = cx.spawn(async move |this, cx| {
             while let Some(say) = says.recv().await {
                 let said = this.update(cx, |workspace, _| {

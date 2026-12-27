@@ -145,15 +145,15 @@ impl Roster {
 impl Roster {
     /// Counts on the app's icon the chats that need the human (see
     /// [`coxd::chats::needs`]), and tells the stages' pages how the chats stand
-    /// (see [`crate::stage::activity`]).
+    /// (see [`crate::stage::plugins::activity`]).
     pub(super) fn badge(&mut self, cx: &App) {
-        crate::stage::activity::tell(crate::stage::activity::Told {
+        crate::stage::plugins::activity::tell(crate::stage::plugins::activity::Told {
             chats: self
                 .chats
                 .iter()
                 .map(|chat| (chat, false))
                 .chain(self.archived.iter().map(|chat| (chat, true)))
-                .map(|(chat, archived)| crate::stage::activity::Chat {
+                .map(|(chat, archived)| crate::stage::plugins::activity::Chat {
                     key: chat.key,
                     name: chat.name.to_string(),
                     cwd: self.cwd_of(chat),
@@ -196,7 +196,7 @@ impl Roster {
                 .iter()
                 .filter_map(|pull| {
                     let project = self.projects.get(pull.project)?;
-                    (!project.deleted).then(|| crate::stage::activity::Pull {
+                    (!project.deleted).then(|| crate::stage::plugins::activity::Pull {
                         project: project.folder.clone(),
                         pull: pull.pull.clone(),
                         status: pull.status.clone(),

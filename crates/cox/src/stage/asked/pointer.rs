@@ -17,7 +17,7 @@ use coxd::reading::theme::{ACCENT, GROUND};
 /// changes on its own: the paint asks for the next frame while it moves,
 /// and the timer wakes it for what comes later. Dropping the timer
 /// cancels it.
-pub(super) fn look_now<T: 'static>(
+pub(in crate::stage) fn look_now<T: 'static>(
     pointer: &AgentPointer,
     cx: &mut Context<T>,
 ) -> (Option<Look>, Option<Task<()>>) {
@@ -37,7 +37,7 @@ pub(super) fn look_now<T: 'static>(
 
 /// The label by the agent's pointer, which says whose it is, and that the
 /// agent is typing, `offset` from where the look has the pointer.
-pub(super) fn label(look: &Look, offset: Point<Pixels>) -> Div {
+pub(in crate::stage) fn label(look: &Look, offset: Point<Pixels>) -> Div {
     div()
         .absolute()
         .left(offset.x + px(look.pointer.x + 14.))
@@ -63,7 +63,7 @@ fn agent_color() -> Hsla {
 
 /// The agent's pointer at `look`, over the stage at `bounds`: the ring of
 /// each click, the outline of the field it types into, and the arrow.
-pub(super) fn paint_agent(look: &Look, bounds: Bounds<Pixels>, window: &mut Window) {
+pub(in crate::stage) fn paint_agent(look: &Look, bounds: Bounds<Pixels>, window: &mut Window) {
     let color = agent_color();
     let on_stage = |spot: Spot| bounds.origin + point(px(spot.x), px(spot.y));
     if let Some(Rect {

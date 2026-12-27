@@ -1,7 +1,7 @@
 //! The programs of the ACP Registry's agents that Cox downloads, as the
 //! registry lists them for each platform, and of the language servers, as
 //! their `servers.json` does (see [`server_program`]), for the stage (see
-//! `cox::stage::servers`) and the maps' indexers (see
+//! `cox::stage::files::servers`) and the maps' indexers (see
 //! [`crate::map::indexers`]): Cox downloads the archive the first time it
 //! starts the program, checks it by the SHA-256 it is given, and unpacks
 //! it in `<id>/<version>`, in `cache/agents` or `cache/servers` where Cox

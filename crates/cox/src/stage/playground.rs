@@ -26,7 +26,7 @@ use gpui::{
     actions, div, prelude::*, px, rgb,
 };
 
-use crate::stage::tab::Shows;
+use crate::stage::tabs::tab::Shows;
 use crate::stage::terminal::{Exited, Terminal};
 use crate::ui::button::{Kind, button};
 use crate::ui::input::LineInput;

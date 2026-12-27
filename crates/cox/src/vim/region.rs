@@ -278,42 +278,42 @@ impl Region {
                 hints: STAGE,
             },
             Self::Code => Props {
-                context: crate::stage::code::KEY_CONTEXT,
+                context: crate::stage::files::code::KEY_CONTEXT,
                 is: &[Part, Tab, Hinter, Hinted, Searcher, Mover, Visual],
                 enters_in: NORMAL,
                 hints: STAGE,
                 ..Props::NONE
             },
             Self::Document => Props {
-                context: crate::stage::document::KEY_CONTEXT,
+                context: crate::stage::files::document::KEY_CONTEXT,
                 is: &[Part, Tab, Hinter, Hinted, Searcher, Mover],
                 enters_in: NORMAL,
                 hints: STAGE,
                 ..Props::NONE
             },
             Self::Tree => Props {
-                context: crate::stage::tree::KEY_CONTEXT,
+                context: crate::stage::files::tree::KEY_CONTEXT,
                 is: &[Part, Tab, Hinter, Hinted, Mover],
                 enters_in: NORMAL,
                 hints: STAGE,
                 ..Props::NONE
             },
             Self::Changes => Props {
-                context: crate::stage::changes::KEY_CONTEXT,
+                context: crate::stage::files::changes::KEY_CONTEXT,
                 is: &[Part, Tab, Hinter, Hinted, Mover],
                 enters_in: NORMAL,
                 hints: STAGE,
                 ..Props::NONE
             },
             Self::Android => Props {
-                context: crate::stage::android::KEY_CONTEXT,
+                context: crate::stage::mirror::android::KEY_CONTEXT,
                 is: &[Part, Tab, Hinter, Hinted],
                 enters_in: NORMAL,
                 program: Some(Program::Plain),
                 hints: STAGE,
             },
             Self::Devices => Props {
-                context: crate::stage::devices::KEY_CONTEXT,
+                context: crate::stage::mirror::devices::KEY_CONTEXT,
                 is: &[Part, Tab, Hinter, Hinted],
                 enters_in: NORMAL,
                 hints: STAGE,
@@ -327,14 +327,14 @@ impl Region {
                 ..Props::NONE
             },
             Self::Windows => Props {
-                context: crate::stage::windows::KEY_CONTEXT,
+                context: crate::stage::mirror::windows::KEY_CONTEXT,
                 is: &[Part, Tab, Hinter, Hinted],
                 enters_in: NORMAL,
                 hints: STAGE,
                 ..Props::NONE
             },
             Self::MacWindow => Props {
-                context: crate::stage::mac_window::KEY_CONTEXT,
+                context: crate::stage::mirror::mac_window::KEY_CONTEXT,
                 is: &[Part, Tab, Hinter, Hinted],
                 enters_in: NORMAL,
                 hints: STAGE,

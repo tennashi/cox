@@ -26,8 +26,8 @@ use gpui::{
     ScrollHandle, StyledText, Task, Window, div, prelude::*, px, rgb,
 };
 
-use crate::stage::heading::{INSET, body, card, heading, note};
-use crate::stage::tab::Shows;
+use crate::stage::tabs::heading::{INSET, body, card, heading, note};
+use crate::stage::tabs::tab::Shows;
 use crate::ui::markdown;
 use crate::vim::hints::Hinted as _;
 use coxd::host::logs::flow::{self, Lane, Step};

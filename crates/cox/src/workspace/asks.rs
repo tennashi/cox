@@ -21,7 +21,7 @@ pub(super) struct Asks {
     syncs: HashMap<u64, oneshot::Sender<()>>,
     last_sync: u64,
     /// Where the maps the stages' pages asked the daemon for go, by the
-    /// number each was asked with (see [`crate::stage::map::told`]).
+    /// number each was asked with (see [`crate::stage::plugins::map::told`]).
     /// When each was asked, for those no page waits for any longer, as of
     /// a coxd that went without answering, to be let go.
     maps: HashMap<u64, (Instant, mpsc::Sender<String>)>,
@@ -33,9 +33,9 @@ pub(super) struct Asks {
 impl Asks {
     /// Nothing asked yet, of the daemon `link` reaches: the maps the
     /// stages' pages ask for from now on are asked of it (see
-    /// [`crate::stage::map::told`]).
+    /// [`crate::stage::plugins::map::told`]).
     pub(super) fn new(link: Link, cx: &mut Context<Workspace>) -> Self {
-        let mut maps = crate::stage::map::listen();
+        let mut maps = crate::stage::plugins::map::listen();
         let asking_maps = cx.spawn(async move |this, cx| {
             while let Some(ask) = maps.recv().await {
                 if this
@@ -76,9 +76,9 @@ impl Asks {
 
     /// Asks the daemon for the map a page asks for, for its answer to go
     /// where the page waits for it.
-    fn ask_map(&mut self, ask: crate::stage::map::Ask) {
+    fn ask_map(&mut self, ask: crate::stage::plugins::map::Ask) {
         self.maps
-            .retain(|_, (asked, _)| asked.elapsed() < crate::stage::map::PATIENCE);
+            .retain(|_, (asked, _)| asked.elapsed() < crate::stage::plugins::map::PATIENCE);
         self.last_map += 1;
         self.maps
             .insert(self.last_map, (Instant::now(), ask.answer));

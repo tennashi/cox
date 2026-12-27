@@ -7,7 +7,7 @@ use coxd::testing::waits;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use cox::stage::tab::Shows as _;
+use cox::stage::tabs::tab::Shows as _;
 use cox::stage::terminal::Terminal;
 use coxd::agent::mcp::{Ended, Ran};
 use coxd::programs::terminal::{Program, Running};

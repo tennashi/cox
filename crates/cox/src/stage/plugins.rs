@@ -15,7 +15,7 @@
 //!   which asking for it has coxd make when they are not
 //!   made yet, with how each stands, what changed in the code of its
 //!   boxes, and the names of the project's other maps (see
-//!   [`crate::stage::map::told`]); `cox://api/map`, its first map; and
+//!   [`crate::stage::plugins::map::told`]); `cox://api/map`, its first map; and
 //!   `cox://api/map/again/<name>`, the map, making again the indexes that
 //!   failed, which only a plugin's own `fetch` has done. The map comes
 //!   without its types' details: asked with `?detail=<id>`, it tells
@@ -58,23 +58,23 @@
 //! - `cox://api/activity`: what goes on in the folder, the human's
 //!   inbox: what is asked of them, what is at work and what each chat
 //!   there does now, and how many steps got done lately (see
-//!   [`crate::stage::activity`]);
+//!   [`crate::stage::plugins::activity`]);
 //!   `cox://api/activity/dismiss/<plans>` hides the plans the JSON of
 //!   `<plans>` names until their chats' agents send others, and answers
 //!   what goes on then. Only a plugin's own `fetch` has them hidden.
 //!   `cox://api/activity/fix/{"key":<key>,"repo":<repo>,"number":<n>}`
 //!   asks the chat `<key>` to fix the CI that failed on the pull request
-//!   its agent opened (see [`crate::stage::activity::fix`]), and answers
+//!   its agent opened (see [`crate::stage::plugins::activity::fix`]), and answers
 //!   what goes on then.
 //!   `cox://api/activity/resume/{"key":<key>}` asks the chat `<key>`,
 //!   whose turn was cut off, to go on from where it was (see
-//!   [`crate::stage::activity::resume`]), and answers what goes on then.
+//!   [`crate::stage::plugins::activity::resume`]), and answers what goes on then.
 //!   Only a plugin's own `fetch` has a chat sent a line, as these two do,
 //!   and a line said on a step of a plan.
 //!   `cox://api/activity/timeline/{"chat":<chat>}` tells, alone, the story
 //!   of the chat coxd keeps as `<chat>`: when it started, what it did
 //!   when, and when and how it ended (see
-//!   [`crate::stage::activity::timeline`]); and
+//!   [`crate::stage::plugins::activity::timeline`]); and
 //!   `cox://api/activity/command/{"chat":<chat>,"number":<entry>}`, a
 //!   command of the story, laid out, with what it printed.
 //! - `cox://api/triggers`: the triggers of the folder, in the order they
@@ -113,6 +113,10 @@
 //! A plugin opens a file on a tab of the stage by going to
 //! `cox://open/<path>#L<line>`, as the Map plugin does for a box's code.
 
+pub mod activity;
+pub mod commands;
+pub mod map;
+
 use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -123,7 +127,6 @@ use cox_core::address::percent_decoded;
 use coxd::host::telemetry::instruments::ADDRESS;
 use coxd::host::telemetry::{Histogram, Telemetry};
 
-use crate::stage::map;
 use coxd::kept::wiki::told as wiki;
 use coxd::reading::translate;
 
@@ -502,7 +505,7 @@ impl Plugins {
     /// fix the CI of a pull request it opened, or go on from where its turn
     /// was cut off, or to show the thread of a step, which it tells too.
     fn activity(&self, rest: &str) -> Option<serde_json::Value> {
-        use crate::stage::activity;
+        use crate::stage::plugins::activity;
         let mut open = None;
         if !rest.is_empty() {
             let (what, asked) = rest.split_once('/')?;
@@ -617,7 +620,7 @@ impl Plugins {
         let mut folders = vec![(self.root.clone(), None)];
         if self.root == home() {
             folders.extend(
-                crate::stage::activity::projects()
+                crate::stage::plugins::activity::projects()
                     .into_iter()
                     .filter(|(folder, _)| *folder != self.root)
                     .map(|(folder, name)| (folder, Some(name))),
@@ -662,7 +665,7 @@ fn is_coxs_own(name: &str) -> bool {
 /// The home, the folder of Cox's own chats: as the window tells it, or else
 /// as the settings set it.
 fn home() -> PathBuf {
-    crate::stage::activity::home()
+    crate::stage::plugins::activity::home()
         .unwrap_or_else(|| coxd::settings::home_for_chats(coxd::settings::Saved::read().home))
 }
 

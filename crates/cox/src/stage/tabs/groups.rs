@@ -9,14 +9,14 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::acting::Acting;
+use super::super::asked::acting::Acting;
 use super::tab::Kind;
 
 /// A group of the stage's tabs. They are listed in this order: the
 /// project's first, then the chats' by their keys, which no chat shown
 /// changes, as a chat's key is the same for as long as Cox runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(super) enum Group {
+pub(in crate::stage) enum Group {
     /// What the human opened for the project.
     Project,
     /// The tabs of the chat of this key.
@@ -32,7 +32,7 @@ impl Group {
 
 /// A row of the column beside the stage.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Row {
+pub(in crate::stage) enum Row {
     /// What heads a group's tabs.
     Heading(Group),
     /// The tab at this index among the stage's.
@@ -43,7 +43,7 @@ pub(super) enum Row {
 /// stage's and the chat it is of, in the order they opened: the project's
 /// group first, headed whether it has a tab or not, then each chat's that
 /// has one, and in each its tabs in the order they opened.
-pub(super) fn rows(tabs: &[(usize, Option<u64>)]) -> Vec<Row> {
+pub(in crate::stage) fn rows(tabs: &[(usize, Option<u64>)]) -> Vec<Row> {
     let mut groups: BTreeMap<Group, Vec<usize>> = BTreeMap::from([(Group::Project, Vec::new())]);
     for &(index, owner) in tabs {
         groups.entry(Group::of(owner)).or_default().push(index);
@@ -58,7 +58,7 @@ pub(super) fn rows(tabs: &[(usize, Option<u64>)]) -> Vec<Row> {
 
 /// The tabs `rows` list, by their indexes, in the order the column
 /// shows them.
-pub(super) fn listed(rows: &[Row]) -> Vec<usize> {
+pub(in crate::stage) fn listed(rows: &[Row]) -> Vec<usize> {
     rows.iter()
         .filter_map(|row| match row {
             Row::Tab(index) => Some(*index),
@@ -72,7 +72,7 @@ pub(super) fn listed(rows: &[Row]) -> Vec<usize> {
 /// human, the chat `shown` for a tab of where a chat works, unless it is
 /// one of `done`, which has no tab (see [`released`]), and the project's
 /// otherwise, as with no chat shown.
-pub(super) fn owner_of_new(
+pub(in crate::stage) fn owner_of_new(
     acting: Acting,
     shown: Option<u64>,
     kind: Kind,
@@ -90,7 +90,7 @@ pub(super) fn owner_of_new(
 /// whose agent acts works, or else the chat `shown`, as `works` has the
 /// folder of each chat of the stage, a worktree for one that works in
 /// one; or else `stage`, the stage's own folder, as with no chat shown.
-pub(super) fn folder_for_new<'a>(
+pub(in crate::stage) fn folder_for_new<'a>(
     acting: Acting,
     shown: Option<u64>,
     works: &'a HashMap<u64, PathBuf>,
@@ -160,8 +160,8 @@ mod tests {
     use super::{
         Group, Released, Row, Used, folder_for_new, listed, owner_of_new, released, rows, user_of,
     };
-    use crate::stage::acting::Acting;
-    use crate::stage::tab::Kind;
+    use crate::stage::asked::acting::Acting;
+    use crate::stage::tabs::tab::Kind;
 
     #[test]
     fn an_agent_uses_the_pages_of_its_chat_and_only_what_else_it_opened_itself() {

@@ -9,7 +9,7 @@ use gpui::{App, ClipboardItem, Context, WeakEntity, Window, div, prelude::*, rgb
 use super::hints::{Hinting, Shown, Typed};
 use super::{Opens, Page};
 use crate::stage::Tabs;
-use crate::stage::code::{Back, Forward};
+use crate::stage::files::code::{Back, Forward};
 use crate::vim::keymap::{Follow, Motion};
 use crate::vim::search::{self, Direction, Find};
 use crate::vim::{self, Address, CopyAddress, FocusField, Label, Leave, Mode, Move, Reload, hints};

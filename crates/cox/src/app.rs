@@ -40,7 +40,7 @@ use gpui::{
 };
 
 use crate::chat::launcher::CefStages;
-use crate::stage::servers::Servers;
+use crate::stage::files::servers::Servers;
 use crate::ui::icons::Icons;
 use crate::workspace::Workspace;
 use cox_browser::Cef;
@@ -247,7 +247,7 @@ impl Settings {
 
     fn parse(args: Vec<String>) -> Self {
         let mut args = args.into_iter().peekable();
-        let mut stage = crate::stage::links::ACTIVITY_URL.to_owned();
+        let mut stage = crate::stage::tabs::links::ACTIVITY_URL.to_owned();
         let mut home = None;
         let mut data = None;
         let mut behind = false;
@@ -460,8 +460,8 @@ pub fn bind_keys(cx: &mut App) {
     crate::chat::region::bind_keys(cx);
     crate::settings::view::bind_keys(cx);
     crate::chat::view::bind_keys(cx);
-    crate::stage::document::bind_keys(cx);
-    crate::stage::code::bind_keys(cx);
+    crate::stage::files::document::bind_keys(cx);
+    crate::stage::files::code::bind_keys(cx);
     crate::stage::bind_keys(cx);
     crate::stage::page::address::bind_keys(cx);
     crate::workspace::bind_keys(cx);

@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use cox::stage::document::Document;
-use cox::stage::tab::Shows as _;
+use cox::stage::files::document::Document;
+use cox::stage::tabs::tab::Shows as _;
 use cox::ui::LinkClicked;
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 use std::fmt::Write as _;
@@ -23,7 +23,7 @@ fn open<'a>(
     path: PathBuf,
     text: &str,
 ) -> (Entity<Document>, &'a mut VisualTestContext) {
-    cx.update(cox::stage::document::bind_keys);
+    cx.update(cox::stage::files::document::bind_keys);
     let text = text.to_owned();
     let (document, cx) = cx.add_window_view(|_, cx| Document::new(path, text, cx));
     cx.run_until_parked();

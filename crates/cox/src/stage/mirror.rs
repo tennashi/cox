@@ -5,6 +5,12 @@
 //! it, the mouse over it, passed on as presses of its left button, drags
 //! and the wheel, where they fall across the picture.
 
+pub mod android;
+pub mod devices;
+pub mod mac_window;
+pub mod sdk;
+pub mod windows;
+
 use std::sync::Arc;
 
 use cox_browser::pointer::{Look, Spot};
@@ -16,7 +22,7 @@ use gpui::{
 };
 
 use crate::chat::region;
-use crate::stage::pointer::paint_agent;
+use crate::stage::asked::pointer::paint_agent;
 use coxd::reading::theme::RAISED;
 
 /// How many logical pixels one line of a wheel scroll is.

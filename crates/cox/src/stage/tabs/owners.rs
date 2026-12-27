@@ -18,9 +18,10 @@ use gpui::{
     prelude::*, px,
 };
 
+use super::super::Stage;
+use super::groups;
 use super::groups::Used;
 use super::tab::{Tab, TabContent};
-use super::{Stage, groups};
 use crate::vim::hints::Hinted as _;
 
 /// What names the chats the stage's tabs are of, by their keys, as the
@@ -40,7 +41,7 @@ impl Stage {
 
     /// From now on, `wrote` tells the tree of the project's files which
     /// files the chats' agents wrote, for it to mark them in their colors.
-    pub fn set_wrote(&mut self, wrote: super::tree::Wrote, cx: &mut Context<Self>) {
+    pub fn set_wrote(&mut self, wrote: super::super::files::tree::Wrote, cx: &mut Context<Self>) {
         self.files.update(cx, |tree, _| tree.set_wrote(wrote));
     }
 
@@ -72,7 +73,7 @@ impl Stage {
 
     /// The agent of the chat acting worked on the page `page`: while that
     /// chat takes a turn, the other agents do not act on it.
-    pub(super) fn worked_on(&mut self, page: &str, cx: &App) {
+    pub(in crate::stage) fn worked_on(&mut self, page: &str, cx: &App) {
         if let Some(chat) = self.owner()
             && self.worked_on.get(page) != Some(&chat)
         {
@@ -83,7 +84,7 @@ impl Stage {
 
     /// The chat whose agent is at work on `tab`, if one is, while that
     /// chat takes a turn (see [`groups::user_of`]).
-    pub(super) fn at_work_on(&self, tab: &Tab) -> Option<u64> {
+    pub(in crate::stage) fn at_work_on(&self, tab: &Tab) -> Option<u64> {
         let used = match &tab.content {
             TabContent::Page { target, .. } => {
                 let page = target.borrow().clone();
@@ -98,7 +99,7 @@ impl Stage {
     /// Tells each chat's relay of the pages another chat's agent is at
     /// work on: the pages of the chats that take a turn, those their
     /// agents last worked on, or else opened, or the human handed them.
-    pub(super) fn relock(&self, cx: &App) {
+    pub(in crate::stage) fn relock(&self, cx: &App) {
         for (&chat, relayed) in &self.relays {
             let locked = self
                 .tabs
@@ -117,7 +118,7 @@ impl Stage {
     }
 
     /// The name of the chat `chat`, or else a name that says which.
-    pub(super) fn name_of(&self, chat: u64, cx: &App) -> SharedString {
+    pub(in crate::stage) fn name_of(&self, chat: u64, cx: &App) -> SharedString {
         self.names
             .as_ref()
             .and_then(|names| names(chat, cx))
@@ -188,7 +189,7 @@ impl Stage {
 
     /// Opens the menu of the right button on the tab at `index`, `at`
     /// where the mouse went down.
-    pub(super) fn open_tab_menu(
+    pub(in crate::stage) fn open_tab_menu(
         &mut self,
         index: usize,
         at: Point<Pixels>,
@@ -206,7 +207,7 @@ impl Stage {
     /// The menu of the right button on a tab, if it is open: the human's
     /// tab is handed to the chat shown, a chat's taken back, and another
     /// chat's shows that chat; and any tab but the last closes.
-    pub(super) fn render_tab_menu(
+    pub(in crate::stage) fn render_tab_menu(
         &self,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {

@@ -240,8 +240,8 @@ impl Sent {
         match self {
             Self::Copy => Box::new(crate::ui::Copy),
             Self::AddToChat => Box::new(crate::chat::hand::AddToChat),
-            Self::Back => Box::new(crate::stage::code::Back),
-            Self::Forward => Box::new(crate::stage::code::Forward),
+            Self::Back => Box::new(crate::stage::files::code::Back),
+            Self::Forward => Box::new(crate::stage::files::code::Forward),
             Self::Visual => Box::new(Visual),
             Self::VisualCharacters => Box::new(VisualCharacters),
             Self::Definition => Box::new(Definition),

@@ -8,13 +8,13 @@
 //! short one does, each with its number beside it, in colors as its syntax
 //! says, when its language is one the editor knows (see
 //! [`cox_editor::language`]). It follows the file as it changes (see
-//! [`crate::stage::follow`]), and parses it again in the background, keeping its
+//! [`crate::stage::files::follow`]), and parses it again in the background, keeping its
 //! colors until then. The wheel scrolls it down and across, and a drag
 //! selects text to copy: a double click selects a word, and a triple click
 //! a line.
 //!
 //! When the editor knows a server for the file's language, the tab asks
-//! the project's (see [`crate::stage::servers`]) what the code means. The mouse
+//! the project's (see [`crate::stage::files::servers`]) what the code means. The mouse
 //! resting on a name shows what the server says of it, its type and its
 //! documentation (see [`hover`]). A click on a name with Command held, or
 //! Control off macOS, goes to where the name is defined, and the menu of
@@ -68,9 +68,9 @@ use gpui::{
 };
 
 use crate::chat::region::{self, Described};
-use crate::stage::follow::{self, Follows};
-use crate::stage::servers::{LanguageServer, Servers};
-use crate::stage::tab::{self, Shows, ShowsFile};
+use crate::stage::files::follow::{self, Follows};
+use crate::stage::files::servers::{LanguageServer, Servers};
+use crate::stage::tabs::tab::{self, Shows, ShowsFile};
 use crate::ui::drag::{self, Dragging, Drags};
 use crate::ui::selected::{self, Selected};
 use crate::ui::{Copy, LinkClicked};

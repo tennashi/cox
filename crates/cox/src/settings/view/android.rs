@@ -1,6 +1,6 @@
 //! Android on the settings screen: which SDK Cox runs the emulator and
 //! `adb` of, and which folder it reads the virtual devices from (see
-//! [`crate::stage::sdk`]).
+//! [`crate::stage::mirror::sdk`]).
 //!
 //! `SDK` lists every SDK found on this machine, a row each with the
 //! versions of its emulator and its `adb`, the one in use lit, and under
@@ -30,7 +30,7 @@ use serde_json::Value;
 use super::form::{self, Tone};
 use super::registry::{self, Shown};
 use super::words::{Part, Words};
-use crate::stage::sdk;
+use crate::stage::mirror::sdk;
 use crate::ui::button::Kind;
 use crate::vim::hints::Hinted as _;
 use coxd::host::paths::shortened;

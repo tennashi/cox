@@ -25,10 +25,10 @@ use gpui::{
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::chat::region::{self, Described};
+use crate::stage::asked::pointer;
 use crate::stage::look::{Bgra, Pictured, Pictures};
 use crate::stage::mirror::{Display, Mirrored, Press, Screen, Touched, pass_on, scaled};
-use crate::stage::pointer;
-use crate::stage::tab::Shows;
+use crate::stage::tabs::tab::Shows;
 use crate::ui::button::{Kind, button};
 use crate::vim::hints::Hinted as _;
 use coxd::reading::theme::{BORDER, DIM, FAILED, FOREGROUND, RAISED};
@@ -127,7 +127,8 @@ impl Android {
     /// Starts the device's emulator as `boot` says, or reaches it if it
     /// runs.
     pub fn open(&mut self, boot: Boot, cx: &mut Context<Self>) {
-        let (device, events) = Device::open(crate::stage::sdk::emulator(), &self.name, boot);
+        let (device, events) =
+            Device::open(crate::stage::mirror::sdk::emulator(), &self.name, boot);
         self.device = Some(device);
         self.screen.ask_again();
         self.hearing = Some(Self::hear(events, cx));
@@ -537,7 +538,7 @@ fn clicks(lines: f32) -> i32 {
 
 /// The tab of the device `name`, kept for a closed chat's stage, opens
 /// again reaching its emulator if it runs, and else waits to be started.
-pub(super) fn reopened(name: String, cx: &mut App) -> Entity<Android> {
+pub(in crate::stage) fn reopened(name: String, cx: &mut App) -> Entity<Android> {
     let running = cox_android::running::of(&name).is_some();
     cx.new(|cx| Android::new(name, running.then(Boot::default), cx))
 }

@@ -3,7 +3,7 @@
 //! conversation. The agent opens it with Cox's tool for that (see
 //! [`coxd::agent::mcp`]).
 //!
-//! The tab follows the file as it changes (see [`crate::stage::follow`]). The
+//! The tab follows the file as it changes (see [`crate::stage::files::follow`]). The
 //! human selects and copies its text
 //! as in the conversation, and a click on a link asks for the link to open
 //! on the stage.
@@ -19,9 +19,9 @@ use gpui::{
 };
 
 use crate::chat::region::{self, Described};
-use crate::stage::follow::{self, Follows};
-use crate::stage::tab::{Shows, ShowsFile, TabContent};
-use crate::stage::tree;
+use crate::stage::files::follow::{self, Follows};
+use crate::stage::files::tree;
+use crate::stage::tabs::tab::{Shows, ShowsFile, TabContent};
 use crate::ui::drag::{self, Dragging, Drags};
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::markdown::{self, Block};

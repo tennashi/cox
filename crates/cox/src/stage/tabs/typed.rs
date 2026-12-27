@@ -6,13 +6,13 @@
 
 use std::path::{Path, PathBuf};
 
-use super::page::address::Address;
+use super::super::page::address::Address;
 use coxd::host::home::expanded;
 use coxd::settings::SearchEngine;
 
 /// What a line typed in the menu opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum Typed {
+pub(in crate::stage) enum Typed {
     /// A page, or words to search for with the engine the settings name.
     Web(Address),
     /// A file, at this absolute path.
@@ -24,7 +24,7 @@ pub(super) enum Typed {
 impl Typed {
     /// What Enter does with it, for the menu to say, searching with
     /// `engine`.
-    pub(super) fn said(&self, engine: &SearchEngine) -> String {
+    pub(in crate::stage) fn said(&self, engine: &SearchEngine) -> String {
         match self {
             Self::Web(address) => address.said(engine),
             Self::File(path) => format!("Open the file {}", path.display()),
@@ -39,7 +39,7 @@ impl Typed {
 /// again, when it has no space and a `/`, as `src/main.rs`, or else a
 /// search for the words [`Address`] found. A line that starts with `!`
 /// runs the rest as a command, whatever else it is. Blank is nothing.
-pub(super) fn typed(line: &str, cwd: &Path) -> Option<Typed> {
+pub(in crate::stage) fn typed(line: &str, cwd: &Path) -> Option<Typed> {
     let line = line.trim();
     if line.is_empty() {
         return None;

@@ -2,7 +2,7 @@
 //! Android Studio's Device Manager lists them, for the human to run one
 //! on the stage: each with the name they gave it, the phone it is made
 //! as, the Android it runs, its display, and whether it runs, which a
-//! click opens on a tab of its own (see [`crate::stage::android`]), stops,
+//! click opens on a tab of its own (see [`crate::stage::mirror::android`]), stops,
 //! or starts from nothing (Cold boot) or with its data taken away (Wipe
 //! data, which asks first). Making, changing and deleting a device are
 //! Android Studio's: one it makes shows here as it is made.
@@ -22,10 +22,10 @@ use gpui::{
     px, rgb,
 };
 
-use crate::stage::heading::{INSET, body, card, heading, note, parted};
 use crate::stage::look::{Tellings, Tells};
-use crate::stage::sdk;
-use crate::stage::tab::Shows;
+use crate::stage::mirror::sdk;
+use crate::stage::tabs::heading::{INSET, body, card, heading, note, parted};
+use crate::stage::tabs::tab::Shows;
 use crate::ui::button::{self, Kind};
 use crate::vim::hints::Hinted as _;
 use coxd::host::paths::shortened;

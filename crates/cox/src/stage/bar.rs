@@ -17,11 +17,12 @@ use gpui::{
     deferred, div, prelude::*, px, rgb,
 };
 
-use super::code::Code;
+use super::Stage;
+use super::files::code::Code;
 use super::plugins::Plugin;
-use super::tab::{Tab, TabContent};
-use super::typed::{Typed, typed};
-use super::{Stage, groups};
+use super::tabs::groups;
+use super::tabs::tab::{Tab, TabContent};
+use super::tabs::typed::{Typed, typed};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::input::{LineInput, Submitted};
 use crate::ui::tip;
@@ -630,7 +631,7 @@ pub(super) fn count_changes(cx: &mut Context<Stage>) -> Task<()> {
                     .spawn(async move {
                         let checkouts = crate::workspace::stages::checkouts::read(&cwd);
                         let owned = owned(&cwd);
-                        let waiting = super::activity::waiting(&cwd);
+                        let waiting = super::plugins::activity::waiting(&cwd);
                         let compared = |name: Option<&str>| {
                             let (_, base) = seen
                                 .compared

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
-use cox::stage::tree::{Chosen, FileAt, Root, Tree, Wrote};
+use cox::stage::files::tree::{Chosen, FileAt, Root, Tree, Wrote};
 use cox_core::tabs::{KeptTab, OnBranch};
 use cox_git::changes::How;
 use git::git;

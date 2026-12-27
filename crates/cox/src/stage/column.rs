@@ -1,5 +1,5 @@
 //! The column along the left of the stage, under its bar: the tabs that
-//! are not views of the project, in their groups (see [`super::groups`]),
+//! are not views of the project, in their groups (see [`super::tabs::groups`]),
 //! the project's first, then each chat's, headed by the chat's name, in
 //! an order that the chat shown does not change, and in each group one
 //! under another in the order they were opened. Each tab has an icon of
@@ -23,9 +23,9 @@ use gpui::{
     SharedString, Stateful, StyledImage, Window, div, img, prelude::*, px, rgb, rgba,
 };
 
-use super::groups::{Group, Row};
-use super::owners::ShowChat;
-use super::tab::{Place, Tab, TabContent};
+use super::tabs::groups::{Group, Row};
+use super::tabs::owners::ShowChat;
+use super::tabs::tab::{Place, Tab, TabContent};
 use super::{Stage, TITLE_LENGTH};
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, icon};
@@ -217,7 +217,7 @@ impl Stage {
         cx: &mut Context<Self>,
     ) -> Vec<AnyElement> {
         let listed = self.column_rows(cx);
-        let rest = super::groups::listed(&listed);
+        let rest = super::tabs::groups::listed(&listed);
         let shown = self.tabs.shown_index();
         let picked = self
             .column

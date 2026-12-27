@@ -33,7 +33,7 @@ impl Workspace {
             chat_folded: self.is_folded(),
             column_folded: crate::stage::tabs_folded(cx),
             beside: if beside {
-                crate::stage::tree::WIDTH
+                crate::stage::files::tree::WIDTH
             } else {
                 0.
             },

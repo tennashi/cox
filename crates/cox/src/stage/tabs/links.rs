@@ -17,12 +17,12 @@ use cox_core::tabs::{Lines, OnBranch};
 use gpui::{App, Context, EventEmitter, Focusable as _, Subscription, Window, prelude::*};
 
 use crate::stage::Stage;
-use crate::stage::changes::{self, Changes, CompareWith, ShowTurn};
-use crate::stage::code::Code;
-use crate::stage::document::Document;
+use crate::stage::files::changes::{self, Changes, CompareWith, ShowTurn};
+use crate::stage::files::code::Code;
+use crate::stage::files::document::Document;
+use crate::stage::files::tree::{self, Chosen, Unchosen};
 use crate::stage::flow::{self, Flow};
-use crate::stage::tab::{Kind, ShowsFile, Tab, TabContent};
-use crate::stage::tree::{self, Chosen, Unchosen};
+use crate::stage::tabs::tab::{Kind, ShowsFile, Tab, TabContent};
 use crate::ui::LinkClicked;
 use crate::ui::markdown::FileLink;
 use coxd::host::home::{expanded_in, home};
@@ -36,7 +36,7 @@ impl Stage {
     /// `lines` if any: on the tab that shows it already in the group a
     /// new one would be in (see [`Stage::owner_for`]), or a new one, so
     /// that each chat has its own tab of a file.
-    pub(super) fn show_file<T: ShowsFile>(
+    pub(in crate::stage) fn show_file<T: ShowsFile>(
         &mut self,
         path: PathBuf,
         text: &str,
@@ -68,7 +68,7 @@ impl Stage {
 
     /// Puts a tab showing the file at `path`, which says `text`, as a `T`
     /// shows it, at `lines` if any, after the others, shown if `show` is.
-    pub(super) fn push_file<T: ShowsFile>(
+    pub(in crate::stage) fn push_file<T: ShowsFile>(
         &mut self,
         path: PathBuf,
         text: &str,
@@ -144,7 +144,7 @@ impl Stage {
 
     /// Puts a tab showing the file at `path` of the branch `on`, read from
     /// Git, at `lines` if any, after the others, shown if `show` is.
-    pub(super) fn push_branch_file(
+    pub(in crate::stage) fn push_branch_file(
         &mut self,
         path: PathBuf,
         on: OnBranch,
@@ -218,7 +218,12 @@ impl Stage {
     /// Shows the human the page at `url`, as the agent of the chat acting
     /// asked: on the tab of that chat that shows it already, loaded
     /// again, as its files may have changed, or a new one of the chat's.
-    pub(super) fn show_page(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::stage) fn show_page(
+        &mut self,
+        url: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let owner = self.owner();
         let showing = self.tabs.iter().position(|tab| {
             tab.owner == owner
@@ -259,7 +264,7 @@ impl Stage {
     /// its tab: as Markdown if it is a Markdown file and no lines are
     /// given, and as it is written otherwise. Opens nothing if the file
     /// cannot be read.
-    pub(super) fn open_path(
+    pub(in crate::stage) fn open_path(
         &mut self,
         path: &Path,
         lines: Option<Lines>,
@@ -296,7 +301,7 @@ impl Stage {
 
     /// Puts the tab of a file not chosen yet after the others, shown if
     /// `show` is.
-    pub(super) fn push_files(&mut self, show: bool, cx: &mut Context<Self>) {
+    pub(in crate::stage) fn push_files(&mut self, show: bool, cx: &mut Context<Self>) {
         let unchosen = cx.new(Unchosen::new);
         let changes = cx.observe(&unchosen, |stage, _, cx| stage.changed(cx));
         self.push(TabContent::Files(unchosen), changes, None, show, cx);
@@ -305,7 +310,7 @@ impl Stage {
     /// Shows the file the human chose on the tree: on the tab of a file
     /// shown, if it is in the group a new one would be in, unless they
     /// asked for a tab of its own; or else on a tab of its own.
-    pub(super) fn open_chosen(
+    pub(in crate::stage) fn open_chosen(
         &mut self,
         chosen: &Chosen,
         window: &mut Window,
@@ -408,7 +413,7 @@ impl Stage {
     /// project's directories, on the project's view of what changed, in
     /// that checkout, when it is asked for in the human's sight (see
     /// [`ChangesAt`]).
-    pub(super) fn show_changes(
+    pub(in crate::stage) fn show_changes(
         &mut self,
         folder: PathBuf,
         window: &mut Window,
@@ -479,7 +484,7 @@ impl Stage {
     /// `folder` after the others, in the checkouts `checkouts` choose, or
     /// on the branches `branches` choose (see [`Changes::choosing`]), shown
     /// if `show` is.
-    pub(super) fn push_changes(
+    pub(in crate::stage) fn push_changes(
         &mut self,
         folder: PathBuf,
         checkouts: Vec<coxd::project::repositories::Chosen>,
@@ -522,7 +527,7 @@ impl Stage {
     /// at `fragment`, `#` and what follows, when one is given: on the tab
     /// that shows the page, wherever it has gone, which goes to the
     /// fragment, or a new one, with the keyboard in it.
-    pub(super) fn show_plugin(
+    pub(in crate::stage) fn show_plugin(
         &mut self,
         name: &str,
         fragment: &str,
@@ -554,7 +559,7 @@ impl Stage {
     /// ids, and last a node or a function chosen there, or at its top, as
     /// the agent asks: on the Map page's tab, or a new one, with the
     /// keyboard in it.
-    pub(super) fn show_map_at(
+    pub(in crate::stage) fn show_map_at(
         &mut self,
         map: Option<&str>,
         at: &[String],
@@ -567,7 +572,7 @@ impl Stage {
     /// Shows the trace of the project named `trace`, at `step`, a step's
     /// number, or as the page opens it when none, as the agent asks: on
     /// the Map page's tab, or a new one, with the keyboard in it.
-    pub(super) fn show_trace_at(
+    pub(in crate::stage) fn show_trace_at(
         &mut self,
         trace: &str,
         step: Option<usize>,
@@ -581,7 +586,7 @@ impl Stage {
     /// item's id, a situation or a cell, or at its top when none, as the
     /// agent asks: on the Map page's tab, or a new one, with the
     /// keyboard in it.
-    pub(super) fn show_contract_at(
+    pub(in crate::stage) fn show_contract_at(
         &mut self,
         contract: &str,
         at: Option<&str>,
@@ -613,7 +618,7 @@ pub fn map_url(map: Option<&str>, at: &[String]) -> String {
 
 /// The page of [`HASHED`] `url` links to, and where on it, its hash, if
 /// it links to one.
-pub(super) fn page_linked(url: &str) -> Option<(&'static str, String)> {
+pub(in crate::stage) fn page_linked(url: &str) -> Option<(&'static str, String)> {
     let url = crate::stage::plugins::moved(url);
     HASHED.iter().find_map(|page| {
         url.strip_prefix("cox://")?
@@ -706,7 +711,7 @@ impl Stage {
     /// Puts a tab showing the flow of the tool call `call` after the
     /// others, shown if `show` is. A click on a step opens the file it is
     /// taken in, at its line.
-    pub(super) fn push_flow(
+    pub(in crate::stage) fn push_flow(
         &mut self,
         call: String,
         show: bool,

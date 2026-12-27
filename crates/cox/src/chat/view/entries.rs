@@ -25,7 +25,7 @@ use gpui::{AnyElement, Context, FontWeight, SharedString, Stateful, div, prelude
 use cox_core::entry::{MediaKind, Revision, StepsDone};
 
 use crate::chat::view::ChatView;
-use crate::stage::commands;
+use crate::stage::plugins::commands;
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::markdown;
 use crate::ui::text::Writer;
@@ -1628,7 +1628,10 @@ fn render_commits(
             .child(
                 div()
                     .flex_shrink_0()
-                    .child(crate::stage::changes::counts(commit.added, commit.removed)),
+                    .child(crate::stage::files::changes::counts(
+                        commit.added,
+                        commit.removed,
+                    )),
             )
             .on_hint_click(cx.listener(move |view, _, window, cx| {
                 if let Some(stage) = view.stage() {
@@ -2481,7 +2484,7 @@ impl PageShown {
     /// What `entry` keeps of a page the agent showed, if it is of one:
     /// the one place that says what each such page goes by.
     fn of(entry: &Entry) -> Option<Self> {
-        use crate::stage::links;
+        use crate::stage::tabs::links;
         use crate::ui::icons::Icon;
         Some(match entry {
             Entry::MapShown { map, at } => {
@@ -2982,7 +2985,7 @@ fn render_diff(path: &str, lines: &[Line], writer: &mut Writer) -> gpui::Div {
                         .text_color(rgb(DIM))
                         .child(writer.plain(path, "\n")),
                 )
-                .child(crate::stage::changes::counts(added, removed)),
+                .child(crate::stage::files::changes::counts(added, removed)),
         )
         .children(lines.iter().map(|line| render_line(line, writer)))
 }

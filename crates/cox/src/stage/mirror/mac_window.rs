@@ -23,10 +23,10 @@ use gpui::{
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::chat::region::{self, Described};
+use crate::stage::asked::pointer;
 use crate::stage::look::{Bgra, Pictured, Pictures};
 use crate::stage::mirror::{Display, Mirrored, Screen, scaled};
-use crate::stage::pointer;
-use crate::stage::tab::Shows;
+use crate::stage::tabs::tab::Shows;
 use crate::ui::button::{Kind, button};
 use crate::vim::hints::Hinted as _;
 use coxd::agent::mcp::MacAct;
@@ -541,7 +541,7 @@ impl Render for MacWindow {
 
 /// The tab of the window of `app` titled `title`, kept for a closed chat's
 /// stage, which opens again on that window if it is open.
-pub(super) fn reopened(app: String, title: String, cx: &mut App) -> Entity<MacWindow> {
+pub(in crate::stage) fn reopened(app: String, title: String, cx: &mut App) -> Entity<MacWindow> {
     cx.new(|cx| {
         let mut tab = MacWindow::waiting(app, title, cx);
         tab.find(cx);

@@ -54,7 +54,7 @@ use self::grid::{Grid, Laid, whole_cells};
 use self::keys::{key_bytes, pasted};
 use crate::chat::region::{self, Described};
 use crate::stage::look::{self, Looks};
-use crate::stage::tab::Shows;
+use crate::stage::tabs::tab::Shows;
 use crate::ui::Copy;
 use crate::ui::drag::{self, Dragging, Drags};
 use crate::ui::ellipsis::ellipsis;

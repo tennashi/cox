@@ -1,7 +1,7 @@
 //! A tab of the stage listing the windows of the Mac's other apps, for the
 //! human to show one on the stage, as the agent tries out an app it makes:
 //! each by its app and its title, which a click shows on a tab of its own
-//! (see [`crate::stage::mac_window`]), or brings to the front, to use the
+//! (see [`crate::stage::mirror::mac_window`]), or brings to the front, to use the
 //! window itself. Over them, the tab asks the human to allow Cox to record
 //! the screen, which macOS asks of it for the pictures and the titles.
 //!
@@ -17,9 +17,9 @@ use gpui::{
     div, prelude::*, px, rgb,
 };
 
-use crate::stage::heading::{INSET, TEXT_INSET, body, card, heading, note, parted};
 use crate::stage::look::{Tellings, Tells};
-use crate::stage::tab::Shows;
+use crate::stage::tabs::heading::{INSET, TEXT_INSET, body, card, heading, note, parted};
+use crate::stage::tabs::tab::Shows;
 use crate::ui::button::{Kind, button};
 use crate::vim::hints::Hinted as _;
 use coxd::reading::theme::{ASKING, DIM, FAILED, FAINT, FOREGROUND};

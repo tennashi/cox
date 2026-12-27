@@ -23,7 +23,7 @@
 //! directories, each a repository (see [`coxd::project::repositories`]). The tree
 //! of such a folder shows one of them at a time, in one of its checkouts,
 //! which the human chooses above it, as the tab of what changed chooses
-//! (see [`crate::stage::chooser`]): the directories by their names, and,
+//! (see [`crate::stage::files::chooser`]): the directories by their names, and,
 //! for a directory with more than its own checkout,
 //! a menu of its checkouts, its own first, then its worktrees, each by
 //! its branch, then its branches no checkout has. The files of such a
@@ -60,10 +60,10 @@ use gpui::{
     Global, ScrollHandle, Stateful, Task, Window, div, prelude::*, px, rgb,
 };
 
-use crate::stage::chooser::{
+use crate::stage::files::chooser::{
     self, Chip, Chooser, Menus, checkout_button, checkouts_menu, chips, under,
 };
-use crate::stage::tab::Shows;
+use crate::stage::tabs::tab::Shows;
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::tip;

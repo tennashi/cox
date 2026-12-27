@@ -17,19 +17,19 @@ use gpui::{
     Subscription,
 };
 
-use super::android::Android;
-use super::changes::Changes;
-use super::code::Code;
-use super::devices::Devices;
-use super::diagram::Diagram;
-use super::document::Document;
-use super::flow::Flow;
-use super::mac_window::MacWindow;
-use super::page::Page;
-use super::playground::Playground;
-use super::terminal::Terminal;
-use super::tree::{FileAt, Unchosen};
-use super::windows::Windows;
+use super::super::diagram::Diagram;
+use super::super::files::changes::Changes;
+use super::super::files::code::Code;
+use super::super::files::document::Document;
+use super::super::files::tree::{FileAt, Unchosen};
+use super::super::flow::Flow;
+use super::super::mirror::android::Android;
+use super::super::mirror::devices::Devices;
+use super::super::mirror::mac_window::MacWindow;
+use super::super::mirror::windows::Windows;
+use super::super::page::Page;
+use super::super::playground::Playground;
+use super::super::terminal::Terminal;
 use crate::ui::LinkClicked;
 use cox_browser::TargetId;
 use coxd::programs::terminal::Program;
@@ -46,7 +46,7 @@ pub trait Shows: Render + Focusable + 'static {
 /// What a tab showing a file shows, as Markdown or as it is written: the
 /// stage shows a file the same way whichever it is, on the tab showing it
 /// already or a new one, and opens the links clicked in it.
-pub(super) trait ShowsFile: Shows + EventEmitter<LinkClicked> {
+pub(in crate::stage) trait ShowsFile: Shows + EventEmitter<LinkClicked> {
     /// A tab showing the file at `path`, an absolute path, which says
     /// `text`, at `lines` if it shows lines, for a chat working in `cwd`.
     fn open(
@@ -77,25 +77,25 @@ pub(super) trait ShowsFile: Shows + EventEmitter<LinkClicked> {
 }
 
 /// A tab, and what it shows.
-pub(super) struct Tab {
+pub(in crate::stage) struct Tab {
     /// Its name on the stage, which it keeps as what it shows changes.
-    pub(super) id: TabId,
-    pub(super) content: TabContent,
+    pub(in crate::stage) id: TabId,
+    pub(in crate::stage) content: TabContent,
     /// The group it is in: the chat it is of, by its key, or `None` for
     /// the project's (see [`super::groups`]).
-    pub(super) owner: Option<u64>,
+    pub(in crate::stage) owner: Option<u64>,
     /// The chat whose agent opened it, since the stage was made: not
     /// the human while that chat was shown, and not Cox as it opened
     /// again what the stage had.
-    pub(super) opened_by: Option<u64>,
+    pub(in crate::stage) opened_by: Option<u64>,
     /// Redraws the tab as the title of what it shows changes.
-    pub(super) _changes: Subscription,
+    pub(in crate::stage) _changes: Subscription,
     /// Opens the tabs that what it shows asks for, if it asks for any.
-    pub(super) _opens: Option<Subscription>,
+    pub(in crate::stage) _opens: Option<Subscription>,
 }
 
 /// What a tab shows, by kind.
-pub(super) enum TabContent {
+pub(in crate::stage) enum TabContent {
     Page {
         page: Entity<Page>,
         /// The page's id, which the relay names it by.
@@ -118,7 +118,7 @@ pub(super) enum TabContent {
 
 /// Whose a tab is by what it shows, as the human opens it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Kind {
+pub(in crate::stage) enum Kind {
     /// Of where a chat works, as a file or a terminal: the chat's shown
     /// as it opens, and another chat's is another tab.
     OfWork,
@@ -129,7 +129,7 @@ pub(super) enum Kind {
 /// Where what a tab of where a chat works shows is, which tells the
 /// checkout it is in.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Place {
+pub(in crate::stage) enum Place {
     /// A file on disk, or the folder a program runs in.
     At(PathBuf),
     /// A file of a branch no checkout has, read from Git.
@@ -183,27 +183,27 @@ impl TabContent {
     }
 
     /// The name the tab goes by.
-    pub(super) fn title(&self, cx: &App) -> String {
+    pub(in crate::stage) fn title(&self, cx: &App) -> String {
         self.shows().title(cx)
     }
 
     /// The tab as it is kept.
-    pub(super) fn kept(&self, cx: &App) -> KeptTab {
+    pub(in crate::stage) fn kept(&self, cx: &App) -> KeptTab {
         self.shows().kept(cx)
     }
 
     /// Where the keyboard goes in the tab.
-    pub(super) fn focus_handle(&self, cx: &App) -> FocusHandle {
+    pub(in crate::stage) fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.shows().focus_handle(cx)
     }
 
     /// The view the tab draws.
-    pub(super) fn view(&self) -> AnyView {
+    pub(in crate::stage) fn view(&self) -> AnyView {
         self.shows().view()
     }
 
     /// Whose the tab is by what it shows (see [`Kind`]).
-    pub(super) fn kind(&self) -> Kind {
+    pub(in crate::stage) fn kind(&self) -> Kind {
         match self {
             Self::Document(_)
             | Self::Code(_)
@@ -224,7 +224,7 @@ impl TabContent {
     /// Where what the tab shows is: the file it shows, or the folder its
     /// terminal or its playground runs in; none for a tab of another
     /// kind, and for a file not chosen yet.
-    pub(super) fn place(&self, cx: &App) -> Option<Place> {
+    pub(in crate::stage) fn place(&self, cx: &App) -> Option<Place> {
         match self {
             Self::Terminal(terminal) => Some(Place::At(terminal.read(cx).cwd().to_owned())),
             Self::Playground(playground) => Some(Place::At(playground.read(cx).cwd().to_owned())),
@@ -238,12 +238,12 @@ impl TabContent {
     /// Whether it is the tab of a file, which the tree of the project's
     /// files is drawn beside: a file shown as Markdown or as it is
     /// written, or one not chosen yet.
-    pub(super) fn is_file(&self) -> bool {
+    pub(in crate::stage) fn is_file(&self) -> bool {
         matches!(self, Self::Document(_) | Self::Code(_) | Self::Files(_))
     }
 
     /// The file the tab shows, if it shows one, on disk or of a branch.
-    pub(super) fn file(&self, cx: &App) -> Option<FileAt> {
+    pub(in crate::stage) fn file(&self, cx: &App) -> Option<FileAt> {
         match self {
             Self::Document(document) => Some(FileAt {
                 path: document.read(cx).path().to_owned(),
@@ -268,7 +268,7 @@ impl TabContent {
     }
 
     /// The page the tab shows, if it shows one.
-    pub(super) fn page(&self) -> Option<&Entity<Page>> {
+    pub(in crate::stage) fn page(&self) -> Option<&Entity<Page>> {
         match self {
             Self::Page { page, .. } => Some(page),
             Self::Document(_)
@@ -288,12 +288,12 @@ impl TabContent {
 
     /// The icon of the site of the page the tab shows, once the site gave
     /// one.
-    pub(super) fn favicon(&self, cx: &App) -> Option<Arc<Image>> {
+    pub(in crate::stage) fn favicon(&self, cx: &App) -> Option<Arc<Image>> {
         self.page()?.read(cx).favicon().cloned()
     }
 
     /// Whether it is a terminal where a command of the agent's ended.
-    pub(super) fn is_agents_ended(&self, cx: &App) -> bool {
+    pub(in crate::stage) fn is_agents_ended(&self, cx: &App) -> bool {
         match self {
             Self::Terminal(terminal) => {
                 let terminal = terminal.read(cx);

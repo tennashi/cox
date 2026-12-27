@@ -1,8 +1,8 @@
 //! The chooser of the repositories of a project's folder and of their
 //! checkouts (see [`coxd::project::repositories`]), one kind wherever it is drawn:
 //! under the heading of the tab of what changed (see
-//! [`crate::stage::changes`]), and above the tree of the files (see
-//! [`crate::stage::tree`]). The repositories are side by side, each by
+//! [`crate::stage::files::changes`]), and above the tree of the files (see
+//! [`crate::stage::files::tree`]). The repositories are side by side, each by
 //! its name, with what its checkout shown goes by, the one shown marked;
 //! under them, a button saying what the checkout shown goes by opens the
 //! menu of its checkouts, its own first, each with where it is, marked

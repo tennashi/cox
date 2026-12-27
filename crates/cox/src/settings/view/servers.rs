@@ -6,7 +6,7 @@
 //! Whether Cox starts a server is its switch, which the file keeps,
 //! leaving what else it says of the server (see [`Listing::turn_off`]).
 //! `BINARY` lists the programs of the server on this machine and the one
-//! Cox gets (see [`crate::stage::servers::binary`]), and a click on one
+//! Cox gets (see [`crate::stage::files::servers::binary`]), and a click on one
 //! has it run from then on (see [`coxd::programs::binaries::choose`]).
 //!
 //! `Override` holds the command the human writes for a server, on one
@@ -29,8 +29,8 @@ use gpui::{
 use super::form;
 use super::registry::{self, Item, Registered, Registry, Selection, Switch};
 use super::words::{Part, Words};
-use crate::stage::servers;
-use crate::stage::servers::listing::{self, Listing, Named};
+use crate::stage::files::servers;
+use crate::stage::files::servers::listing::{self, Listing, Named};
 use crate::ui::button::Kind;
 use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::vim::hints::Hinted as _;

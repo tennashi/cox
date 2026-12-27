@@ -17,7 +17,7 @@ use std::sync::Mutex;
 pub use coxd::chats::activity::{Chat, Of, OfCommand, Open, Pull, Say, Told, dismiss};
 use serde_json::Value;
 
-use crate::stage::commands;
+use crate::stage::plugins::commands;
 
 /// How the chats stood when the window last told.
 static TOLD: Mutex<Option<Told>> = Mutex::new(None);
