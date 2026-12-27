@@ -834,6 +834,9 @@ fn describe_entry(entry: &Entry) -> String {
                 cox_core::entry::WokenBy::Chats { chats, .. } => {
                     format!("what happened in {chats} of the chats")
                 }
+                cox_core::entry::WokenBy::Start { chats, .. } => {
+                    format!("Cox starting again, on {chats} of the chats")
+                }
             };
             format!("wake, by {by}: {}", text_of(&wake.line))
         }

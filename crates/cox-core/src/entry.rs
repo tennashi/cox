@@ -299,6 +299,16 @@ pub enum WokenBy {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         named: Vec<String>,
     },
+    /// Cox started again, and has it told, by itself, of `chats` of the
+    /// human's chats that stopped as the last Cox went, to get them
+    /// going again: each `named` as a wake on the chats names them, in
+    /// the order the wake's line tells them.
+    Start {
+        #[serde(default)]
+        chats: usize,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        named: Vec<String>,
+    },
 }
 
 /// A chat as a wake on the chats names it to the human: its title, and
@@ -313,8 +323,8 @@ pub fn chat_named(title: &str, project: Option<&str>) -> String {
 
 impl WokenBy {
     /// What woke it, as the rows of a wake label it: the schedule's name,
-    /// `Booked` and what it booked the wake for, or `Chats` and how many
-    /// chats it tells of.
+    /// `Booked` and what it booked the wake for, or `Chats` or `Start`
+    /// and how many chats it tells of.
     #[must_use]
     pub fn label(&self) -> String {
         match self {
@@ -323,8 +333,32 @@ impl WokenBy {
                 Some((cut, _)) => format!("Booked · {}…", why[..cut].trim_end()),
                 None => format!("Booked · {why}"),
             },
-            Self::Chats { chats: 1, .. } => "Chats · 1 chat".to_owned(),
-            Self::Chats { chats, .. } => format!("Chats · {chats} chats"),
+            Self::Chats { chats, .. } | Self::Start { chats, .. } => {
+                format!("{} · {}", self.source(), chats_counted(*chats))
+            }
+        }
+    }
+
+    /// What kind of thing woke it, as its rows say first.
+    #[must_use]
+    pub const fn source(&self) -> &'static str {
+        match self {
+            Self::Schedule { .. } => "Schedule",
+            Self::Booked { .. } => "Booked",
+            Self::Chats { .. } => "Chats",
+            Self::Start { .. } => "Start",
+        }
+    }
+
+    /// What its rows show beside its source: the schedule's name, what
+    /// it booked the wake for, on one line, or how many chats it tells
+    /// of.
+    #[must_use]
+    pub fn name(&self) -> String {
+        match self {
+            Self::Schedule { name } => name.clone(),
+            Self::Booked { why } => why.replace('\n', " "),
+            Self::Chats { chats, .. } | Self::Start { chats, .. } => chats_counted(*chats),
         }
     }
 
@@ -338,11 +372,11 @@ impl WokenBy {
     }
 
     /// What its wake is of, in one line, when what woke it says: for one
-    /// on the chats, the first of them as it names them, and how many
-    /// more, as `Cart total check (shop) · 2 more`.
+    /// on the chats, or on a start, the first of them as it names them,
+    /// and how many more, as `Cart total check (shop) · 2 more`.
     #[must_use]
     pub fn line(&self) -> Option<String> {
-        let Self::Chats { named, .. } = self else {
+        let (Self::Chats { named, .. } | Self::Start { named, .. }) = self else {
             return None;
         };
         let first = named.first()?;
@@ -350,6 +384,14 @@ impl WokenBy {
             0 => first.clone(),
             more => format!("{first} · {more} more"),
         })
+    }
+}
+
+/// How many chats a wake tells of, in words.
+fn chats_counted(chats: usize) -> String {
+    match chats {
+        1 => "1 chat".to_owned(),
+        chats => format!("{chats} chats"),
     }
 }
 
@@ -1366,6 +1408,52 @@ mod tests {
         assert_eq!(asks.line(), None);
         assert!(booked.may_be_quiet());
         assert_eq!(serde_json::from_value::<Entry>(written).unwrap(), wake);
+    }
+
+    #[test]
+    fn a_wake_on_a_start_says_how_many_chats_it_tells_of_and_names_them() {
+        let start = WokenBy::Start {
+            chats: 2,
+            named: vec![
+                chat_named("Cart total check", Some("shop")),
+                "Notes".to_owned(),
+            ],
+        };
+        assert_eq!(
+            serde_json::to_value(&start).unwrap(),
+            serde_json::json!({"start": {"chats": 2, "named": [
+                "Cart total check (shop)", "Notes",
+            ]}})
+        );
+        assert_eq!(start.label(), "Start · 2 chats");
+        assert_eq!(
+            (start.source(), start.name().as_str()),
+            ("Start", "2 chats")
+        );
+        assert_eq!(
+            start.line().as_deref(),
+            Some("Cart total check (shop) · 1 more")
+        );
+        assert!(
+            start.may_be_quiet(),
+            "one that got nothing going tells nothing"
+        );
+        let none: WokenBy = serde_json::from_value(serde_json::json!({"start": {}})).unwrap();
+        assert_eq!(none.label(), "Start · 0 chats");
+        assert_eq!(none.line(), None);
+        let booked = WokenBy::Booked {
+            why: "look at\nthe review".to_owned(),
+        };
+        assert_eq!(
+            (booked.source(), booked.name().as_str()),
+            ("Booked", "look at the review")
+        );
+        let chats = WokenBy::Chats {
+            chats: 1,
+            ended: 1,
+            named: Vec::new(),
+        };
+        assert_eq!((chats.source(), chats.name().as_str()), ("Chats", "1 chat"));
     }
 
     fn diff(path: &str) -> Content {

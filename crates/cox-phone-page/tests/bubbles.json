@@ -157,6 +157,20 @@
     ]
   },
   {
+    "name": "a wake on a start of Cox that got nothing going is a quiet run, and one that did a line before what it did",
+    "entries": [
+      {"wake": {"at": 0, "by": {"start": {"chats": 1, "named": ["Cart (shop)"]}}, "line": "Cox started."}},
+      {"reply": "Looked at Cart: it is finished.\nNOTHING TO TELL"},
+      {"wake": {"at": 1, "by": {"start": {"chats": 1, "named": ["Cart (shop)"]}}, "line": "Cox started."}},
+      {"reply": "Sent Cart a line to go on."}
+    ],
+    "rows": [
+      {"row": {"row": "quiet", "at": {"start": 0, "end": 2}}, "summary": null, "details": null, "timed": null},
+      {"row": {"row": "line", "at": 2}, "summary": null, "details": null, "timed": null},
+      {"row": {"row": "cox", "work": {"start": 3, "end": 3}, "shows": 3, "live": false}, "summary": null, "details": null, "timed": 3}
+    ]
+  },
+  {
     "name": "a wake's turn is no quiet one while it runs",
     "running": true,
     "entries": [

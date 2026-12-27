@@ -481,10 +481,12 @@ pub struct Ruler {
 /// What a wake on `by` goes by on the ruler.
 fn named(by: &WokenBy) -> (Lane, String) {
     match by {
-        WokenBy::Schedule { name } => (Lane::Schedule, name.clone()),
-        WokenBy::Booked { why } => (Lane::Booked, why.replace('\n', " ")),
-        WokenBy::Chats { chats: 1, .. } => (Lane::Chats, "1 chat".to_owned()),
-        WokenBy::Chats { chats, .. } => (Lane::Chats, format!("{chats} chats")),
+        WokenBy::Schedule { .. } => (Lane::Schedule, by.name()),
+        WokenBy::Booked { .. } => (Lane::Booked, by.name()),
+        WokenBy::Chats { .. } => (Lane::Chats, by.name()),
+        // A start has no lane of its own: it tells of the chats, and says
+        // which it is.
+        WokenBy::Start { .. } => (Lane::Chats, by.label()),
     }
 }
 
@@ -1707,6 +1709,33 @@ mod tests {
         assert_eq!(ruler.marks(&[], now), []);
         ruler.take(told(to));
         assert_eq!(ruler.marks(&[], now).len(), 1);
+    }
+
+    #[test]
+    fn a_wake_on_a_start_is_on_the_lane_of_the_chats_and_says_it_is_one() {
+        let mut ruler = Ruler::default();
+        let now = now().timestamp().as_millisecond();
+        let (from, to) = ruler.asks(now);
+        ruler.asked = Some((from, to));
+        let start = WokenBy::Start {
+            chats: 2,
+            named: Vec::new(),
+        };
+        ruler.take(Pulse {
+            from,
+            to,
+            woke: vec![woke("03T09:42", start, Some(Came::Quiet), 9)],
+            due: Vec::new(),
+            busy: Vec::new(),
+        });
+
+        let marks = ruler.marks(&[], now);
+        assert_eq!(marks.len(), 1);
+        assert_eq!(
+            (marks[0].lane, marks[0].name.as_str(), marks[0].asks),
+            (Lane::Chats, "Start · 2 chats", false)
+        );
+        assert_eq!(marks[0].kind, Kind::Quiet);
     }
 
     #[test]

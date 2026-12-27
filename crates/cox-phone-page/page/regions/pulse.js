@@ -4,7 +4,7 @@
 import { el, head, main } from "../kit/dom.js";
 import { drawNow, redraw } from "../kit/redraw.js";
 import { chat, thread } from "../kit/state.js";
-import { bandOf, chatsIn, foldedIn, keepFolded, partWokeIn, partsOf, stretchOf, wakesIn } from "../readings/pulse.js";
+import { bandOf, chatsIn, foldedIn, keepFolded, markName, partWokeIn, partsOf, stretchOf, wakeAsks, wakesIn, wokenBy } from "../readings/pulse.js";
 import { clock } from "../readings/words.js";
 import { readEarlier } from "../viewers/details.js";
 import { openWakes } from "../viewers/wakes.js";
@@ -62,13 +62,6 @@ function askPulse() {
 // Now moves along the ruler.
 setInterval(() => { if (chat && chat.thread) { askPulse(); redraw(); } }, 60000);
 
-// What a wake on `by` goes by on the ruler: its lane, and its name.
-function wokenBy(by) {
-  if (by && by.booked) return ["Booked", by.booked.why];
-  if (by && by.chats) return ["Chats", `${by.chats.chats} ${by.chats.chats === 1 ? "chat" : "chats"}`];
-  return ["Schedule", by && by.schedule ? by.schedule.name : ""];
-}
-
 // The wakes in the span the ruler shows at `now`, the first first: those
 // that went, as coxd told them, the times its schedules wake it next,
 // and those of the thread's `row` that it booked.
@@ -79,11 +72,8 @@ function pulseMarks(row, now) {
   const told = pulse.told || {};
   for (const woke of told.woke || []) {
     if (!within(woke.at)) continue;
-    const [lane, name] = wokenBy(woke.by);
     const came = woke.came || "works";
-    // A wake on more chats than ended tells of one that asks the human.
-    const asks = lane === "Chats" && came !== "quiet" && woke.by.chats.chats > woke.by.chats.ended;
-    marks.push({ key: `e${woke.entry}`, at: woke.at, lane, came, asks, name, line: woke.line || null, entry: woke.entry });
+    marks.push({ key: `e${woke.entry}`, at: woke.at, lane: wokenBy(woke.by).lane, came, asks: wakeAsks(woke.by, came), name: markName(woke.by), line: woke.line || null, entry: woke.entry });
   }
   for (const due of told.due || []) {
     if (due.at > now && within(due.at)) marks.push({ key: `s${due.at}`, at: due.at, lane: "Schedule", came: "due", name: due.name, line: null });
@@ -335,4 +325,4 @@ function pulseJump() {
   setTimeout(() => to.classList.remove("flash"), 1600);
 }
 
-export { askPulse, drawPulse, pulse, pulseJump, shownQuiet, wokenBy };
+export { askPulse, drawPulse, pulse, pulseJump, shownQuiet };

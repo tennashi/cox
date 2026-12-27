@@ -342,12 +342,7 @@ impl ChatView {
             .text_color(rgb(DIM))
             .child("Hide");
         let lines = wakes.iter().map(|wake| {
-            let (source, name) = match &wake.by {
-                conversation::WokenBy::Schedule { name } => ("Schedule", name.clone()),
-                conversation::WokenBy::Booked { why } => ("Booked", why.replace('\n', " ")),
-                conversation::WokenBy::Chats { chats: 1, .. } => ("Chats", "1 chat".to_owned()),
-                conversation::WokenBy::Chats { chats, .. } => ("Chats", format!("{chats} chats")),
-            };
+            let (source, name) = (wake.by.source(), wake.by.name());
             let name = match wake.by.line() {
                 Some(line) => format!("{name} · {line}"),
                 None => name,
