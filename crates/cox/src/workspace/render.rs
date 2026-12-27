@@ -95,7 +95,7 @@ impl Workspace {
             .flex_1()
             .min_w_0()
             .h_full()
-            .map(|card| match self.centered() {
+            .map(|card| match self.staging.centered(&self.roster) {
                 Some(stage) => card
                     .debug_selector(|| "stage-panel".to_owned())
                     .child(stage.view.clone()),
@@ -125,7 +125,10 @@ impl Workspace {
     /// Tells the parts the room the window has for them now (see
     /// [`crate::widths`]).
     fn measure(&self, window: &Window, cx: &mut App) {
-        let beside = self.centered().is_some_and(|stage| (stage.shows_files)(cx));
+        let beside = self
+            .staging
+            .centered(&self.roster)
+            .is_some_and(|stage| (stage.shows_files)(cx));
         let room = Room {
             row: f32::from(window.viewport_size().width) - RAIL_WIDTH - GAP,
             chat_folded: self.is_folded(),

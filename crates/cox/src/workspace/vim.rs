@@ -111,7 +111,7 @@ impl Workspace {
         let times = count.map_or(1, |count| usize::try_from(count).unwrap_or(usize::MAX));
         match act {
             Act::Go(toward) => {
-                let parts: &[Part] = match self.centered() {
+                let parts: &[Part] = match self.staging.centered(&self.roster) {
                     Some(stage) if (stage.shows_files)(cx) => {
                         &[Part::Rail, Part::Tabs, Part::Tree, Part::Stage, Part::Chat]
                     }
@@ -395,7 +395,7 @@ impl Workspace {
 
     /// Asks `tabs` of the stage in the middle of the window.
     fn tabs(&self, tabs: Tabs, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(stage) = self.centered() {
+        if let Some(stage) = self.staging.centered(&self.roster) {
             (stage.by_keys)(tabs, window, cx);
         }
     }

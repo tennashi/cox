@@ -55,29 +55,8 @@ impl Workspace {
         if self.roster.chosen != project {
             self.choose(project, window, cx);
         }
-        self.thread_link = Some((url, held));
-        self.open_thread_link(window, cx);
-    }
-
-    /// Opens the link clicked in the standing thread, if one waits, on
-    /// the stage in the middle of the window, once that stage is made.
-    pub(super) fn open_thread_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(open_link) = self
-            .roster
-            .centered_folder()
-            .and_then(|folder| self.folders.get(&folder))
-            .map(|(_, open_link)| Rc::clone(open_link))
-        else {
-            return;
-        };
-        let Some((url, held)) = self.thread_link.take() else {
-            return;
-        };
-        open_link(&url, window, cx);
-        if let Some(held) = held {
-            window.focus(&held);
-        }
-        cx.notify();
+        self.staging.hold_thread_link(url, held);
+        self.staging.open_thread_link(&self.roster, window, cx);
     }
 }
 
