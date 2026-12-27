@@ -4,7 +4,7 @@
   "files": {
     // The pages Cox serves, their tests, and the test helper it writes
     // for a contract. Not the TypeScript the maps' tests read as data.
-    "includes": ["crates/**/*.js", "crates/coxd/src/pattern/helper.ts"]
+    "includes": ["crates/**/*.js", "crates/coxd/src/contracts/pattern/helper.ts"]
   },
   "formatter": { "enabled": false },
   "assist": { "enabled": false },

@@ -7,7 +7,7 @@
 //! its own. The float's head has a control, `Queue`, with how many chats
 //! are in it, only while any is. It opens a sheet over all that is under
 //! the head, inside the float, as the details of a reply are (see
-//! [`crate::ui::sheet`]): a row for each chat, with how it stands and
+//! [`crate::ui::controls::sheet`]): a row for each chat, with how it stands and
 //! what it said as a report in the conversation is drawn, and `Open`,
 //! which shows the chat while the float keeps the keyboard. A chat that
 //! asks has under its row the card it asks on, drawn by its own view,
@@ -23,7 +23,7 @@
 
 use cox_core::entry::Stands;
 use coxd::daemon::wire::Queued;
-use coxd::theme::{ACCENT, ASKING, DIM, FAINT, FOREGROUND, HOVER};
+use coxd::reading::theme::{ACCENT, ASKING, DIM, FAINT, FOREGROUND, HOVER};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable as _, MouseButton, ScrollHandle,
     Subscription, Window, div, prelude::*, px, rgb,
@@ -31,7 +31,7 @@ use gpui::{
 
 use super::{Float, row_button};
 use crate::chat::view::{ChatView, report_row, report_said};
-use crate::ui::sheet;
+use crate::ui::controls::sheet;
 use crate::ui::text::Reading;
 use crate::vim::hints::Hinted as _;
 use crate::workspace::{Chat, Workspace};

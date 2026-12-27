@@ -17,8 +17,8 @@ use tokio::sync::oneshot;
 
 use crate::agent::mcp::{ChatRequest, OpenedChat, Stopped, Subagent, Took, Waited, Went, Within};
 use crate::agent::setup::{Policy, Setup, StageUse, Withheld};
-use crate::chat::handover::Brief;
-use crate::chat::waits::Wait;
+use crate::chats::chat::handover::Brief;
+use crate::chats::chat::waits::Wait;
 
 pub(super) const AGENT: &str = crate::agent::mcp::AGENT_TOOL;
 pub(super) const AGENT_REPORT: &str = "agent_report";
@@ -423,7 +423,7 @@ impl<'a> Kinds<'a> {
         let config = std::env::var_os("CLAUDE_CONFIG_DIR")
             .filter(|config| !config.is_empty())
             .map(PathBuf::from)
-            .or_else(|| crate::home::home().map(|home| home.join(".claude")));
+            .or_else(|| crate::host::home::home().map(|home| home.join(".claude")));
         Self { config, project }
     }
 
@@ -733,7 +733,7 @@ fn elsewhere(within: &Within) -> Option<String> {
 fn within(
     machine: Option<String>,
     project: Option<String>,
-    worktree: Option<crate::worktrees::Asked>,
+    worktree: Option<crate::project::worktrees::Asked>,
 ) -> Result<Within, String> {
     match (machine, worktree) {
         (Some(_), _) if project.is_some() => Err(
@@ -1384,7 +1384,7 @@ mod tests {
         };
         assert_eq!(
             worktree,
-            &Some(crate::worktrees::Asked {
+            &Some(crate::project::worktrees::Asked {
                 directory: "app".to_owned(),
                 branch: Some("fix/login".to_owned()),
                 from: None,

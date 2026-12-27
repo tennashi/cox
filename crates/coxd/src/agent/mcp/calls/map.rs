@@ -25,8 +25,8 @@ pub(super) mod draft;
 
 use super::ask;
 use crate::agent::mcp::{ChatRequest, ToolRequest};
+use crate::chats::workflow;
 use crate::map::{Changed, IndexState, Indexed, State, Told};
-use crate::workflow;
 
 pub(super) const SHOW_MAP: &str = "show_map";
 
@@ -92,18 +92,18 @@ pub(super) fn make_map_in(
 
 /// Where the AEL of the repository a chat in `cwd` works in is, or, of a
 /// chat in a project's folder, of each of its repositories (see
-/// [`crate::named::Project::ael_told`]). It is said after the texts that
+/// [`crate::contracts::named::Project::ael_told`]). It is said after the texts that
 /// tell how a specification is written, and never in them, so that it
 /// holds under a text the human keeps in their place.
 pub(super) fn ael_told(cwd: &Path) -> String {
-    let repositories = crate::repositories::of(cwd);
+    let repositories = crate::project::repositories::of(cwd);
     let of_a_project = repositories.iter().any(|(name, _)| name.is_some());
     let folder = if of_a_project {
         cwd
     } else {
         draft::repository(cwd).unwrap_or(cwd)
     };
-    crate::named::Project::of(folder).ael_told()
+    crate::contracts::named::Project::of(folder).ael_told()
 }
 
 /// How many places in the code an item of drift is told with, at most.
@@ -1413,7 +1413,7 @@ const DECLARED: &str = "The map is drawn from the repository's AEL specification
 /// The drift of `map`, whose specification is `file`, as the agent is
 /// told it to talk through with the human: what `ael check` found, then
 /// where the indexes show the code is not laid out as the specification
-/// tells (see [`crate::ael::structure`]), how many of each kind; of both,
+/// tells (see [`crate::map::ael::structure`]), how many of each kind; of both,
 /// that on the nodes `shown` first, as many as [`DRIFT_TOLD`] in all.
 fn drift(map: &Generated, file: &str, shown: &BTreeSet<&str>) -> String {
     let (mut checked, mut laid): (Vec<&Drift>, Vec<&Drift>) =

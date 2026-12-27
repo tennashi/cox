@@ -6,11 +6,11 @@
 //! Whether Cox starts a server is its switch, which the file keeps,
 //! leaving what else it says of the server (see [`Listing::turn_off`]).
 //! `BINARY` lists the programs of the server on this machine and the one
-//! Cox gets (see [`crate::stage::servers::binary`]), and a click on one
-//! has it run from then on (see [`coxd::binaries::choose`]).
+//! Cox gets (see [`crate::stage::files::servers::binary`]), and a click on one
+//! has it run from then on (see [`coxd::programs::binaries::choose`]).
 //!
 //! `Override` holds the command the human writes for a server, on one
-//! line, as a shell takes it (see [`coxd::agents::line`]), which Enter
+//! line, as a shell takes it (see [`coxd::programs::agents::line`]), which Enter
 //! keeps, as the keyboard leaving it does: one of Cox's then runs it in
 //! place of what Cox gets, until the command is emptied. "Remove" takes
 //! one of the human's out of the file, and `Custom…` adds one, by its
@@ -29,14 +29,14 @@ use gpui::{
 use super::form;
 use super::registry::{self, Item, Registered, Registry, Selection, Switch};
 use super::words::{Part, Words};
-use crate::stage::servers;
-use crate::stage::servers::listing::{self, Listing, Named};
-use crate::ui::button::Kind;
+use crate::stage::files::servers;
+use crate::stage::files::servers::listing::{self, Listing, Named};
+use crate::ui::controls::button::Kind;
 use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::vim::hints::Hinted as _;
-use coxd::agents::line;
-use coxd::binaries::{self, Binary, Choice};
-use coxd::theme::FAILED;
+use coxd::programs::agents::line;
+use coxd::programs::binaries::{self, Binary, Choice};
+use coxd::reading::theme::FAILED;
 
 /// The language servers Cox knows, as a list and the detail of one.
 pub struct ServersSection {

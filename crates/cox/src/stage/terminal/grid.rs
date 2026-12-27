@@ -17,10 +17,10 @@ use gpui::{
 };
 
 use super::Terminal;
-use coxd::terminal::colors::{CURSOR, FOREGROUND, dim, resolve};
-use coxd::terminal::pty::Size;
-use coxd::terminal::{FONT_SIZE, LINE_HEIGHT};
-use coxd::theme::{CODE_FONT, SELECTION, SURFACE};
+use coxd::programs::terminal::colors::{CURSOR, FOREGROUND, dim, resolve};
+use coxd::programs::terminal::pty::Size;
+use coxd::programs::terminal::{FONT_SIZE, LINE_HEIGHT};
+use coxd::reading::theme::{CODE_FONT, SELECTION, SURFACE};
 
 /// Room between the grid and the tab's edges.
 const PADDING: f32 = 6.;

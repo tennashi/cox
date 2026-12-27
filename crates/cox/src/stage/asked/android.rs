@@ -17,8 +17,8 @@ use tokio::sync::oneshot;
 
 use super::mac::{FIRST_PICTURE, LOOK_AGAIN, png};
 use crate::stage::Stage;
-use crate::stage::android::Android;
-use crate::stage::tab::TabContent;
+use crate::stage::mirror::android::Android;
+use crate::stage::tabs::tab::TabContent;
 use coxd::agent::mcp::{AndroidAct, DeviceAct, Element, Seen, Spot};
 
 /// How many steps a swipe's finger moves in, and how long each takes, as
@@ -72,7 +72,10 @@ impl Stage {
                 .detach();
             return;
         };
-        if !crate::stage::sdk::avds().iter().any(|avd| avd.name == name) {
+        if !crate::stage::mirror::sdk::avds()
+            .iter()
+            .any(|avd| avd.name == name)
+        {
             let _ = answer.send(Err(format!(
                 "No Android device is named {name:?}: list them with android_devices."
             )));
@@ -261,7 +264,7 @@ async fn adb_of(name: &str, cx: &mut AsyncApp) -> Result<Adb, String> {
         .spawn(async move {
             let running = cox_android::running::of(&name)
                 .ok_or_else(|| format!("{name} does not run yet: look at it first."))?;
-            Adb::of(&running, crate::stage::sdk::adb())
+            Adb::of(&running, crate::stage::mirror::sdk::adb())
         })
         .await
 }
@@ -444,7 +447,7 @@ async fn seen(tab: &WeakEntity<Android>, cx: &mut AsyncApp) -> Result<Seen, Stri
 
 /// The devices, as the agent is told of them.
 fn told_devices() -> String {
-    let avds = crate::stage::sdk::avds();
+    let avds = crate::stage::mirror::sdk::avds();
     if avds.is_empty() {
         return "No Android virtual device is made: Android Studio's Device Manager makes \
                 one."

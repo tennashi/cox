@@ -9,6 +9,8 @@
 //! chat's key and the generation of its agent, so that what an agent
 //! stopped since says is let be.
 
+pub(super) mod door;
+
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -22,20 +24,20 @@ use tokio::sync::oneshot;
 use crate::agent::mcp::{Ended, Ran, Took, ToolRequest};
 use crate::agent::setup::Setup;
 use crate::agent::{Agent, AgentEvent, AgentThread, Command};
-use crate::agents::Agents;
-use crate::chat::conversation::{
+use crate::chats::chat::conversation::{
     self, Answer, Came, Conversation, Does, Due, Entry, Gathered, LoginOption, Patch, Proposed,
     QuestionAnswer, State, TerminalLogin,
 };
-use crate::chat::handover::{Brief, Handover};
-use crate::chat::judge::{Heard, Judge, Starts};
-use crate::chat::meter::{self, Measured, Meter, Noted};
-use crate::chat::spent::Spent;
-use crate::chat::waits::Wait;
+use crate::chats::chat::handover::{Brief, Handover};
+use crate::chats::chat::judge::{Heard, Judge, Starts};
+use crate::chats::chat::meter::{self, Measured, Meter, Noted};
+use crate::chats::chat::spent::Spent;
+use crate::chats::chat::waits::Wait;
+use crate::chats::trigger::{self, Arranged, By, On, Trigger};
 use crate::daemon::Internal;
 use crate::daemon::wire::{Background, BackgroundKind, OnStepLine};
-use crate::telemetry::traces::Ids;
-use crate::trigger::{self, Arranged, By, On, Trigger};
+use crate::host::telemetry::traces::Ids;
+use crate::programs::agents::Agents;
 use cox_acp::{Login, Microdollars, StopReason};
 
 /// How long the name of the chat that opened a chat grows, in
@@ -73,7 +75,7 @@ impl Drop for Task {
 /// The repositories of `cwd`, where a chat works, each with its last
 /// commit now.
 fn heads(cwd: &Path) -> Vec<Head> {
-    crate::repositories::of(cwd)
+    crate::project::repositories::of(cwd)
         .into_iter()
         .map(|(name, folder)| Head {
             commit: commits::head(&folder),
@@ -117,9 +119,9 @@ impl Places {
     }
 
     /// Where `kept` is kept, if Cox can tell.
-    fn kept(&self, kept: crate::storage::Kept) -> Option<PathBuf> {
+    fn kept(&self, kept: crate::host::storage::Kept) -> Option<PathBuf> {
         match self {
-            Self::Cox => crate::storage::path(kept),
+            Self::Cox => crate::host::storage::path(kept),
             #[cfg(test)]
             Self::In(root) => Some(root.join(kept.place())),
         }
@@ -445,7 +447,7 @@ struct TriggerSince {
 /// A repository of the folder a chat works in, as a turn started.
 struct Head {
     /// The project's directory it is, by name, or none for the repository
-    /// the folder is in (see [`crate::repositories::of`]).
+    /// the folder is in (see [`crate::project::repositories::of`]).
     name: Option<String>,
     folder: PathBuf,
     /// Its last commit then, by its full name, if it had one.
@@ -765,7 +767,7 @@ impl Chat {
         for why in unread {
             tracing::error!("a trigger does not run: {why}");
         }
-        let kept = self.places.kept(crate::storage::Kept::Triggers);
+        let kept = self.places.kept(crate::host::storage::Kept::Triggers);
         let triggers: Vec<Trigger> = Arranged::read(kept.as_deref(), cwd)
             .apply(triggers)
             .into_iter()
@@ -808,7 +810,7 @@ impl Chat {
     /// starts to run on what `on` names, and answers what the telemetry
     /// names that as.
     fn fired(&mut self, file: &Path, on: &str) -> &'static str {
-        let listed = crate::telemetry::instruments::ON.listed();
+        let listed = crate::host::telemetry::instruments::ON.listed();
         let on = listed.iter().copied().find(|listed| *listed == on);
         if let (Some(trigger), Some(on)) = (self.due.get(file), on) {
             self.meter.note(Measured::Fired {
@@ -817,7 +819,7 @@ impl Chat {
                 scope: trigger.scope,
             });
         }
-        on.unwrap_or(crate::telemetry::instruments::OTHER)
+        on.unwrap_or(crate::host::telemetry::instruments::OTHER)
     }
 
     /// What follows from where the conversation got to: the triggers of
@@ -1510,7 +1512,7 @@ impl Chat {
         };
         // For the human to try a trigger on, from its card.
         let said = self.conversation.turn_told().map(str::to_owned);
-        let last = self.places.kept(crate::storage::Kept::LastTurns);
+        let last = self.places.kept(crate::host::storage::Kept::LastTurns);
         if let Err(error) = trigger::card::keep_last_turn(last.as_deref(), &cwd, said.as_deref()) {
             tracing::error!("the turn is not kept to try triggers on: {error}");
         }
@@ -1753,7 +1755,7 @@ impl Chat {
     /// `from`, with `caption`, if given, in the conversation.
     pub fn show_media(
         &mut self,
-        shown: crate::media::Shown,
+        shown: crate::kept::media::Shown,
         from: String,
         caption: Option<String>,
     ) {
@@ -1772,7 +1774,7 @@ impl Chat {
         markdown: bool,
         lines: Option<(usize, usize)>,
     ) {
-        let file = match crate::media::keep_text(text, markdown, None) {
+        let file = match crate::kept::media::keep_text(text, markdown, None) {
             Ok(file) => file,
             Err(error) => {
                 tracing::warn!("{} is not kept to read: {error}", path.display());
@@ -1804,8 +1806,8 @@ impl Chat {
         let Some(cwd) = self.running.as_ref().map(|running| running.cwd.clone()) else {
             return;
         };
-        for (caption, path) in crate::media::printed(output) {
-            match crate::media::keep(&cwd.join(&path), None) {
+        for (caption, path) in crate::kept::media::printed(output) {
+            match crate::kept::media::keep(&cwd.join(&path), None) {
                 Ok(shown) => self.conversation.show_media(shown, path, caption),
                 Err(why) => self.conversation.note(format!("Not shown: {why}")),
             }
@@ -1878,7 +1880,7 @@ impl Chat {
             at: jiff::Timestamp::now().as_second(),
             said: check.said.clone(),
         };
-        let kept = self.places.kept(crate::storage::Kept::TriggerRuns);
+        let kept = self.places.kept(crate::host::storage::Kept::TriggerRuns);
         if let Err(error) = ran.keep(kept.as_deref(), &cwd, &file) {
             tracing::error!("how the trigger ran is not kept: {error}");
         }
@@ -2231,7 +2233,7 @@ impl Chat {
             asked: self
                 .conversation
                 .asks_now()
-                .map(|(at, entry)| super::asked::told(at, entry)),
+                .map(|(at, entry)| super::standing::asked::told(at, entry)),
             said: self.conversation.last_told().map(str::to_owned),
             reply: self.conversation.turn_reply().map(str::to_owned),
             unoffered: self.conversation.unoffered().map(str::to_owned),
@@ -2304,7 +2306,7 @@ mod tests {
 
     use super::*;
     use crate::agent::AgentThread;
-    use crate::chat::conversation::CheckState;
+    use crate::chats::chat::conversation::CheckState;
     use crate::testing::TempDir;
 
     fn words(words: &[&str]) -> Vec<String> {
@@ -2927,7 +2929,9 @@ mod tests {
                 sum: None,
             }
             .make(Some(
-                &talk.places.join(crate::storage::Kept::Triggers.place()),
+                &talk
+                    .places
+                    .join(crate::host::storage::Kept::Triggers.place()),
             ))
             .unwrap();
 
@@ -3003,7 +3007,9 @@ mod tests {
             };
             talk.chat.heard_check(generation, ran);
 
-            let runs = talk.places.join(crate::storage::Kept::TriggerRuns.place());
+            let runs = talk
+                .places
+                .join(crate::host::storage::Kept::TriggerRuns.place());
             let kept = trigger::Ran::read(Some(&runs), &talk.cwd);
             assert_eq!(
                 kept.get(&file).map(|ran| ran.state),

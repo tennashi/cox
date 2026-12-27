@@ -15,16 +15,16 @@ use std::rc::Rc;
 
 use cox::chat::view::ChatView;
 use cox::stage::Tabs;
-use cox::stage::changes::Changes;
-use cox::stage::code::Code;
-use cox::stage::document::Document;
+use cox::stage::files::changes::Changes;
+use cox::stage::files::code::Code;
+use cox::stage::files::document::Document;
+use cox::stage::files::tree::{Chosen, Tree};
 use cox::stage::terminal::Terminal;
-use cox::stage::tree::{Chosen, Tree};
 use cox::vim::Mode;
 use cox::vim::keymap::Follow;
 use cox::workspace::Workspace;
-use coxd::chat::conversation::{Entry, State};
-use coxd::terminal::{Program, Running};
+use coxd::chats::chat::conversation::{Entry, State};
+use coxd::programs::terminal::{Program, Running};
 use gpui::{
     Entity, EntityInputHandler as _, Focusable as _, ScrollDelta, ScrollWheelEvent, TestAppContext,
     TouchPhase, VisualTestContext, px,
@@ -377,7 +377,7 @@ fn panel_width(cx: &mut VisualTestContext) -> f32 {
 
 #[gpui::test]
 fn control_w_makes_the_part_with_the_keyboard_wider_and_narrower(cx: &mut TestAppContext) {
-    use cox::widths::{self, CHAT, LEAST_CHAT, STEP, Widths};
+    use cox::workspace::widths::{self, CHAT, LEAST_CHAT, STEP, Widths};
 
     cx.update(|cx| widths::keep(Widths::default(), None, cx));
     let (workspace, cx) = open_window(cx, "widths");
@@ -415,7 +415,7 @@ fn control_w_makes_the_part_with_the_keyboard_wider_and_narrower(cx: &mut TestAp
 fn a_drag_of_the_handle_between_the_stage_and_the_chat_moves_their_boundary(
     cx: &mut TestAppContext,
 ) {
-    use cox::widths::{self, CHAT, LEAST_CHAT, Widths};
+    use cox::workspace::widths::{self, CHAT, LEAST_CHAT, Widths};
     use gpui::{Modifiers, MouseButton, point};
 
     cx.update(|cx| widths::keep(Widths::default(), None, cx));
@@ -1066,7 +1066,7 @@ fn switch_on_the_settings(cx: &mut VisualTestContext, workspace: &Entity<Workspa
 }
 
 fn kept_vim() -> Option<serde_json::Value> {
-    let file = coxd::storage::path(coxd::storage::Kept::Settings).unwrap();
+    let file = coxd::host::storage::path(coxd::host::storage::Kept::Settings).unwrap();
     let text = std::fs::read_to_string(file).unwrap_or_default();
     serde_json::from_str::<serde_json::Value>(&text)
         .ok()
@@ -1138,7 +1138,7 @@ fn open_code<'a>(
     if vim {
         cx.update(|cx| cox::vim::turn(true, cx));
     }
-    cx.update(cox::stage::code::bind_keys);
+    cx.update(cox::stage::files::code::bind_keys);
     cx.update(cox::chat::hand::bind_keys);
     let text = text.to_owned();
     let (code, cx) = cx.add_window_view(|_, cx| Code::new(path, &text, None, None, cx));
@@ -1391,7 +1391,7 @@ fn off_code_has_no_cursor_and_its_keys_are_as_they_were(cx: &mut TestAppContext)
 #[gpui::test]
 fn a_document_scrolls_by_lines_halves_and_to_its_ends(cx: &mut TestAppContext) {
     cx.update(|cx| cox::vim::turn(true, cx));
-    cx.update(cox::stage::document::bind_keys);
+    cx.update(cox::stage::files::document::bind_keys);
     let path = folder("document", &[]).join("long.md");
     let mut text = String::new();
     for line in 1..=300 {
@@ -1502,7 +1502,7 @@ fn changes_move_from_file_to_file_and_open_one(cx: &mut TestAppContext) {
         window.focus(&changes.focus_handle(cx));
         cx.subscribe(
             &changes,
-            move |_, chosen: &cox::stage::changes::Chosen, _| {
+            move |_, chosen: &cox::stage::files::changes::Chosen, _| {
                 heard.borrow_mut().push(chosen.path.clone());
             },
         )
@@ -1599,7 +1599,7 @@ fn open_stretches<'a>(
         window.focus(&changes.focus_handle(cx));
         cx.subscribe(
             &changes,
-            move |_, chosen: &cox::stage::changes::Chosen, _| {
+            move |_, chosen: &cox::stage::files::changes::Chosen, _| {
                 heard.borrow_mut().push((chosen.path.clone(), chosen.line));
             },
         )
@@ -1740,10 +1740,11 @@ fn the_conversation_scrolls_from_the_input_in_normal_mode(cx: &mut TestAppContex
 #[gpui::test]
 fn g_d_goes_to_the_definition_of_the_first_name_of_the_line(cx: &mut TestAppContext) {
     cx.update(|cx| cox::vim::turn(true, cx));
-    cx.update(cox::stage::code::bind_keys);
+    cx.update(cox::stage::files::code::bind_keys);
     let directory = folder("definition", &[]);
     fake_lsp::write_project(&directory);
-    let servers = cox::stage::servers::Servers::new(fake_lsp::start(std::sync::Arc::default()));
+    let servers =
+        cox::stage::files::servers::Servers::new(fake_lsp::start(std::sync::Arc::default()));
     let path = directory.join("main.rs");
     let server = cx
         .update(|cx| servers.of(&directory, &path, cx))
@@ -1816,11 +1817,13 @@ impl gpui::Render for FakePage {
             .on_action(cx.listener(move |page, _: &FocusField, _, _| keep(page, "field".into())))
             .on_action(cx.listener(move |page, _: &CopyAddress, _, _| keep(page, "copy".into())))
             .on_action(cx.listener(move |page, _: &Address, _, _| keep(page, "address".into())))
-            .on_action(cx.listener(move |page, _: &cox::stage::code::Back, _, _| {
-                keep(page, "back".into());
-            }))
             .on_action(
-                cx.listener(move |page, _: &cox::stage::code::Forward, _, _| {
+                cx.listener(move |page, _: &cox::stage::files::code::Back, _, _| {
+                    keep(page, "back".into());
+                }),
+            )
+            .on_action(
+                cx.listener(move |page, _: &cox::stage::files::code::Forward, _, _| {
                     keep(page, "forward".into());
                 }),
             )
@@ -2350,7 +2353,7 @@ fn slash_and_n_find_text_in_code(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn slash_and_n_find_text_in_a_document(cx: &mut TestAppContext) {
-    cx.update(cox::stage::document::bind_keys);
+    cx.update(cox::stage::files::document::bind_keys);
     let path = folder("search-document", &[]).join("long.md");
     let mut text = String::new();
     for line in 1..=300 {
@@ -3127,7 +3130,7 @@ impl gpui::Render for ColumnBeside {
 
 #[gpui::test]
 fn control_w_in_the_column_of_tabs_makes_the_column_wider(cx: &mut TestAppContext) {
-    use cox::widths::{self, CHAT, COLUMN as COLUMN_WIDTH, STEP, Widths};
+    use cox::workspace::widths::{self, CHAT, COLUMN as COLUMN_WIDTH, STEP, Widths};
     use gpui::AppContext as _;
 
     cx.update(|cx| widths::keep(Widths::default(), None, cx));

@@ -391,7 +391,7 @@ fn install(sh: &Shell, args: &[String]) -> anyhow::Result<()> {
 fn start_at_login(sh: &Shell, home: &Path, installed: &Path) -> anyhow::Result<()> {
     if cfg!(target_os = "macos") {
         // The human turns it on, which writes the launch agent (see
-        // `cox::login_item`).
+        // `cox::app::login_item`).
         println!(
             "coxd does not start at login unless you turn that on: in Cox's settings, or with \
              `{} --start-at-login on`",
@@ -483,7 +483,7 @@ impl Run {
 const COX_LOG: &str = "COX_LOG";
 
 /// What [`COX_LOG`] asks for to keep the messages between Cox and an
-/// agent too, which a run keeps only when asked: `coxd::logs::WITH_MESSAGES`.
+/// agent too, which a run keeps only when asked: `coxd::host::logs::WITH_MESSAGES`.
 /// A run of [`run`] is for debugging, in a data folder of its own.
 const WITH_MESSAGES: &str = "info,cox=debug";
 

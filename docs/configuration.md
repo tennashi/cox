@@ -77,7 +77,7 @@ A Cox is being built when it is a debug build, or when it is in a folder
 that Cargo builds into. Any other Cox is installed, wherever it is.
 
 You write `settings.json`, `agents.json`, `servers.json` and `mcp.json`
-at its top, or change them on the settings screen. The rest is Cox's; [`storage.rs`](../crates/coxd/src/storage.rs) lists all of it.
+at its top, or change them on the settings screen. The rest is Cox's; [`storage.rs`](../crates/coxd/src/host/storage.rs) lists all of it.
 
 ## The widths of the window's parts
 
@@ -465,7 +465,7 @@ A log record carries:
 - `target`, the part of Cox that said it, as `coxd::daemon`, or
   `cox::panic` for a panic;
 - `code.file.path` and `code.line.number`, the file and the line of
-  Cox's code that said it, as `crates/cox/src/busy.rs`. What another
+  Cox's code that said it, as `crates/cox/src/app/busy.rs`. What another
   crate said, as `gpui`, has its `target` and neither of these: its
   file is known by a whole path on the machine that built Cox;
 - its message, and its fields, as the log file has them. So a message
@@ -490,7 +490,7 @@ what you typed, what an agent said, and what a page or a program showed:
 | `cox::stage::asked` | The same, as the stage carries it out. |
 
 All of them are below a warning today, and so would not be sent anyway.
-[`logs.rs`](../crates/coxd/src/telemetry/logs.rs) holds the list.
+[`logs.rs`](../crates/coxd/src/host/telemetry/logs.rs) holds the list.
 
 The records are sent in batches of 512 at the most, about once a second
 while there are any, on a thread of their own. When the endpoint
@@ -793,7 +793,7 @@ plugin of the project's. Neither a plugin's name nor a file's is told.
 
 `route` is the pattern of the path asked for, such as `/events` or
 `/media/*`. `client` is `ios`, `android` or `other`, read from the
-browser's name. [`instruments.rs`](../crates/coxd/src/telemetry/instruments.rs)
+browser's name. [`instruments.rs`](../crates/coxd/src/host/telemetry/instruments.rs)
 lists every label's values.
 
 #### A stack of your own
@@ -1295,18 +1295,18 @@ a good starting point to copy.
 | File | What it is | Cox's own |
 | --- | --- | --- |
 | `COX.md` | What every chat's agent is told first, before the project's `COX.md`. | [`cox.md`](../crates/coxd/src/agent/instructions/cox.md) |
-| `wiki/save.md` | What "Save to wiki" asks the agent. | [`wiki/save.md`](../crates/coxd/src/workflow/wiki/save.md) |
-| `icon/generate.md` | What "Generate", under the icon on a project's card, asks an agent. `{name}` stands for the project's name. | [`icon/generate.md`](../crates/coxd/src/workflow/icon/generate.md) |
-| `subagent/reports.md` | What an agent that ran subagents with `agent` in the background is told, unasked, of those that ended their turn or came to ask you while it did not wait for them with `agent_report`: in one line, once its own turn is not running. `{reports}` stands for their reports, each as `subagent/ended.md`, `subagent/background.md`, `subagent/settled.md` or `subagent/asks.md` says. | [`subagent/reports.md`](../crates/coxd/src/workflow/subagent/reports.md) |
-| `subagent/ended.md` | A subagent's report in `subagent/reports.md`, once it ended its turn. `{number}` and `{name}` stand for its chat's number and name, `{said}` for what it last said, cut to 2000 characters. | [`subagent/ended.md`](../crates/coxd/src/workflow/subagent/ended.md) |
-| `subagent/background.md` | A subagent's report in `subagent/reports.md`, once it ended its turn while what it runs in the background, as a command it left running, goes on. `{background}` stands for what runs, beside what `subagent/ended.md` takes. | [`subagent/background.md`](../crates/coxd/src/workflow/subagent/background.md) |
-| `subagent/settled.md` | A subagent's report in `subagent/reports.md`, once what `subagent/background.md` told runs in the background ended. It takes what `subagent/ended.md` takes. | [`subagent/settled.md`](../crates/coxd/src/workflow/subagent/settled.md) |
-| `subagent/asks.md` | A subagent's report in `subagent/reports.md`, as it waits for you to answer. `{asking}` stands for what it asks, beside what `subagent/ended.md` takes. | [`subagent/asks.md`](../crates/coxd/src/workflow/subagent/asks.md) |
-| `subagent/ci.md` | What follows a subagent's report in `subagent/reports.md`, once CI ended on a pull request it opened with `gh pr create`. `{url}` and `{title}` stand for the pull request, `{outcome}` for `passed` or `failed`, and `{failed}` for the checks that failed, if any. | [`subagent/ci.md`](../crates/coxd/src/workflow/subagent/ci.md) |
-| `ci/ended.md` | What the agent of a chat you opened is told, unasked, once CI ended on a pull request it opened with `gh pr create`: in a line of its own, once its turn is not running, for it to go on, as to merge or fix what failed. `{number}`, `{title}` and `{url}` stand for the pull request, `{outcome}` for `passed` or `failed`, and `{failed}` for the checks that failed, with their links, if any. | [`ci/ended.md`](../crates/coxd/src/workflow/ci/ended.md) |
-| `map/make.md` | What the prompt `make_map`, which an agent's client offers as a slash command, has the agent do to make the C4 map of the repository with you: one system among its people and the systems outside, the containers inside it, which are the programs that run on their own and the stores of its data, and the parts of a large container. The agent writes it as the components of `.ael/` and their roles and places in `.cox/`, in the checkout or in the project's `ael/<repository>/`, as the project keeps them (see [Maps](#maps)). `{around}` stands for who uses the system and what is around it, as you gave it. Cox reads the file each time the prompt is asked for, and puts how the files of such a map are written after it, then where the project keeps them. | [`map/make.md`](../crates/coxd/src/workflow/map/make.md) |
-| `map/draft.md` | What the prompt `draft_map` has the agent do to make the C4 map of the repository with you from what Cox reads of it: ask the tool `draft_map` what the build files, the infrastructure code and the imports say is there, settle with you the system, who uses it and what is around it, and answer Cox only what the files cannot say, as one JSON value. Cox writes `.ael/` and `.cox/` itself from that, where the project keeps them (see [Maps](#maps)), and checks them. `{around}` stands for who uses the system and what is around it, as you gave it. Cox reads the file each time the prompt is asked for, and puts only where the project keeps them after it: the tool tells the form of the answer. | [`map/draft.md`](../crates/coxd/src/workflow/map/draft.md) |
-| `contract/make.md` | What the prompt `make_contract` has the agent do to make a [contract](#contracts) with you: survey the Map and the boundaries to what is outside, agree with you on what is promised of what is seen there before it reads how the code does it, write a [Quint model](#the-quint-model-of-a-contract) of the code as it is, search it with TLC, and tell you what holds, what breaks and what there is to choose. `{name}` stands for the contract's name and `{about}` for what it is to promise, as you gave them. Cox reads the file each time the prompt is asked for, and puts how a contract of `invariants` and a model is written after it, so that your text needs only the steps. | [`contract/make.md`](../crates/coxd/src/workflow/contract/make.md) |
+| `wiki/save.md` | What "Save to wiki" asks the agent. | [`wiki/save.md`](../crates/coxd/src/chats/workflow/wiki/save.md) |
+| `icon/generate.md` | What "Generate", under the icon on a project's card, asks an agent. `{name}` stands for the project's name. | [`icon/generate.md`](../crates/coxd/src/chats/workflow/icon/generate.md) |
+| `subagent/reports.md` | What an agent that ran subagents with `agent` in the background is told, unasked, of those that ended their turn or came to ask you while it did not wait for them with `agent_report`: in one line, once its own turn is not running. `{reports}` stands for their reports, each as `subagent/ended.md`, `subagent/background.md`, `subagent/settled.md` or `subagent/asks.md` says. | [`subagent/reports.md`](../crates/coxd/src/chats/workflow/subagent/reports.md) |
+| `subagent/ended.md` | A subagent's report in `subagent/reports.md`, once it ended its turn. `{number}` and `{name}` stand for its chat's number and name, `{said}` for what it last said, cut to 2000 characters. | [`subagent/ended.md`](../crates/coxd/src/chats/workflow/subagent/ended.md) |
+| `subagent/background.md` | A subagent's report in `subagent/reports.md`, once it ended its turn while what it runs in the background, as a command it left running, goes on. `{background}` stands for what runs, beside what `subagent/ended.md` takes. | [`subagent/background.md`](../crates/coxd/src/chats/workflow/subagent/background.md) |
+| `subagent/settled.md` | A subagent's report in `subagent/reports.md`, once what `subagent/background.md` told runs in the background ended. It takes what `subagent/ended.md` takes. | [`subagent/settled.md`](../crates/coxd/src/chats/workflow/subagent/settled.md) |
+| `subagent/asks.md` | A subagent's report in `subagent/reports.md`, as it waits for you to answer. `{asking}` stands for what it asks, beside what `subagent/ended.md` takes. | [`subagent/asks.md`](../crates/coxd/src/chats/workflow/subagent/asks.md) |
+| `subagent/ci.md` | What follows a subagent's report in `subagent/reports.md`, once CI ended on a pull request it opened with `gh pr create`. `{url}` and `{title}` stand for the pull request, `{outcome}` for `passed` or `failed`, and `{failed}` for the checks that failed, if any. | [`subagent/ci.md`](../crates/coxd/src/chats/workflow/subagent/ci.md) |
+| `ci/ended.md` | What the agent of a chat you opened is told, unasked, once CI ended on a pull request it opened with `gh pr create`: in a line of its own, once its turn is not running, for it to go on, as to merge or fix what failed. `{number}`, `{title}` and `{url}` stand for the pull request, `{outcome}` for `passed` or `failed`, and `{failed}` for the checks that failed, with their links, if any. | [`ci/ended.md`](../crates/coxd/src/chats/workflow/ci/ended.md) |
+| `map/make.md` | What the prompt `make_map`, which an agent's client offers as a slash command, has the agent do to make the C4 map of the repository with you: one system among its people and the systems outside, the containers inside it, which are the programs that run on their own and the stores of its data, and the parts of a large container. The agent writes it as the components of `.ael/` and their roles and places in `.cox/`, in the checkout or in the project's `ael/<repository>/`, as the project keeps them (see [Maps](#maps)). `{around}` stands for who uses the system and what is around it, as you gave it. Cox reads the file each time the prompt is asked for, and puts how the files of such a map are written after it, then where the project keeps them. | [`map/make.md`](../crates/coxd/src/chats/workflow/map/make.md) |
+| `map/draft.md` | What the prompt `draft_map` has the agent do to make the C4 map of the repository with you from what Cox reads of it: ask the tool `draft_map` what the build files, the infrastructure code and the imports say is there, settle with you the system, who uses it and what is around it, and answer Cox only what the files cannot say, as one JSON value. Cox writes `.ael/` and `.cox/` itself from that, where the project keeps them (see [Maps](#maps)), and checks them. `{around}` stands for who uses the system and what is around it, as you gave it. Cox reads the file each time the prompt is asked for, and puts only where the project keeps them after it: the tool tells the form of the answer. | [`map/draft.md`](../crates/coxd/src/chats/workflow/map/draft.md) |
+| `contract/make.md` | What the prompt `make_contract` has the agent do to make a [contract](#contracts) with you: survey the Map and the boundaries to what is outside, agree with you on what is promised of what is seen there before it reads how the code does it, write a [Quint model](#the-quint-model-of-a-contract) of the code as it is, search it with TLC, and tell you what holds, what breaks and what there is to choose. `{name}` stands for the contract's name and `{about}` for what it is to promise, as you gave them. Cox reads the file each time the prompt is asked for, and puts how a contract of `invariants` and a model is written after it, so that your text needs only the steps. | [`contract/make.md`](../crates/coxd/src/chats/workflow/contract/make.md) |
 | `triggers/*.md` | Triggers that run in every project. See [Triggers](#triggers). | none |
 
 ## Triggers
@@ -2244,7 +2244,7 @@ order under each of two keys. Each binding judges the party's requests
 about its own fact alone, and the trace says which fact a request is
 about by its step's name: name each fact's steps apart, and give each
 binding `events` that name its own, as in
-[`one-client-two-keys.json`](../crates/coxd/src/trace/fixtures/one-client-two-keys.json).
+[`one-client-two-keys.json`](../crates/coxd/src/contracts/trace/fixtures/one-client-two-keys.json).
 A step that another binding of the same party names is no request of
 this binding's, and no finding of it either. A step that two bindings
 of one party both name, at which the party sends, refuses the check
@@ -2459,11 +2459,11 @@ cox-check order
 install it.
 
 The runs of this section are fixtures of Cox's tests, in
-[`crates/coxd/src/trace/fixtures`](../crates/coxd/src/trace/fixtures):
+[`crates/coxd/src/contracts/trace/fixtures`](../crates/coxd/src/contracts/trace/fixtures):
 `order.qnt`, the model, the two runs Quint 0.35.0 wrote of it, the
 two histories, and the traces of two clients, `two-clients*`, written
 by hand. The contract is
-[`order.json`](../crates/coxd/src/contract/fixtures/order.json). The
+[`order.json`](../crates/coxd/src/contracts/contract/fixtures/order.json). The
 runs were made with:
 
 ```sh

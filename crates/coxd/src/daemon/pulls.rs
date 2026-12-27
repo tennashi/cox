@@ -1,12 +1,12 @@
 //! The pull requests the daemon's chats' agents opened, which each
 //! chat's project holds, whichever chat opened it, kept in the store past
-//! a restart, and read now and then with `gh` (see [`crate::github`]),
+//! a restart, and read now and then with `gh` (see [`crate::project::github`]),
 //! for the window to show each project's, and each chat's, and to tell
 //! the human, and the chat that opened one while it is open, once CI
 //! ends.
 //!
 //! A project holds too the human's open pull requests of its
-//! repositories (see [`crate::repositories::of`]) that Cox finds on
+//! repositories (see [`crate::project::repositories::of`]) that Cox finds on
 //! GitHub, as `gh pr list --author @me` lists them, however the human
 //! opened them: in Cox, by hand, or with another tool. Cox lists them
 //! now and then, once for each repository, and holds each it does not
@@ -42,11 +42,11 @@ use tokio::sync::mpsc::UnboundedSender;
 use cox_core::store::{ChatId, ProjectId};
 
 use super::{Daemon, FromDaemon, Hears, Internal, Reopens, Slot, Whose};
+use crate::chats::workflow;
 use crate::daemon::wire::{ProjectPull, PullRow};
-use crate::github::{self, CheckState, Problem, Pull, Status};
-use crate::telemetry::{Counter, Histogram};
-use crate::workflow;
-use crate::worktrees;
+use crate::host::telemetry::{Counter, Histogram};
+use crate::project::github::{self, CheckState, Problem, Pull, Status};
+use crate::project::worktrees;
 
 /// How many of a chat's pull requests, the last it opened, Cox reads: the
 /// ones it waits on, and not those of long ago.
@@ -330,7 +330,7 @@ impl Daemon {
             if project.deleted || project.archived || self.listing.reading.contains(&id) {
                 continue;
             }
-            let folders: Vec<PathBuf> = crate::repositories::of(&project.folder)
+            let folders: Vec<PathBuf> = crate::project::repositories::of(&project.folder)
                 .into_iter()
                 .map(|(_, folder)| folder)
                 .collect();

@@ -11,7 +11,7 @@
 //! the page.
 
 use crate::ui::depth::Stand as _;
-use coxd::theme::OVERLAY;
+use coxd::reading::theme::OVERLAY;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use gpui::{
@@ -21,13 +21,13 @@ use gpui::{
 
 use super::ADDRESS;
 use super::history::{self, Visited};
-use crate::ui::ellipsis::ellipsis;
 use crate::ui::input::{self, LineInput, Submitted};
+use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
 use crate::vim::{self, Leave, Region};
 use coxd::daemon::phone::relay::on_the_mac;
+use coxd::reading::theme::{DIM, FAINT, FOREGROUND, RAISED, SELECTED};
 use coxd::settings::SearchEngine;
-use coxd::theme::{DIM, FAINT, FOREGROUND, RAISED, SELECTED};
 
 actions!(address, [Revert, Next, Previous]);
 

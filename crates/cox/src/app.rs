@@ -16,7 +16,18 @@
 //!    process there, so nothing runs after `run`.
 //!
 //! [`run`] is steps 2 to 5, each a function of its own, called in that
-//! order. coxd runs apart (see [`coxd::daemon::main`]).
+//! order. coxd runs apart (see [`coxd::daemon::process::main`]).
+
+pub mod busy;
+pub mod hang;
+#[cfg(target_os = "macos")]
+pub mod login_item;
+pub mod notices;
+pub(super) mod refused;
+#[cfg(target_os = "macos")]
+pub mod responsible;
+pub mod restart;
+pub mod telemetry;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -29,12 +40,12 @@ use gpui::{
 };
 
 use crate::chat::launcher::CefStages;
-use crate::stage::servers::Servers;
+use crate::stage::files::servers::Servers;
 use crate::ui::icons::Icons;
 use crate::workspace::Workspace;
 use cox_browser::Cef;
-use coxd::agents::Agents;
 use coxd::daemon::wire::Asks;
+use coxd::programs::agents::Agents;
 
 actions!(cox, [Quit]);
 
@@ -97,23 +108,23 @@ pub enum Mode {
     PhoneLink { data: Option<PathBuf> },
     /// Whether coxd starts as the human logs in, told, or changed as the
     /// word that follows says, as `cox --start-at-login [on|off]` (see
-    /// `crate::login_item`).
+    /// `crate::app::login_item`).
     StartAtLogin(Vec<String>),
     /// The reader of the web page at the URL given, for `raw_keep`, as
-    /// `cox --read-page <url>` (see [`coxd::raw::page`]).
+    /// `cox --read-page <url>` (see [`coxd::kept::raw::page`]).
     ReadPage(String),
     /// A check of a contract by its runs, or of one trace, a mutation's result to
     /// record, or the model or the test helper of a contract of a
     /// pattern, in the folder `cox` is started in, with no Cox running,
     /// as `cox --check <contract> ...`: what follows `--check`
-    /// (see [`coxd::check::cli`]).
+    /// (see [`coxd::contracts::check::cli`]).
     Check(Vec<String>),
     /// The usage, as `cox --help`.
     Usage,
     /// The version of Cox, as `cox --version` or `cox -V`.
     Version,
     /// The version of the build, as `cox --build-version`, for a window
-    /// of another build to read (see [`crate::restart`]).
+    /// of another build to read (see [`crate::app::restart`]).
     BuildVersion,
 }
 
@@ -126,7 +137,7 @@ pub struct Settings {
     /// settings say, or `~/cox` (see [`coxd::settings`]).
     pub home: Option<PathBuf>,
     /// Where Cox keeps what lasts across its runs, if not where it keeps
-    /// it from the place it runs from (see [`coxd::storage`]).
+    /// it from the place it runs from (see [`coxd::host::storage`]).
     pub data: Option<PathBuf>,
     /// The agent each chat starts with, and its arguments, or none when
     /// the system opens Cox, as from the Finder, which then starts the
@@ -158,10 +169,10 @@ impl Mode {
         if let Some(socket) = coxd::agent::mcp::bridge_to(&args) {
             return Self::Bridge(socket);
         }
-        if let Some(url) = coxd::raw::page::reading(&args) {
+        if let Some(url) = coxd::kept::raw::page::reading(&args) {
             return Self::ReadPage(url.to_owned());
         }
-        if let Some(asked) = coxd::check::cli::asked(&args) {
+        if let Some(asked) = coxd::contracts::check::cli::asked(&args) {
             return Self::Check(asked.to_vec());
         }
         let settings = Settings::parse(args);
@@ -187,7 +198,7 @@ impl Mode {
         match settings.command.first().map(String::as_str) {
             Some("--help" | "-h") => return Self::Usage,
             Some("--version" | "-V") => return Self::Version,
-            Some(crate::restart::BUILD_VERSION) => return Self::BuildVersion,
+            Some(crate::app::restart::BUILD_VERSION) => return Self::BuildVersion,
             _ => {}
         }
         Self::App(settings)
@@ -197,14 +208,18 @@ impl Mode {
 impl Settings {
     /// These with each path given from `here`, the folder Cox was started
     /// in, made absolute, the agent's program too, so that they say the
-    /// same once Cox runs elsewhere (see [`coxd::process::run_in_root`]),
+    /// same once Cox runs elsewhere (see [`coxd::programs::process::run_in_root`]),
     /// to coxd and to the window that restarts this one.
     #[must_use]
     pub fn named_from(self, here: &Path) -> Self {
         Self {
-            home: self.home.map(|home| coxd::storage::named_from(&home, here)),
-            data: self.data.map(|data| coxd::storage::named_from(&data, here)),
-            command: coxd::agents::named_from(&self.command, here),
+            home: self
+                .home
+                .map(|home| coxd::host::storage::named_from(&home, here)),
+            data: self
+                .data
+                .map(|data| coxd::host::storage::named_from(&data, here)),
+            command: coxd::programs::agents::named_from(&self.command, here),
             ..self
         }
     }
@@ -232,7 +247,7 @@ impl Settings {
 
     fn parse(args: Vec<String>) -> Self {
         let mut args = args.into_iter().peekable();
-        let mut stage = crate::stage::links::ACTIVITY_URL.to_owned();
+        let mut stage = crate::stage::tabs::links::ACTIVITY_URL.to_owned();
         let mut home = None;
         let mut data = None;
         let mut behind = false;
@@ -261,11 +276,13 @@ impl Settings {
                     args.next();
                     inspectable = true;
                 }
-                Some(crate::restart::AFTER) => {
+                Some(crate::app::restart::AFTER) => {
                     args.next();
                     after = args.next().and_then(|pid| pid.parse().ok()).or(after);
                 }
-                Some(crate::restart::RESTART_COXD | crate::restart::RESTART_COXD_BEFORE) => {
+                Some(
+                    crate::app::restart::RESTART_COXD | crate::app::restart::RESTART_COXD_BEFORE,
+                ) => {
                     args.next();
                     asks = Asks::Restart;
                 }
@@ -287,7 +304,7 @@ impl Settings {
 
 /// Runs the app as `settings` say, until the human quits it.
 pub fn run(settings: Settings) -> ExitCode {
-    let profile = coxd::storage::path(coxd::storage::Kept::Stage);
+    let profile = coxd::host::storage::path(coxd::host::storage::Kept::Stage);
     // On Linux, CEF's helper processes run this same executable with
     // arguments of their own, and exit inside `start`, before they reach
     // coxd.
@@ -295,7 +312,7 @@ pub fn run(settings: Settings) -> ExitCode {
         let _ = cox_browser::start(profile.clone(), None);
     }
     #[cfg(target_os = "macos")]
-    crate::login_item::keep();
+    crate::app::login_item::keep();
     let home_given = settings.home.is_some();
     let home = settings
         .home
@@ -311,11 +328,11 @@ pub fn run(settings: Settings) -> ExitCode {
         .flatten();
     let agents = Agents::read(settings.command.clone(), named.as_deref());
     agents.fetch();
-    coxd::translate::start(agents.clone());
-    coxd::trigger::discuss::start(agents.clone());
+    coxd::reading::translate::start(agents.clone());
+    coxd::chats::trigger::discuss::start(agents.clone());
     // 3. coxd, which runs the chats, in a process of its own.
     if let Some(pid) = settings.after {
-        crate::restart::wait_for(pid);
+        crate::app::restart::wait_for(pid);
     }
     let args = settings.args();
     let hello = coxd::daemon::wire::Hello::new(settings.home, settings.command, settings.asks);
@@ -333,14 +350,14 @@ pub fn run(settings: Settings) -> ExitCode {
             tracing::error!("{error:#}");
             eprintln!("cox: {error:#}");
             if error.is::<coxd::daemon::client::Refused>() {
-                crate::refused::show(format!("{error:#}"), behind);
+                crate::app::refused::show(format!("{error:#}"), behind);
             }
             return ExitCode::from(1);
         }
     };
     // CEF after coxd is started, which would hold what CEF opens
     // otherwise.
-    let cef = cox_browser::start(profile, coxd::logs::chromium());
+    let cef = cox_browser::start(profile, coxd::host::logs::chromium());
     let devtools = cef.devtools_port();
     // In place of CEF's handlers, which quit without the app's quit handlers.
     if let Err(error) = cox_core::quit::on_signals() {
@@ -360,8 +377,8 @@ pub fn run(settings: Settings) -> ExitCode {
             cx.set_global(Servers::default());
             cx.set_global(crate::settings::window::AppAgents(agents.clone()));
             serve_browser(&cef, cx);
-            crate::busy::watch(cx);
-            crate::restart::watch(coxd, args, cx);
+            crate::app::busy::watch(cx);
+            crate::app::restart::watch(coxd, args, cx);
             quit_when_asked(cx);
             let inspected = cef.clone();
             shut_down_on_quit(cef, cx);
@@ -396,7 +413,7 @@ fn reach_coxd(
     data: Option<&Path>,
 ) -> anyhow::Result<coxd::daemon::client::Connected> {
     let asked = Instant::now();
-    let socket = coxd::storage::path(coxd::storage::Kept::Daemon)
+    let socket = coxd::host::storage::path(coxd::host::storage::Kept::Daemon)
         .ok_or_else(|| anyhow::anyhow!("there is no place for coxd's socket"))?;
     let connected = coxd::daemon::client::connect(
         &socket,
@@ -405,8 +422,8 @@ fn reach_coxd(
         // The window shows nothing once coxd is gone.
         cox_core::quit::ask,
     )?;
-    crate::telemetry::started(
-        crate::telemetry::window(),
+    crate::app::telemetry::started(
+        crate::app::telemetry::window(),
         asked.elapsed(),
         connected.reached,
     );
@@ -438,13 +455,13 @@ fn start_daemon(data: Option<&Path>) -> std::io::Result<()> {
 /// Binds the keys of every part of the window, and of quitting.
 pub fn bind_keys(cx: &mut App) {
     crate::ui::input::bind_keys(cx);
-    crate::ui::translation::bind_keys(cx);
+    crate::ui::text::translation::bind_keys(cx);
     crate::chat::hand::bind_keys(cx);
     crate::chat::region::bind_keys(cx);
     crate::settings::view::bind_keys(cx);
     crate::chat::view::bind_keys(cx);
-    crate::stage::document::bind_keys(cx);
-    crate::stage::code::bind_keys(cx);
+    crate::stage::files::document::bind_keys(cx);
+    crate::stage::files::code::bind_keys(cx);
     crate::stage::bind_keys(cx);
     crate::stage::page::address::bind_keys(cx);
     crate::workspace::bind_keys(cx);
@@ -531,7 +548,7 @@ fn serve_browser(cef: &Cef, cx: &mut App) {
                     "CEF got no turn on the window's thread for {gap_ms} ms"
                 );
             }
-            crate::busy::timed(crate::busy::Work::Cef, || pumped.pump());
+            crate::app::busy::timed(crate::app::busy::Work::Cef, || pumped.pump());
         }
     })
     .detach();
@@ -554,15 +571,15 @@ fn quit_when_asked(cx: &mut App) {
 }
 
 /// Shuts the browser down when the app quits, then takes away what this
-/// run kept only while it ran (see [`coxd::scratch`]), and sends what
+/// run kept only while it ran (see [`coxd::host::scratch`]), and sends what
 /// the window measured and said that was not sent yet.
 /// Quitting ends the app's run loop, or on macOS the whole process, so
 /// the browsers go before either. coxd, and the chats' agents, go on.
 fn shut_down_on_quit(cef: Cef, cx: &mut App) {
     cx.on_app_quit(move |_| {
         cef.clone().shutdown();
-        coxd::scratch::take_away();
-        crate::telemetry::stop();
+        coxd::host::scratch::take_away();
+        crate::app::telemetry::stop();
         async {}
     })
     .detach();
@@ -655,8 +672,8 @@ pub(crate) fn no_dock_icon() {
 #[cfg(target_os = "macos")]
 fn tell_of_chats(window: WindowHandle<Workspace>, cx: &mut App) {
     let (clicked, mut clicks) = tokio::sync::mpsc::unbounded_channel();
-    let notices = crate::notices::macos::System::start(clicked);
-    cx.set_global(crate::notices::AppNotices(Rc::new(notices)));
+    let notices = crate::app::notices::macos::System::start(clicked);
+    cx.set_global(crate::app::notices::AppNotices(Rc::new(notices)));
     cx.spawn(async move |cx| {
         while let Some(chat) = clicks.recv().await {
             let _ = window.update(cx, |workspace, window, cx| {

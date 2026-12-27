@@ -45,7 +45,7 @@
 use cox_core::entry::WokenBy;
 use cox_core::store::{BookedWake, ChatId};
 use coxd::daemon::wire::{Busy, Came, Pulse, ToDaemon, Worked};
-use coxd::theme::{
+use coxd::reading::theme::{
     ACCENT, ASKING, BORDER, BORDER_STRONG, DIM, DISABLED, FAINT, FOREGROUND, HOVER, OVERLAY, PANE,
     RAISED, SELECTED, SURFACE, TEXT_SM, TEXT_XS, UI_FONT,
 };
@@ -56,8 +56,8 @@ use gpui::{
 
 use super::{Float, row_button};
 use crate::ui::depth::Stand as _;
-use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, icon};
+use crate::ui::text::ellipsis::ellipsis;
 use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
 use crate::workspace::Workspace;

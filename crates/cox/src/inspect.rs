@@ -9,7 +9,7 @@
 //! pasteboard of its own, so that the human's clipboard stays theirs.
 //!
 //! The agent asks on a Unix socket, `run/inspect.sock` where this Cox keeps
-//! what lasts (see [`coxd::storage`]), which a Cox started with
+//! what lasts (see [`coxd::host::storage`]), which a Cox started with
 //! `--inspectable` opens as its window does, and speaks MCP on, as the
 //! server of each chat's tools does (see [`coxd::agent::mcp`]). So `cox
 //! --mcp <socket>` reaches it as an MCP server too, for an agent set up
@@ -156,7 +156,7 @@ pub fn start(
     cef: cox_browser::Cef,
     cx: &mut App,
 ) {
-    let Some(socket) = coxd::storage::path(coxd::storage::Kept::Inspect) else {
+    let Some(socket) = coxd::host::storage::path(coxd::host::storage::Kept::Inspect) else {
         tracing::error!("Cox cannot be asked how it stands: it has no place for the socket");
         return;
     };
@@ -484,8 +484,8 @@ impl Inspector {
                         std::time::Duration::from_secs_f64(seconds.min(60.0))
                     });
                 let mut told =
-                    frames::tell(over, &crate::busy::seen(over), &self.cef.kept_up(over));
-                told.push_str(&crate::hang::told());
+                    frames::tell(over, &crate::app::busy::seen(over), &self.cef.kept_up(over));
+                told.push_str(&crate::app::hang::told());
                 Ok(Ok(told))
             }
             _ => return Err((INVALID_PARAMS, format!("no tool {name}"))),
@@ -997,7 +997,7 @@ fn drag_tool() -> Value {
 /// Where the socket is, where this Cox keeps what lasts.
 #[must_use]
 pub fn socket() -> Option<PathBuf> {
-    coxd::storage::path(coxd::storage::Kept::Inspect)
+    coxd::host::storage::path(coxd::host::storage::Kept::Inspect)
 }
 
 #[cfg(test)]

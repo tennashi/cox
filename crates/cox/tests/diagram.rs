@@ -2,7 +2,7 @@
 //! stage: fitted to the tab first, then zoomed and panned.
 
 use cox::stage::diagram::{Diagram, MARGIN, STEP, View};
-use cox::stage::tab::Shows as _;
+use cox::stage::tabs::tab::Shows as _;
 use cox_core::tabs::KeptTab;
 use gpui::{
     Bounds, Entity, Focusable as _, Modifiers, MouseButton, Pixels, ScrollDelta, ScrollWheelEvent,

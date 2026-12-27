@@ -35,10 +35,13 @@
 //! there asks the stage to open the file on a tab of its own, as a link
 //! to a `file:` address does (see [`crate::links`]), which a page that is
 //! not itself a file may not link to.
+
 #![expect(
     clippy::transmute_ptr_to_ptr,
     reason = "the cef wrap macros cast the handler reference CEF passes back"
 )]
+
+pub(super) mod servers;
 
 use std::os::raw::c_int;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -56,7 +59,7 @@ use cef::{
     wrap_resource_request_handler,
 };
 
-use crate::servers::Servers;
+use crate::scheme::servers::Servers;
 
 /// The scheme, as an address starts.
 pub const SCHEME: &str = "cox";

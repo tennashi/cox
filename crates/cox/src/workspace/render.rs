@@ -13,8 +13,8 @@ use crate::float::ToggleStanding;
 use crate::settings::view::OpenSettings;
 use crate::stage::{NewPage, NewTerminal, OpenFile, Stage};
 use crate::vim::hints;
-use crate::widths::{self, Room};
-use coxd::theme::{
+use crate::workspace::widths::{self, Room};
+use coxd::reading::theme::{
     ASKING, ASKING_EDGE, ASKING_GROUND, FOREGROUND, GAP, GROUND, TEXT_BODY, UI_FONT,
 };
 
@@ -22,7 +22,7 @@ impl Workspace {}
 
 impl Workspace {
     /// Tells the parts the room the window has for them now (see
-    /// [`crate::widths`]).
+    /// [`crate::workspace::widths`]).
     fn measure(&self, window: &Window, cx: &mut App) {
         let beside = self
             .staging
@@ -33,7 +33,7 @@ impl Workspace {
             chat_folded: self.is_folded(),
             column_folded: crate::stage::tabs_folded(cx),
             beside: if beside {
-                crate::stage::tree::WIDTH
+                crate::stage::files::tree::WIDTH
             } else {
                 0.
             },
@@ -47,7 +47,7 @@ impl Render for Workspace {
         let started = std::time::Instant::now();
         // Last, so that it is painted once the rest is.
         self.render_parts(window, cx)
-            .children(crate::telemetry::drawn(started))
+            .children(crate::app::telemetry::drawn(started))
     }
 }
 
@@ -116,7 +116,7 @@ impl Workspace {
             .children(self.overlays.render_settings(cx))
             .children(self.region.render(cx))
             .children(
-                cx.try_global::<crate::ui::translation::Shown>()
+                cx.try_global::<crate::ui::text::translation::Shown>()
                     .and_then(|shown| shown.0.clone()),
             )
             .child(self.vim.line().clone())

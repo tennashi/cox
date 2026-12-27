@@ -565,7 +565,7 @@ pub fn says_something(text: &str, attached: &[Attachment]) -> bool {
 
 /// A picture Cox keeps for an agent to see, by the name it keeps it
 /// under: 32 hex digits of what it holds, a dot, and its format's
-/// extension. Only `coxd::media::keep_picture` makes a new one, of a copy
+/// extension. Only `coxd::kept::media::keep_picture` makes a new one, of a copy
 /// an agent takes; read from what was written it is checked, so that it
 /// never names a file outside where Cox keeps them.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]

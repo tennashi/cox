@@ -5,7 +5,7 @@
 //! counted among what waits for the human, and its agent closes, its
 //! turn stopped first if one runs; its tabs on the stage close, and what
 //! the human had passed on to the phone of them is passed on no more
-//! (see [`super::serving`]). A line sent to it reopens it, and
+//! (see [`super::phone::serving`]). A line sent to it reopens it, and
 //! starts its agent again, going on with its session. Its report asked
 //! again does not, as nothing is sent to it, nor does CI that ends on a
 //! pull request it opened: its project holds that (see
@@ -22,7 +22,7 @@ use cox_core::store::{ChatId, Resolved, ResolvedBy};
 
 use super::{Daemon, NO_STAGE, Slot, State, at_work, working};
 use crate::agent::mcp::{PageSaid, ToolRequest};
-use crate::chat::conversation::Conversation;
+use crate::chats::chat::conversation::Conversation;
 
 /// How a chat's turn bears on whether it is done, as its conversation
 /// stands now.
@@ -171,7 +171,7 @@ impl Daemon {
 
     /// Shows the human `page` on the stage of the chat `key`, as its
     /// agent asked, a file at the address Cox hosts it at (see
-    /// [`crate::hosting`]), and keeps that the chat shows it, so that it
+    /// [`crate::host::hosting`]), and keeps that the chat shows it, so that it
     /// stays for them (see [`Shows`]). Answers the address shown.
     ///
     /// # Errors

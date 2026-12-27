@@ -1,5 +1,5 @@
 // Holds the phone's reading of a conversation as messages to the cases
-// crates/coxd/src/chat/bubbles.rs is held to.
+// crates/coxd/src/chats/chat/bubbles.rs is held to.
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

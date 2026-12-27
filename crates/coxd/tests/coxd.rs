@@ -14,12 +14,12 @@ use cox_core::store::Store;
 use cox_core::tabs::{KeptTab, KeptTabs};
 use coxd::agent::Start;
 use coxd::agent::setup::Seat;
-use coxd::agents::Agents;
-use coxd::chat::judge::Starts;
+use coxd::chats::chat::judge::Starts;
 use coxd::daemon::client::{self, Connected};
 use coxd::daemon::process::Chats;
 use coxd::daemon::wire::{Asks, FromDaemon, Hello, ToDaemon, VERSION};
 use coxd::daemon::{Spawned, Spawns};
+use coxd::programs::agents::Agents;
 use coxd::settings::Subagents;
 
 /// Spawns no agent: the tests start no chat's agent, nor a trigger's,
@@ -83,7 +83,7 @@ fn run_keeping(
                 }))
             },
             || Rc::new(NoAgents),
-            &coxd::telemetry::Telemetry::off(),
+            &coxd::host::telemetry::Telemetry::off(),
             || {},
         )
     })
@@ -168,7 +168,7 @@ fn a_window_reaches_coxd_one_at_a_time_and_hears_when_it_stops() {
 
     // Only this coxd stopped, not the process: a program run from now
     // on, as for a coxd that runs beside it in a test, runs to its end.
-    let ran = coxd::process::run_with_deadline(
+    let ran = coxd::programs::process::run_with_deadline(
         std::process::Command::new("sh").args(["-c", "sleep 0.2; echo ran"]),
         None,
         std::time::Duration::from_secs(30),
@@ -192,7 +192,7 @@ fn a_coxd_that_is_not_to_run_tells_the_window_why_and_stops() {
                 home,
                 || Err(anyhow::anyhow!("the chats were kept by a newer Cox")),
                 || Rc::new(NoAgents),
-                &coxd::telemetry::Telemetry::off(),
+                &coxd::host::telemetry::Telemetry::off(),
                 || {},
             )
         })
@@ -231,7 +231,7 @@ fn coxd_tells_the_window_why_nothing_of_the_chats_is_kept() {
                     ))
                 },
                 || Rc::new(NoAgents),
-                &coxd::telemetry::Telemetry::off(),
+                &coxd::host::telemetry::Telemetry::off(),
                 || {},
             )
         })
@@ -439,7 +439,7 @@ fn a_window_that_asks_for_a_map_is_told_how_the_project_s_stands() {
                 home,
                 || Ok(Chats::kept(Store::in_memory().unwrap())),
                 || Rc::new(NoAgents),
-                &coxd::telemetry::Telemetry::off(),
+                &coxd::host::telemetry::Telemetry::off(),
                 || {},
             )
         })

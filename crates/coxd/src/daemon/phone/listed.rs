@@ -8,7 +8,7 @@
 //! bytes, and most of its changes, of which the page shows nothing. A
 //! phone would wait for them on the tailnet, ahead of the conversation
 //! it opened. What the page shows of what is left out here, as what a
-//! chat spent, it asks for with what goes on (see [`crate::activity`]).
+//! chat spent, it asks for with what goes on (see [`crate::chats::activity`]).
 //!
 //! The list goes with a tag of what it says, which the page names as it
 //! follows the chats again, `&listed=<tag>` on `/events`, as each time it
@@ -25,8 +25,8 @@ use super::super::wire::{
     AgentRow, Background, ChatRow, Listing, Pill, ProjectRow, PullRow, Queued as QueuedRow,
     StandingRow,
 };
-use crate::chat::conversation::{self, State};
-use crate::needs::{Needs, Stands};
+use crate::chats::chat::conversation::{self, State};
+use crate::chats::needs::{Needs, Stands};
 
 /// The list, as the page is told it, under the names the window's goes
 /// by.
@@ -241,7 +241,7 @@ mod tests {
 
     use super::*;
     use crate::agent::setup::Setup;
-    use crate::chat::spent::Spent;
+    use crate::chats::chat::spent::Spent;
 
     fn listing(rows: Vec<ChatRow>) -> Listing {
         Listing {

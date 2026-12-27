@@ -4,7 +4,7 @@
 //! socket is taken away.
 //!
 //! A window reaches it on a Unix socket, `run/coxd.sock` in Cox's data
-//! folder (see [`crate::storage`]), one message a line, each a JSON
+//! folder (see [`crate::host::storage`]), one message a line, each a JSON
 //! object: the window says its [`Hello`] first, and the daemon answers
 //! [`FromDaemon::Joined`], after which each line the window writes is a
 //! [`ToDaemon`] and each the daemon writes a [`FromDaemon`] (see
@@ -18,7 +18,7 @@
 //! turns that cut (see [`super::resume`]).
 //!
 //! Every minute, coxd runs the human's schedules that are due (see
-//! [`crate::schedule`]), whether a window is there or not.
+//! [`crate::chats::schedule`]), whether a window is there or not.
 //!
 //! When the settings turn it on, coxd serves the human's phone a page of
 //! the chats too, from when it starts or from when the window tells it the
@@ -26,7 +26,9 @@
 //!
 //! The coxd of another machine reaches it on another socket beside the
 //! window's, `run/peer.sock`, to have it run chats for it (see
-//! [`super::guests`]).
+//! [`super::peers::guests`]).
+
+pub mod main;
 
 use std::collections::VecDeque;
 use std::os::unix::fs::MetadataExt as _;
@@ -43,9 +45,9 @@ use tokio::sync::oneshot;
 
 use super::wire::{FromDaemon, Hello, ToDaemon};
 use super::{Daemon, Internal, Spawns};
-use crate::hosting::Hosting;
-use crate::socket::Listener;
-use crate::telemetry::{Counter, Gauge, Telemetry};
+use crate::host::hosting::Hosting;
+use crate::host::socket::Listener;
+use crate::host::telemetry::{Counter, Gauge, Telemetry};
 
 /// How often coxd looks whether it was asked to stop, and whether its
 /// socket is still where a window finds it.
@@ -129,11 +131,11 @@ pub fn run(
         let (internal, heard) = unbounded_channel();
         let (stop, stopped) = oneshot::channel();
         tokio::task::spawn_local(accept(listener, to, internal.clone()));
-        let homes = socket.with_file_name(super::guests::SOCKET);
+        let homes = socket.with_file_name(super::peers::guests::SOCKET);
         let (from_home, from_homes) = unbounded_channel();
         let homes_bound = match listen(&homes) {
             Ok(listener) => {
-                tokio::task::spawn_local(super::guests::serve(listener, from_home));
+                tokio::task::spawn_local(super::peers::guests::serve(listener, from_home));
                 std::fs::metadata(&homes)
                     .ok()
                     .map(|metadata| metadata.ino())
@@ -158,7 +160,7 @@ pub fn run(
         daemon.telemetry = telemetry.clone();
         daemon.make_phone(true);
         daemon.hosting = Hosting::start(crate::settings::pages_port(), crate::settings::pages);
-        daemon.awake = crate::awake::Awake::caffeinate();
+        daemon.awake = crate::host::awake::Awake::caffeinate();
         daemon.tells_start();
         daemon
             .serve(None, from_window, heard, from_homes, stopped)
@@ -223,8 +225,8 @@ fn listen(socket: &Path) -> anyhow::Result<Listener> {
     if let Some(folder) = socket.parent() {
         std::fs::create_dir_all(folder)?;
     }
-    crate::socket::bind(socket)
-        .and_then(crate::socket::Bound::listen)
+    crate::host::socket::bind(socket)
+        .and_then(crate::host::socket::Bound::listen)
         .with_context(|| format!("cannot listen on {}", socket.display()))
 }
 
@@ -239,8 +241,8 @@ const RUNNING: &str = "coxd.running";
 fn started(telemetry: &Telemetry, running: &Path) {
     telemetry.count(Counter::Starts, &[]);
     telemetry.now(Gauge::StartedAt, &[]);
-    crate::chat::handover::starts(telemetry);
-    crate::chat::waits::starts(telemetry);
+    crate::chats::chat::handover::starts(telemetry);
+    crate::chats::chat::waits::starts(telemetry);
     if running.exists() {
         telemetry.now(Gauge::StoppedAt, &["crashed"]);
     }
@@ -297,7 +299,7 @@ const SCHEDULES_FIRST: Duration = Duration::from_secs(5);
 const SCHEDULES_EVERY: Duration = Duration::from_mins(1);
 
 /// Has the daemon run the schedules that are due, now and then, as
-/// `internal` tells it (see [`crate::schedule`]).
+/// `internal` tells it (see [`crate::chats::schedule`]).
 async fn schedules(internal: UnboundedSender<Internal>) {
     tokio::time::sleep(SCHEDULES_FIRST).await;
     loop {
@@ -553,7 +555,7 @@ async fn write_line(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::telemetry::testing::{Collector, Held, labels};
+    use crate::host::telemetry::testing::{Collector, Held, labels};
 
     #[test]
     fn a_coxd_that_stopped_without_saying_so_is_told_as_the_next_starts() {

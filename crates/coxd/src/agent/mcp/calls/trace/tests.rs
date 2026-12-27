@@ -1,5 +1,5 @@
 //! `show_trace`, on the traces of a project in a folder of the test's
-//! own: the fixtures of [`crate::trace`].
+//! own: the fixtures of [`crate::contracts::trace`].
 
 use serde_json::json;
 use tokio::sync::mpsc::unbounded_channel;
@@ -7,10 +7,10 @@ use tokio::sync::mpsc::unbounded_channel;
 use super::*;
 use crate::testing::TempDir;
 
-const ORDER: &str = include_str!("../../../../trace/fixtures/order-commit-lost.json");
-const LEASE: &str = include_str!("../../../../trace/fixtures/lease-takeover.json");
-const ITF: &str = include_str!("../../../../trace/fixtures/order.itf.json");
-const PLACE_ORDER: &str = include_str!("../../../../pattern/fixtures/place-order.json");
+const ORDER: &str = include_str!("../../../../contracts/trace/fixtures/order-commit-lost.json");
+const LEASE: &str = include_str!("../../../../contracts/trace/fixtures/lease-takeover.json");
+const ITF: &str = include_str!("../../../../contracts/trace/fixtures/order.itf.json");
+const PLACE_ORDER: &str = include_str!("../../../../contracts/pattern/fixtures/place-order.json");
 
 /// A project whose `traces` holds `files`.
 fn project(files: &[(&str, &str)]) -> TempDir {
@@ -279,12 +279,12 @@ async fn a_run_of_a_pattern_is_told_as_its_page_tells_it() {
     assert!(again.ends_with(others), "{again}");
 
     // The property, and its scenario, each have a record of the break.
-    let asked = crate::check::TraceAsked {
+    let asked = crate::contracts::check::TraceAsked {
         trace: "place-order/again".to_owned(),
         history: Vec::new(),
         given: Vec::new(),
     };
-    crate::check::trace(&project, &asked).unwrap();
+    crate::contracts::check::trace(&project, &asked).unwrap();
     let (checked, _) = shown(&project, json!({ "trace": "place-order/again" })).await;
     let checked = checked.unwrap();
     for id in [

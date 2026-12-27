@@ -16,7 +16,7 @@
 
 use cox_core::store::{Habit, Wrote};
 use coxd::daemon::wire::{HabitEdit, ToDaemon};
-use coxd::theme::{BORDER, DIM, FAINT, FOREGROUND, HOVER, INPUT_RADIUS, TEXT_SM, TEXT_XS};
+use coxd::reading::theme::{BORDER, DIM, FAINT, FOREGROUND, HOVER, INPUT_RADIUS, TEXT_SM, TEXT_XS};
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable as _, MouseButton, ScrollHandle, SharedString,
     Subscription, Window, div, prelude::*, px, rgb,
@@ -24,8 +24,8 @@ use gpui::{
 
 use super::{Float, row_button};
 use crate::ui::depth::Stand as _;
-use crate::ui::ellipsis::ellipsis;
 use crate::ui::input::{Blurred, LineInput, Submitted};
+use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
 use crate::workspace::Workspace;
 
@@ -43,7 +43,7 @@ gpui::actions!(
 pub(super) const HABITS: &str = "Habits";
 
 /// How many habits hold at once, and how long one is, in characters, at
-/// most: what coxd refuses beyond (see `coxd::daemon::habits`).
+/// most: what coxd refuses beyond (see `coxd::daemon::standing::habits`).
 const HABITS_MOST: usize = 30;
 const HABIT_MOST: usize = 300;
 

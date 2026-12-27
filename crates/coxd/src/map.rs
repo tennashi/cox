@@ -3,7 +3,7 @@
 //! the code of each language of the repository, as the commit it has
 //! checked out has it, keeps each index by that commit, and puts the
 //! types of the code the map's components own on the map from the indexes
-//! (see [`crate::ael::types`]) whenever a page asks, as the Map page of
+//! (see [`crate::map::ael::types`]) whenever a page asks, as the Map page of
 //! the window's stage does, telling how each index stands.
 //!
 //! An index is made once a page asks for a map whose code has no index
@@ -13,7 +13,7 @@
 //! code, an indexer makes one index at a time: the head's, which stops
 //! the one of a commit it moved on from. An indexer that fails is not run
 //! again on the same commit until the page asks again after it failed. As
-//! coxd quits, the indexers stop (see [`crate::process::stop_all`]).
+//! coxd quits, the indexers stop (see [`crate::programs::process::stop_all`]).
 //!
 //! coxd runs the indexers, not the window: one can take minutes, as
 //! rust-analyzer does on Cox's code, and coxd goes on while the window
@@ -25,6 +25,7 @@
 //! - [`index`] makes one index, of one commit.
 //! - [`cache`] keeps the indexes.
 
+pub(super) mod ael;
 pub mod cache;
 pub mod index;
 pub mod indexers;
@@ -46,7 +47,7 @@ use self::cache::{Cache, Key};
 use self::index::Code;
 use self::indexers::{Found, Indexer, Reads};
 use self::jobs::{Jobs, Slot, Standing};
-use crate::process::Stop;
+use crate::programs::process::Stop;
 
 /// How many commits' indexes are kept, those used last, and how many
 /// bytes of them at most: Cox's index is some 9 MB.
@@ -318,12 +319,12 @@ pub struct Maps(Arc<Inner>);
 struct Inner {
     cache: Cache,
     /// Where an index is made, in a folder of its own: in this run's own
-    /// folder, made the first time an index is (see [`crate::scratch`]),
+    /// folder, made the first time an index is (see [`crate::host::scratch`]),
     /// unless given.
     scratch: Option<PathBuf>,
     indexers: Vec<Indexer>,
     /// Where Cox keeps what lasts, for the threads that make the indexes
-    /// (see [`crate::storage::keep_on_this_thread`]).
+    /// (see [`crate::host::storage::keep_on_this_thread`]).
     data: Option<PathBuf>,
     /// What the indexers read of the code asked for last, the last
     /// first, so that a commit's files are listed once, however often
@@ -373,7 +374,7 @@ struct Drawing {
 /// is generated from, beside the indexes.
 #[derive(Clone, Copy)]
 struct Source<'s> {
-    bundle: &'s crate::ael::read::Bundle,
+    bundle: &'s crate::map::ael::read::Bundle,
     map: &'s Generated,
     files: &'s [String],
 }
@@ -382,14 +383,18 @@ struct Source<'s> {
 /// owns each file, of `files`, the repository's, and of the lines
 /// `bundle` says: what the types put on the map, and the drift of how
 /// the code is laid out, are of, beside the indexes.
-fn declared_sum(bundle: &crate::ael::read::Bundle, map: &Generated, files: &[String]) -> String {
+fn declared_sum(
+    bundle: &crate::map::ael::read::Bundle,
+    map: &Generated,
+    files: &[String],
+) -> String {
     let mut sum = Sha256::new();
     // Writing into a sum does not fail, and none of these has a key that
     // is no string.
     let _ = serde_json::to_writer(&mut sum, map);
     let _ = serde_json::to_writer(&mut sum, &map.files);
     let _ = serde_json::to_writer(&mut sum, files);
-    let _ = serde_json::to_writer(&mut sum, &crate::ael::structure::declared(bundle));
+    let _ = serde_json::to_writer(&mut sum, &crate::map::ael::structure::declared(bundle));
     format!("{:x}", sum.finalize())
 }
 
@@ -402,7 +407,7 @@ impl Maps {
     ///
     /// When Cox has nowhere to keep them.
     pub fn of_this_cox() -> anyhow::Result<Self> {
-        let cache = crate::storage::path(crate::storage::Kept::Indexes)
+        let cache = crate::host::storage::path(crate::host::storage::Kept::Indexes)
             .ok_or_else(|| anyhow::anyhow!("Cox has nowhere to keep the indexes"))?;
         Ok(Self::new(cache, None, indexers::known()))
     }
@@ -415,7 +420,7 @@ impl Maps {
             cache: Cache::new(cache),
             scratch,
             indexers,
-            data: crate::storage::kept_on_this_thread(),
+            data: crate::host::storage::kept_on_this_thread(),
             read: Mutex::default(),
             jobs: Mutex::default(),
             drawn: Mutex::default(),
@@ -428,8 +433,8 @@ impl Maps {
     /// failed, when `again`. The project's maps are those of [`list`].
     #[must_use]
     pub fn told(&self, folder: &Path, name: Option<&str>, again: bool) -> Told {
-        crate::storage::keep_on_this_thread(self.0.data.clone());
-        let (root, directory) = crate::named::project_of(folder);
+        crate::host::storage::keep_on_this_thread(self.0.data.clone());
+        let (root, directory) = crate::contracts::named::project_of(folder);
         let declared = declared(folder);
         let maps: Vec<Named> = (declared.iter().map(|declared| declared.named.clone())).collect();
         let named = match name {
@@ -489,8 +494,8 @@ impl Maps {
                 return told;
             }
         };
-        let files = crate::ael::map::files_of(declared.ael.code());
-        let map = crate::ael::map::generated(bundle, &files, &declared.shown);
+        let files = crate::map::ael::map::files_of(declared.ael.code());
+        let map = crate::map::ael::map::generated(bundle, &files, &declared.shown);
         told.problems.clone_from(&bundle.problems);
         let mut indexes = Vec::new();
         if !map.files.is_empty() {
@@ -553,7 +558,7 @@ impl Maps {
         }
         let index = Index { documents };
         let Source { bundle, map, files } = source;
-        let typed = crate::ael::types::typed(bundle, map, files, &drawing.files_from, &index);
+        let typed = crate::map::ael::types::typed(bundle, map, files, &drawing.files_from, &index);
         let (map, problem) = match typed {
             Ok(typed) => (typed, None),
             Err(why) => {
@@ -851,13 +856,13 @@ impl Maps {
         stop: &Stop,
     ) -> Result<(), String> {
         let indexer = reads.indexer;
-        crate::storage::keep_on_this_thread(self.0.data.clone());
+        crate::host::storage::keep_on_this_thread(self.0.data.clone());
         let command = found
             .got()
             .map_err(|error| format!("{} cannot be got: {error:#}", indexer.name))?;
         let scratch = match &self.0.scratch {
             Some(scratch) => scratch.clone(),
-            None => crate::scratch::folder()
+            None => crate::host::scratch::folder()
                 .map_err(|error| format!("no folder to index in: {error}"))?,
         };
         let work = scratch.join(format!("index-{job}"));
@@ -914,29 +919,29 @@ pub fn list(folder: &Path) -> Vec<Named> {
         .collect()
 }
 
-/// A map an AEL repository declares (see [`crate::ael`]): it is drawn of
+/// A map an AEL repository declares (see [`crate::map::ael`]): it is drawn of
 /// what its `.ael/` says, and has the types of the code its components
 /// own from the indexes of the repository's code
-/// (see [`crate::ael::types`]).
+/// (see [`crate::map::ael::types`]).
 pub(crate) struct Declared {
     /// Its file is the repository's `.ael/`.
     pub named: Named,
     /// The repository's folder.
     pub within: PathBuf,
     /// Its specification.
-    pub ael: crate::ael::Workspace,
+    pub ael: crate::map::ael::Workspace,
     /// What the paths its reading tells start with.
-    pub shown: crate::ael::Shown,
+    pub shown: crate::map::ael::Shown,
 }
 
 /// The maps the AEL repositories of the project `folder` is of declare,
 /// one each, named `ael` after its repository's name. The map of a chat
 /// that works in a worktree Cox made is of the worktree in place of the
 /// checkout of its repository, as its contracts are (see
-/// [`crate::named`]): it is of what `.ael/` says there, which the chat
+/// [`crate::contracts::named`]): it is of what `.ael/` says there, which the chat
 /// may just have written.
 pub(crate) fn declared(folder: &Path) -> Vec<Declared> {
-    let project = crate::named::Project::of(folder);
+    let project = crate::contracts::named::Project::of(folder);
     let declared = project.places.iter().filter_map(|place| {
         if !place.ael.is_backed() {
             return None;
@@ -944,8 +949,8 @@ pub(crate) fn declared(folder: &Path) -> Vec<Declared> {
         let shown = place.ael.shown(&project.root)?;
         Some(Declared {
             named: Named {
-                name: place.name(crate::ael::MAP),
-                file: shown.file(crate::ael::AEL),
+                name: place.name(crate::map::ael::MAP),
+                file: shown.file(crate::map::ael::AEL),
                 files_from: shown.code().to_owned(),
                 says: "What `.ael/` tells, as a C4 map".to_owned(),
             },

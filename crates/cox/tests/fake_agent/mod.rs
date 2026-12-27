@@ -70,7 +70,7 @@ use agent_client_protocol::{
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use coxd::agent::instructions;
-use coxd::chat::conversation;
+use coxd::chats::chat::conversation;
 use tokio::sync::{Semaphore, oneshot};
 
 /// How the agent goes on with a session it opened before.

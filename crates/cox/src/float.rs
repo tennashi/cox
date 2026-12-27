@@ -59,17 +59,17 @@ use serde::{Deserialize, Serialize};
 use crate::chat::view::{ChatView, Look, Over, Row, SETTINGS_HEIGHT};
 use crate::ui::clock::clock;
 use crate::ui::depth::Stand as _;
-use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, app_icon, icon};
+use crate::ui::text::ellipsis::ellipsis;
 use crate::ui::tip;
 use crate::vim::hints::{self, Hinted as _};
 use crate::workspace::Workspace;
 use cox_core::store::{BookedWake, ChatId, Unseen};
-use coxd::agents::Agents;
 use coxd::daemon::Link;
 use coxd::daemon::wire::{Pill, StandingRow, ToDaemon};
-use coxd::storage;
-use coxd::theme::{
+use coxd::host::storage;
+use coxd::programs::agents::Agents;
+use coxd::reading::theme::{
     ACCENT, ACCENT_GROUND, ASKING, BORDER, BORDER_STRONG, CARD_RADIUS, CONTROL, DIM, DISABLED,
     FAINT, FOREGROUND, GAP, HOVER, OVERLAY, PANE, RAISED, TEXT_BODY, TEXT_SM, TEXT_XS,
 };

@@ -15,7 +15,7 @@
 //!   which asking for it has coxd make when they are not
 //!   made yet, with how each stands, what changed in the code of its
 //!   boxes, and the names of the project's other maps (see
-//!   [`crate::stage::map::told`]); `cox://api/map`, its first map; and
+//!   [`crate::stage::plugins::map::told`]); `cox://api/map`, its first map; and
 //!   `cox://api/map/again/<name>`, the map, making again the indexes that
 //!   failed, which only a plugin's own `fetch` has done. The map comes
 //!   without its types' details: asked with `?detail=<id>`, it tells
@@ -26,29 +26,29 @@
 //!   the problems of one that does not read. Asked with
 //!   `?seen=<tag>`, the tag of the trace the page has, it tells the trace
 //!   again only once its file, its lens or a map changed (see
-//!   [`coxd::trace::told`]).
+//!   [`coxd::contracts::trace::told`]).
 //! - `cox://api/contract`: the contracts of the project, in `contracts`
 //!   in its folder and its repositories', and the traces that are no run
 //!   of one, in `traces`, each glanced at (see
-//!   [`coxd::contract::listed`]); and `cox://api/contract/<name>`, a
+//!   [`coxd::contracts::contract::listed`]); and `cox://api/contract/<name>`, a
 //!   contract, read and drawn with its evidence and its runs, or the
 //!   problems of one
 //!   that does not read. Asked with `?seen=<tag>`, the tag of the
 //!   contract the page has, it tells the contract again only once it,
 //!   its evidence, the code it watches or what coxd kept of the Map
 //!   changed. A contract that waits for a map has coxd draw it, without
-//!   waiting (see [`coxd::contract::told`]).
+//!   waiting (see [`coxd::contracts::contract::told`]).
 //! - `cox://api/wiki`: the human's wiki, its pages, each with what it
 //!   links to, what links to it, where it was used, and what is wrong
 //!   with it; and `cox://api/wiki/<page>`, a page, with its text as HTML,
 //!   and, when the human reads the wiki in a language of their own, as
 //!   HTML in that language too, as far as it is translated (see
-//!   [`coxd::wiki::told`] and [`coxd::translate`]).
+//!   [`coxd::kept::wiki::told`] and [`coxd::reading::translate`]).
 //! - `cox://api/project-wiki`: the project's own wiki, in `wiki` in
 //!   its folder, as the human's is told, and whether the folder is the
 //!   home, which has none; and `cox://api/project-wiki/<page>`, a page.
 //! - `cox://api/raw`: the sources the agents kept of what they read (see
-//!   [`coxd::raw::told`]), the last kept first; and
+//!   [`coxd::kept::raw::told`]), the last kept first; and
 //!   `cox://api/raw/<name>`, a source, as a page of the wiki is told,
 //!   with where it was read.
 //! - `cox://api/project-raw`: the project's own sources, in `raw` in
@@ -58,39 +58,39 @@
 //! - `cox://api/activity`: what goes on in the folder, the human's
 //!   inbox: what is asked of them, what is at work and what each chat
 //!   there does now, and how many steps got done lately (see
-//!   [`crate::stage::activity`]);
+//!   [`crate::stage::plugins::activity`]);
 //!   `cox://api/activity/dismiss/<plans>` hides the plans the JSON of
 //!   `<plans>` names until their chats' agents send others, and answers
 //!   what goes on then. Only a plugin's own `fetch` has them hidden.
 //!   `cox://api/activity/fix/{"key":<key>,"repo":<repo>,"number":<n>}`
 //!   asks the chat `<key>` to fix the CI that failed on the pull request
-//!   its agent opened (see [`crate::stage::activity::fix`]), and answers
+//!   its agent opened (see [`crate::stage::plugins::activity::fix`]), and answers
 //!   what goes on then.
 //!   `cox://api/activity/resume/{"key":<key>}` asks the chat `<key>`,
 //!   whose turn was cut off, to go on from where it was (see
-//!   [`crate::stage::activity::resume`]), and answers what goes on then.
+//!   [`crate::stage::plugins::activity::resume`]), and answers what goes on then.
 //!   Only a plugin's own `fetch` has a chat sent a line, as these two do,
 //!   and a line said on a step of a plan.
 //!   `cox://api/activity/timeline/{"chat":<chat>}` tells, alone, the story
 //!   of the chat coxd keeps as `<chat>`: when it started, what it did
 //!   when, and when and how it ended (see
-//!   [`crate::stage::activity::timeline`]); and
+//!   [`crate::stage::plugins::activity::timeline`]); and
 //!   `cox://api/activity/command/{"chat":<chat>,"number":<entry>}`, a
 //!   command of the story, laid out, with what it printed.
 //! - `cox://api/triggers`: the triggers of the folder, in the order they
 //!   run in there, each with whether it runs there and how it last ran,
 //!   those on a schedule with when they run next, and in the home, those
 //!   of each project too (see
-//!   [`coxd::trigger::told`]); `cox://api/triggers/set/<change>` turns
+//!   [`coxd::chats::trigger::told`]); `cox://api/triggers/set/<change>` turns
 //!   one on or off, or orders them, as the JSON of `<change>` says (see
-//!   [`coxd::trigger::Change`]), and answers them so;
+//!   [`coxd::chats::trigger::Change`]), and answers them so;
 //!   `cox://api/triggers/save/<save>` writes a trigger's card to its file
-//!   (see [`coxd::trigger::card::Save`]), `triggers/discuss/<line>` has
+//!   (see [`coxd::chats::trigger::card::Save`]), `triggers/discuss/<line>` has
 //!   an agent talk the card through with the human, and
 //!   `triggers/discussion/<card>` tells how that stands, and
 //!   `triggers/try/<try>` tries the card on the last turn of a chat in
 //!   the folder, and `triggers/tried/<card>` tells how it went (see
-//!   [`coxd::trigger::discuss`]). Only a plugin's own `fetch` has the
+//!   [`coxd::chats::trigger::discuss`]). Only a plugin's own `fetch` has the
 //!   triggers set, or a card saved, talked through, tried or ended
 //!   (`triggers/end/<card>`): a tab sent to one of those, by a link or a
 //!   page elsewhere, gets nothing (see [`Asker`]).
@@ -104,7 +104,7 @@
 //!
 //! A plugin draws in the window's colors by linking the stylesheet at
 //! `cox://api/theme.css`, or `theme.css` beside its page, whose custom
-//! properties on `:root` are the colors of [`coxd::theme`], named after
+//! properties on `:root` are the colors of [`coxd::reading::theme`], named after
 //! them, as `--asking-ground`.
 //!
 //! A plugin shows a chat of the window by going to `cox://chat/<key>`,
@@ -113,6 +113,10 @@
 //! A plugin opens a file on a tab of the stage by going to
 //! `cox://open/<path>#L<line>`, as the Map plugin does for a box's code.
 
+pub mod activity;
+pub mod commands;
+pub mod map;
+
 use std::borrow::Cow;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -120,12 +124,11 @@ use std::time::Instant;
 
 use cox_browser::scheme::{Asker, Reach, Resource, Serve};
 use cox_core::address::percent_decoded;
-use coxd::telemetry::instruments::ADDRESS;
-use coxd::telemetry::{Histogram, Telemetry};
+use coxd::host::telemetry::instruments::ADDRESS;
+use coxd::host::telemetry::{Histogram, Telemetry};
 
-use crate::stage::map;
-use coxd::translate;
-use coxd::wiki::told as wiki;
+use coxd::kept::wiki::told as wiki;
+use coxd::reading::translate;
 
 /// Where a project keeps its plugins, under its folder.
 const PROJECT_PLUGINS: &str = "plugins";
@@ -298,7 +301,7 @@ impl Plugins {
     /// only a plugin has the stage do what it asks (see [`Asker`]).
     #[must_use]
     pub fn serve(&self) -> Serve {
-        self.serve_measured(crate::telemetry::window().clone())
+        self.serve_measured(crate::app::telemetry::window().clone())
     }
 
     /// [`Self::serve`], measuring on `telemetry` how long each answer
@@ -325,7 +328,7 @@ impl Plugins {
             if path == "theme.css" {
                 return Some(Resource {
                     mime: "text/css".to_owned(),
-                    body: coxd::theme::css().into_bytes(),
+                    body: coxd::reading::theme::css().into_bytes(),
                     reach: Reach::Cox,
                 });
             }
@@ -346,7 +349,8 @@ impl Plugins {
             .map(|body| (body, Reach::Pictures))
             .or_else(|| Some((self.of_project(host, &path)?, Reach::Cox)))
             .or_else(|| {
-                (path == "theme.css").then(|| (coxd::theme::css().into_bytes(), Reach::Cox))
+                (path == "theme.css")
+                    .then(|| (coxd::reading::theme::css().into_bytes(), Reach::Cox))
             })?;
         Some(Resource {
             mime: mime(&path).to_owned(),
@@ -362,7 +366,7 @@ impl Plugins {
         // A picture or a video shown in a conversation, which a click on
         // it opens on the stage.
         if what == "media" {
-            let (path, mime) = coxd::media::kept(rest)?;
+            let (path, mime) = coxd::kept::media::kept(rest)?;
             return Some(Resource {
                 mime: mime.to_owned(),
                 body: std::fs::read(path).ok()?,
@@ -374,7 +378,11 @@ impl Plugins {
             "trace" if rest.is_empty() => return None,
             "trace" => {
                 let seen = seen(query);
-                let told = coxd::trace::told(&self.root, &percent_decoded(rest), seen.as_deref());
+                let told = coxd::contracts::trace::told(
+                    &self.root,
+                    &percent_decoded(rest),
+                    seen.as_deref(),
+                );
                 serde_json::to_value(told).ok()?
             }
             "contract" => self.contract(rest, query)?,
@@ -392,7 +400,7 @@ impl Plugins {
                     json
                 } else {
                     let change = rest.strip_prefix("set/")?;
-                    let change: coxd::trigger::Change =
+                    let change: coxd::chats::trigger::Change =
                         serde_json::from_str(&percent_decoded(change)).ok()?;
                     // Only where a trigger shown runs.
                     let shown = self.triggers();
@@ -405,7 +413,7 @@ impl Plugins {
                     if !runs_there {
                         return None;
                     }
-                    let kept = coxd::storage::path(coxd::storage::Kept::Triggers);
+                    let kept = coxd::host::storage::path(coxd::host::storage::Kept::Triggers);
                     if let Err(error) = change.make(kept.as_deref()) {
                         tracing::error!("the triggers are not arranged as asked: {error}");
                     }
@@ -414,7 +422,7 @@ impl Plugins {
             }
             "activity" => self.activity(rest)?,
             "project-wiki" => {
-                let root = self.root.join(coxd::wiki::PROJECT_WIKI);
+                let root = self.root.join(coxd::kept::wiki::PROJECT_WIKI);
                 if rest.is_empty() {
                     let mut told = wiki::told(&root);
                     told["home"] = (self.root == home()).into();
@@ -427,14 +435,14 @@ impl Plugins {
                 let root = if what == "raw" {
                     coxd::settings::raw()
                 } else {
-                    self.root.join(coxd::raw::PROJECT_RAW)
+                    self.root.join(coxd::kept::raw::PROJECT_RAW)
                 };
                 if rest.is_empty() {
-                    let mut told = coxd::raw::told(&root);
+                    let mut told = coxd::kept::raw::told(&root);
                     told["home"] = (self.root == home()).into();
                     told
                 } else {
-                    coxd::raw::told_source(&root, &percent_decoded(rest), translate::page)?
+                    coxd::kept::raw::told_source(&root, &percent_decoded(rest), translate::page)?
                 }
             }
             _ => return None,
@@ -480,9 +488,14 @@ impl Plugins {
     fn contract(&self, rest: &str, query: &str) -> Option<serde_json::Value> {
         let seen = seen(query);
         if rest.is_empty() {
-            return serde_json::to_value(coxd::contract::listed(&self.root, seen.as_deref())).ok();
+            return serde_json::to_value(coxd::contracts::contract::listed(
+                &self.root,
+                seen.as_deref(),
+            ))
+            .ok();
         }
-        let told = coxd::contract::told(&self.root, &percent_decoded(rest), seen.as_deref());
+        let told =
+            coxd::contracts::contract::told(&self.root, &percent_decoded(rest), seen.as_deref());
         serde_json::to_value(told).ok()
     }
 
@@ -492,7 +505,7 @@ impl Plugins {
     /// fix the CI of a pull request it opened, or go on from where its turn
     /// was cut off, or to show the thread of a step, which it tells too.
     fn activity(&self, rest: &str) -> Option<serde_json::Value> {
-        use crate::stage::activity;
+        use crate::stage::plugins::activity;
         let mut open = None;
         if !rest.is_empty() {
             let (what, asked) = rest.split_once('/')?;
@@ -531,7 +544,7 @@ impl Plugins {
     /// it is the card's: to save it, to talk it through or try it, and how
     /// those stand, of a folder the tab shows only.
     fn card(&self, rest: &str) -> Option<serde_json::Value> {
-        use coxd::trigger::{card, discuss};
+        use coxd::chats::trigger::{card, discuss};
         let (what, said) = rest.split_once('/')?;
         let said = percent_decoded(said);
         let shown = |folder: &Path| {
@@ -547,7 +560,7 @@ impl Plugins {
                 }
                 let made = save.make(
                     &coxd::settings::workflow(),
-                    coxd::storage::path(coxd::storage::Kept::Triggers).as_deref(),
+                    coxd::host::storage::path(coxd::host::storage::Kept::Triggers).as_deref(),
                 );
                 let mut told = self.triggers();
                 match made {
@@ -568,7 +581,10 @@ impl Plugins {
                 if !shown(&tried.folder) {
                     return None;
                 }
-                discuss::try_on(tried, coxd::storage::path(coxd::storage::Kept::LastTurns))
+                discuss::try_on(
+                    tried,
+                    coxd::host::storage::path(coxd::host::storage::Kept::LastTurns),
+                )
             }
             "discussion" => discuss::told(&said),
             "tried" => discuss::tried(&said),
@@ -581,18 +597,18 @@ impl Plugins {
     }
 
     /// The triggers of the folder, as `cox://api/triggers` tells them
-    /// (see [`coxd::trigger::told`]).
+    /// (see [`coxd::chats::trigger::told`]).
     fn triggers(&self) -> serde_json::Value {
-        use coxd::storage::{Kept, path};
+        use coxd::host::storage::{Kept, path};
         let (arranged, runs) = (path(Kept::Triggers), path(Kept::TriggerRuns));
-        coxd::trigger::told(
+        coxd::chats::trigger::told(
             &self.trigger_folders(),
-            &coxd::trigger::Kept {
+            &coxd::chats::trigger::Kept {
                 workflow: &coxd::settings::workflow(),
                 home: &home(),
                 arranged: arranged.as_deref(),
                 runs: runs.as_deref(),
-                schedules: &coxd::schedule::Ran::read(path(Kept::Schedules)),
+                schedules: &coxd::chats::schedule::Ran::read(path(Kept::Schedules)),
             },
             &jiff::Zoned::now(),
         )
@@ -604,7 +620,7 @@ impl Plugins {
         let mut folders = vec![(self.root.clone(), None)];
         if self.root == home() {
             folders.extend(
-                crate::stage::activity::projects()
+                crate::stage::plugins::activity::projects()
                     .into_iter()
                     .filter(|(folder, _)| *folder != self.root)
                     .map(|(folder, name)| (folder, Some(name))),
@@ -649,7 +665,7 @@ fn is_coxs_own(name: &str) -> bool {
 /// The home, the folder of Cox's own chats: as the window tells it, or else
 /// as the settings set it.
 fn home() -> PathBuf {
-    crate::stage::activity::home()
+    crate::stage::plugins::activity::home()
         .unwrap_or_else(|| coxd::settings::home_for_chats(coxd::settings::Saved::read().home))
 }
 
@@ -691,11 +707,11 @@ fn pattern(url: &str) -> &'static str {
             listed
                 .filter_map(|listed| Some((listed, listed.strip_prefix("api/")?)))
                 .find_map(|(listed, known)| (known == what).then_some(listed))
-                .unwrap_or(coxd::telemetry::instruments::OTHER)
+                .unwrap_or(coxd::host::telemetry::instruments::OTHER)
         }
         Some((host, _)) if BUILT_IN.iter().any(|(built, _)| *built == host) => "page",
         Some(_) => "plugin",
-        None => coxd::telemetry::instruments::OTHER,
+        None => coxd::host::telemetry::instruments::OTHER,
     }
 }
 
@@ -762,7 +778,7 @@ mod tests {
 
     #[test]
     fn an_answer_is_measured_by_the_pattern_of_its_address_and_never_by_what_it_names() {
-        use coxd::telemetry::testing::Collector;
+        use coxd::host::telemetry::testing::Collector;
         let root = TempDir::new();
         let collector = Collector::start();
         let telemetry = collector.window();
@@ -778,7 +794,7 @@ mod tests {
         assert!(serve("cox://api/map/again/use", Asker::Anyone).is_none());
 
         assert_eq!(
-            crate::telemetry::testing::sent(&collector, &telemetry),
+            crate::app::telemetry::testing::sent(&collector, &telemetry),
             [
                 (
                     "cox.window.address.duration{address=api/map,served=no}",
@@ -854,7 +870,7 @@ mod tests {
 
     #[test]
     fn each_built_in_page_draws_with_what_the_theme_or_its_plugin_names() {
-        let theme = coxd::theme::css();
+        let theme = coxd::reading::theme::css();
         for (name, files) in BUILT_IN {
             // Its own names, in its style or set by its script.
             let own: String = files
@@ -922,7 +938,7 @@ mod tests {
     #[test]
     fn anyone_else_is_only_told_what_is_named_as_told() {
         let root = TempDir::new();
-        coxd::storage::keep_on_this_thread(Some(root.join("data")));
+        coxd::host::storage::keep_on_this_thread(Some(root.join("data")));
         let plugins = Plugins::new(root.to_path_buf());
         let serve = plugins.serve();
         let answered = |url: &str, asker| serve(url, asker).is_some();
@@ -951,13 +967,13 @@ mod tests {
         ] {
             assert!(!only_tells(unnamed), "{unnamed}");
         }
-        coxd::storage::keep_on_this_thread(None);
+        coxd::host::storage::keep_on_this_thread(None);
     }
 
     #[test]
     fn a_chats_story_is_told_alone_for_the_chat_asked() {
         let root = TempDir::new();
-        coxd::storage::keep_on_this_thread(Some(root.join("data")));
+        coxd::host::storage::keep_on_this_thread(Some(root.join("data")));
         let plugins = Plugins::new(root.to_path_buf());
         let serve = plugins.serve();
         let body = |url: &str| serve(url, Asker::Plugin).map(|resource| resource.body);
@@ -969,17 +985,18 @@ mod tests {
             Some(b"null".to_vec())
         );
         assert_eq!(body("cox://api/activity/timeline/not-a-chat"), None);
-        coxd::storage::keep_on_this_thread(None);
+        coxd::host::storage::keep_on_this_thread(None);
     }
 
     #[test]
     fn a_command_of_a_story_is_told_laid_out_once_opened() {
         use cox_core::entry::{Content, Entry, ToolCallResult};
         let root = TempDir::new();
-        coxd::storage::keep_on_this_thread(Some(root.join("data")));
-        let store =
-            cox_core::store::Store::open(&coxd::storage::path(coxd::storage::Kept::Chats).unwrap())
-                .unwrap();
+        coxd::host::storage::keep_on_this_thread(Some(root.join("data")));
+        let store = cox_core::store::Store::open(
+            &coxd::host::storage::path(coxd::host::storage::Kept::Chats).unwrap(),
+        )
+        .unwrap();
         let project = store.project(&root, "app").unwrap();
         let chat = store.add_chat(Some(project), "Chat 1").unwrap();
         store
@@ -1018,7 +1035,7 @@ mod tests {
             Some(serde_json::Value::Null)
         );
         assert_eq!(body("cox://api/activity/command/not-a-command"), None);
-        coxd::storage::keep_on_this_thread(None);
+        coxd::host::storage::keep_on_this_thread(None);
     }
 
     #[test]
@@ -1029,7 +1046,7 @@ mod tests {
         std::fs::write(folder.join("index.html"), "<h1>Tour</h1>").unwrap();
         let plugins = Plugins::new(root.to_path_buf());
 
-        let theme = coxd::theme::css().into_bytes();
+        let theme = coxd::reading::theme::css().into_bytes();
         for beside in ["cox://map/theme.css", "cox://tour/theme.css"] {
             let resource = plugins.resource(beside).unwrap();
             assert_eq!(resource.mime, "text/css", "{beside}");
@@ -1125,12 +1142,12 @@ mod tests {
         }
         std::fs::write(
             root.join("contracts/my order/contract.json"),
-            include_str!("../../../coxd/src/contract/fixtures/order.json"),
+            include_str!("../../../coxd/src/contracts/contract/fixtures/order.json"),
         )
         .unwrap();
         std::fs::write(
             root.join("contracts/my order/evidence.json"),
-            include_str!("../../../coxd/src/contract/fixtures/order.evidence.json"),
+            include_str!("../../../coxd/src/contracts/contract/fixtures/order.evidence.json"),
         )
         .unwrap();
         std::fs::write(root.join("contracts/broken/contract.json"), "{").unwrap();
@@ -1228,9 +1245,10 @@ mod tests {
     #[test]
     fn the_schedules_of_the_folder_are_told_among_its_triggers() {
         let root = TempDir::new();
-        std::fs::create_dir_all(root.join(coxd::trigger::PROJECT_TRIGGERS)).unwrap();
+        std::fs::create_dir_all(root.join(coxd::chats::trigger::PROJECT_TRIGGERS)).unwrap();
         std::fs::write(
-            root.join(coxd::trigger::PROJECT_TRIGGERS).join("triage.md"),
+            root.join(coxd::chats::trigger::PROJECT_TRIGGERS)
+                .join("triage.md"),
             "---\non: {schedule: {cron: \"0 */6 * * *\"}}\n---\n\nLook at what changed.\n",
         )
         .unwrap();

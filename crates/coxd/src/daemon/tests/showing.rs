@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::agent::mcp::PageSaid;
-use crate::hosting::Hosting;
+use crate::host::hosting::Hosting;
 
 const MOCK: &str = "http://localhost:5173/mock";
 

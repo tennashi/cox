@@ -1,6 +1,6 @@
 //! `show_trace`: shows the human a trace of the project on the stage, at
 //! a step, and tells the agent what the page marks and what is at that
-//! step, as [`crate::trace`] worked it out, so that the two talk of the
+//! step, as [`crate::contracts::trace`] worked it out, so that the two talk of the
 //! same picture. A trace that does not read is shown with its problems,
 //! which the agent is told with how a trace is written.
 
@@ -13,8 +13,8 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::ask;
 use crate::agent::mcp::ToolRequest;
-use crate::pattern::Drawn;
-use crate::trace::{
+use crate::contracts::pattern::Drawn;
+use crate::contracts::trace::{
     Band, BandKind, Beside, Cell, Check, Doubt, Effect, FORMAT, Form, Is, Judged, Mark, Row, Side,
     Source, Stands, Step, Told, Trace, Which,
 };
@@ -76,9 +76,10 @@ pub(super) async fn show_trace(
         .ok_or("trace is required: a trace's name, as a string")?
         .to_owned();
     let folder = cwd.to_owned();
-    let told = tokio::task::spawn_blocking(move || crate::trace::told(&folder, &asked, None))
-        .await
-        .map_err(|error| format!("the trace could not be read: {error}"))?;
+    let told =
+        tokio::task::spawn_blocking(move || crate::contracts::trace::told(&folder, &asked, None))
+            .await
+            .map_err(|error| format!("the trace could not be read: {error}"))?;
     match told {
         Told::Missing { name, names } if names.is_empty() => Err(format!(
             "the project has no traces yet, so none named {name}. {FORMAT}"

@@ -1,5 +1,5 @@
 //! The lines the human sent that the agent was not given yet (see
-//! [`coxd::chat::conversation::Unread`]): drawn under the conversation,
+//! [`coxd::chats::chat::conversation::Unread`]): drawn under the conversation,
 //! over the input, in the conversation's look, each with what takes it
 //! back, until the turn that runs ends and the agent takes them, as
 //! lines of the conversation. Taken back, a line's text is in the input
@@ -7,9 +7,9 @@
 
 use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px, relative, rgb, rgba};
 
-use coxd::chat::conversation::Unread;
+use coxd::chats::chat::conversation::Unread;
 use coxd::daemon::wire::ToDaemon;
-use coxd::theme::{ACCENT_TINT_EDGE, DIM, FAINT, FOREGROUND};
+use coxd::reading::theme::{ACCENT_TINT_EDGE, DIM, FAINT, FOREGROUND};
 
 use super::{ChatView, Look};
 use crate::vim::hints::Hinted as _;

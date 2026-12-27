@@ -16,15 +16,16 @@ use gpui::{
 };
 
 use cox_core::entry::StepsDone;
-use coxd::chat::bubbles::Row;
-use coxd::chat::conversation::Entry;
-use coxd::theme::{CODE_FONT, DIM, FAINT, SURFACE};
+use coxd::chats::chat::bubbles::Row;
+use coxd::chats::chat::conversation::Entry;
+use coxd::reading::theme::{CODE_FONT, DIM, FAINT, SURFACE};
 
 use super::ChatView;
 use super::bubbles::work_mark;
 use super::entries::{Fold, INDENT, flow_button, render_content, render_steps, step_title};
+use crate::ui::controls::sheet;
 use crate::ui::text::Reading;
-use crate::ui::{drag, sheet};
+use crate::ui::text::drag;
 use crate::vim::hints::Hinted as _;
 
 /// The key context of the details, which Vim's keys leave alone.

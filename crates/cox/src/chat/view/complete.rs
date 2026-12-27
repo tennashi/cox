@@ -13,7 +13,7 @@
 //! /rev` becomes `/review look at the last commit`.
 
 use crate::ui::depth::Stand as _;
-use coxd::theme::OVERLAY;
+use coxd::reading::theme::OVERLAY;
 use std::ops::Range;
 use std::path::Path;
 
@@ -26,11 +26,11 @@ use gpui::{
 };
 
 use super::ChatView;
-use crate::ui::ellipsis::ellipsis;
 use crate::ui::input::LineInput;
+use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
-use coxd::chat::mention;
-use coxd::theme::{CODE_FONT, DIM, FAINT, FOREGROUND, RAISED, SELECTED};
+use coxd::chats::chat::mention;
+use coxd::reading::theme::{CODE_FONT, DIM, FAINT, FOREGROUND, RAISED, SELECTED};
 
 /// How wide the tip of a command grows, before what the command does is
 /// cut short.

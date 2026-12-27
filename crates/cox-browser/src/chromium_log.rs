@@ -4,7 +4,7 @@
 //! system opened sends Chromium's standard error nowhere.
 //!
 //! Chromium keeps it in a file of each run's own, which the app names
-//! beside the file of Cox's run (see `coxd::logs::chromium`), each line
+//! beside the file of Cox's run (see `coxd::host::logs::chromium`), each line
 //! with its process, its thread and its time. Chromium starts the file
 //! afresh as it starts, so it could not be one file for every run. It
 //! keeps only the errors, unless `COX_CHROMIUM_LOG` asks for more:

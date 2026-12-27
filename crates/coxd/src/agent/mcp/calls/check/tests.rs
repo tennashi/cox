@@ -8,12 +8,12 @@ use super::*;
 use crate::agent::mcp::calls::trace::show_trace;
 use crate::testing::TempDir;
 
-const CONTRACT: &str = include_str!("../../../../contract/fixtures/order.json");
-const LENS: &str = include_str!("../../../../trace/fixtures/order.lens.json");
-const HELD: &str = include_str!("../../../../trace/fixtures/order-held.itf.json");
-const LATE: &str = include_str!("../../../../trace/fixtures/late-retry.jsonl");
-const TRACE: &str = include_str!("../../../../trace/fixtures/order-commit-lost.json");
-const UNKEPT: &str = include_str!("../../../../trace/fixtures/two-clients-unkept.json");
+const CONTRACT: &str = include_str!("../../../../contracts/contract/fixtures/order.json");
+const LENS: &str = include_str!("../../../../contracts/trace/fixtures/order.lens.json");
+const HELD: &str = include_str!("../../../../contracts/trace/fixtures/order-held.itf.json");
+const LATE: &str = include_str!("../../../../contracts/trace/fixtures/late-retry.jsonl");
+const TRACE: &str = include_str!("../../../../contracts/trace/fixtures/order-commit-lost.json");
+const UNKEPT: &str = include_str!("../../../../contracts/trace/fixtures/two-clients-unkept.json");
 
 fn project() -> TempDir {
     let project = TempDir::new();
@@ -209,7 +209,10 @@ async fn a_trace_that_cannot_be_checked_shows_nothing_and_says_why() {
     assert!(unbound.starts_with(
         "contracts/order/runs/unbound.json does not bind the trace to a contract:\n- "
     ));
-    assert!(unbound.ends_with(crate::trace::BINDING), "{unbound}");
+    assert!(
+        unbound.ends_with(crate::contracts::trace::BINDING),
+        "{unbound}"
+    );
     assert!(
         !project
             .join("contracts/order/runs/unbound.check.json")

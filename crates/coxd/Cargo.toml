@@ -20,20 +20,20 @@ cox-core.workspace = true
 cox-editor.workspace = true
 # Laying out the commands the agents run, in a chat's story on the
 # Activity page, with the grammar cox-editor colors shell code with: see
-# `src/commands/layout.rs`.
+# `src/chats/commands/layout.rs`.
 tree-sitter = "0.27.1"
 tree-sitter-bash = "0.25.1"
 cox-git.workspace = true
 cox-mac.workspace = true
 cox-phone-page.workspace = true
 # Which files changed, of those a trigger's `changed` names: see
-# `src/trigger.rs`.
+# `src/chats/trigger.rs`.
 globset = "0.4.20"
 # What the module of an AEL repository leaves out of its code: see
-# `src/ael/read.rs`.
+# `src/map/ael/read.rs`.
 toml = { version = "1.1.8", default-features = false, features = ["std", "serde", "parse"] }
 # The files a contract watches, but for what Git ignores: see
-# `src/contract/fresh.rs`. The version cox-editor has.
+# `src/contracts/contract/fresh.rs`. The version cox-editor has.
 ignore = "0.4.33"
 # The page coxd serves the human's phone: see `src/daemon/phone.rs`. The
 # versions tonic, for the Android emulator, has already.
@@ -43,25 +43,25 @@ http-body = "1.1.0"
 http-body-util = "0.1.5"
 bytes = "1.12.1"
 # Telling the phones of the chats with Web Push, encrypted for each and
-# signed as coxd: see `src/daemon/push.rs`. The version rustls, for ureq,
+# signed as coxd: see `src/daemon/phone/push.rs`. The version rustls, for ureq,
 # has already.
 ring = "0.17.14"
 # The version gpui uses, to read the pictures the conversations show:
-# see `src/media.rs`.
+# see `src/kept/media.rs`.
 image = "0.25.10"
-# When a file went to the trash: see `src/trash.rs`.
+# When a file went to the trash: see `src/host/trash.rs`.
 jiff = { version = "0.2.38", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 # Keeping Cox's open files from the programs it starts: see
-# `src/process.rs`.
+# `src/programs/process.rs`.
 libc.workspace = true
 # Reading the agent's replies as Markdown, and the wiki's pages as HTML,
-# for the stage's Wiki plugin: see `src/wiki/told.rs`.
+# for the stage's Wiki plugin: see `src/kept/wiki/told.rs`.
 pulldown-cmark = { version = "0.13.5", default-features = false, features = ["html"] }
 # Drawing an SVG the human chooses as a project's icon into a picture:
-# see `src/project_icon.rs`.
+# see `src/project/project_icon.rs`.
 resvg = { version = "0.45.1", default-features = false, features = ["text", "system-fonts"] }
 # Reading a web page whole for raw_keep, its article as Markdown, apart
-# from the site's menus, as Readability does: see `src/raw/page.rs`.
+# from the site's menus, as Readability does: see `src/kept/raw/page.rs`.
 dom_smoothie = "0.19.0"
 dom_query = "0.29.0"
 encoding_rs = "0.8.42"
@@ -69,28 +69,28 @@ encoding_rs = "0.8.42"
 # `src/agent/mcp.rs`.
 base64 = "0.22.1"
 # A program on a pseudoterminal, the agent's commands and the stage's
-# terminals: see `src/terminal.rs`.
+# terminals: see `src/programs/terminal.rs`.
 alacritty_terminal = "0.26.0"
-# Drawing the Mermaid diagrams in Markdown: see `src/diagram.rs`.
+# Drawing the Mermaid diagrams in Markdown: see `src/reading/diagram.rs`.
 mermaid-rs-renderer = { version = "0.3.1", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["raw_value"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
 tracing.workspace = true
 # What Cox says of itself, and what others say through `log`, on standard
-# error, and as JSON in a file of each run's own: see `src/logs.rs`.
+# error, and as JSON in a file of each run's own: see `src/host/logs.rs`.
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["ansi", "env-filter", "fmt", "json", "std", "tracing-log"] }
 # Where in a crate that says it through `log` a warning was said, for the
-# telemetry: see `src/telemetry/logs.rs`.
+# telemetry: see `src/host/telemetry/logs.rs`.
 tracing-log = { version = "0.2.0", default-features = false, features = ["std"] }
-# Fetching the ACP Registry's agents: see `src/agents.rs`.
+# Fetching the ACP Registry's agents: see `src/programs/agents.rs`.
 ureq = "3.4.2"
 url = "2.5.8"
 # Keeping the SCIP indexes of the maps: see `src/map/cache.rs`. The
 # version cox-editor reads them with.
 prost = "0.14.4"
 # Downloading the programs of the ACP Registry's agents, checking each
-# archive's SHA-256 and unpacking it: see `src/agents/download.rs`.
+# archive's SHA-256 and unpacking it: see `src/programs/agents/download.rs`.
 sha2 = "0.10.9"
 flate2 = "1.1.10"
 tar = "0.4.46"
@@ -99,7 +99,7 @@ zip = { version = "9.3.0", default-features = false, features = ["deflate-flate2
 # What coxd measures of itself, sent as OpenTelemetry metrics, and the
 # warnings and errors Cox says, sent as OpenTelemetry logs, over
 # OTLP/HTTP, with ureq, when `settings.json` names where to: see
-# `src/telemetry.rs`.
+# `src/host/telemetry.rs`.
 opentelemetry = { version = "0.33.1", default-features = false, features = ["metrics", "logs", "trace"] }
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["metrics", "logs", "trace"] }
 opentelemetry-otlp = { version = "0.33.1", default-features = false, features = ["metrics", "logs", "trace", "http-proto"] }

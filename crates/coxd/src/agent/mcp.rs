@@ -47,9 +47,9 @@ use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
 
 use crate::agent::setup::{Seat, Setup};
-use crate::chat::handover::Brief;
-use crate::chat::waits::Wait;
-use crate::socket::Bound;
+use crate::chats::chat::handover::Brief;
+use crate::chats::chat::waits::Wait;
+use crate::host::socket::Bound;
 
 mod bridge;
 mod calls;
@@ -227,7 +227,7 @@ pub enum ChatRequest {
     /// `from`, with `caption`, if the agent gave one, in the
     /// conversation; answer once it is there.
     ShowMedia {
-        shown: crate::media::Shown,
+        shown: crate::kept::media::Shown,
         from: String,
         caption: Option<String>,
         answer: oneshot::Sender<()>,
@@ -462,14 +462,14 @@ pub enum Within {
         project: Option<String>,
         /// The worktree Cox makes for the chat to work in, when it is to
         /// work in one.
-        worktree: Option<crate::worktrees::Asked>,
+        worktree: Option<crate::project::worktrees::Asked>,
     },
     /// On the machine of the settings named `machine`, whose coxd runs
     /// it, in a worktree it makes there as `worktree` says, whose branch
     /// comes back here.
     On {
         machine: String,
-        worktree: crate::worktrees::Asked,
+        worktree: crate::project::worktrees::Asked,
     },
 }
 
@@ -588,7 +588,7 @@ pub struct Waited {
     pub asking: Option<String>,
     /// All of what it asks, with each question and its options, when it
     /// waits for the human to answer: what the agent told passes on to
-    /// the human (see [`crate::daemon::asked::told`]).
+    /// the human (see [`crate::daemon::standing::asked::told`]).
     pub asked: Option<String>,
     /// What came last in its last turn: its agent's reply, or Cox's note
     /// of how the turn ended, if anything did.
@@ -1065,11 +1065,11 @@ pub fn start(
     // its runtime runs on this one thread, which keeps what lasts where
     // this one was told to.
     let span = tracing::Span::current();
-    let data = crate::storage::kept_on_this_thread();
-    let trash = crate::trash::kept_on_this_thread();
+    let data = crate::host::storage::kept_on_this_thread();
+    let trash = crate::host::trash::kept_on_this_thread();
     thread::spawn(move || {
-        crate::storage::keep_on_this_thread(data);
-        crate::trash::keep_on_this_thread(trash);
+        crate::host::storage::keep_on_this_thread(data);
+        crate::host::trash::keep_on_this_thread(trash);
         let _entered = span.enter();
         if let Err(error) = serve(listener, served, until.closed()) {
             tracing::error!("the agent's tools stopped: {error:#}");
@@ -1087,9 +1087,9 @@ pub fn start(
 }
 
 /// Makes a new directory for a socket that only this user can enter, in
-/// the folder of this run (see [`crate::scratch`]).
+/// the folder of this run (see [`crate::host::scratch`]).
 pub(crate) fn private_directory() -> anyhow::Result<PathBuf> {
-    let scratch = crate::scratch::folder().context("cannot make the folder of this run")?;
+    let scratch = crate::host::scratch::folder().context("cannot make the folder of this run")?;
     loop {
         let number = STARTED.fetch_add(1, Ordering::Relaxed);
         let directory = scratch.join(number.to_string());
@@ -1110,7 +1110,8 @@ pub(crate) fn private_directory() -> anyhow::Result<PathBuf> {
 ///
 /// When the socket cannot be made.
 pub fn listen(socket: &Path) -> anyhow::Result<Bound> {
-    crate::socket::bind(socket).with_context(|| format!("cannot listen on {}", socket.display()))
+    crate::host::socket::bind(socket)
+        .with_context(|| format!("cannot listen on {}", socket.display()))
 }
 
 /// Serves `served` to the connections of `listener`, on this thread,
@@ -1458,7 +1459,10 @@ mod tests {
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0]["role"], "user");
         let text = messages[0]["content"]["text"].as_str().unwrap();
-        assert!(text.ends_with(crate::contract::MODEL_FORMAT), "the format");
+        assert!(
+            text.ends_with(crate::contracts::contract::MODEL_FORMAT),
+            "the format"
+        );
     }
 
     /// What `prompts/get` answers holds whatever text the human keeps

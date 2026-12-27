@@ -6,11 +6,13 @@
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb};
 
 use super::ChatView;
-use crate::ui::ellipsis::ellipsis;
+use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
 use coxd::daemon::wire::PullRow;
-use coxd::github::{Check, CheckState, PullState};
-use coxd::theme::{ACCENT, ASKING, CODE_FONT, DIM, DISABLED, FAINT, LINK, RAISED, SURFACE};
+use coxd::project::github::{Check, CheckState, PullState};
+use coxd::reading::theme::{
+    ACCENT, ASKING, CODE_FONT, DIM, DISABLED, FAINT, LINK, RAISED, SURFACE,
+};
 
 /// The pull requests the bar shows of `pulls`: those still open, and the
 /// last opened, however it stands, so that a chat with many merged long
@@ -18,7 +20,10 @@ use coxd::theme::{ACCENT, ASKING, CODE_FONT, DIM, DISABLED, FAINT, LINK, RAISED,
 fn shown(pulls: &[PullRow]) -> impl Iterator<Item = &PullRow> {
     let last = pulls.len().saturating_sub(1);
     pulls.iter().enumerate().filter_map(move |(at, row)| {
-        let done = row.status.as_ref().is_some_and(coxd::github::Status::done);
+        let done = row
+            .status
+            .as_ref()
+            .is_some_and(coxd::project::github::Status::done);
         (!done || at == last).then_some(row)
     })
 }
@@ -208,7 +213,7 @@ impl ChatView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use coxd::github::{Pull, Status};
+    use coxd::project::github::{Pull, Status};
 
     fn row(number: u64, state: PullState) -> PullRow {
         PullRow {
@@ -221,9 +226,9 @@ mod tests {
                 state,
                 head: "a".to_owned(),
                 checks: Vec::new(),
-                times: coxd::github::Times::default(),
+                times: coxd::project::github::Times::default(),
                 review: None,
-                mergeable: coxd::github::Mergeable::Unknown,
+                mergeable: coxd::project::github::Mergeable::Unknown,
                 size: None,
             }),
             unseen: None,

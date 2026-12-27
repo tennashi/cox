@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::cache::Key;
-use crate::process::Stop;
+use crate::programs::process::Stop;
 
 /// The code of a checkout that one index at most is made of at a time by
 /// an indexer: the checkout, the folder of the code within the

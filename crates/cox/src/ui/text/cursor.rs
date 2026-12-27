@@ -7,7 +7,7 @@ use std::ops::Range;
 
 use cox_editor::buffer::is_word;
 
-use crate::ui::selection::{Selection, Spot, TextId};
+use crate::ui::text::selection::{Selection, Spot, TextId};
 use crate::vim::keymap::Selects;
 
 /// Where the cursor is, and the x it keeps to going up and down, as Vim's

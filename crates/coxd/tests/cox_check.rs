@@ -2,7 +2,7 @@
 
 use std::process::{Command, Stdio};
 
-use coxd::check::cli::Program;
+use coxd::contracts::check::cli::Program;
 
 #[test]
 fn cox_check_checks_as_the_check_does() {

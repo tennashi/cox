@@ -15,7 +15,7 @@
 //! Control-C.
 //!
 //! The program, its pseudoterminal and its colors are
-//! [`coxd::terminal`]'s, which runs a command with no tab too.
+//! [`coxd::programs::terminal`]'s, which runs a command with no tab too.
 //!
 //! - [`keys`] says what the program gets for the human's keys and pastes.
 //! - [`grid`] draws the grid.
@@ -54,22 +54,22 @@ use self::grid::{Grid, Laid, whole_cells};
 use self::keys::{key_bytes, pasted};
 use crate::chat::region::{self, Described};
 use crate::stage::look::{self, Looks};
-use crate::stage::tab::Shows;
+use crate::stage::tabs::tab::Shows;
 use crate::ui::Copy;
-use crate::ui::drag::{self, Dragging, Drags};
-use crate::ui::ellipsis::ellipsis;
 use crate::ui::input::Paste;
-use crate::ui::selected::{self, Selected};
-use crate::ui::translation::Written;
+use crate::ui::text::drag::{self, Dragging, Drags};
+use crate::ui::text::ellipsis::ellipsis;
+use crate::ui::text::selected::{self, Selected};
+use crate::ui::text::translation::Written;
 use crate::vim::keymap::Motion;
 use crate::vim::search::{Direction, Find};
 use crate::vim::{Move, Region, Visual};
 use coxd::agent::mcp::{Ended, Ran};
-use coxd::paths::shortened;
-use coxd::terminal::colors::color_at;
-use coxd::terminal::pty::{Listener, START_SIZE, Size};
-use coxd::terminal::{Program, Running, START_CELL, ended_of, text_of};
-use coxd::theme::{ACCENT, BORDER, DIM, FAILED};
+use coxd::host::paths::shortened;
+use coxd::programs::terminal::colors::color_at;
+use coxd::programs::terminal::pty::{Listener, START_SIZE, Size};
+use coxd::programs::terminal::{Program, Running, START_CELL, ended_of, text_of};
+use coxd::reading::theme::{ACCENT, BORDER, DIM, FAILED};
 
 pub(crate) const KEY_CONTEXT: &str = "Terminal";
 
@@ -846,7 +846,7 @@ impl Render for Terminal {
                         cx.listener(|terminal, _, window, cx| {
                             let text = terminal.selected_text().unwrap_or_default();
                             let handed = terminal.attachment();
-                            if crate::ui::translation::offer(
+                            if crate::ui::text::translation::offer(
                                 &text,
                                 Written::Plain,
                                 handed,

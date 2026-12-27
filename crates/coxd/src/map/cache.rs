@@ -1,5 +1,5 @@
 //! The indexes coxd keeps, in `cache/indexes` where Cox keeps what lasts
-//! (see [`crate::storage`]): each of a commit's code, or of a folder of it,
+//! (see [`crate::host::storage`]): each of a commit's code, or of a folder of it,
 //! written by one indexer at one version, with the text of each file in
 //! it, so that a map is drawn from it alone, as the commit has the code,
 //! whatever the checkout has since. A commit is the same code wherever it
@@ -132,7 +132,7 @@ impl Cache {
     pub fn write(&self, key: &Key, index: &Index) -> io::Result<()> {
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         gz.write_all(&index.encode_to_vec())?;
-        crate::storage::write_whole(&self.file(key), gz.finish()?)
+        crate::host::storage::write_whole(&self.file(key), gz.finish()?)
     }
 
     /// Takes away all but the indexes of the `keep` commits used last, as

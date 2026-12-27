@@ -1,8 +1,8 @@
 //! The daemon's tests: what it does with what the window, the phones and
 //! its chats' agents say, with agents that are played.
 
-use crate::ael::placement::Placement;
-use crate::chat::handover::Brief;
+use crate::chats::chat::handover::Brief;
+use crate::map::ael::placement::Placement;
 use std::time::Duration;
 
 use cox_core::entry::{Check, CheckState, ToolCallResult};
@@ -12,8 +12,8 @@ use super::chat::GOES_ON_QUIET;
 use super::wire::Version;
 use super::*;
 use crate::agent::mcp::{Gives, Relayed};
-use crate::chat::waits::Wait;
-use crate::telemetry::testing::{Collector, Held, Series, Spanned, labels};
+use crate::chats::chat::waits::Wait;
+use crate::host::telemetry::testing::{Collector, Held, Series, Spanned, labels};
 use crate::testing::TempDir;
 
 mod habits;
@@ -63,7 +63,7 @@ fn no_wait() -> Wait {
 
 #[test]
 fn telemetry_lists_every_name_the_main_loop_hears_something_by() {
-    let listed = crate::telemetry::instruments::EVENT.listed();
+    let listed = crate::host::telemetry::instruments::EVENT.listed();
     let heard = [FROM_WINDOW, FROM_HOME, FROM_MACHINE];
     for name in Internal::NAMES.iter().chain(&heard) {
         assert!(
@@ -177,7 +177,7 @@ fn the_phone_is_told_how_the_chats_stand_with_no_window() {
 /// A project's folder whose repository `shop` declares a map, read
 /// already: whatever thread draws it runs no program.
 fn folder_with_map() -> TempDir {
-    let shop = crate::ael::tests::Shop::new();
+    let shop = crate::map::ael::tests::Shop::new();
     shop.ael().read();
     shop.into_folder()
 }
@@ -929,7 +929,7 @@ fn a_chat_opens_in_a_folder_again_in_a_new_project_once_its_project_was_deleted(
     on_daemon(async {
         let home = TempDir::new();
         storage::keep_on_this_thread(Some(home.join("data")));
-        crate::trash::keep_on_this_thread(Some(home.join("Trash")));
+        crate::host::trash::keep_on_this_thread(Some(home.join("Trash")));
         let folder = home.join("shop");
         std::fs::create_dir(&folder).unwrap();
         let (store, _) = one_chat(&folder);
@@ -1096,7 +1096,7 @@ impl Spawns for PlayedAgents {
             name: (*name).to_owned(),
             command: vec![name.to_lowercase()],
             listed: false,
-            program: crate::agents::Program::Named,
+            program: crate::programs::agents::Program::Named,
         });
         Agents::new(vec!["played".to_owned()], own.collect(), Vec::new())
     }
@@ -1341,7 +1341,7 @@ async fn reads_through(
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     // What the door lets in: an address that ends in the stage's secret.
-    let secret = crate::secret::stage().expect("the stage's secret is kept");
+    let secret = crate::host::secret::stage().expect("the stage's secret is kept");
     let asks = format!("GET /devtools/browser/{} HTTP/1.1\r\n\r\n", secret.told());
     let mut reading = tokio::task::spawn_local(async move {
         let to = (std::net::Ipv4Addr::LOCALHOST, port);
@@ -3037,7 +3037,7 @@ fn a_line_for_a_copy_at_work_is_owed_its_machine_and_not_refused() {
         store.keep_report(away.chat(), Some("working")).unwrap();
         let home = TempDir::new();
         let (mut daemon, _told) = daemon_of_silent(&store, &home);
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+        daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Mirrored {
             away,
             stands: there(Phase::Busy, 0),
         });
@@ -3067,8 +3067,8 @@ fn a_line_for_a_copy_at_work_is_owed_its_machine_and_not_refused() {
             ),
             "its coxd steers or holds it: {owed:?}"
         );
-        assert_eq!(took_away(mirrors::Owed::Sent, true), Took::Away);
-        assert_eq!(took_away(mirrors::Owed::Sent, false), Took::Started);
+        assert_eq!(took_away(peers::mirrors::Owed::Sent, true), Took::Away);
+        assert_eq!(took_away(peers::mirrors::Owed::Sent, false), Took::Started);
     });
 }
 
@@ -3490,7 +3490,7 @@ fn archiving_the_opener_leaves_a_subagent_s_unheard_report_unread_for_the_human(
 
 #[test]
 fn ci_that_ends_on_a_subagent_s_pull_request_is_told_once_to_the_human_and_the_opener() {
-    use crate::github::{Check, CheckState, Pull, PullState, Status};
+    use crate::project::github::{Check, CheckState, Pull, PullState, Status};
     on_daemon(async {
         let mut opener = Opener::new(&["Ship"]).await;
         let (window, mut told) = unbounded_channel();
@@ -3539,9 +3539,9 @@ fn ci_that_ends_on_a_subagent_s_pull_request_is_told_once_to_the_human_and_the_o
                 link: None,
                 ended: None,
             }],
-            times: crate::github::Times::default(),
+            times: crate::project::github::Times::default(),
             review: None,
-            mergeable: crate::github::Mergeable::Unknown,
+            mergeable: crate::project::github::Mergeable::Unknown,
             size: None,
         };
         for state in [CheckState::Pending, CheckState::Failed, CheckState::Failed] {
@@ -3666,7 +3666,7 @@ fn authors(daemon: &Daemon) -> Vec<(u64, Option<u64>)> {
 fn kept_authors(daemon: &Daemon) -> Vec<(u64, bool)> {
     daemon
         .store
-        .pulls::<crate::github::Status>(0)
+        .pulls::<crate::project::github::Status>(0)
         .unwrap()
         .into_iter()
         .map(|kept| (kept.number, kept.author.is_some()))
@@ -3675,7 +3675,7 @@ fn kept_authors(daemon: &Daemon) -> Vec<(u64, bool)> {
 
 #[test]
 fn a_subagent_s_pull_request_found_on_github_alone_is_its_by_its_branch_and_its_ci_is_told() {
-    use crate::github::{CheckState, Pull};
+    use crate::project::github::{CheckState, Pull};
     on_daemon(async {
         let (mut opener, project) = shop_that_ships(true).await;
         let (window, mut told) = unbounded_channel();
@@ -3858,10 +3858,10 @@ fn opens_423() -> AgentEvent {
 /// The pull request #423, and how it stands with its one check as
 /// `state`.
 fn pull_423() -> (
-    crate::github::Pull,
-    impl Fn(crate::github::CheckState) -> crate::github::Status,
+    crate::project::github::Pull,
+    impl Fn(crate::project::github::CheckState) -> crate::project::github::Status,
 ) {
-    use crate::github::{Check, Pull, PullState, Status};
+    use crate::project::github::{Check, Pull, PullState, Status};
     let pull = Pull {
         repo: "tennashi/cox".to_owned(),
         number: 423,
@@ -3876,9 +3876,9 @@ fn pull_423() -> (
             link: Some("https://github.com/tennashi/cox/actions/runs/1/job/2".to_owned()),
             ended: None,
         }],
-        times: crate::github::Times::default(),
+        times: crate::project::github::Times::default(),
         review: None,
-        mergeable: crate::github::Mergeable::Unknown,
+        mergeable: crate::project::github::Mergeable::Unknown,
         size: None,
     };
     (pull, status)
@@ -3895,7 +3895,7 @@ const FAILED_ON_423: &str = "CI failed on the pull request this chat opened, #42
 
 #[test]
 fn the_agent_of_a_chat_of_the_human_s_is_told_once_each_time_ci_ends_and_goes_on() {
-    use crate::github::CheckState;
+    use crate::project::github::CheckState;
     on_daemon(async {
         let mut chat = Opener::new(&[]).await;
         submit(&mut chat.daemon, chat.key);
@@ -3957,7 +3957,7 @@ fn the_agent_of_a_chat_of_the_human_s_is_told_once_each_time_ci_ends_and_goes_on
 
 #[test]
 fn the_agent_of_a_chat_of_the_human_s_at_work_is_told_ci_ended_once_its_turn_ends() {
-    use crate::github::CheckState;
+    use crate::project::github::CheckState;
     on_daemon(async {
         let mut chat = Opener::new(&[]).await;
         submit(&mut chat.daemon, chat.key);
@@ -3991,7 +3991,7 @@ fn the_agent_of_a_chat_of_the_human_s_at_work_is_told_ci_ended_once_its_turn_end
 
 #[test]
 fn an_archived_chat_of_the_human_s_is_not_told_ci_ended() {
-    use crate::github::CheckState;
+    use crate::project::github::CheckState;
     on_daemon(async {
         let mut chat = Opener::new(&[]).await;
         submit(&mut chat.daemon, chat.key);
@@ -4024,7 +4024,7 @@ fn an_archived_chat_of_the_human_s_is_not_told_ci_ended() {
 
 #[test]
 fn an_agent_that_waits_for_a_subagent_s_report_hears_how_ci_ended_with_it() {
-    use crate::github::CheckState;
+    use crate::project::github::CheckState;
     on_daemon(async {
         let mut opener = Opener::new(&["Ship"]).await;
         submit(&mut opener.daemon, opener.key);
@@ -4630,7 +4630,7 @@ fn said(does: impl FnOnce()) -> Vec<serde_json::Value> {
     let directory = TempDir::new();
     let path = directory.join("run.jsonl");
     let file = std::fs::File::create(&path).unwrap();
-    let subscriber = tracing_subscriber::registry().with(crate::logs::kept(file));
+    let subscriber = tracing_subscriber::registry().with(crate::host::logs::kept(file));
     tracing::subscriber::with_default(subscriber, does);
     std::fs::read_to_string(&path)
         .unwrap()
@@ -4786,21 +4786,23 @@ fn a_chat_marked_done_at_work_stops_closes_and_goes_on_with_the_next_line() {
 
 /// How the project of `daemon` holds #423, as the window lists it:
 /// how its checks stand, as last read, and the chat that opened it.
-fn holds_423(daemon: &Daemon) -> (Option<crate::github::CheckState>, Option<u64>) {
+fn holds_423(daemon: &Daemon) -> (Option<crate::project::github::CheckState>, Option<u64>) {
     let pulls = daemon.project_pulls();
     let [pull] = &pulls[..] else {
         panic!("{pulls:?}");
     };
     assert_eq!((pull.pull.number, pull.project), (423, 0));
     (
-        pull.status.as_ref().and_then(crate::github::Status::checks),
+        pull.status
+            .as_ref()
+            .and_then(crate::project::github::Status::checks),
         pull.author,
     )
 }
 
 #[test]
 fn ci_that_ends_in_a_chat_marked_done_leaves_it_done_and_its_project_holds_how_it_stands() {
-    use crate::github::CheckState;
+    use crate::project::github::CheckState;
     for ended in [CheckState::Failed, CheckState::Passed] {
         on_daemon(async move {
             let mut chat = Opener::new(&[]).await;
@@ -4851,7 +4853,7 @@ fn ci_that_ends_in_a_chat_marked_done_leaves_it_done_and_its_project_holds_how_i
                 listed.pulls[0]
                     .status
                     .as_ref()
-                    .and_then(crate::github::Status::checks),
+                    .and_then(crate::project::github::Status::checks),
                 Some(ended)
             );
             let slot = chat.daemon.slot(chat.key).unwrap();
@@ -4862,7 +4864,7 @@ fn ci_that_ends_in_a_chat_marked_done_leaves_it_done_and_its_project_holds_how_i
 
 #[test]
 fn the_pull_requests_a_project_holds_and_how_each_stood_outlast_a_restart() {
-    use crate::github::CheckState;
+    use crate::project::github::CheckState;
     on_daemon(async {
         let mut chat = Opener::new(&[]).await;
         submit(&mut chat.daemon, chat.key);
@@ -5102,7 +5104,7 @@ fn a_chat_an_older_cox_kept_with_a_goal_reads_and_takes_a_line_with_nothing_chec
             // An open card that asks whether to keep what it learned
             // does not have the chat wait on the human.
             assert_eq!(
-                crate::needs::Needs::of(&crate::needs::Stands::of(&row, false)),
+                crate::chats::needs::Needs::of(&crate::chats::needs::Stands::of(&row, false)),
                 None,
                 "{name}"
             );
@@ -5445,7 +5447,7 @@ fn a_report_the_opener_s_agent_did_not_start_again_to_take_stays_pending() {
 
 #[test]
 fn the_human_s_pull_requests_found_on_github_are_held_once_and_go_once_closed() {
-    use crate::github::{CheckState, Pull, PullState, Status};
+    use crate::project::github::{CheckState, Pull, PullState, Status};
     on_daemon(async {
         let mut chat = Opener::new(&[]).await;
         // A project with a repository among its directories.
@@ -5673,8 +5675,10 @@ fn a_subagent_at_work_in_the_background_is_done_only_once_that_ended_was_told() 
 /// runs, which then ends as `ended`; answers whether it was done
 /// while CI ran, and once its opener heard how CI ended, as it does
 /// though the subagent is done.
-async fn ci_ends_after_the_report(ended: crate::github::CheckState) -> [Option<ResolvedBy>; 2] {
-    use crate::github::CheckState;
+async fn ci_ends_after_the_report(
+    ended: crate::project::github::CheckState,
+) -> [Option<ResolvedBy>; 2] {
+    use crate::project::github::CheckState;
     let mut opener = Opener::new(&["Ship"]).await;
     opener.prompts();
     let ship = opener.subagents[0];
@@ -5712,7 +5716,10 @@ async fn ci_ends_after_the_report(ended: crate::github::CheckState) -> [Option<R
 fn a_subagent_with_a_pull_request_is_done_once_its_report_reached_its_opener() {
     on_daemon(async {
         assert_eq!(
-            Box::pin(ci_ends_after_the_report(crate::github::CheckState::Passed)).await,
+            Box::pin(ci_ends_after_the_report(
+                crate::project::github::CheckState::Passed
+            ))
+            .await,
             [Some(ResolvedBy::Agent), Some(ResolvedBy::Agent)]
         );
     });
@@ -5722,7 +5729,10 @@ fn a_subagent_with_a_pull_request_is_done_once_its_report_reached_its_opener() {
 fn a_subagent_whose_ci_failed_stays_done_and_its_opener_hears_it_failed() {
     on_daemon(async {
         assert_eq!(
-            Box::pin(ci_ends_after_the_report(crate::github::CheckState::Failed)).await,
+            Box::pin(ci_ends_after_the_report(
+                crate::project::github::CheckState::Failed
+            ))
+            .await,
             [Some(ResolvedBy::Agent), Some(ResolvedBy::Agent)]
         );
     });
@@ -5978,12 +5988,12 @@ fn a_copy_the_human_took_is_news_once_for_each_turn_that_ended() {
         let (mut daemon, mut told) = daemon_of(&store, &home);
         let key = keyed(&daemon, away.chat().number());
         assert!(matches!(daemon.slot(key).unwrap().whose, Whose::Human));
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+        daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Mirrored {
             away,
             stands: there(Phase::Busy, 0),
         });
         daemon.settle();
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+        daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Mirrored {
             away,
             stands: there(Phase::Idle, 1),
         });
@@ -6017,12 +6027,12 @@ fn a_copy_that_comes_to_ask_the_human_is_reported_to_its_opener() {
         store.keep_report(away.chat(), Some("working")).unwrap();
         let home = TempDir::new();
         let (mut daemon, _told) = daemon_of_silent(&store, &home);
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+        daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Mirrored {
             away,
             stands: there(Phase::Busy, 0),
         });
         daemon.review();
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+        daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Mirrored {
             away,
             stands: cox_core::peer::Stands {
                 asking: Some("permission to run ls".to_owned()),
@@ -6053,7 +6063,7 @@ fn a_copy_whose_line_was_taken_but_set_nothing_to_work_is_reported_to_its_opener
         let home = TempDir::new();
         let (mut daemon, _told) = daemon_of_silent(&store, &home);
         let key = keyed(&daemon, away.chat().number());
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+        daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Mirrored {
             away,
             stands: there(Phase::Idle, 1),
         });
@@ -6072,7 +6082,7 @@ fn a_copy_whose_line_was_taken_but_set_nothing_to_work_is_reported_to_its_opener
         assert!(daemon.slot(key).unwrap().at_work(Instant::now()));
 
         // Its coxd took the line, but its agent did not start again.
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+        daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Mirrored {
             away,
             stands: cox_core::peer::Stands {
                 taken: Seq(1),
@@ -6153,7 +6163,7 @@ fn a_report_left_pending_as_coxd_went_says_what_came_back_once_it_starts_again()
         submit(&mut daemon, opener);
         pump(&mut daemon, &mut heard).await;
 
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+        daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Mirrored {
             away,
             stands: Stands {
                 commit: Some(fixed.to_owned()),
@@ -6162,9 +6172,9 @@ fn a_report_left_pending_as_coxd_went_says_what_came_back_once_it_starts_again()
                 ..there(Phase::Idle, 1)
             },
         });
-        daemon.hear_machine(crate::machines::MachineSaid::Fetched {
+        daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Fetched {
             away,
-            fetched: Ok(crate::machines::Fetched {
+            fetched: Ok(crate::daemon::peers::machines::Fetched {
                 commit: fixed.to_owned(),
                 past: 1,
             }),
@@ -6216,13 +6226,13 @@ fn a_copy_done_is_owed_its_closing_once_however_often_coxd_starts() {
         for _ in 0..2 {
             let (mut daemon, _told) = daemon_of_silent(&store, &home);
             let copy = keyed(&daemon, away.chat().number());
-            daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+            daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Mirrored {
                 away,
                 stands: there(cox_core::peer::Phase::Idle, 1),
             });
             daemon.settle();
             daemon.resolve(copy, ResolvedBy::Human);
-            daemon.hear_machine(crate::machines::MachineSaid::Fetched {
+            daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Fetched {
                 away,
                 fetched: Err("it timed out".to_owned()),
             });
@@ -6280,7 +6290,7 @@ fn a_branch_away_whose_fetch_failed_is_reported_with_why_and_fetched_again_later
         if let Some(slot) = daemon.slot_mut(copy) {
             slot.whose = Whose::opened(Some(opener));
         }
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+        daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Mirrored {
             away,
             stands: Stands {
                 commit: Some("2222222".to_owned()),
@@ -6293,7 +6303,7 @@ fn a_branch_away_whose_fetch_failed_is_reported_with_why_and_fetched_again_later
             "it is fetched"
         );
 
-        daemon.hear_machine(crate::machines::MachineSaid::Fetched {
+        daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Fetched {
             away,
             fetched: Err("ssh: connect to host sub port 22: Operation timed out".to_owned()),
         });
@@ -6316,7 +6326,7 @@ fn a_branch_away_whose_fetch_failed_is_reported_with_why_and_fetched_again_later
             tokio::task::yield_now().await;
         }
         assert!(
-            matches!(heard.try_recv(), Ok(mirrors::AwaySaid::Refetch { key }) if key == copy),
+            matches!(heard.try_recv(), Ok(peers::mirrors::AwaySaid::Refetch { key }) if key == copy),
             "fetched again once a while passed"
         );
     });
@@ -6345,7 +6355,7 @@ fn a_copy_gone_where_it_ran_is_marked_done_and_reported_to_its_opener_once() {
             slot.whose = Whose::opened(Some(opener));
         }
         for _ in 0..2 {
-            daemon.hear_machine(crate::machines::MachineSaid::Gone { away });
+            daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Gone { away });
             daemon.settle();
         }
         let gone: Vec<String> = cox_lines(&mut daemon, opener)
@@ -6391,7 +6401,7 @@ fn a_copy_whose_opening_never_reached_its_machine_is_not_kept() {
     };
     daemon.told_away(
         copy,
-        mirrors::Opened::NotSent("it cannot be reached: Host is down".to_owned()),
+        peers::mirrors::Opened::NotSent("it cannot be reached: Host is down".to_owned()),
         opened,
         answer,
     );
@@ -6427,11 +6437,11 @@ fn an_agent_that_waits_for_a_copy_whose_machine_cannot_be_reached_hears_so_after
             speaks: cox_core::peer::SPEAKS,
             build: "a test".to_owned(),
         };
-        daemon.machines = Some(Rc::new(crate::machines::Machines::new(
+        daemon.machines = Some(Rc::new(crate::daemon::peers::machines::Machines::new(
             Rc::clone(&store),
             me,
             Vec::new(),
-            crate::machines::Dial::ssh(),
+            crate::daemon::peers::machines::Dial::ssh(),
             said,
         )));
         let mut heard = daemon.away_heard.take().unwrap();
@@ -6644,7 +6654,7 @@ fn no_trigger_of_the_workflow_runs_on_a_turn_of_the_standing_thread() {
     on_daemon(async {
         let home = TempDir::new();
         storage::keep_on_this_thread(Some(home.join("data")));
-        let triggers = home.join("workflow").join(crate::trigger::TRIGGERS);
+        let triggers = home.join("workflow").join(crate::chats::trigger::TRIGGERS);
         std::fs::create_dir_all(&triggers).unwrap();
         std::fs::write(
             triggers.join("test.md"),
@@ -6692,7 +6702,7 @@ fn the_standing_threads_agent_is_told_what_it_is_and_every_project_the_human_has
         storage::keep_on_this_thread(Some(home.join("data")));
         let store = Rc::new(Store::in_memory().unwrap());
         let (shop_in, notes_in) = (home.join("shop"), home.join("notes"));
-        std::fs::create_dir_all(shop_in.join(crate::wiki::PROJECT_WIKI)).unwrap();
+        std::fs::create_dir_all(shop_in.join(crate::kept::wiki::PROJECT_WIKI)).unwrap();
         let shop = store.project(&shop_in, "shop").unwrap();
         store
             .keep_about(shop, Some("A shop that sells tea."))
@@ -7756,7 +7766,7 @@ fn a_phone_makes_the_standing_thread_and_reaches_it_by_its_number() {
 /// folder.
 fn hourly_wakes(home: &Path) -> PathBuf {
     let workflow = home.join("workflow");
-    let triggers = workflow.join(crate::trigger::TRIGGERS);
+    let triggers = workflow.join(crate::chats::trigger::TRIGGERS);
     std::fs::create_dir_all(&triggers).unwrap();
     std::fs::write(
         triggers.join("hourly.md"),
@@ -8740,7 +8750,7 @@ fn a_wake_on_a_chat_that_ended_is_never_quiet_and_one_on_an_ask_alone_may_be() {
         let folded = |daemon: &mut Daemon| {
             let key = daemon.standing.as_ref().unwrap().key();
             let conversation = daemon.chat(key).unwrap().conversation();
-            crate::chat::conversation::quiet_wakes(conversation.entries(), false).len()
+            crate::chats::chat::conversation::quiet_wakes(conversation.entries(), false).len()
         };
 
         // A chat ends, and the thread's agent answers as if nothing
@@ -9854,7 +9864,12 @@ fn a_wake_that_finds_nothing_tells_the_human_nothing() {
         );
         assert_eq!(daemon.store.standing_unseen().unwrap(), Unseen::default());
         // With the schedule gone, nothing wakes it next.
-        std::fs::remove_file(workflow.join(crate::trigger::TRIGGERS).join("hourly.md")).unwrap();
+        std::fs::remove_file(
+            workflow
+                .join(crate::chats::trigger::TRIGGERS)
+                .join("hourly.md"),
+        )
+        .unwrap();
         daemon.run_schedules(&workflow, &at("09:01"));
         pump(&mut daemon, &mut heard).await;
         assert_eq!(pill(&daemon), wire::Pill::Sleeps { next: None });
@@ -10242,7 +10257,7 @@ fn metered_daemon(
     more: serde_json::Value,
 ) -> (Daemon, UnboundedReceiver<Internal>) {
     storage::keep_on_this_thread(Some(home.join("data")));
-    crate::trash::keep_on_this_thread(Some(home.join("Trash")));
+    crate::host::trash::keep_on_this_thread(Some(home.join("Trash")));
     let (mut daemon, heard) = played_daemon(home, agents);
     daemon.telemetry = collector.telemetry_with(more);
     (daemon, heard)
@@ -11462,7 +11477,7 @@ fn the_telemetry_is_told_the_subagents_asked_for_those_at_work_and_how_long_one_
 /// `said`, which the settings of `home` name as the human's.
 fn workflow_with(home: &Path, name: &str, said: &str) -> PathBuf {
     let workflow = home.join("workflow");
-    let triggers = workflow.join(crate::trigger::TRIGGERS);
+    let triggers = workflow.join(crate::chats::trigger::TRIGGERS);
     std::fs::create_dir_all(&triggers).unwrap();
     std::fs::write(triggers.join(name), said).unwrap();
     std::fs::create_dir_all(home.join("data")).unwrap();
@@ -11563,7 +11578,7 @@ fn the_telemetry_is_told_the_wakes_of_the_standing_thread_and_what_its_turns_cam
 
         daemon.run_schedules(&workflow, &at("08:00"));
         pump(&mut daemon, &mut heard).await;
-        thread_ends(&agents, crate::chat::conversation::QUIET);
+        thread_ends(&agents, crate::chats::chat::conversation::QUIET);
         pump(&mut daemon, &mut heard).await;
         let thread = daemon.standing.as_ref().unwrap().key();
         submit(&mut daemon, thread);
@@ -11595,7 +11610,7 @@ fn the_telemetry_is_told_the_wakes_of_the_standing_thread_and_what_its_turns_cam
 
 #[test]
 fn the_telemetry_is_told_ci_that_ended_how_long_it_ran_and_how_the_calls_of_gh_went() {
-    use crate::github::{CheckState, Problem};
+    use crate::project::github::{CheckState, Problem};
     on_daemon(async {
         let collector = Collector::start();
         let mut chat = Opener::new(&[]).await;
@@ -11736,11 +11751,11 @@ fn the_telemetry_is_told_how_cox_stands_with_the_other_machines_and_what_it_aske
             data: crate::settings::MACHINE_DATA.to_owned(),
             permissions: None,
         };
-        let machines = crate::machines::Machines::new(
+        let machines = crate::daemon::peers::machines::Machines::new(
             Rc::clone(&store),
             me,
             vec![sub],
-            crate::machines::Dial::ssh(),
+            crate::daemon::peers::machines::Dial::ssh(),
             unbounded_channel().0,
         )
         .measured_by(daemon.telemetry.clone());
@@ -12108,7 +12123,7 @@ fn a_wake_on_a_start_that_coxd_went_under_is_sent_anew_once() {
             let entries = daemon.chat(key).unwrap().conversation().entries().to_vec();
             entries
                 .iter()
-                .filter(|entry| **entry == Entry::Aside(start::WOKEN_AGAIN.to_owned()))
+                .filter(|entry| **entry == Entry::Aside(standing::start::WOKEN_AGAIN.to_owned()))
                 .count()
         };
 

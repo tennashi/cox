@@ -12,9 +12,9 @@ use cox_core::store::ProjectId;
 
 use super::Daemon;
 use super::wire::FromDaemon;
-use crate::ael::placement::{self, Placement};
-use crate::chat::conversation::{Entry, Proposed, State};
-use crate::storage;
+use crate::chats::chat::conversation::{Entry, Proposed, State};
+use crate::host::storage;
+use crate::map::ael::placement::{self, Placement};
 
 /// Gives the project in `folder` its choice of where its AEL is kept,
 /// when it has none and its folder is there (see [`Placement::settle`]).
@@ -269,7 +269,7 @@ impl Daemon {
         let id = self.projects[project]
             .id
             .ok_or("This chat is in no project: Cox's own chats have no icon to propose.")?;
-        let has = crate::project_icon::path(id).is_some_and(|path| path.is_file());
+        let has = crate::project::project_icon::path(id).is_some_and(|path| path.is_file());
         let proposed = Proposed::Icon {
             file: file.to_owned(),
             from: from.to_owned(),
@@ -317,7 +317,7 @@ impl Daemon {
         let Some(id) = self.projects[project].id else {
             return;
         };
-        if let Err(error) = crate::project_icon::set_proposed(id, file) {
+        if let Err(error) = crate::project::project_icon::set_proposed(id, file) {
             tracing::error!("the project's icon is not set: {error:#}");
             return;
         }
@@ -661,7 +661,7 @@ impl Daemon {
         }
         let folder = self.projects[index].folder.clone();
         if folder.exists()
-            && let Err(why) = crate::trash::put(&folder)
+            && let Err(why) = crate::host::trash::put(&folder)
         {
             // The trash can fail after it took the folder, as for a name
             // it was given beside it; the folder gone is what counts.
@@ -674,7 +674,7 @@ impl Daemon {
         if let Err(error) = self.store.delete_project(id) {
             tracing::error!("the project's chats are not forgotten: {error:#}");
         }
-        if let Err(error) = crate::project_icon::remove(id) {
+        if let Err(error) = crate::project::project_icon::remove(id) {
             tracing::error!("the project's icon is not removed: {error:#}");
         }
         let mut gone = HashSet::new();

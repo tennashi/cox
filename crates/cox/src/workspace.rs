@@ -19,7 +19,7 @@
 //! The stage stays as it is while the human switches between chats that
 //! work in one folder, which share it. The head of the panel names the
 //! chat shown, and counts the project's other chats that need the human
-//! (see [`coxd::needs`]); a click on it opens the list of the project's
+//! (see [`coxd::chats::needs`]); a click on it opens the list of the project's
 //! chats, each telling whether its agent is at work, waits for the human, or finished
 //! a turn the human has not seen yet, and the
 //! project's button on the rail counts its chats that need the human.
@@ -36,7 +36,7 @@
 //! home: Cox's own chats opened from then on work there.
 //!
 //! A chat that comes to wait for the human, or whose turn ends, while the
-//! human is not looking at it, tells them so (see [`crate::notices`]),
+//! human is not looking at it, tells them so (see [`crate::app::notices`]),
 //! and the app's icon counts the chats that need them: a turn that only
 //! ended unseen counts nowhere. A click on what a chat told shows it.
 
@@ -51,53 +51,50 @@ use gpui::{
 };
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use crate::app::notices::AppNotices;
 use crate::chat::Stages;
 use crate::chat::view::{ChatView, Row, ShowChat};
-use crate::notices::AppNotices;
 use crate::settings::view::{OpenSettings, SettingsView};
 use coxd::agent::setup::Setup;
-use coxd::agents::Agents;
-use coxd::chat::conversation::State;
-use coxd::chat::spent::Spent;
+use coxd::chats::chat::conversation::State;
+use coxd::chats::chat::spent::Spent;
 use coxd::daemon::Link;
 use coxd::daemon::wire::{Background, ChatRow, FromDaemon, Listing, OnStepLine, PullRow, ToDaemon};
 use coxd::placement::Placement;
+use coxd::programs::agents::Agents;
 
 mod asks;
-mod at_work;
 mod handing;
 mod list_rows;
 mod opens;
-mod overlays;
+pub(crate) mod overlays;
 mod panel;
-pub(crate) mod project_card;
 mod rail;
 mod render;
 mod restarting;
 mod roster;
-mod sheet;
-mod stages;
+pub mod stages;
 mod thread_links;
 mod vim;
-mod waits;
+pub mod widths;
 
 use asks::Asks;
 pub use list_rows::{Fold, ListRow, ListRows};
 use overlays::Overlays;
+pub(crate) use overlays::sheet::Sheet;
 use panel::Panel;
 use rail::Rail;
+use rail::waits::Waits;
 use roster::Roster;
-pub(crate) use sheet::Sheet;
 use stages::Staging;
 pub(crate) use thread_links::opens_for_thread;
 use vim::Vim;
-use waits::Waits;
 
 use crate::stage::{NewPage, NewTerminal, OpenFile};
 use crate::ui::input::{LineInput, Submitted};
-pub use at_work::arc_file;
-pub use project_card::Gives;
-use project_card::{NewProjectCard, ProjectCard};
+pub use overlays::project_card::Gives;
+use overlays::project_card::{NewProjectCard, ProjectCard};
+pub use rail::at_work::arc_file;
 
 actions!(
     cox,
@@ -154,16 +151,16 @@ const NO_TERMINAL: &str = "its terminal went away";
 const NO_TAB: &str = "the stage went away before it answered";
 
 /// The icon of the project kept as `id`, for GPUI to draw, if it has one
-/// (see [`coxd::project_icon`]).
+/// (see [`coxd::project::project_icon`]).
 fn icon_of(id: ProjectId) -> Option<Arc<Image>> {
-    let bytes = std::fs::read(coxd::project_icon::path(id)?).ok()?;
+    let bytes = std::fs::read(coxd::project::project_icon::path(id)?).ok()?;
     Some(Arc::new(Image::from_bytes(ImageFormat::Png, bytes)))
 }
 
 /// Binds the keys that open chats and move between them, and the one
 /// that closes the card of a project.
 pub fn bind_keys(cx: &mut App) {
-    project_card::bind_keys(cx);
+    overlays::project_card::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("secondary-n", NewChat, Some("Workspace")),
         KeyBinding::new("secondary-shift-n", NewProject, Some("Workspace")),
@@ -177,7 +174,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-p", OpenFile, Some("Workspace")),
         KeyBinding::new("secondary-\\", ToggleChat, Some("Workspace")),
         KeyBinding::new("escape", CancelRename, Some(RENAMING)),
-        KeyBinding::new("escape", waits::Close, Some(waits::WAITS)),
+        KeyBinding::new("escape", rail::waits::Close, Some(rail::waits::WAITS)),
     ]);
 }
 
@@ -193,7 +190,7 @@ pub struct Project {
     /// shows again.
     last: Option<u64>,
     /// The icon the human gave it, which the rail draws in place of a
-    /// folder (see [`coxd::project_icon`]).
+    /// folder (see [`coxd::project::project_icon`]).
     icon: Option<Arc<Image>>,
     /// Whether its folder is not there, as when the human moved it.
     missing: bool,
@@ -494,7 +491,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Self {
         // The translation of what the human selects shows over the window.
-        cx.observe_global::<crate::ui::translation::Shown>(|_, cx| cx.notify())
+        cx.observe_global::<crate::ui::text::translation::Shown>(|_, cx| cx.notify())
             .detach();
         // What the human hands the chat shown from elsewhere on the screen.
         cx.observe_global_in::<crate::chat::hand::Handed>(window, |workspace, window, cx| {
@@ -511,7 +508,7 @@ impl Workspace {
                 }
             }
         });
-        let mut says = crate::stage::activity::listen();
+        let mut says = crate::stage::plugins::activity::listen();
         let said_on_steps = cx.spawn(async move |this, cx| {
             while let Some(say) = says.recv().await {
                 let said = this.update(cx, |workspace, _| {

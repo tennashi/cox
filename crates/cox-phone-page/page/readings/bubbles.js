@@ -1,5 +1,5 @@
 // How the standing thread's conversation reads as messages: the rows
-// that crates/coxd/src/chat/bubbles.rs reads of the same entries, for the
+// that crates/coxd/src/chats/chat/bubbles.rs reads of the same entries, for the
 // page to draw what the window draws. The cases of `bubbles.json`,
 // among this page's tests, hold both to the same reading. It touches no
 // page, so that Node.js runs it as the phone does.

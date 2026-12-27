@@ -10,12 +10,12 @@ use cox_core::store::{BookedWake, ChatId, Habit, Named, ProjectId, Resolved, Tur
 use cox_core::tabs::{KeptTabs, Lines, TabId};
 use serde::{Deserialize, Serialize};
 
-use crate::ael::placement::Placement;
 use crate::agent::mcp::{AndroidAct, MacAct, Ran, Seen};
 use crate::agent::setup::Setup;
-use crate::chat::conversation::{Answer, Patch, QuestionAnswer, State};
-use crate::chat::spent::Spent;
-use crate::github::{CheckState, Pull, Status};
+use crate::chats::chat::conversation::{Answer, Patch, QuestionAnswer, State};
+use crate::chats::chat::spent::Spent;
+use crate::map::ael::placement::Placement;
+use crate::project::github::{CheckState, Pull, Status};
 
 /// A project, as the window lists it on its rail.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -867,8 +867,8 @@ pub enum FromDaemon {
     },
     /// How every MCP server of `mcp.json` stands now: all of them, each
     /// time one changes, and when a window asks with
-    /// [`ToDaemon::Mcp`] and [`crate::mcp::Ask::Look`].
-    Mcp(Vec<crate::mcp::Row>),
+    /// [`ToDaemon::Mcp`] and [`crate::programs::mcp::Ask::Look`].
+    Mcp(Vec<crate::programs::mcp::Row>),
     /// The map the window asked for with [`ToDaemon::Map`] with `id`, as
     /// the JSON of [`crate::map::Told`].
     Map { id: u64, told: String },
@@ -950,7 +950,7 @@ pub enum ToDaemon {
     AnswerQuestion { key: u64, answer: QuestionAnswer },
     /// The human took back the lines of the ids `lines`, which they sent
     /// in the chat `key` and its agent was not given yet (see
-    /// [`crate::chat::conversation::Unread`]): they do not go.
+    /// [`crate::chats::chat::conversation::Unread`]): they do not go.
     TakeBack { key: u64, lines: Vec<u64> },
     /// The human stopped the chat `key`'s turn.
     Stop { key: u64 },
@@ -1014,7 +1014,7 @@ pub enum ToDaemon {
     /// What the human asked of an MCP server of `mcp.json`, on the
     /// settings screen: how it went shows in the [`FromDaemon::Mcp`]
     /// told next.
-    Mcp(crate::mcp::Ask),
+    Mcp(crate::programs::mcp::Ask),
     /// Rename the project kept as `project` `name`, and its folder with
     /// it, unless one of its chats is at work.
     RenameProject { project: ProjectId, name: String },

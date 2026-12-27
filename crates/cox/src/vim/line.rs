@@ -20,9 +20,9 @@ use super::ex::{self, Does, Ex, Fit, Names};
 use super::keymap::Prompt;
 use super::search::{Direction, Find, Search};
 use super::{Leave, Mode, Status};
+use crate::ui::controls::menu;
 use crate::ui::input::{Blurred, LineInput};
-use crate::ui::menu;
-use coxd::theme::{
+use coxd::reading::theme::{
     ACCENT, ASKING, BORDER, BORDER_STRONG, FAILED, FAINT, FOREGROUND, GAP, LINK, SELECTED, SURFACE,
 };
 

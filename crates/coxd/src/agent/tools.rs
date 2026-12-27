@@ -41,7 +41,7 @@ const TMP: &str = "/tmp";
 /// leads to the relay of the window that runs now, for a chat working in
 /// `cwd`. It names the stage's secret in the address it connects to,
 /// which the door and the relay let it in by (see
-/// [`crate::secret::stage`]). It runs with the `npx` found on `path`, a
+/// [`crate::host::secret::stage`]). It runs with the `npx` found on `path`, a
 /// value of `PATH`, or is `None` when there is none, or no secret.
 #[must_use]
 pub fn stage(door: u16, cwd: &Path, path: &OsStr) -> Option<McpServer> {
@@ -49,7 +49,7 @@ pub fn stage(door: u16, cwd: &Path, path: &OsStr) -> Option<McpServer> {
         tracing::warn!("no npx on PATH, so the agent gets no tools for the stage");
         return None;
     };
-    let secret = crate::secret::stage()
+    let secret = crate::host::secret::stage()
         .inspect_err(|error| tracing::error!("the agent gets no tools for the stage: {error:#}"))
         .ok()?;
     Some(McpServer {
@@ -145,13 +145,13 @@ mod tests {
                 .unwrap();
 
         let data = TempDir::new();
-        crate::storage::keep_on_this_thread(Some(data.to_path_buf()));
+        crate::host::storage::keep_on_this_thread(Some(data.to_path_buf()));
 
         let server = stage(4321, Path::new("/work/app"), &path);
 
         let server = server.expect("npx is on the path");
-        let secret = crate::secret::stage().unwrap();
-        crate::storage::keep_on_this_thread(None);
+        let secret = crate::host::secret::stage().unwrap();
+        crate::host::storage::keep_on_this_thread(None);
         assert_eq!(server.name, "stage");
         assert_eq!(server.command, bin.join("npx"));
         assert_eq!(

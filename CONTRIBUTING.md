@@ -218,7 +218,7 @@ commit.
 
 Each run's log is a file of JSON lines in `logs` in the data folder, such
 as `target/debug/cox-run/logs`. `COX_LOG` sets what goes into it, and the
-doc comment of [`logs.rs`](crates/coxd/src/logs.rs) lists the targets
+doc comment of [`logs.rs`](crates/coxd/src/host/logs.rs) lists the targets
 worth asking for.
 
 Unless `COX_LOG` asks, a run does not keep what the human typed, what an

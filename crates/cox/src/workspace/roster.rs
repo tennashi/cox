@@ -8,15 +8,15 @@ use std::sync::Arc;
 
 use cox_core::list::List;
 use cox_core::store::{ProjectId, ResolvedBy};
-use coxd::chat::conversation::State;
+use coxd::chats::chat::conversation::State;
 use coxd::daemon::wire::{ChatRow, ProjectPull, ProjectRow};
 use coxd::placement::Placement;
 use gpui::{App, Entity, Image};
 
 use super::{COX, Chat, Project, icon_of};
+use crate::app::notices::AppNotices;
 use crate::chat::view::{ChatView, Row};
-use crate::checkouts;
-use crate::notices::AppNotices;
+use crate::workspace::stages::checkouts;
 
 /// The projects and chats, as the daemon lists them, and which of them
 /// the window shows.
@@ -144,16 +144,16 @@ impl Roster {
 
 impl Roster {
     /// Counts on the app's icon the chats that need the human (see
-    /// [`coxd::needs`]), and tells the stages' pages how the chats stand
-    /// (see [`crate::stage::activity`]).
+    /// [`coxd::chats::needs`]), and tells the stages' pages how the chats stand
+    /// (see [`crate::stage::plugins::activity`]).
     pub(super) fn badge(&mut self, cx: &App) {
-        crate::stage::activity::tell(crate::stage::activity::Told {
+        crate::stage::plugins::activity::tell(crate::stage::plugins::activity::Told {
             chats: self
                 .chats
                 .iter()
                 .map(|chat| (chat, false))
                 .chain(self.archived.iter().map(|chat| (chat, true)))
-                .map(|(chat, archived)| crate::stage::activity::Chat {
+                .map(|(chat, archived)| crate::stage::plugins::activity::Chat {
                     key: chat.key,
                     name: chat.name.to_string(),
                     cwd: self.cwd_of(chat),
@@ -196,7 +196,7 @@ impl Roster {
                 .iter()
                 .filter_map(|pull| {
                     let project = self.projects.get(pull.project)?;
-                    (!project.deleted).then(|| crate::stage::activity::Pull {
+                    (!project.deleted).then(|| crate::stage::plugins::activity::Pull {
                         project: project.folder.clone(),
                         pull: pull.pull.clone(),
                         status: pull.status.clone(),
@@ -305,14 +305,14 @@ impl Roster {
     /// Where `chat` works, as its view shows it: the folder of its
     /// worktree, or another it was set up to work in, or the folder of its project it keeps to, or its
     /// project's; and its project's while Cox has taken away the worktree
-    /// it works in (see [`coxd::worktrees::taken_away`]).
+    /// it works in (see [`coxd::project::worktrees::taken_away`]).
     pub(super) fn cwd_of(&self, chat: &Chat) -> PathBuf {
         let project = &self.projects[chat.project].folder;
         chat.setup
             .as_ref()
             .and_then(|setup| setup.folder.clone())
             .or_else(|| chat.folder.clone())
-            .filter(|cwd| !coxd::worktrees::taken_away(cwd))
+            .filter(|cwd| !coxd::project::worktrees::taken_away(cwd))
             .unwrap_or_else(|| project.clone())
     }
 
@@ -338,7 +338,7 @@ impl Roster {
     /// The branch of the worktree `chat` works in, for its row to tell:
     /// of the worktree Cox made its folder in, there or taken away, or
     /// of the one Cox made for it to work in beside its project's
-    /// folder (see [`crate::checkouts`]).
+    /// folder (see [`crate::workspace::stages::checkouts`]).
     pub(super) fn branch_of(&self, chat: &Chat, cx: &App) -> Option<checkouts::Chip> {
         let project = &self.projects[chat.project].folder;
         let setup = chat.setup.as_ref();

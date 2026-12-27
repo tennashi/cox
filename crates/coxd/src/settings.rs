@@ -1,6 +1,6 @@
 //! What the human sets of Cox itself, on the window's settings screen,
 //! which lasts across runs in `settings.json`, where Cox keeps
-//! what lasts (see [`crate::storage`]), as `{"home": "/home/me/Cox"}`.
+//! what lasts (see [`crate::host::storage`]), as `{"home": "/home/me/Cox"}`.
 //!
 //! That is Cox's home: the folder Cox's own chats work in, which the
 //! rail shows as Cox's icon. `--home` on the command line goes ahead of it for
@@ -28,9 +28,9 @@
 //! chats that end or ask, as `{"standing": {"chats": false}}`, and
 //! woken as Cox starts again, as `{"standing": {"start": false}}` (see
 //! [`Standing`]), and what the file of a run keeps of what Cox says, as
-//! `{"log": "info,cox=debug"}` (see [`crate::logs`]), and the registry
+//! `{"log": "info,cox=debug"}` (see [`crate::host::logs`]), and the registry
 //! Cox lists the agents of, as `{"registry":
-//! "https://mirror.example.com/registry.json"}` (see [`crate::agents`]),
+//! "https://mirror.example.com/registry.json"}` (see [`crate::programs::agents`]),
 //! and where the Android SDK and its virtual devices are, as `{"android":
 //! {"sdk": "/opt/android-sdk", "avd": "/data/avd"}}` (see [`Android`]),
 //! and the port Cox hosts the pages of the home's `pages` on, as
@@ -47,9 +47,9 @@ use std::time::Duration;
 use anyhow::{Context as _, bail};
 use serde_json::{Map, Value};
 
-use crate::storage::Kept;
-use crate::translate::dialect::Dialect;
-use crate::translate::engines::Engine;
+use crate::host::storage::Kept;
+use crate::reading::translate::dialect::Dialect;
+use crate::reading::translate::engines::Engine;
 
 /// The folder Cox's own chats work in, in the home directory, unless
 /// the human chose another.
@@ -103,7 +103,7 @@ pub struct Standing {
     /// turns it off.
     pub chats: bool,
     /// Whether it is woken as Cox starts again, on the chats that
-    /// stopped with the last Cox (see `crate::daemon::start`). On unless
+    /// stopped with the last Cox (see `crate::daemon::standing::start`). On unless
     /// the human turns it off.
     pub start: bool,
 }
@@ -448,7 +448,7 @@ impl SearchEngine {
 /// How the human reads the wiki, which the agents write in English, and
 /// what they select, in a language of their own, as `settings.json` says
 /// it: `{"language": "Japanese", "agent": "Codex"}`, or `{"language":
-/// "Japanese", "engine": "llama.cpp"}` (see [`crate::translate`]).
+/// "Japanese", "engine": "llama.cpp"}` (see [`crate::reading::translate`]).
 /// `"off": true` turns translating off, and keeps the rest.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Translation {
@@ -470,7 +470,7 @@ pub enum By {
     Server(Server),
     /// An inference engine, of which the translator finds what
     /// translates as it takes a text (see
-    /// [`crate::translate::engines::resolve`]).
+    /// [`crate::reading::translate::engines::resolve`]).
     Engine(Engine),
 }
 
@@ -524,7 +524,7 @@ pub(crate) enum NoWords {
 /// `word` with a leading `~/` as the home directory `user`, or nothing
 /// when it starts so and there is none.
 pub(crate) fn expanded_word(word: &str, user: Option<&Path>) -> Option<String> {
-    let path = crate::home::expanded_in(word, user)?;
+    let path = crate::host::home::expanded_in(word, user)?;
     Some(path.to_string_lossy().into_owned())
 }
 
@@ -706,7 +706,7 @@ impl Saved {
     /// cannot be read, which is said.
     #[must_use]
     pub fn read() -> Self {
-        crate::storage::path(Kept::Settings)
+        crate::host::storage::path(Kept::Settings)
             .map_or_else(Self::default, |file| Self::read_from(&file))
     }
 
@@ -725,7 +725,7 @@ impl Saved {
     }
 
     fn parse(bytes: &[u8]) -> anyhow::Result<Self> {
-        Self::parse_for(bytes, crate::home::home().as_deref())
+        Self::parse_for(bytes, crate::host::home::home().as_deref())
     }
 
     /// The settings `bytes` hold, for a human whose home directory is
@@ -838,7 +838,7 @@ pub const DIRECTORIES: &str = "directories";
 /// path, which the agent needs.
 #[must_use]
 pub fn home_for_chats(home: Option<PathBuf>) -> PathBuf {
-    home_for_chats_of(home, crate::home::home())
+    home_for_chats_of(home, crate::host::home::home())
 }
 
 /// Where Cox's own chats work as [`home_for_chats`] says, for a human
@@ -889,10 +889,10 @@ pub enum Folder {
     /// How the human works with Cox, whatever the project: its `COX.md`
     /// is what every chat's agent is told first (see
     /// [`crate::agent::instructions`]), and the rest what Cox says in
-    /// their place (see [`crate::workflow`]).
+    /// their place (see [`crate::chats::workflow`]).
     Workflow,
     /// The human's wiki, where the agents keep what they learned (see
-    /// [`crate::wiki`]).
+    /// [`crate::kept::wiki`]).
     Wiki,
 }
 
@@ -949,44 +949,51 @@ pub fn wiki() -> PathBuf {
     Folder::Wiki.path()
 }
 
-/// The folder what the agents read is kept in (see [`crate::raw`]): the
+/// The folder what the agents read is kept in (see [`crate::kept::raw`]): the
 /// one the settings name, or else `raw` in the home.
 #[must_use]
 pub fn raw() -> PathBuf {
     let saved = Saved::read();
     saved
         .raw
-        .unwrap_or_else(|| home_for_chats(saved.home).join(crate::raw::RAW))
+        .unwrap_or_else(|| home_for_chats(saved.home).join(crate::kept::raw::RAW))
 }
 
 /// Where what the agents read is kept when the settings name no folder:
 /// `raw` in the home.
 #[must_use]
 pub fn raw_in_home() -> PathBuf {
-    home_for_chats(Saved::read().home).join(crate::raw::RAW)
+    home_for_chats(Saved::read().home).join(crate::kept::raw::RAW)
 }
 
-/// The folder whose pages Cox hosts (see [`crate::hosting`]): `pages` in
+/// The folder whose pages Cox hosts (see [`crate::host::hosting`]): `pages` in
 /// the home. No setting moves it alone.
 #[must_use]
 pub fn pages() -> PathBuf {
-    home_for_chats(Saved::read().home).join(crate::hosting::PAGES)
+    home_for_chats(Saved::read().home).join(crate::host::hosting::PAGES)
 }
 
 /// The port Cox hosts its pages on: what `settings.json` names, as
-/// `{"pages": {"port": 7420}}`, or else [`crate::hosting::PORT`] for an
+/// `{"pages": {"port": 7420}}`, or else [`crate::host::hosting::PORT`] for an
 /// installed Cox, and 0, any the system picks, for any other, so that a
 /// Cox being built runs beside the installed one.
 #[must_use]
 pub fn pages_port() -> u16 {
-    pages_port_of(kept_within("pages", "port"), crate::storage::installed())
+    pages_port_of(
+        kept_within("pages", "port"),
+        crate::host::storage::installed(),
+    )
 }
 
 /// The port [`pages_port`] answers, where the settings hold `said` as
 /// the port, for a Cox that is `installed` or not: what is no port is
 /// said, and is as none named.
 fn pages_port_of(said: Option<Value>, installed: bool) -> u16 {
-    let unsaid = if installed { crate::hosting::PORT } else { 0 };
+    let unsaid = if installed {
+        crate::host::hosting::PORT
+    } else {
+        0
+    };
     let Some(said) = said else {
         return unsaid;
     };
@@ -1013,8 +1020,8 @@ pub fn translation() -> Option<Translation> {
 /// When Cox has no place to keep it, the path is not UTF-8, or the file
 /// cannot be read as settings or written.
 pub fn keep_home(home: &Path) -> anyhow::Result<()> {
-    let file =
-        crate::storage::path(Kept::Settings).context("there is no place to keep the settings")?;
+    let file = crate::host::storage::path(Kept::Settings)
+        .context("there is no place to keep the settings")?;
     keep_home_in(&file, home)
 }
 
@@ -1035,8 +1042,8 @@ fn keep_home_in(file: &Path, home: &Path) -> anyhow::Result<()> {
 /// When Cox has no place to keep it, or the file cannot be read as
 /// settings or written.
 pub fn keep_agent(agent: Option<&str>) -> anyhow::Result<()> {
-    let file =
-        crate::storage::path(Kept::Settings).context("there is no place to keep the settings")?;
+    let file = crate::host::storage::path(Kept::Settings)
+        .context("there is no place to keep the settings")?;
     keep_in(
         &file,
         "agent",
@@ -1097,7 +1104,7 @@ impl Android {
     /// path, or one from `~`, is left out.
     fn of(kept: Option<&Value>, user: Option<&Path>) -> Self {
         let folder = |key: &str| {
-            let named = crate::home::expanded_in(kept?.get(key)?.as_str()?, user)?;
+            let named = crate::host::home::expanded_in(kept?.get(key)?.as_str()?, user)?;
             named.is_absolute().then_some(named)
         };
         Self {
@@ -1112,14 +1119,14 @@ impl Android {
 /// again.
 #[must_use]
 pub fn android() -> Android {
-    Android::of(kept(ANDROID).as_ref(), crate::home::home().as_deref())
+    Android::of(kept(ANDROID).as_ref(), crate::host::home::home().as_deref())
 }
 
 /// What this Cox's `settings.json` holds as `key`, as it is written, if
 /// it holds it.
 #[must_use]
 pub fn kept(key: &str) -> Option<Value> {
-    let file = crate::storage::path(Kept::Settings)?;
+    let file = crate::host::storage::path(Kept::Settings)?;
     let mut settings: Map<String, Value> = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
     settings.remove(key).filter(|value| !value.is_null())
 }
@@ -1132,8 +1139,8 @@ pub fn kept(key: &str) -> Option<Value> {
 /// When Cox has no place to keep it, or the file cannot be read as
 /// settings or written.
 pub fn keep(key: &str, value: Option<Value>) -> anyhow::Result<()> {
-    let file =
-        crate::storage::path(Kept::Settings).context("there is no place to keep the settings")?;
+    let file = crate::host::storage::path(Kept::Settings)
+        .context("there is no place to keep the settings")?;
     keep_in(&file, key, value)
 }
 
@@ -1223,7 +1230,7 @@ fn read_in(file: &Path) -> anyhow::Result<Map<String, Value>> {
 
 /// Writes `settings` as what `file` holds.
 fn write_in(file: &Path, settings: Map<String, Value>) -> anyhow::Result<()> {
-    crate::storage::write_json(file, &Value::Object(settings))
+    crate::host::storage::write_json(file, &Value::Object(settings))
         .with_context(|| format!("writing {}", file.display()))
 }
 
@@ -1344,7 +1351,7 @@ pub fn remove_machine(name: &str) -> Result<(), Unchanged> {
 
 /// Where this Cox keeps its settings, for a change of its machines.
 fn settings_file() -> Result<PathBuf, Unchanged> {
-    crate::storage::path(Kept::Settings)
+    crate::host::storage::path(Kept::Settings)
         .context("there is no place to keep the settings")
         .map_err(Unchanged::NotKept)
 }
@@ -1456,7 +1463,7 @@ pub fn folder_of(text: &str, user: Option<&Path>) -> Result<PathBuf, &'static st
     if text.is_empty() {
         return Err("Give the folder's path.");
     }
-    let path = crate::home::expanded_in(text, user)
+    let path = crate::host::home::expanded_in(text, user)
         .ok_or("There is no home directory for ~ to stand for.")?;
     if !path.is_absolute() {
         return Err("Give the whole path, from / or from ~.");
@@ -1477,20 +1484,20 @@ mod tests {
         SearchEngine, Server, Start, Subagents, Translation, Unchanged, Wrong, add_machine_in,
         folder_of, keep_home_in, keep_in, pages_port_of, remove_machine_in, set_machine_in, within,
     };
+    use crate::reading::translate::dialect::Dialect;
+    use crate::reading::translate::engines::{Engine, How, Kind};
     use crate::testing::TempDir;
-    use crate::translate::dialect::Dialect;
-    use crate::translate::engines::{Engine, How, Kind};
     use serde_json::json;
 
     #[test]
     fn hosts_the_pages_on_the_port_named_or_on_one_of_its_own() {
-        assert_eq!(pages_port_of(None, true), crate::hosting::PORT);
+        assert_eq!(pages_port_of(None, true), crate::host::hosting::PORT);
         assert_eq!(pages_port_of(None, false), 0, "beside the installed Cox");
         assert_eq!(pages_port_of(Some(json!(8000)), true), 8000);
         assert_eq!(pages_port_of(Some(json!(8000)), false), 8000);
         assert_eq!(
             pages_port_of(Some(json!(70000)), true),
-            crate::hosting::PORT
+            crate::host::hosting::PORT
         );
         assert_eq!(pages_port_of(Some(json!("8000")), false), 0);
     }

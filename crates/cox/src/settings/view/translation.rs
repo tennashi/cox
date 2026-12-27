@@ -3,7 +3,7 @@
 //! translates, as a list and the detail of the one chosen there (see
 //! [`registry`](super::registry)): an agent Cox knows, or an inference
 //! engine the human runs models with, as llama.cpp or Ollama (see
-//! [`coxd::translate::engines`]).
+//! [`coxd::reading::translate::engines`]).
 //!
 //! Over the list are the switch that turns translating off, keeping the
 //! rest, and the language. The list has the agents, then the engines:
@@ -18,7 +18,7 @@
 //! engine is folded away under `Override`.
 //!
 //! The file stays what Cox goes by: each change is written to it at once
-//! (see [`coxd::translate::engines::change`]), leaving what else it holds
+//! (see [`coxd::reading::translate::engines::change`]), leaving what else it holds
 //! of the translation as it was, and what Cox could not translate with
 //! is not written, and said in a line. Finding programs and models, and
 //! asking a server what it serves, are done off the window's thread.
@@ -37,17 +37,17 @@ use super::form::{self, Tone};
 use super::registry::{self, IN_USE, Item, Registered, Registry, Selection, Shown, Switch};
 use super::words::{Part, Words};
 use crate::settings::window::AppAgents;
-use crate::ui::button::Kind as ButtonKind;
+use crate::ui::controls::button::Kind as ButtonKind;
+use crate::ui::controls::switch::switch;
 use crate::ui::input::{Blurred, LineInput, Submitted};
-use crate::ui::switch::switch;
 use crate::vim::hints::Hinted as _;
-use coxd::agents::line;
-use coxd::binaries::{self, Binary, Choice, Managed, Runs};
-use coxd::paths::shortened;
-use coxd::theme::{ASKING, CODE, DIM, FAILED, FAINT};
-use coxd::tools::Around;
-use coxd::translate::dialect::Dialect;
-use coxd::translate::engines::{
+use coxd::host::paths::shortened;
+use coxd::programs::agents::line;
+use coxd::programs::binaries::{self, Binary, Choice, Managed, Runs};
+use coxd::programs::tools::Around;
+use coxd::reading::theme::{ASKING, CODE, DIM, FAILED, FAINT};
+use coxd::reading::translate::dialect::Dialect;
+use coxd::reading::translate::engines::{
     self, Adds, Change, Engine, Entry, Found, How, Key, Listed, Origin, Pick, State, TRANSLATION,
     Unchanged, Uses,
 };
@@ -345,7 +345,7 @@ impl TranslationSection {
         if !first && kept == self.kept {
             return;
         }
-        self.listed = Listed::of(kept.as_ref(), coxd::home::home().as_deref());
+        self.listed = Listed::of(kept.as_ref(), coxd::host::home::home().as_deref());
         let language_kept = self.language.read(cx).text().trim() == self.language_kept();
         self.kept = kept;
         if first || language_kept {

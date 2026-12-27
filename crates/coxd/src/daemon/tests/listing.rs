@@ -4,7 +4,7 @@
 //! human has after months of work.
 
 use super::*;
-use crate::agents::{Known, Program};
+use crate::programs::agents::{Known, Program};
 
 /// Two agents of the human's, the first the one a chat starts with, and
 /// as many of the registry as it lists.

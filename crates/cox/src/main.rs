@@ -8,7 +8,7 @@
 //! Each chat has a stage of its own, showing `<url>` first, which its agent
 //! can read and drive too. The chats are kept as they go, to read after Cox
 //! starts again, and to go on with, where this Cox keeps what lasts, or in
-//! the `--data` directory when asked (see [`coxd::storage`]).
+//! the `--data` directory when asked (see [`coxd::host::storage`]).
 //!
 //! On macOS, run it from inside the bundle `cargo xtask bundle` makes, as
 //! `Cox.app/Contents/MacOS/Cox`: that is where CEF and its helpers are.
@@ -24,11 +24,11 @@
 //! --phone-link` prints the link that pairs a phone with the page coxd
 //! serves it (see `coxd::daemon::phone`). `cox --start-at-login [on|off]`
 //! tells, or changes, whether coxd starts as the human logs in (see
-//! `cox::login_item`). Cox reads a web page
+//! `cox::app::login_item`). Cox reads a web page
 //! for `raw_keep` as `cox --read-page <url>`, apart from itself (see
-//! `coxd::raw::page`). `cox --build-version` prints what a build is, for
+//! `coxd::kept::raw::page`). `cox --build-version` prints what a build is, for
 //! a window of another build to tell which restart runs it (see
-//! `cox::restart`). And on Linux, CEF runs
+//! `cox::app::restart`). And on Linux, CEF runs
 //! `cox` for its helper processes, which `cox_browser` tells apart.
 
 use std::process::ExitCode;
@@ -40,8 +40,8 @@ fn main() -> ExitCode {
         Mode::App(settings) => {
             // First, while Cox has no other thread.
             #[cfg(target_os = "macos")]
-            let responsible = cox::responsible::own();
-            let environment = coxd::login::take_in();
+            let responsible = cox::app::responsible::own();
+            let environment = coxd::host::login::take_in();
             // On Linux, CEF runs `cox` again for its helper processes,
             // which end inside `app::run`, and keep no file of their own.
             let helper = std::env::args().any(|arg| arg.starts_with("--type="));
@@ -52,19 +52,19 @@ fn main() -> ExitCode {
                 _ => settings,
             };
             if let Some(data) = &settings.data {
-                coxd::storage::keep_in(data);
+                coxd::host::storage::keep_in(data);
             }
             if !helper {
-                coxd::storage::close_to_others();
+                coxd::host::storage::close_to_others();
             }
             let logs = (!helper)
-                .then(|| coxd::storage::path(coxd::storage::Kept::Logs))
+                .then(|| coxd::host::storage::path(coxd::host::storage::Kept::Logs))
                 .flatten();
-            coxd::logs::init(logs.as_deref());
+            coxd::host::logs::init(logs.as_deref());
             if !helper {
-                coxd::process::run_in_root();
-                cox::telemetry::start();
-                coxd::scratch::sweep();
+                coxd::programs::process::run_in_root();
+                cox::app::telemetry::start();
+                coxd::host::scratch::sweep();
             }
             #[cfg(target_os = "macos")]
             if let Err(why) = responsible {
@@ -73,20 +73,20 @@ fn main() -> ExitCode {
                 );
             }
             match environment {
-                coxd::login::Taken::NotNeeded => {}
-                coxd::login::Taken::From(shell, count) => tracing::info!(
+                coxd::host::login::Taken::NotNeeded => {}
+                coxd::host::login::Taken::From(shell, count) => tracing::info!(
                     "took in {count} variables of the environment of {}",
                     shell.display()
                 ),
-                coxd::login::Taken::Failed(why) => tracing::warn!(
+                coxd::host::login::Taken::Failed(why) => tracing::warn!(
                     "the agents get launchd's environment, not the login shell's: {why}"
                 ),
             }
             app::run(settings)
         }
-        Mode::Daemon { data } => coxd::daemon::main::run(data.as_deref()),
+        Mode::Daemon { data } => coxd::daemon::process::main::run(data.as_deref()),
         Mode::Bridge(socket) => {
-            coxd::logs::init(None);
+            coxd::host::logs::init(None);
             match coxd::agent::mcp::bridge(&socket) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(error) => {
@@ -97,9 +97,9 @@ fn main() -> ExitCode {
         }
         Mode::Inspect { data, args } => {
             if let Some(data) = &data {
-                coxd::storage::keep_in(data);
+                coxd::host::storage::keep_in(data);
             }
-            coxd::logs::init(None);
+            coxd::host::logs::init(None);
             let Some(socket) = cox::inspect::socket() else {
                 eprintln!("cox: there is no place for the socket of a Cox run from here");
                 return ExitCode::from(1);
@@ -114,7 +114,7 @@ fn main() -> ExitCode {
         }
         Mode::PhoneLink { data } => {
             if let Some(data) = &data {
-                coxd::storage::keep_in(data);
+                coxd::host::storage::keep_in(data);
             }
             match coxd::daemon::phone::link() {
                 Ok(link) => {
@@ -129,14 +129,14 @@ fn main() -> ExitCode {
         }
         Mode::StartAtLogin(args) => start_at_login(&args),
         // A page of anyone's, read in a process of its own (see
-        // `coxd::raw::page`), which keeps no file.
-        Mode::ReadPage(url) => coxd::raw::page::run(&url),
+        // `coxd::kept::raw::page`), which keeps no file.
+        Mode::ReadPage(url) => coxd::kept::raw::page::run(&url),
         // In the folder it is started in, with no window and no coxd.
-        Mode::Check(args) => coxd::check::cli::Program::COX.run(&args),
+        Mode::Check(args) => coxd::contracts::check::cli::Program::COX.run(&args),
         Mode::Usage => told(app::USAGE),
         Mode::Version => told(app::VERSION),
         Mode::BuildVersion => {
-            cox::restart::print_version();
+            cox::app::restart::print_version();
             ExitCode::SUCCESS
         }
     }
@@ -152,7 +152,7 @@ fn told(line: &str) -> ExitCode {
 /// `args`, what follows `--start-at-login`, say.
 #[cfg(target_os = "macos")]
 fn start_at_login(args: &[String]) -> ExitCode {
-    cox::login_item::command(args)
+    cox::app::login_item::command(args)
 }
 
 /// Says how coxd is had to start at login where no launch agent does it.

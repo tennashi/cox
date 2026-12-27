@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use cox_core::list::List;
 use cox_core::store::ChatId;
-use coxd::storage;
+use coxd::host::storage;
 use serde::{Deserialize, Serialize};
 
 use super::Chat;

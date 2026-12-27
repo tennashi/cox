@@ -2,32 +2,35 @@
 //! badges, and the menu of a project on it, under the bell that counts
 //! what waits for the human.
 
+pub(super) mod at_work;
+pub(super) mod waits;
+
 use crate::ui::depth::{self};
-use coxd::theme::{CONTROL, PANE};
+use coxd::reading::theme::{CONTROL, PANE};
 use gpui::rgba;
 use gpui::{
     Context, Div, FontWeight, MouseButton, MouseDownEvent, PathPromptOptions, Pixels, Point,
     SharedString, Stateful, Svg, Window, anchored, deferred, div, img, prelude::*, px, rgb, svg,
 };
 
-use super::at_work::{Activity, GAP, STEP, STEPS, arc_path, reduce_motion};
+use self::at_work::{Activity, GAP, STEP, STEPS, arc_path, reduce_motion};
+use self::waits::Waits;
 use super::overlays::Overlays;
-use super::project_card::Drawing;
+use super::overlays::project_card::Drawing;
 use super::restarting;
 use super::roster::Roster;
-use super::waits::Waits;
 use super::{PROJECT_RADIUS, PROJECT_SIZE, Project, RAIL, RAIL_WIDTH, Workspace, icon_of};
-use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, app_icon, icon};
+use crate::ui::text::ellipsis::ellipsis;
 use crate::ui::{keys_edge, tip};
 use crate::vim::hints::Hinted as _;
 use crate::vim::hints::{self, Part};
 use crate::vim::picker::Picker;
 use cox_core::store::ProjectId;
-use coxd::needs::Needs;
-use coxd::paths::shortened;
-use coxd::theme;
-use coxd::theme::{
+use coxd::chats::needs::Needs;
+use coxd::host::paths::shortened;
+use coxd::reading::theme;
+use coxd::reading::theme::{
     ACCENT, ACCENT_GROUND, ASKING, BORDER_STRONG, FAINT, FOREGROUND, GROUND, HOVER, LINK, SELECTED,
 };
 use std::collections::{HashMap, HashSet};
@@ -51,7 +54,7 @@ pub(super) struct Rail {
     /// asked, until it is asked again.
     not_drawn: HashMap<ProjectId, String>,
     /// Whether the arcs of the projects at work move, and the step they
-    /// are at (see [`super::at_work`]).
+    /// are at (see [`self::at_work`]).
     moving: bool,
     step: u16,
     /// The project Vim's keys select along the rail.
@@ -164,7 +167,7 @@ impl Rail {
     /// counts what waits for the human, then a button for each project,
     /// which chooses it, marked when it is the one chosen, counting its
     /// chats that wait for the human, and with an arc running around it
-    /// while one of them is at work (see [`super::at_work`]), and at its
+    /// while one of them is at work (see [`self::at_work`]), and at its
     /// foot the button that restarts Cox, while something waits for a
     /// restart (see [`super::restarting`]), the button that opens a
     /// folder, and the gear that opens the settings.
@@ -256,7 +259,7 @@ impl Rail {
     /// The bell at the head of the rail, which counts the chats of every
     /// project that need the human, but the one shown, in amber when
     /// one of them asks, and opens the list of them (see
-    /// [`super::waits`]); faint, with nothing to open, while none waits.
+    /// [`self::waits`]); faint, with nothing to open, while none waits.
     fn render_waits_button(
         roster: &Roster,
         open: bool,
@@ -368,16 +371,20 @@ impl Rail {
             .enumerate()
             .filter(|(_, project)| project.archived && !project.deleted)
             .map(|(index, project)| {
-                crate::ui::menu::item(("archived-project", index), project.name.clone(), "")
-                    .tooltip(tip(format!(
-                        "{}\nBring it back to the rail",
-                        shortened(&project.folder)
-                    )))
-                    .on_hint_click(cx.listener(move |workspace, _, window, cx| {
-                        workspace.archive_project(index, false, window, cx);
-                    }))
+                crate::ui::controls::menu::item(
+                    ("archived-project", index),
+                    project.name.clone(),
+                    "",
+                )
+                .tooltip(tip(format!(
+                    "{}\nBring it back to the rail",
+                    shortened(&project.folder)
+                )))
+                .on_hint_click(cx.listener(move |workspace, _, window, cx| {
+                    workspace.archive_project(index, false, window, cx);
+                }))
             });
-        let menu = crate::ui::menu::menu()
+        let menu = crate::ui::controls::menu::menu()
             .min_w(px(160.))
             .on_mouse_down_out(cx.listener(|workspace, _, _, cx| {
                 workspace.rail.archived = None;
@@ -548,8 +555,9 @@ impl Rail {
             Some(deleting) if deleting == index => "Click again to move it to the Trash",
             _ => "Delete project…",
         };
-        let item = |id: &'static str, label: &'static str| crate::ui::menu::item(id, label, "");
-        let menu = crate::ui::menu::menu()
+        let item =
+            |id: &'static str, label: &'static str| crate::ui::controls::menu::item(id, label, "");
+        let menu = crate::ui::controls::menu::menu()
             .min_w(px(160.))
             .on_mouse_down_out(cx.listener(|workspace, _, _, cx| {
                 workspace.rail.menu = None;
@@ -616,7 +624,7 @@ impl Rail {
     }
 
     /// Asks the human for a picture, and makes it the icon of the project
-    /// at `index` (see [`coxd::project_icon`]).
+    /// at `index` (see [`coxd::project::project_icon`]).
     pub(super) fn choose_icon(
         workspace: &mut Workspace,
         index: usize,
@@ -649,7 +657,7 @@ impl Rail {
                 _ => return,
             };
             let set = cx
-                .background_spawn(async move { coxd::project_icon::set(id, &from) })
+                .background_spawn(async move { coxd::project::project_icon::set(id, &from) })
                 .await;
             if let Err(error) = set {
                 tracing::error!("the project's icon was not set: {error:#}");
@@ -662,7 +670,7 @@ impl Rail {
 
     /// Has the agent a new chat talks to read the project at `index` and
     /// draw it an icon, in the background, its square marked meanwhile
-    /// (see [`coxd::project_icon::generate`]).
+    /// (see [`coxd::project::project_icon::generate`]).
     pub(super) fn generate_icon(
         workspace: &mut Workspace,
         index: usize,
@@ -689,7 +697,9 @@ impl Rail {
         std::thread::Builder::new()
             .name("project-icon".to_owned())
             .spawn(move || {
-                let _ = drawn.send(coxd::project_icon::generate(&agents, id, &name, &folder));
+                let _ = drawn.send(coxd::project::project_icon::generate(
+                    &agents, id, &name, &folder,
+                ));
             })
             .expect("a thread starts");
         cx.spawn(async move |this, cx| {
@@ -725,7 +735,7 @@ impl Rail {
         else {
             return;
         };
-        if let Err(error) = coxd::project_icon::remove(id) {
+        if let Err(error) = coxd::project::project_icon::remove(id) {
             tracing::error!("the project's icon was not removed: {error:#}");
         }
         Self::read_icon(workspace, id, cx);

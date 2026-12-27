@@ -7,10 +7,10 @@ use coxd::testing::waits;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use cox::stage::tab::Shows as _;
+use cox::stage::tabs::tab::Shows as _;
 use cox::stage::terminal::Terminal;
 use coxd::agent::mcp::{Ended, Ran};
-use coxd::terminal::{Program, Running};
+use coxd::programs::terminal::{Program, Running};
 use gpui::{
     Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
     VisualTestContext, point, px,
@@ -174,7 +174,7 @@ fn copies_the_line_the_human_selects(cx: &mut TestAppContext) {
 fn hands_and_translates_the_line_the_human_selects(cx: &mut TestAppContext) {
     scratch::data();
     cx.update(cox::chat::hand::bind_keys);
-    cx.update(cox::ui::translation::bind_keys);
+    cx.update(cox::ui::text::translation::bind_keys);
     let cwd = scratch("handed");
     let (_terminal, mut waiting, cx) = run(cx, "printf 'first\\nsecond\\n'", &cwd);
     ran(cx, &mut waiting);
@@ -193,7 +193,7 @@ fn hands_and_translates_the_line_the_human_selects(cx: &mut TestAppContext) {
 
     cx.simulate_keystrokes(translate);
     let said = cx.update(|_, cx| {
-        let shown = cx.global::<cox::ui::translation::Shown>().0.clone();
+        let shown = cx.global::<cox::ui::text::translation::Shown>().0.clone();
         shown.map(|card| card.read(cx).said())
     });
     assert!(
@@ -266,7 +266,7 @@ fn run_unseen(command: &str, cwd: &std::path::Path, waits: bool) -> Option<Ran> 
     if !waits {
         // The agent stops waiting once the command runs, and the command
         // ends on the interrupt, before it would be hung up on.
-        let ran = coxd::terminal::run_unseen(command.to_owned(), cwd, answer);
+        let ran = coxd::programs::terminal::run_unseen(command.to_owned(), cwd, answer);
         let started = cwd.join("started");
         let stops = async {
             while !started.exists() {
@@ -282,7 +282,11 @@ fn run_unseen(command: &str, cwd: &std::path::Path, waits: bool) -> Option<Ran> 
             .expect("the command ends as no one waits for it");
         return None;
     }
-    runtime.block_on(coxd::terminal::run_unseen(command.to_owned(), cwd, answer));
+    runtime.block_on(coxd::programs::terminal::run_unseen(
+        command.to_owned(),
+        cwd,
+        answer,
+    ));
     Some(
         runtime
             .block_on(waiting)

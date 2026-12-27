@@ -3,13 +3,13 @@
 //! together, beside the conversation of the chat shown. It
 //! holds tabs, each showing a page of
 //! the browser (see [`crate::stage::page`]), a Markdown file (see
-//! [`crate::stage::document`]), a file as it is written, such as code (see
-//! [`crate::stage::code`]), with the project's files as a tree beside it
-//! (see [`crate::stage::tree`]), or no file yet, to choose one there, what
-//! changed in the project's files (see [`crate::stage::changes`]), or a terminal
+//! [`crate::stage::files::document`]), a file as it is written, such as code (see
+//! [`crate::stage::files::code`]), with the project's files as a tree beside it
+//! (see [`crate::stage::files::tree`]), or no file yet, to choose one there, what
+//! changed in the project's files (see [`crate::stage::files::changes`]), or a terminal
 //! (see [`crate::stage::terminal`]); and the pages of the stage's
 //! plugins (see [`crate::stage::plugins`]), such as the map of the
-//! project (see [`crate::stage::map`]), are pages of the browser. The first shows the page the
+//! project (see [`crate::stage::plugins::map`]), are pages of the browser. The first shows the page the
 //! stage starts on; the human opens more pages, terminals and files,
 //! and closes tabs, and each agent opens and closes pages
 //! too, through its chat's relay. A page that asks for a window of its own
@@ -23,10 +23,10 @@
 //! same way on the tab of a file shown, in place of what it showed, or on
 //! a tab of its own with Command held, or Control off macOS.
 //!
-//! Each tab is in a group (see [`groups`]): the project's, as every page
+//! Each tab is in a group (see [`tabs::groups`]): the project's, as every page
 //! the human opens is, or one of the chats', as every tab its agent
 //! opens is, the files and terminals the human opens while the chat is
-//! shown, or a tab the human handed to it (see [`owners`]). So the pages
+//! shown, or a tab the human handed to it (see [`tabs::owners`]). So the pages
 //! that stay open for the project, and the files and terminals of several
 //! chats, each in its own checkout, are side by side on one stage, and
 //! showing another chat changes neither the tab shown nor the order of
@@ -42,79 +42,58 @@
 //! through its relay, the commands it runs, and the Mac windows and
 //! Android devices it uses, stays behind the tab shown, whichever chat is
 //! shown, and takes no keyboard: the human looks at it when they choose
-//! to (see [`acting`]).
+//! to (see [`asked::acting`]).
 //!
 //! The stage keeps its tabs as they change, with the chat each is of. A
 //! stage opens again on the pages and files kept, for the human to look
 //! at; its terminals are not started again. Once the human sends to a
 //! chat again, its agent works on its own pages.
 //!
-//! - [`tab`] is a tab, and what it shows, whichever kind it is, [`groups`]
-//!   and [`owners`] whose it is, [`column`] the column that lists the
+//! - [`tabs::tab`] is a tab, and what it shows, whichever kind it is, [`tabs::groups`]
+//!   and [`tabs::owners`] whose it is, [`column`] the column that lists the
 //!   tabs by their groups, and [`bar`] the bar of the tabs, which keeps
 //!   the views of the project, what changed and the plugins' pages, apart
 //!   from the rest.
-//! - [`links`] is what opens on a tab, and which: a link, a file, or a
+//! - [`tabs::links`] is what opens on a tab, and which: a link, a file, or a
 //!   file chosen on the tree of the project's files.
 //! - [`asked`] is what the agent asks of the stage, through the relay and
 //!   its tools.
 //! - [`page`] shows a page of the browser, and sends the human's input
 //!   to it.
-//! - [`document`] shows a Markdown file, and [`code`] a file as it is
-//!   written, such as code: both [`follow`] the file as it changes.
-//! - [`servers`] holds the language servers a tab of code asks what the
+//! - [`files::document`] shows a Markdown file, and [`files::code`] a file as it is
+//!   written, such as code: both [`files::follow`] the file as it changes.
+//! - [`files::servers`] holds the language servers a tab of code asks what the
 //!   code means.
-//! - [`tree`] shows the project's files beside the tab of a file, for the
+//! - [`files::tree`] shows the project's files beside the tab of a file, for the
 //!   human to read another there.
-//! - [`changes`] shows what changed in them, for the human to read, and
+//! - [`files::changes`] shows what changed in them, for the human to read, and
 //!   to open a file where it changed.
 //! - [`terminal`] is a terminal the human types into, and the agent runs
 //!   commands in.
-//! - [`android`] shows an Android emulator, which the human touches and
-//!   types into, and [`devices`] lists the emulator's virtual devices, for
+//! - [`mirror::android`] shows an Android emulator, which the human touches and
+//!   types into, and [`mirror::devices`] lists the emulator's virtual devices, for
 //!   the human to start one.
-//! - [`mac_window`] shows a window of another app on the Mac, which the
-//!   agent clicks and types into as the human watches, and [`windows`]
+//! - [`mirror::mac_window`] shows a window of another app on the Mac, which the
+//!   agent clicks and types into as the human watches, and [`mirror::windows`]
 //!   lists those windows, for the human to show one.
 //! - [`plugins`] are pages that draw what Cox knows, as a tab would, which
-//!   the stage serves its pages itself at `cox:` addresses: [`map`] asks
+//!   the stage serves its pages itself at `cox:` addresses: [`plugins::map`] asks
 //!   coxd for a map of the project, drawn from what its `.ael/` declares
 //!   and the index of its code, for the human to see where things are.
 
-mod acting;
-pub mod activity;
-pub mod android;
 mod asked;
 pub(crate) mod bar;
-pub mod changes;
-mod chooser;
-pub mod code;
 mod column;
-pub mod commands;
-pub mod devices;
 pub mod diagram;
-pub mod document;
+pub mod files;
 pub mod flow;
-pub mod follow;
-mod groups;
-pub mod heading;
-pub mod links;
 pub mod look;
-pub mod mac_window;
-pub mod map;
-mod mirror;
-pub mod owners;
+pub mod mirror;
 pub mod page;
 pub mod playground;
 pub mod plugins;
-mod pointer;
-pub mod sdk;
-pub mod servers;
-pub mod tab;
+pub mod tabs;
 pub mod terminal;
-pub mod tree;
-mod typed;
-pub mod windows;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -133,25 +112,25 @@ use coxd::agent::mcp::ToolRequest;
 
 use cox_android::device::Boot;
 
-use crate::stage::acting::Acting;
-use crate::stage::android::Android;
-use crate::stage::code::Code;
-use crate::stage::devices::{Devices, OpenDevice};
+use crate::stage::asked::acting::Acting;
 use crate::stage::diagram::Diagram;
-use crate::stage::document::Document;
-use crate::stage::mac_window::MacWindow;
+use crate::stage::files::code::Code;
+use crate::stage::files::document::Document;
+use crate::stage::files::tree::{Chosen, Rerooted, Tree};
+use crate::stage::mirror::android::Android;
+use crate::stage::mirror::devices::{Devices, OpenDevice};
+use crate::stage::mirror::mac_window::MacWindow;
+use crate::stage::mirror::windows::{ShowWindow, Windows};
 use crate::stage::page::{Opens, Page};
 use crate::stage::playground::Playground;
 use crate::stage::plugins::Plugins;
-use crate::stage::tab::{Kind, Shows, Tab, TabContent};
+use crate::stage::tabs::tab::{Kind, Shows, Tab, TabContent};
 use crate::stage::terminal::{Exited, Terminal};
-use crate::stage::tree::{Chosen, Rerooted, Tree};
-use crate::stage::windows::{ShowWindow, Windows};
 use crate::ui::Panel;
 use crate::ui::snippet::Snippet;
-use crate::widths::{self, Boundary};
-use coxd::terminal::{Program, Running};
-use coxd::theme::BORDER;
+use crate::workspace::widths::{self, Boundary};
+use coxd::programs::terminal::{Program, Running};
+use coxd::reading::theme::BORDER;
 
 actions!(
     stage,
@@ -259,7 +238,7 @@ pub struct Stage {
     /// human hands their tabs to.
     showing: Option<u64>,
     /// What names the chats, for the human to hand a tab to one.
-    names: Option<owners::Names>,
+    names: Option<tabs::owners::Names>,
     /// The menu of the right button on a tab, while it is open: where the
     /// mouse went down, and the tab's index.
     tab_menu: Option<(gpui::Point<gpui::Pixels>, usize)>,
@@ -414,11 +393,11 @@ impl Stage {
 
     /// The folder that what opens now is of: where the chat whose agent
     /// acts works, or else the chat shown, or else the stage's own (see
-    /// [`groups::folder_for_new`]). A terminal the human starts runs
+    /// [`tabs::groups::folder_for_new`]). A terminal the human starts runs
     /// there, a path they type and a link of the conversation are from
     /// there, and a file opened is served its language from there.
     fn folder_for_new(&self) -> &Path {
-        groups::folder_for_new(self.acting, self.showing, &self.works, &self.cwd)
+        tabs::groups::folder_for_new(self.acting, self.showing, &self.works, &self.cwd)
     }
 
     /// Keeps the tabs with `keep` from now on, as they change.
@@ -502,14 +481,14 @@ impl Stage {
                     stage.push_flow(call, show, window, cx);
                 }
                 KeptTab::Android { device } => {
-                    let android = android::reopened(device, cx);
+                    let android = mirror::android::reopened(device, cx);
                     stage.push_android(android, show, cx);
                 }
                 KeptTab::AndroidDevices => {
                     stage.push_devices(show, window, cx);
                 }
                 KeptTab::MacWindow { app, title } => {
-                    let tab = mac_window::reopened(app, title, cx);
+                    let tab = mirror::mac_window::reopened(app, title, cx);
                     stage.push_mac_window(tab, show, cx);
                 }
                 KeptTab::MacWindows => {
@@ -604,7 +583,7 @@ impl Stage {
             return;
         }
         self.showing = Some(chat);
-        self.strip.reveal(groups::Group::Chat(chat));
+        self.strip.reveal(tabs::groups::Group::Chat(chat));
         cx.notify();
     }
 
@@ -615,10 +594,10 @@ impl Stage {
     }
 
     /// The chat a tab of `kind` that opens now is of, or none for the
-    /// project's group (see [`groups::owner_of_new`]). A tab of where a
+    /// project's group (see [`tabs::groups::owner_of_new`]). A tab of where a
     /// chat works is shown again only among the tabs of this chat.
     fn owner_for(&self, kind: Kind) -> Option<u64> {
-        groups::owner_of_new(self.acting, self.showing, kind, &self.done)
+        tabs::groups::owner_of_new(self.acting, self.showing, kind, &self.done)
     }
 
     /// Does `act` for `acting`, who asked for it.
@@ -663,7 +642,7 @@ impl Stage {
     /// Tells each tab of what changed, and each page, whether it is in
     /// the human's sight: the tab shown, while the stage is in sight. What
     /// changed is looked at only then (see
-    /// [`changes::Changes::set_in_sight`]), and a page out of sight is
+    /// [`files::changes::Changes::set_in_sight`]), and a page out of sight is
     /// hidden, as a browser's tab behind another is (see
     /// [`page::Page::set_in_sight`]).
     fn tell_sight(&self, cx: &mut App) {
@@ -1027,14 +1006,14 @@ impl Stage {
                 // A page of the stage's own has one tab, which goes
                 // to the place the link names: a link to it from
                 // another of them opens no second one.
-                Opens::Tab(url) => match links::page_linked(url) {
+                Opens::Tab(url) => match tabs::links::page_linked(url) {
                     Some((page, fragment)) => stage.show_plugin(page, &fragment, window, cx),
                     None => {
                         stage.open_tab(url, true, window, cx);
                     }
                 },
                 Opens::File(url) => stage.open(url, window, cx),
-                Opens::Chat(key) => cx.emit(owners::ShowChat(*key)),
+                Opens::Chat(key) => cx.emit(tabs::owners::ShowChat(*key)),
             });
         });
         let content = TabContent::Page {
@@ -1197,7 +1176,7 @@ impl Stage {
     /// Whether the tree of the project's files is beside the tab shown:
     /// with the tab of a file, unless the tree is folded.
     pub fn shows_files(&self, cx: &App) -> bool {
-        self.tabs.shown().is_some_and(|tab| tab.content.is_file()) && !tree::is_folded(cx)
+        self.tabs.shown().is_some_and(|tab| tab.content.is_file()) && !files::tree::is_folded(cx)
     }
 
     fn focus_shown(&self, window: &mut Window, cx: &App) {
@@ -1248,7 +1227,7 @@ impl Render for Stage {
                             div()
                                 .debug_selector(|| "files".to_owned())
                                 .flex_shrink_0()
-                                .w(px(tree::WIDTH))
+                                .w(px(files::tree::WIDTH))
                                 .h_full()
                                 .border_r_1()
                                 .border_color(rgb(BORDER))

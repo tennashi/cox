@@ -7,7 +7,7 @@
 //! with a switch, and says the second in a word ([`State`]). The detail
 //! says both apart: under `SETTINGS` the switch again, with what else the
 //! pane sets of it, and under `BINARY` every program found of it here
-//! (see [`coxd::binaries::Binary`]), a row each, the one that runs lit,
+//! (see [`coxd::programs::binaries::Binary`]), a row each, the one that runs lit,
 //! which a click on another changes, and `Rescan` looks for again. What
 //! the human writes by hand of one is folded away under `Override`, and
 //! `Custom…` shows the fields of one of their own in place of the
@@ -37,14 +37,14 @@ use gpui::{
 
 use super::form::{self, Tone};
 use super::words::Part;
-use crate::ui::button::{Kind, button};
+use crate::ui::controls::button::{Kind, button};
+use crate::ui::controls::switch::switch;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::input::LineInput;
-use crate::ui::switch::switch;
 use crate::vim::hints::Hinted as _;
-use coxd::binaries::{Binary, Choice, Managed, Runs, Source};
-use coxd::paths::shortened;
-use coxd::theme::{
+use coxd::host::paths::shortened;
+use coxd::programs::binaries::{Binary, Choice, Managed, Runs, Source};
+use coxd::reading::theme::{
     ACCENT, ACCENT_TINT, ACCENT_TINT_EDGE, ASKING, BORDER, BORDER_STRONG, CODE, DIM, DISABLED,
     FAILED, FAINT, FOREGROUND, HOVER, PANE, SELECTED,
 };
@@ -1333,7 +1333,7 @@ fn tagged(tag: &str, color: u32, edge: Rgba) -> Div {
 mod tests {
     use std::path::PathBuf;
 
-    use coxd::binaries::Candidate;
+    use coxd::programs::binaries::Candidate;
 
     use super::*;
 

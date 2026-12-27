@@ -1,13 +1,16 @@
 //! What opens over the whole window: the settings screen, and the card
 //! of a project, where the human edits one or makes one.
 
+pub(crate) mod project_card;
+pub(super) mod sheet;
+
 use gpui::{
     AnyView, App, Context, Entity, FocusHandle, Focusable as _, MouseButton, Subscription, Window,
     deferred, div, prelude::*, px,
 };
 
-use super::project_card::{
-    self, KeepAel, Make, NewProjectCard, ProjectCard, Rename, SetAbout, Standing, ToIcon,
+use self::project_card::{
+    KeepAel, Make, NewProjectCard, ProjectCard, Rename, SetAbout, Standing, ToIcon,
 };
 use super::rail::Rail;
 use super::{BACKDROP, Workspace};
@@ -18,7 +21,7 @@ use crate::vim::hints::{self, Part};
 use cox_core::store::{ChatId, ProjectId};
 use coxd::daemon::Link;
 use coxd::daemon::wire::ToDaemon;
-use coxd::theme::GAP;
+use coxd::reading::theme::GAP;
 
 /// The card of a project open over the window: one at a time.
 enum OpenCard {
@@ -140,7 +143,7 @@ impl Overlays {
             workspace
                 .overlays
                 .link
-                .send(ToDaemon::Mcp(coxd::mcp::Ask::Look));
+                .send(ToDaemon::Mcp(coxd::programs::mcp::Ask::Look));
             view
         };
         window.focus(&view.focus_handle(cx));

@@ -60,7 +60,7 @@ impl Held {
             return if self
                 .files
                 .iter()
-                .any(|file| coxd::media::looks_like_picture(file))
+                .any(|file| coxd::kept::media::looks_like_picture(file))
             {
                 self.files.into_iter().map(Source::File).collect()
             } else {

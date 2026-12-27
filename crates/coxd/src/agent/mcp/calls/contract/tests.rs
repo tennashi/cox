@@ -1,5 +1,5 @@
 //! `show_contract`, on the contracts of a project in a folder of the
-//! test's own: the fixtures of [`crate::contract`].
+//! test's own: the fixtures of [`crate::contracts::contract`].
 
 use std::path::Path;
 
@@ -9,9 +9,9 @@ use tokio::sync::mpsc::unbounded_channel;
 use super::*;
 use crate::testing::{TempDir, run_git};
 
-const ORDER: &str = include_str!("../../../../contract/fixtures/order.json");
-const EVIDENCE: &str = include_str!("../../../../contract/fixtures/order.evidence.json");
-const DRAFT: &str = include_str!("../../../../contract/fixtures/order-draft.json");
+const ORDER: &str = include_str!("../../../../contracts/contract/fixtures/order.json");
+const EVIDENCE: &str = include_str!("../../../../contracts/contract/fixtures/order.evidence.json");
+const DRAFT: &str = include_str!("../../../../contracts/contract/fixtures/order-draft.json");
 
 /// A project whose `contracts` holds `files`.
 fn project(files: &[(&str, &str)]) -> TempDir {
@@ -501,7 +501,7 @@ async fn an_unknown_with_no_way_out_and_a_way_out_with_no_deadline_are_told() {
 
 #[tokio::test]
 async fn a_pattern_s_contract_is_told_property_by_property() {
-    let pattern = include_str!("../../../../pattern/fixtures/place-order.json");
+    let pattern = include_str!("../../../../contracts/pattern/fixtures/place-order.json");
     let project = project(&[("place-order/contract.json", pattern)]);
     let run = |source: &str, again: bool| {
         let (how, count) = if again { ("ran", 2) } else { ("kept", 1) };

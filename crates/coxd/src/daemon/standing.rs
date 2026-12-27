@@ -37,7 +37,7 @@
 //!   it opened, which report to it;
 //! - how a start of coxd wakes it ([`Standing::wake_on_start`]): by
 //!   itself too, on the chats that stopped with the last coxd, which is
-//!   [`super::start`]'s to say;
+//!   [`self::start`]'s to say;
 //! - when the human talks with it ([`Talk`]): while they do, what the
 //!   chats came to, and the reports of the chats it opened, start no turn
 //!   of it, and are held until the talk has rested for [`SETTLES`];
@@ -66,6 +66,11 @@
 //!   looks ([`Standing::ended`], [`Standing::pill`]);
 //! - what rings the human ([`rings`]): only its asking them something.
 
+pub mod asked;
+pub(super) mod busy;
+pub(super) mod habits;
+pub(super) mod start;
+
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::hash::{Hash as _, Hasher as _};
@@ -78,14 +83,14 @@ use cox_core::store::{BookedWake, KeptChat, Store, TurnEnd, Unseen};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 
-use super::habits::Habits;
+use self::habits::Habits;
 use super::wire::{self, ChatRow, Pill, ProjectPull, Pulse, StandingRow, ToDaemon, Woke};
-use super::{Behind, Project, Slot, Whose, asked, pulls, working};
+use super::{Behind, Project, Slot, Whose, pulls, working};
 use crate::agent::mcp::When;
 use crate::agent::setup::{Policy, Setup};
-use crate::chat::conversation::{QUIET, State, found_nothing, gist, told_in_turn};
-use crate::github::{CheckState, Mergeable, PullState, Review, Status};
-use crate::schedule::Cron;
+use crate::chats::chat::conversation::{QUIET, State, found_nothing, gist, told_in_turn};
+use crate::chats::schedule::Cron;
+use crate::project::github::{CheckState, Mergeable, PullState, Review, Status};
 
 /// What the thread goes by until the human names it otherwise.
 pub const NAME: &str = "Cox";
@@ -1062,7 +1067,7 @@ pub(super) fn queue(
 /// The row of the thread's queue for the chat of `slot`, of the project
 /// named `project`, if it is of one, which stands as `stands`, once
 /// read: how a report of it reads (see
-/// [`crate::workflow::subagent_reported`]), what it said cut at
+/// [`crate::chats::workflow::subagent_reported`]), what it said cut at
 /// [`SAID_TOLD`], and the entry it asks with, when that is a card the
 /// human answers. None for a chat that is not kept.
 fn queued(
@@ -1072,7 +1077,7 @@ fn queued(
 ) -> Option<wire::Queued> {
     let conversation = slot.chat.as_ref().map(super::chat::Chat::conversation);
     let mut report = match stands {
-        Some(stands) => crate::workflow::subagent_reported(&slot.name, &stands),
+        Some(stands) => crate::chats::workflow::subagent_reported(&slot.name, &stands),
         // A chat not read since coxd started: Cox holds nothing it said.
         None => entry::Report {
             name: slot.name.clone(),
@@ -1666,7 +1671,7 @@ impl Standing {
             None => line.push_str(", for the first time."),
         }
         line.push_str("\n\n");
-        line.push_str(&crate::schedule::line(text, name, now, last));
+        line.push_str(&crate::chats::schedule::line(text, name, now, last));
         Self::waking(
             line,
             WokenBy::Schedule {
@@ -1722,7 +1727,7 @@ impl Standing {
     }
 
     /// The wake on a start of coxd, going at `now`, whose line starts as
-    /// `line` says (see [`super::start`]), which tells of the chats
+    /// `line` says (see [`self::start`]), which tells of the chats
     /// `named`, as the human knows each, that stopped with the last
     /// coxd: then what a schedule's wake says (see [`Self::wake`]).
     pub(super) fn wake_on_start(
@@ -2062,10 +2067,10 @@ fn says_nothing(project: &Project) -> bool {
 
 /// Reads what the project in `folder` shows of itself: how the README of
 /// its first repository starts, and that repository's last commits (see
-/// [`crate::repositories::of`]). It reads a file and runs Git, so it is
+/// [`crate::project::repositories::of`]). It reads a file and runs Git, so it is
 /// run apart from coxd's loop.
 pub fn glance(folder: &Path) -> Glance {
-    let Some((_, repository)) = crate::repositories::of(folder).into_iter().next() else {
+    let Some((_, repository)) = crate::project::repositories::of(folder).into_iter().next() else {
         return Glance::default();
     };
     let commits = if repository.join(".git").exists() {
@@ -2401,7 +2406,7 @@ pub(super) fn brief(
                 let _ = writeln!(told, "  last commits: {}", commits.join("; "));
             }
         }
-        let wiki = project.folder.join(crate::wiki::PROJECT_WIKI);
+        let wiki = project.folder.join(crate::kept::wiki::PROJECT_WIKI);
         if wiki.is_dir() {
             let _ = writeln!(told, "  wiki: {}", wiki.display());
         }
@@ -2831,7 +2836,7 @@ mod tests {
     /// `number`, whose checks stand as `checks` says, each by its name.
     fn pull(project: usize, number: u64, checks: &[(&str, CheckState)]) -> ProjectPull {
         ProjectPull {
-            pull: crate::github::Pull {
+            pull: crate::project::github::Pull {
                 repo: "tea/shop".to_owned(),
                 number,
             },
@@ -2842,14 +2847,14 @@ mod tests {
                 head: "abc".to_owned(),
                 checks: checks
                     .iter()
-                    .map(|&(name, state)| crate::github::Check {
+                    .map(|&(name, state)| crate::project::github::Check {
                         name: name.to_owned(),
                         state,
                         link: None,
                         ended: None,
                     })
                     .collect(),
-                times: crate::github::Times::default(),
+                times: crate::project::github::Times::default(),
                 review: None,
                 mergeable: Mergeable::Unknown,
                 size: None,

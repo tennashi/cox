@@ -215,14 +215,14 @@ fn a_subagent_on_another_machine_is_to_talk_to_the_agent_named_by_its_id() {
             speaks: cox_core::peer::SPEAKS,
             build: "a test".to_owned(),
         };
-        daemon.machines = Some(Rc::new(crate::machines::Machines::new(
+        daemon.machines = Some(Rc::new(crate::daemon::peers::machines::Machines::new(
             Rc::clone(&daemon.store),
             me,
             Vec::new(),
-            crate::machines::Dial::ssh(),
+            crate::daemon::peers::machines::Dial::ssh(),
             said,
         )));
-        let asked = |agent: Option<&str>| mirrors::OpenAway {
+        let asked = |agent: Option<&str>| peers::mirrors::OpenAway {
             text: "fix it".to_owned(),
             title: Some("Fix".to_owned()),
             setup: Setup::default(),

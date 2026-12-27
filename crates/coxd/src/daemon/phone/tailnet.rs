@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
 use std::process::Command;
 use std::time::Duration;
 
-use crate::process::{Output, run_with_deadline};
+use crate::programs::process::{Output, run_with_deadline};
 
 /// Where `tailscale` is: on `PATH`, as Homebrew's or the app's own
 /// installed from its settings, or in the app.

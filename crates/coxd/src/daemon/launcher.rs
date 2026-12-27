@@ -11,11 +11,11 @@
 //!    session asked for with Claude Code's options ([`session_meta`]).
 //!    Which of the tools of `mcp.json`'s servers it calls without asking
 //!    is `mcp.json`'s to say, for where the chat sits
-//!    ([`crate::mcp::Mcp::allows`]).
+//!    ([`crate::programs::mcp::Mcp::allows`]).
 //!
 //! The window starts the chat's stage, and the relay to it (see
 //! `cox::chat::launcher`), which the door passes on to (see
-//! [`super::door`]).
+//! [`super::chat::door`]).
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -27,9 +27,9 @@ use super::{Spawned, Spawns};
 use crate::agent::mcp::{AGENT_TOOL, ToolServer};
 use crate::agent::setup::Seat;
 use crate::agent::{Agent, Start};
-use crate::agents::Agents;
-use crate::chat::judge::Starts;
-use crate::mcp::Allows;
+use crate::chats::chat::judge::Starts;
+use crate::programs::agents::Agents;
+use crate::programs::mcp::Allows;
 use crate::settings::Subagents;
 
 /// Starts the agents of the chats, each with the agent it talks to: the
@@ -46,14 +46,14 @@ pub struct Launcher {
     pub exe: Option<PathBuf>,
     /// How the other machines of the settings are reached, when not over
     /// `ssh`, as in a test.
-    pub dial: Option<crate::machines::Dial>,
+    pub dial: Option<crate::daemon::peers::machines::Dial>,
     /// The MCP servers the human lists in `mcp.json`, which every chat's
     /// agent is handed, or `None` to hand none, as in a test.
-    pub mcp: Option<crate::mcp::Mcp>,
+    pub mcp: Option<crate::programs::mcp::Mcp>,
 }
 
 impl Spawns for Launcher {
-    fn mcp(&self) -> Option<crate::mcp::Mcp> {
+    fn mcp(&self) -> Option<crate::programs::mcp::Mcp> {
         self.mcp.clone()
     }
 
@@ -69,8 +69,10 @@ impl Spawns for Launcher {
         crate::settings::subagent_agent()
     }
 
-    fn dial(&self) -> crate::machines::Dial {
-        self.dial.clone().unwrap_or_else(crate::machines::Dial::ssh)
+    fn dial(&self) -> crate::daemon::peers::machines::Dial {
+        self.dial
+            .clone()
+            .unwrap_or_else(crate::daemon::peers::machines::Dial::ssh)
     }
 
     /// Starts the agent kept as `agent` working in `cwd`, as `start`
@@ -296,7 +298,7 @@ mod tests {
     #[test]
     fn a_chats_agent_is_handed_the_servers_mcp_json_lists_for_where_it_sits() {
         let data = crate::testing::TempDir::new();
-        crate::storage::keep_on_this_thread(Some(data.to_path_buf()));
+        crate::host::storage::keep_on_this_thread(Some(data.to_path_buf()));
         crate::testing::program(&data.join("npx"));
         let listed = json!({ "mcpServers": {
             "github": { "command": "npx", "chats": ["standing"] },
@@ -307,7 +309,7 @@ mod tests {
             path: data.as_os_str().to_owned(),
             exe: None,
             dial: None,
-            mcp: Some(crate::mcp::Mcp::start(data.as_os_str().to_owned()).unwrap()),
+            mcp: Some(crate::programs::mcp::Mcp::start(data.as_os_str().to_owned()).unwrap()),
         };
         let names = |seat| {
             let tools = launcher.tools(&data, None, None, seat);

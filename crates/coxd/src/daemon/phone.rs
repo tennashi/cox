@@ -56,7 +56,7 @@
 //! Activity page of the home tells it, beside the list of chats: the page
 //! reads it on `/activity`, as JSON, which coxd puts together from the
 //! chats as it lists them itself, with the code the window's page is told
-//! by (see [`crate::activity`]), so that it is there while no window is
+//! by (see [`crate::chats::activity`]), so that it is there while no window is
 //! open; and a chat's story, what it did when, on
 //! `/activity/timeline?kept=<number>`, as the human opens it. It posts to
 //! `/activity/resume?kept=<number>` to have a chat whose turn was cut off
@@ -64,7 +64,7 @@
 //! `{"repo": ..., "number": ...}`, to have the chat that opened it fix its
 //! CI, each a line coxd sends the chat as the human's, as the window's
 //! page has it sent, and refused where that page's is (see
-//! [`crate::activity::resume`] and [`crate::activity::fix`]).
+//! [`crate::chats::activity::resume`] and [`crate::chats::activity::fix`]).
 //!
 //! The page names a chat by the number it is kept by, `kept`, never by
 //! its key: its address, and the notices pushed to it, outlast coxd,
@@ -84,7 +84,7 @@
 //! again as `/events` says a stage changed, [`FromDaemon::Staged`].
 //!
 //! A tab of a page served on the Mac's own address, as the web app the
-//! agent makes is, or a page Cox hosts (see [`crate::hosting`]), the
+//! agent makes is, or a page Cox hosts (see [`crate::host::hosting`]), the
 //! human turns on in that list, for the phone to touch it: the page posts
 //! to `/stage/serve`, naming the tab, and shows it in a frame, as the
 //! relay passes it on at the same port of the Mac's name (see [`relay`]).
@@ -140,13 +140,13 @@
 //! tag, with the line the human was writing.
 //!
 //! The page asks, too, to be told of the chats that need the human while
-//! they are away from the Mac, with Web Push (see [`super::push`]): it
+//! they are away from the Mac, with Web Push (see [`self::push`]): it
 //! reads coxd's key on `/push`, and posts where to push to it there, or
 //! to `/push/end` to be told no more, its service worker, `/sw.js`,
 //! showing what is pushed.
 //!
 //! When `settings.json` names where coxd sends what it measures of
-//! itself (see [`crate::telemetry`]), the page measures itself too, as
+//! itself (see [`crate::host::telemetry`]), the page measures itself too, as
 //! how long a cold start and the opening of a chat take on the phone,
 //! which coxd cannot see, and posts it to `/telemetry` every few
 //! seconds, for coxd to send with its own. coxd tells the page to, in the
@@ -180,21 +180,23 @@ pub mod chosen;
 mod home_icon;
 mod listed;
 mod phones;
+pub mod push;
 pub mod relay;
+pub(super) mod serving;
 mod stage;
 pub(crate) mod tailnet;
 
 use self::chosen::{Choosing, Chosen, Handing};
 pub use self::phones::Phones;
-use super::push::{self, Notice, Pushed, Pushes, Subscription};
+use self::push::{Notice, Pushed, Pushes, Subscription};
 use super::wire::{FromDaemon, ToDaemon};
 use super::{Internal, Staged, WhoseFolder};
-use crate::activity;
-use crate::chat::conversation::{Content, Entry};
-use crate::media::Unfit;
-use crate::storage::{self, Kept};
-use crate::telemetry::{Counter, Histogram, Telemetry, instruments};
-use crate::theme;
+use crate::chats::activity;
+use crate::chats::chat::conversation::{Content, Entry};
+use crate::host::storage::{self, Kept};
+use crate::host::telemetry::{Counter, Histogram, Telemetry, instruments};
+use crate::kept::media::Unfit;
+use crate::reading::theme;
 
 /// The cookie that holds the secret, once the phone is paired.
 const COOKIE: &str = "cox_phone";
@@ -474,7 +476,9 @@ pub fn paired() -> usize {
 ///
 /// When there is no place to keep it, or it cannot be read or kept.
 pub fn token() -> anyhow::Result<String> {
-    Ok(crate::secret::kept(Kept::PhoneToken)?.told().to_owned())
+    Ok(crate::host::secret::kept(Kept::PhoneToken)?
+        .told()
+        .to_owned())
 }
 
 /// Unpairs every phone where coxd keeps them, whether it serves the
@@ -488,7 +492,9 @@ pub fn token() -> anyhow::Result<String> {
 /// When there is no place to keep them, or they cannot be made or kept.
 pub fn new_token() -> anyhow::Result<String> {
     phones::forget_all()?;
-    Ok(crate::secret::renewed(Kept::PhoneToken)?.told().to_owned())
+    Ok(crate::host::secret::renewed(Kept::PhoneToken)?
+        .told()
+        .to_owned())
 }
 
 /// Where a phone opens the page, and the link that pairs it, as the
@@ -901,7 +907,7 @@ async fn start(
     telemetry: Telemetry,
 ) -> anyhow::Result<Serving> {
     let Config { port, tailscale } = config;
-    let link = crate::secret::kept(Kept::PhoneToken)?;
+    let link = crate::host::secret::kept(Kept::PhoneToken)?;
     let listener = listen(port).await?;
     tracing::info!(port, "coxd serves the phone");
     let pushes = Pushes::open()
@@ -1382,7 +1388,7 @@ impl Page {
 
     /// The Mermaid diagram `request` holds, `?source=<source>`, as an SVG
     /// in the window's colors, as the window draws it (see
-    /// [`crate::diagram`]).
+    /// [`crate::reading::diagram`]).
     async fn diagram(&self, request: &Request<Incoming>) -> Response<Body> {
         if !self.paired(request) {
             return answer(StatusCode::UNAUTHORIZED, TEXT, "Not paired");
@@ -1451,7 +1457,7 @@ impl Page {
     }
 
     /// The trace the path names after `api/trace/`, of the project
-    /// `request` names (see [`Self::whose`]), read and drawn as JSON (see [`crate::trace::told`]); without the trace when the query
+    /// `request` names (see [`Self::whose`]), read and drawn as JSON (see [`crate::contracts::trace::told`]); without the trace when the query
     /// gives the tag of what the page has, `seen=<tag>`, and it is the
     /// same.
     async fn trace(&self, request: &Request<Incoming>) -> Response<Body> {
@@ -1464,15 +1470,19 @@ impl Page {
         };
         let seen = text_asked(request, "seen");
         told_as_json(move || {
-            serde_json::to_string(&crate::trace::told(&folder, &name, seen.as_deref()))
+            serde_json::to_string(&crate::contracts::trace::told(
+                &folder,
+                &name,
+                seen.as_deref(),
+            ))
         })
         .await
     }
 
     /// The contracts of the project `request` names (see
-    /// [`Self::whose`]), as JSON, as the window's Map page is told them (see [`crate::contract::listed`]); or the one the
+    /// [`Self::whose`]), as JSON, as the window's Map page is told them (see [`crate::contracts::contract::listed`]); or the one the
     /// path names after `api/contract/`, with its evidence (see
-    /// [`crate::contract::told`]), without either when the query's
+    /// [`crate::contracts::contract::told`]), without either when the query's
     /// `seen=<tag>` is the tag still.
     async fn contract(&self, request: &Request<Incoming>) -> Response<Body> {
         let (asked_for, _, folder) = match self.named(request, CONTRACT_API).await {
@@ -1481,11 +1491,12 @@ impl Page {
         };
         let seen = text_asked(request, "seen");
         told_as_json(move || match asked_for {
-            Asked::Listed => {
-                serde_json::to_string(&crate::contract::listed(&folder, seen.as_deref()))
-            }
+            Asked::Listed => serde_json::to_string(&crate::contracts::contract::listed(
+                &folder,
+                seen.as_deref(),
+            )),
             Asked::Named(name) => {
-                let told = crate::contract::told(&folder, &name, seen.as_deref());
+                let told = crate::contracts::contract::told(&folder, &name, seen.as_deref());
                 serde_json::to_string(&told)
             }
         })
@@ -1525,7 +1536,7 @@ impl Page {
     /// How the chats stand, as coxd lists them, and what the agent of
     /// each at work, or asking, does now and asks, by its key, or nothing
     /// while coxd stops.
-    async fn standing(&self) -> Option<(activity::Told, Vec<(u64, crate::commands::Now)>)> {
+    async fn standing(&self) -> Option<(activity::Told, Vec<(u64, crate::chats::commands::Now)>)> {
         let (asked, standing) = tokio::sync::oneshot::channel();
         self.internal
             .send(Internal::Activity { answer: asked })
@@ -1893,7 +1904,7 @@ async fn blocking<T: Send + 'static>(
 /// it cannot be drawn.
 async fn drawn(source: String) -> Response<Body> {
     // Drawing it reads the system's fonts the first time.
-    match tokio::task::spawn_blocking(move || crate::diagram::svg(&source)).await {
+    match tokio::task::spawn_blocking(move || crate::reading::diagram::svg(&source)).await {
         Ok(Ok(svg)) => answer(StatusCode::OK, "image/svg+xml", svg),
         Ok(Err(error)) => answer(StatusCode::UNPROCESSABLE_ENTITY, TEXT, format!("{error:#}")),
         Err(error) => answer(StatusCode::INTERNAL_SERVER_ERROR, TEXT, error.to_string()),
@@ -1960,7 +1971,7 @@ const MOST: usize = 256 * 1024;
 /// How long a picture the page uploads may be, at most: a photo as a
 /// phone's camera writes it, which is some 3 MB at 12 megapixels and
 /// some 20 MB at 48 or 50, with room to spare.
-/// [`crate::media::keep_picture`] then makes it as small as an agent
+/// [`crate::kept::media::keep_picture`] then makes it as small as an agent
 /// takes.
 const MOST_PICTURE: usize = 32 * 1024 * 1024;
 
@@ -2059,7 +2070,7 @@ fn from_the_page(request: &Request<Incoming>) -> bool {
 /// as the file the human picked is named, or by its size; or why it is
 /// not kept, in words for the human.
 async fn picture(name: Option<String>, body: Bytes) -> Response<Body> {
-    let kept = match blocking(move || crate::media::keep_picture(&body)).await {
+    let kept = match blocking(move || crate::kept::media::keep_picture(&body)).await {
         Ok(kept) => kept,
         Err(error) => Err(Unfit::NotKept(error.to_string())),
     };
@@ -2093,7 +2104,7 @@ async fn picture(name: Option<String>, body: Bytes) -> Response<Body> {
 fn handed_on_the_page(attachment: &Attachment) -> bool {
     attachment.picture.as_ref().is_some_and(|picture| {
         *attachment == Attachment::picture(attachment.label.clone(), picture.clone())
-            && crate::media::block_of(picture).is_some_and(|(copy, _)| copy.is_file())
+            && crate::kept::media::block_of(picture).is_some_and(|(copy, _)| copy.is_file())
     })
 }
 
@@ -2308,7 +2319,7 @@ fn frameable(response: &mut Response<Body>) {
 /// The icon the human gave the project kept by the number `project`, as
 /// the rail draws it, if it has one.
 fn project_icon(project: &str) -> Response<Body> {
-    match crate::project_icon::named(project).and_then(|path| std::fs::read(path).ok()) {
+    match crate::project::project_icon::named(project).and_then(|path| std::fs::read(path).ok()) {
         Some(bytes) => answer(StatusCode::OK, "image/png", bytes),
         None => answer(StatusCode::NOT_FOUND, TEXT, "Not found"),
     }
@@ -2319,7 +2330,7 @@ fn project_icon(project: &str) -> Response<Body> {
 /// the part of it `range` asks for, as a phone's browser asks to play a
 /// video.
 fn media(file: &str, range: Option<&HeaderValue>) -> Response<Body> {
-    let Some((path, kind)) = crate::media::kept(file) else {
+    let Some((path, kind)) = crate::kept::media::kept(file) else {
         return answer(StatusCode::NOT_FOUND, TEXT, "Not found");
     };
     let Ok(bytes) = std::fs::read(path) else {
@@ -3236,7 +3247,7 @@ mod tests {
                 },
             })
             .unwrap();
-        let before = crate::secret::kept_at(&file).unwrap();
+        let before = crate::host::secret::kept_at(&file).unwrap();
         let phones = Rc::new(Phones::kept_in(
             before.clone(),
             Some(file.clone()),
@@ -3267,7 +3278,7 @@ mod tests {
             let paired = ask(port, &get("/", &phone), "").await;
             assert!(paired.starts_with("HTTP/1.1 200"), "{paired}");
 
-            let after = crate::secret::renewed_at(&file).unwrap();
+            let after = crate::host::secret::renewed_at(&file).unwrap();
             phones.unpaired(after.told().to_owned());
 
             let lost = ask(port, &get("/", &phone), "").await;
@@ -3794,7 +3805,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn counts_a_phones_request_under_the_pattern_of_what_it_asked_for() {
-        use crate::telemetry::testing::{Collector, labels};
+        use crate::host::telemetry::testing::{Collector, labels};
         let collector = Collector::start();
         let telemetry = collector.telemetry();
         let local = tokio::task::LocalSet::new();
@@ -3863,7 +3874,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn takes_what_the_page_measured_from_a_paired_phone_while_it_sends_its_own() {
-        use crate::telemetry::testing::{Collector, labels};
+        use crate::host::telemetry::testing::{Collector, labels};
         let collector = Collector::start();
         let telemetry = collector.telemetry();
         let local = tokio::task::LocalSet::new();
@@ -3921,7 +3932,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn takes_how_the_page_started_came_back_and_fit_the_screen() {
-        use crate::telemetry::testing::Collector;
+        use crate::host::telemetry::testing::Collector;
         let collector = Collector::start();
         let telemetry = collector.telemetry();
         let local = tokio::task::LocalSet::new();
@@ -3991,7 +4002,7 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn tells_a_phone_that_holds_a_conversation_as_it_is_so_and_not_the_conversation() {
-        use crate::chat::conversation::{Patch, State};
+        use crate::chats::chat::conversation::{Patch, State};
         let patch = |said: &str| FromDaemon::Patch {
             key: 9,
             patch: Patch {
@@ -4162,7 +4173,7 @@ mod tests {
 
     #[test]
     fn tells_the_phone_how_many_things_a_call_shows_but_not_them() {
-        use crate::chat::conversation::{Patch, State};
+        use crate::chats::chat::conversation::{Patch, State};
         let call = Entry::ToolCall {
             id: "1".into(),
             title: "Read a.rs".into(),
@@ -4293,7 +4304,7 @@ mod tests {
 
     #[test]
     fn tells_a_phone_opening_a_long_chat_its_last_entries_and_what_the_page_reads_before() {
-        use crate::chat::conversation::{Patch, State};
+        use crate::chats::chat::conversation::{Patch, State};
         let len = TAIL + 10;
         let mut entries = vec![
             (0, Entry::Human("first".into())),
@@ -4405,7 +4416,7 @@ mod tests {
 
     #[test]
     fn tells_a_phone_opening_a_long_chat_the_trace_shown_since_the_human_spoke() {
-        use crate::chat::conversation::{Patch, State};
+        use crate::chats::chat::conversation::{Patch, State};
         let len = TAIL + 10;
         let mut entries = vec![
             (0, Entry::Human("why did the order vanish?".into())),
@@ -4451,7 +4462,7 @@ mod tests {
 
     #[test]
     fn tells_a_phone_opening_a_long_chat_the_contract_shown_since_the_human_spoke() {
-        use crate::chat::conversation::{Patch, State};
+        use crate::chats::chat::conversation::{Patch, State};
         let len = TAIL + 10;
         let mut entries = vec![
             (0, Entry::Human("what happens to a retry?".into())),
@@ -4604,7 +4615,7 @@ mod tests {
     async fn play_coxd(
         mut heard: UnboundedReceiver<Internal>,
         told: activity::Told,
-        now: Vec<(u64, crate::commands::Now)>,
+        now: Vec<(u64, crate::chats::commands::Now)>,
         done: Rc<RefCell<Vec<ToDaemon>>>,
     ) {
         while let Some(asked) = heard.recv().await {
@@ -4641,7 +4652,7 @@ mod tests {
         folder: &Path,
     ) -> (
         activity::Told,
-        Vec<(u64, crate::commands::Now)>,
+        Vec<(u64, crate::chats::commands::Now)>,
         [ChatId; 2],
     ) {
         use cox_core::entry::{Step, StepState};
@@ -4681,14 +4692,14 @@ mod tests {
         let now = vec![
             (
                 1,
-                crate::commands::Now {
+                crate::chats::commands::Now {
                     asks: Some("Which way?".to_owned()),
                     ..Default::default()
                 },
             ),
             (
                 2,
-                crate::commands::Now {
+                crate::chats::commands::Now {
                     said: Some("Fixing it.".to_owned()),
                     running: Some(("Runs the tests".to_owned(), "cargo test".to_owned())),
                     asks: None,
@@ -4788,7 +4799,9 @@ mod tests {
     /// #8, whose CI failed, and 13, cut off, but at work again, as coxd
     /// tells its Activity of them.
     fn cut_off_and_failed() -> activity::Told {
-        use crate::github::{Check, CheckState, Mergeable, Pull, PullState, Status, Times};
+        use crate::project::github::{
+            Check, CheckState, Mergeable, Pull, PullState, Status, Times,
+        };
         use cox_core::store::{Ended, TurnEnd};
         let kept =
             |number: i64| serde_json::from_value::<ChatId>(serde_json::json!(number)).unwrap();
@@ -5239,7 +5252,7 @@ mod tests {
         std::fs::create_dir_all(project.join("traces")).unwrap();
         std::fs::write(
             project.join("traces/my order.json"),
-            include_str!("../trace/fixtures/order-commit-lost.json"),
+            include_str!("../contracts/trace/fixtures/order-commit-lost.json"),
         )
         .unwrap();
         project
@@ -5350,7 +5363,7 @@ mod tests {
         std::fs::create_dir_all(folder.join("contracts/order")).unwrap();
         std::fs::write(
             folder.join("contracts/order/contract.json"),
-            include_str!("../contract/fixtures/order.json"),
+            include_str!("../contracts/contract/fixtures/order.json"),
         )
         .unwrap();
         let project: ProjectId = serde_json::from_str("3").unwrap();
@@ -5413,11 +5426,11 @@ mod tests {
         for (file, text) in [
             (
                 "contract.json",
-                include_str!("../contract/fixtures/order.json"),
+                include_str!("../contracts/contract/fixtures/order.json"),
             ),
             (
                 "evidence.json",
-                include_str!("../contract/fixtures/order.evidence.json"),
+                include_str!("../contracts/contract/fixtures/order.evidence.json"),
             ),
         ] {
             std::fs::write(project.join("contracts/my order").join(file), text).unwrap();
@@ -6565,7 +6578,7 @@ mod tests {
             };
             done_on_the_page(&mut line).is_some()
         };
-        let kept = crate::media::keep_picture(&png(4, 4)).unwrap();
+        let kept = crate::kept::media::keep_picture(&png(4, 4)).unwrap();
         let handed = Attachment::picture("shot.png".to_owned(), kept.clone());
         let lines = Attachment {
             label: "main.rs:1".to_owned(),

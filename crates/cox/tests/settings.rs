@@ -22,8 +22,8 @@ use std::path::{Path, PathBuf};
 use cox::settings::view::SettingsView;
 use cox::settings::window::AppAgents;
 use cox::workspace::Workspace;
-use coxd::agents::{Agents as Choices, Known, Program};
-use coxd::paths::shortened;
+use coxd::host::paths::shortened;
+use coxd::programs::agents::{Agents as Choices, Known, Program};
 use fake_daemon::{FakeStages, Fakes, Kept, settled};
 use gpui::{
     Entity, Modifiers, ScrollDelta, ScrollWheelEvent, TestAppContext, TouchPhase,
@@ -197,7 +197,7 @@ fn the_general_pane_keeps_the_raw_folder_and_the_waking_of_the_cox_chat(cx: &mut
         kept(),
         json!({
             "vim": false,
-            "raw": coxd::paths::shortened(&raw),
+            "raw": coxd::host::paths::shortened(&raw),
             "standing": {"chats": false},
         })
     );
@@ -208,7 +208,7 @@ fn the_general_pane_keeps_the_raw_folder_and_the_waking_of_the_cox_chat(cx: &mut
     close_settings(cx, &workspace);
     let settings = open_settings(cx, &workspace);
     let said = described(cx, &settings);
-    let shown = format!("Raw input holding {:?}", coxd::paths::shortened(&raw));
+    let shown = format!("Raw input holding {:?}", coxd::host::paths::shortened(&raw));
     assert!(said.contains(&shown), "{said:?}");
     assert!(said.contains(&"Wake Cox chat off".to_owned()), "{said:?}");
 
@@ -703,7 +703,7 @@ fn servers_kept() -> Value {
 fn the_servers_pane_lists_what_cox_got_beside_the_paths_and_runs_the_one_chosen(
     cx: &mut TestAppContext,
 ) {
-    use cox::stage::servers;
+    use cox::stage::files::servers;
     use cox_editor::lsp::servers::Got;
 
     // A server of the human's that Cox gets, got already, whose command
@@ -722,11 +722,12 @@ fn the_servers_pane_lists_what_cox_got_beside_the_paths_and_runs_the_one_chosen(
         let server = all.all().iter().find(|server| server.name == "shls");
         server.unwrap().clone()
     };
-    let got = coxd::storage::path(coxd::storage::Kept::ServerDownloads)
+    let got = coxd::host::storage::path(coxd::host::storage::Kept::ServerDownloads)
         .unwrap()
         .join("shls/v1.0.0");
     let shls = server();
-    let Some(Got::Go { program, .. }) = shls.got_on(&coxd::agents::download::platform()) else {
+    let Some(Got::Go { program, .. }) = shls.got_on(&coxd::programs::agents::download::platform())
+    else {
         panic!("Cox gets shls with Go");
     };
     self::program(&got.join(&program), "1.0.0");
@@ -891,7 +892,7 @@ fn machine(bin: &Path, on_path: &[&str], variables: &[(&str, &Path)]) {
         .iter()
         .map(|(name, value)| ((*name).to_owned(), value.into()))
         .collect();
-    coxd::tools::look_on_this_thread(Some(coxd::tools::Around {
+    coxd::programs::tools::look_on_this_thread(Some(coxd::programs::tools::Around {
         path: Some(path),
         home: Some(own.join("home")),
         root: own.join("root"),
@@ -901,7 +902,7 @@ fn machine(bin: &Path, on_path: &[&str], variables: &[(&str, &Path)]) {
 
 /// The `quint` that runs, as what tries a model would start it.
 fn quint_that_runs() -> Option<PathBuf> {
-    let binary = coxd::tools::Tool::Quint.here();
+    let binary = coxd::programs::tools::Tool::Quint.here();
     binary.running().map(|runs| runs.path.clone())
 }
 
@@ -1115,7 +1116,7 @@ fn android_machine(variables: &[(&str, &Path)]) -> PathBuf {
         .collect();
     variables.insert("HOME".to_owned(), home.clone().into());
     variables.insert("XDG_RUNTIME_DIR".to_owned(), home.into());
-    cox::stage::sdk::look_on_this_thread(Some(cox::stage::sdk::Around {
+    cox::stage::mirror::sdk::look_on_this_thread(Some(cox::stage::mirror::sdk::Around {
         variables,
         homebrew: vec![machine.join("brewed")],
     }));
@@ -1200,7 +1201,7 @@ fn the_android_pane_lists_the_sdks_and_the_devices_and_uses_the_one_clicked(
     for control in ["android-sdk-choose", "android-avd-rescan", "android-avd-0"] {
         assert!(drawn(cx, control), "{control}");
     }
-    let started = cox::stage::sdk::emulator();
+    let started = cox::stage::mirror::sdk::emulator();
     assert_eq!(started.program, Some(emulator.clone()));
     assert_eq!(started.avds, Some(work.clone()), "the emulator is told");
 
@@ -1224,7 +1225,7 @@ fn the_android_pane_lists_the_sdks_and_the_devices_and_uses_the_one_clicked(
     assert_eq!(kept(), json!({"android": {"avd": chosen(&work)}}));
     let said = android_said(cx, &settings);
     assert!(said[1].ends_with("(in use)") && said[1].contains("Default"));
-    assert_eq!(cox::stage::sdk::adb(), Some(adb));
+    assert_eq!(cox::stage::mirror::sdk::adb(), Some(adb));
     click(cx, &workspace, "android-avd-candidate-1");
     assert_eq!(kept(), json!({}));
     let said = android_said(cx, &settings);
@@ -1238,12 +1239,12 @@ fn the_android_pane_lists_the_sdks_and_the_devices_and_uses_the_one_clicked(
             "Android AVD \"Tablet\": Stopped".to_owned(),
         ]
     );
-    assert_eq!(cox::stage::sdk::emulator().avds, None);
+    assert_eq!(cox::stage::mirror::sdk::emulator().avds, None);
 
     // The folder chosen before stays listed, to go back to.
     click(cx, &workspace, "android-avd-candidate-1");
     assert_eq!(kept(), json!({"android": {"avd": chosen(&work)}}));
-    assert_eq!(cox::stage::sdk::avd_home(), Some(work));
+    assert_eq!(cox::stage::mirror::sdk::avd_home(), Some(work));
 
     click(cx, &workspace, "android-sdk-rescan");
     let said = android_said(cx, &settings);

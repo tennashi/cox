@@ -1,12 +1,14 @@
 //! How far a part stands up from what it sits on, as the window draws
 //! it: what the human clicks stands a little up, what they type into is
 //! sunk a little in, a card stands well up from the window's ground, and
-//! what floats over the rest stands highest, as [`coxd::theme`] says,
+//! what floats over the rest stands highest, as [`coxd::reading::theme`] says,
 //! which the pages of the stage draw alike from its CSS.
 
 use gpui::{BoxShadow, Styled, linear_color_stop, linear_gradient, point, px, rgb, rgba};
 
-use coxd::theme::{ACCENT_TINT, ACCENT_TINT_EDGE, Depth, FOCUS_RING, FOCUS_WIDTH, INSET, Shadow};
+use coxd::reading::theme::{
+    ACCENT_TINT, ACCENT_TINT_EDGE, Depth, FOCUS_RING, FOCUS_WIDTH, INSET, Shadow,
+};
 
 /// `shadow` as GPUI casts one.
 #[must_use]
@@ -95,7 +97,7 @@ impl<E: Styled> Stand for E {}
 #[cfg(test)]
 mod tests {
     use super::*;
-    use coxd::theme::{CARD, CONTROL};
+    use coxd::reading::theme::{CARD, CONTROL};
 
     #[test]
     fn a_shadow_is_cast_as_the_theme_says() {

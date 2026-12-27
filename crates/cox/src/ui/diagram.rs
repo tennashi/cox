@@ -1,5 +1,5 @@
 //! A Mermaid diagram as a picture, which the window draws: the SVG
-//! [`coxd::diagram::svg`] makes, drawn at [`SCALE`].
+//! [`coxd::reading::diagram::svg`] makes, drawn at [`SCALE`].
 
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
@@ -8,7 +8,7 @@ use anyhow::Context as _;
 use gpui::RenderImage;
 use resvg::{tiny_skia, usvg};
 
-use coxd::theme::RAISED;
+use coxd::reading::theme::RAISED;
 
 /// How many pixels the window's picture of a diagram has to each of its
 /// points: enough for a screen of any density.
@@ -29,7 +29,7 @@ pub fn of(source: &str) -> Option<Arc<RenderImage>> {
     if let Some(picture) = pictures.get(source) {
         return picture.clone();
     }
-    let picture = coxd::diagram::svg(source)
+    let picture = coxd::reading::diagram::svg(source)
         .and_then(|svg| draw(&svg))
         .inspect_err(|error| tracing::debug!("a diagram is not drawn: {error:#}"))
         .ok();
@@ -61,7 +61,7 @@ fn draw(svg: &str) -> anyhow::Result<Arc<RenderImage>> {
 /// it is no diagram drawn.
 #[must_use]
 pub fn tree(source: &str) -> Option<usvg::Tree> {
-    coxd::diagram::svg(source)
+    coxd::reading::diagram::svg(source)
         .and_then(|svg| read(&svg))
         .inspect_err(|error| tracing::debug!("a diagram is not drawn: {error:#}"))
         .ok()

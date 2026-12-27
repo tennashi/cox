@@ -157,7 +157,7 @@ pub fn take(
         let kept = background
             .spawn(async move {
                 let png = crate::ui::screen::capture(on_screen, scale)?;
-                coxd::media::keep_picture(&png).map_err(|unfit| unfit.to_string())
+                coxd::kept::media::keep_picture(&png).map_err(|unfit| unfit.to_string())
             })
             .await;
         attachment(region, &described, kept)

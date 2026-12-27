@@ -10,6 +10,8 @@
 //! is enough to see a page start changing on its own, and to draw the
 //! pages the window does not show, for `DevTools`' screenshots.
 
+pub(super) mod timeline;
+
 use std::time::{Duration, Instant};
 
 use cef::ImplBrowserHost;

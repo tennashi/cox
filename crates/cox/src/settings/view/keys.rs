@@ -8,9 +8,9 @@ use serde_json::Value;
 
 use super::form;
 use super::words::Words;
-use crate::ui::switch::switch;
+use crate::ui::controls::switch::switch;
 use crate::vim::hints::Hinted as _;
-use coxd::theme::FAILED;
+use coxd::reading::theme::FAILED;
 
 /// Whether the keys work as in Vim, to change.
 pub struct KeysSection {

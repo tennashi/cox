@@ -25,14 +25,14 @@ use gpui::{
 use cox_core::settings::{Choice, Setting};
 
 use super::ChatView;
-use crate::ui::ellipsis::ellipsis;
-use crate::ui::menu::{ROW_HEIGHT, ROW_RADIUS};
+use crate::ui::controls::menu::{ROW_HEIGHT, ROW_RADIUS};
+use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
 use cox_acp::Microdollars;
-use coxd::agents::REGISTRY_GROUP;
-use coxd::chat::conversation::State;
-use coxd::chat::spent::Spent;
-use coxd::theme::{BORDER, BUTTON, DIM, FAINT, FOREGROUND, SELECTED, SURFACE, chat_color};
+use coxd::chats::chat::conversation::State;
+use coxd::chats::chat::spent::Spent;
+use coxd::programs::agents::REGISTRY_GROUP;
+use coxd::reading::theme::{BORDER, BUTTON, DIM, FAINT, FOREGROUND, SELECTED, SURFACE, chat_color};
 
 /// How wide the list of a setting's choices is.
 const CHOICES_WIDTH: f32 = 260.;
@@ -287,7 +287,7 @@ impl ChatView {
     /// The list under the pill, holding `rows`, which a click anywhere
     /// else closes.
     fn render_list(rows: Vec<AnyElement>, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        crate::ui::menu::menu()
+        crate::ui::controls::menu::menu()
             .id("setting-choices")
             .debug_selector(|| "setting-choices".to_owned())
             .w(px(CHOICES_WIDTH))
@@ -494,7 +494,7 @@ fn thousands(number: u64) -> String {
 
 #[cfg(test)]
 mod spent_tests {
-    use coxd::chat::spent::{Context, Spent};
+    use coxd::chats::chat::spent::{Context, Spent};
 
     use super::{shown_spent, spent_said};
 

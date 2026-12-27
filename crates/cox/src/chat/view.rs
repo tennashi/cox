@@ -33,8 +33,8 @@
 //! each opens its choices (see [`settings`]).
 
 use crate::ui::depth::Stand as _;
-use coxd::theme::OVERLAY;
-use coxd::theme::{ACCENT_TINT, ACCENT_TINT_EDGE, CONTROL, INPUT_RADIUS};
+use coxd::reading::theme::OVERLAY;
+use coxd::reading::theme::{ACCENT_TINT, ACCENT_TINT_EDGE, CONTROL, INPUT_RADIUS};
 use gpui::rgba;
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -56,19 +56,23 @@ use gpui::{
 
 use crate::chat::region::{self, Described};
 use crate::stage::Stage;
-use crate::ui::drag::{self, Dragging, Drags};
 use crate::ui::input::{self, LineInput, Submitted};
 use crate::ui::pasteboard::{self, Source};
-use crate::ui::selected::{self, Selected};
-use crate::ui::selection::Spot;
 use crate::ui::text::Reading;
 use crate::ui::text::cursor::Step;
+use crate::ui::text::drag::{self, Dragging, Drags};
+use crate::ui::text::selected::{self, Selected};
+use crate::ui::text::selection::Spot;
 use crate::ui::{Copy, Panel, tip};
-use coxd::agents::Agents;
-use coxd::chat::conversation::{Answer, Conversation, Entry, Patch, Picked, QuestionAnswer, State};
+use coxd::chats::chat::conversation::{
+    Answer, Conversation, Entry, Patch, Picked, QuestionAnswer, State,
+};
 use coxd::daemon::Link;
 use coxd::daemon::wire::ToDaemon;
-use coxd::theme::{BUTTON, BUTTON_HOVER, DIM, FAINT, FOREGROUND, OFFERING_EDGE, RAISED, UI_FONT};
+use coxd::programs::agents::Agents;
+use coxd::reading::theme::{
+    BUTTON, BUTTON_HOVER, DIM, FAINT, FOREGROUND, OFFERING_EDGE, RAISED, UI_FONT,
+};
 
 use crate::vim::keymap::{self, Across, Motion, Selects};
 
@@ -85,7 +89,7 @@ pub use settings::PILL_HEIGHT as SETTINGS_HEIGHT;
 mod snippets;
 mod unread;
 
-use crate::ui::translation::Written;
+use crate::ui::text::translation::Written;
 use crate::vim::hints::Hinted as _;
 use entries::{Folds, disclosure, render_steps};
 
@@ -210,7 +214,7 @@ pub struct Row {
     /// The pull requests its agent opened, as coxd last read them.
     pub pulls: Vec<coxd::daemon::wire::PullRow>,
     /// What its agent spent, once it told any of it.
-    pub spent: Option<coxd::chat::spent::Spent>,
+    pub spent: Option<coxd::chats::chat::spent::Spent>,
 }
 
 /// Where the frame after the next puts the cursor of Vim's keys in the
@@ -273,7 +277,7 @@ enum Place {
     /// On the timeline.
     OnLine(entries::Place),
     /// A row of the conversation as messages.
-    Row(coxd::chat::bubbles::Row),
+    Row(coxd::chats::chat::bubbles::Row),
 }
 
 impl Place {
@@ -291,7 +295,7 @@ impl Place {
     fn quiet(&self) -> Option<std::ops::Range<usize>> {
         match self {
             Self::OnLine(place) => place.quiet(),
-            Self::Row(coxd::chat::bubbles::Row::Quiet { at }) => Some(at.clone()),
+            Self::Row(coxd::chats::chat::bubbles::Row::Quiet { at }) => Some(at.clone()),
             Self::Row(_) => None,
         }
     }
@@ -402,12 +406,12 @@ fn kept(source: Source) -> Result<Attachment, String> {
                 || path.display().to_string(),
                 |name| name.to_string_lossy().into_owned(),
             );
-            match coxd::media::keep_picture_file(&path) {
+            match coxd::kept::media::keep_picture_file(&path) {
                 Ok(picture) => Ok(Attachment::picture(name, picture)),
                 Err(unfit) => Err(format!("{name}: {unfit}")),
             }
         }
-        Source::Bytes(bytes) => match coxd::media::keep_picture(&bytes) {
+        Source::Bytes(bytes) => match coxd::kept::media::keep_picture(&bytes) {
             Ok(picture) => {
                 let (width, height) = picture.size();
                 Ok(Attachment::picture(
@@ -590,7 +594,7 @@ impl ChatView {
     fn offer_selection(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let handed = self.attachment();
         let text = self.selected_text();
-        if crate::ui::translation::offer(&text, Written::Markdown, handed, window, cx) {
+        if crate::ui::text::translation::offer(&text, Written::Markdown, handed, window, cx) {
             cx.stop_propagation();
         }
     }
@@ -1169,7 +1173,7 @@ impl ChatView {
 
     /// The questions the agent waits on the human to answer, while it
     /// does, with the index of their entry.
-    fn asked_questions(&self) -> Option<(usize, &[coxd::chat::conversation::Question])> {
+    fn asked_questions(&self) -> Option<(usize, &[coxd::chats::chat::conversation::Question])> {
         let at = self.conversation.asked_at()?;
         match &self.conversation.entries()[at] {
             Entry::Question { questions, .. } => Some((at, questions)),
@@ -1729,7 +1733,7 @@ impl ChatView {
     /// marks it a moment, as the human asked to see it.
     pub fn show_quiet(&mut self, index: usize, cx: &mut Context<Self>) {
         let running = !matches!(self.conversation.state(), State::Idle | State::Closed);
-        let run = coxd::chat::conversation::quiet_runs(self.conversation.entries(), running)
+        let run = coxd::chats::chat::conversation::quiet_runs(self.conversation.entries(), running)
             .into_iter()
             .find(|run| run.contains(&index));
         let Some(run) = run else {

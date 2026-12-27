@@ -12,9 +12,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use cox::stage::code::{Back, Code, Forward};
-use cox::stage::servers::{LanguageServer, Servers};
-use cox::stage::tab::Shows as _;
+use cox::stage::files::code::{Back, Code, Forward};
+use cox::stage::files::servers::{LanguageServer, Servers};
+use cox::stage::tabs::tab::Shows as _;
 use cox_core::tabs::{KeptTab, Lines, OnBranch};
 use cox_editor::language::Highlight;
 use gpui::{
@@ -42,7 +42,7 @@ fn open<'a>(
     text: &str,
     lines: Option<Lines>,
 ) -> (Entity<Code>, &'a mut VisualTestContext) {
-    cx.update(cox::stage::code::bind_keys);
+    cx.update(cox::stage::files::code::bind_keys);
     let text = text.to_owned();
     let (code, cx) = cx.add_window_view(|_, cx| Code::new(path, &text, lines, None, cx));
     cx.run_until_parked();
@@ -241,7 +241,7 @@ fn open_with_server<'a>(
     text: &str,
     servers: &Servers,
 ) -> (Entity<Code>, &'a mut VisualTestContext) {
-    cx.update(cox::stage::code::bind_keys);
+    cx.update(cox::stage::files::code::bind_keys);
     let path = directory.join(name);
     let server: Entity<LanguageServer> = cx
         .update(|cx| servers.of(directory, &path, cx))
@@ -634,7 +634,7 @@ fn shows_a_file_of_a_branch_from_git_and_never_the_one_on_disk(cx: &mut TestAppC
         branch: "side".to_owned(),
     };
     let readme = app.join("README.md");
-    let read = cox::stage::links::read_on_branch(&readme, &on);
+    let read = cox::stage::tabs::links::read_on_branch(&readme, &on);
     assert_eq!(read.as_deref(), Ok("side\n"));
     let (code, cx) = {
         let (path, on) = (readme.clone(), on.clone());
@@ -672,7 +672,7 @@ fn colors_a_file_of_a_branch_as_any_code(cx: &mut TestAppContext) {
         branch: "side".to_owned(),
     };
     let path = app.join("src/lib.rs");
-    let read = cox::stage::links::read_on_branch(&path, &on);
+    let read = cox::stage::tabs::links::read_on_branch(&path, &on);
     let (code, cx) = cx.add_window_view(|_, cx| Code::on_branch(path, read, None, on, cx));
     cx.run_until_parked();
     assert!(
@@ -691,7 +691,7 @@ fn says_why_a_file_of_a_branch_cannot_be_shown() {
         branch: branch.to_owned(),
     };
     let read = |path: &str, branch: &str| {
-        cox::stage::links::read_on_branch(&app.join(path), &on(branch)).unwrap_err()
+        cox::stage::tabs::links::read_on_branch(&app.join(path), &on(branch)).unwrap_err()
     };
     assert!(read("logo.png", "side").contains("not text"));
     assert!(read("src/lib.rs", "gone").contains("gone"));

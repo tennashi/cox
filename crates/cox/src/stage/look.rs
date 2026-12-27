@@ -39,7 +39,7 @@ use gpui::{Context, Task};
 use tokio::sync::oneshot;
 
 use crate::stage::Stage;
-use crate::stage::tab::TabContent;
+use crate::stage::tabs::tab::TabContent;
 
 /// How long a tab waits, at least, between two answers.
 pub const EVERY: Duration = Duration::from_millis(250);

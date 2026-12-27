@@ -21,7 +21,7 @@ use cox_editor::scip::Index;
 use prost::Message as _;
 
 use super::indexers::{self, Indexer};
-use crate::process::Stop;
+use crate::programs::process::Stop;
 
 /// How long an indexer has, past which it is stopped, and the index
 /// fails.
@@ -247,7 +247,7 @@ fn indexed(
     run.args(before).args(args).current_dir(copy);
     super::mise::carry(&mut run, program, &code.checkout, copy);
     tracing::info!(indexer = %indexer.name, commit = %code.commit, "indexing {}", code.checkout.display());
-    let ran = crate::process::run_stoppable(&mut run, DEADLINE, stop)
+    let ran = crate::programs::process::run_stoppable(&mut run, DEADLINE, stop)
         .map_err(|error| format!("{program} does not start: {error}"))?;
     if stop.stopped() {
         return Err(format!("{} was stopped", indexer.name));
@@ -303,7 +303,7 @@ pub fn built(indexer: &Indexer) -> Option<PathBuf> {
         .config
         .as_ref()
         .filter(|config| config.contains("{built}"))?;
-    Some(crate::storage::path(crate::storage::Kept::IndexBuilds)?.join(&indexer.name))
+    Some(crate::host::storage::path(crate::host::storage::Kept::IndexBuilds)?.join(&indexer.name))
 }
 
 /// Takes away what an indexer built in `built`, once it takes more than
@@ -335,7 +335,7 @@ pub fn trim_built<Alone>(built: &Path, most: u64, alone: impl FnOnce() -> Option
     for left in left {
         let _ = std::fs::remove_dir_all(left);
     }
-    let holds = crate::storage::size_on_disk(built);
+    let holds = crate::host::storage::size_on_disk(built);
     if holds <= most {
         return;
     }

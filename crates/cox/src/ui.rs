@@ -5,56 +5,48 @@
 //! - [`text`] draws text so that the human can select it and click its
 //!   links, replies as the Markdown that [`markdown`] reads, with the
 //!   Mermaid diagrams in it that [`diagram`] draws, and the code blocks
-//!   that run as the [`snippet`]s the human clicks Run on; [`selection`]
+//!   that run as the [`snippet`]s the human clicks Run on; [`text::selection`]
 //!   is what the human selected.
 //! - [`icons`] is the icons drawn; how things look is
-//!   [`coxd::theme`], which the page coxd serves a phone shares, and
+//!   [`coxd::reading::theme`], which the page coxd serves a phone shares, and
 //!   [`depth`] draws how far a part stands up from what it sits on.
 //! - The [`Copy`] action and the [`LinkClicked`] event are what the parts
 //!   tell the window alike, and a [`Panel`] is what the window and a
 //!   stage share: whether the stage is in sight.
 //! - A [`card`] is what the window's parts sit in, on its ground.
-//! - [`translation`] shows what the human selected in their language.
-//! - [`selected`] is what every part does alike with what the human
+//! - [`text::translation`] shows what the human selected in their language.
+//! - [`text::selected`] is what every part does alike with what the human
 //!   selects in it: copies, translates, or hands it to the chat shown.
 //! - [`screen`] captures what the screen shows of the window.
 //! - [`pasteboard`] is what the clipboard holds that a chat takes as
 //!   pictures.
-//! - [`drag`] scrolls a part as a drag that selects in it goes past its
+//! - [`text::drag`] scrolls a part as a drag that selects in it goes past its
 //!   edge.
-//! - A [`sheet`] is laid over a part, inside it, as the details of the
+//! - A [`controls::sheet`] is laid over a part, inside it, as the details of the
 //!   standing thread's float are.
 //! - [`clock`] says a time as the float says its wakes and its messages.
 
-pub mod button;
 pub mod clock;
 pub mod composing;
+pub mod controls;
 pub mod depth;
 pub mod diagram;
-pub mod drag;
-pub mod ellipsis;
 pub mod icons;
 pub mod input;
 pub mod markdown;
-pub mod menu;
 pub mod pasteboard;
 pub mod screen;
-pub mod selected;
-pub mod selection;
-pub mod sheet;
 pub mod snippet;
-pub mod switch;
 pub mod text;
-pub mod translation;
 
-use coxd::theme::{CARD, OVERLAY};
+use coxd::reading::theme::{CARD, OVERLAY};
 use depth::Stand as _;
 use gpui::{
     AnyView, App, AppContext, Context, Div, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement, Render, SharedString, Styled, Window, actions, div, px, rgb,
 };
 
-use coxd::theme::{
+use coxd::reading::theme::{
     ACCENT, CARD_INNER_RADIUS, CARD_RADIUS, FOCUSED_EDGE, FOREGROUND, RAISED, SURFACE, UI_FONT,
 };
 
@@ -96,7 +88,7 @@ impl Panel {
 ///
 /// Its corners are round, but what it holds is not cut to them, so a
 /// part that fills its card to a corner leaves its ground to the card,
-/// or rounds its own corner by [`coxd::theme::CARD_INNER_RADIUS`].
+/// or rounds its own corner by [`coxd::reading::theme::CARD_INNER_RADIUS`].
 #[must_use]
 pub fn card() -> Div {
     div().bg(rgb(SURFACE)).stand(CARD).rounded(px(CARD_RADIUS))

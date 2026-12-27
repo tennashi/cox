@@ -16,7 +16,7 @@ use gpui::{Context, Window};
 use super::Workspace;
 use crate::chat::view::OpenLink;
 use coxd::daemon::wire::ProjectPull;
-use coxd::github::{Pull, repo_of_remote};
+use coxd::project::github::{Pull, repo_of_remote};
 
 /// What the standing thread's view opens the links the human clicks
 /// with: this window, once the view is done with the click, as

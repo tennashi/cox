@@ -17,40 +17,29 @@
 //! - [`chat`] runs one chat: its conversation, its agent, and the triggers
 //!   that run in it.
 //! - [`wire`] says what the window and the daemon say to each other.
-//! - [`main`] starts coxd, and [`process`] runs it as a process of its
+//! - [`process::main`] starts coxd, and [`process`] runs it as a process of its
 //!   own, which a window reaches on a socket, and [`client`] is how the
 //!   window does. [`launcher`] starts each chat's agent for it, and
-//!   [`door`] keeps the port its browser tools reach the stage on.
-//! - [`tidy`] takes away the worktrees Cox made for chats once they
+//!   [`chat::door`] keeps the port its browser tools reach the stage on.
+//! - [`made::tidy`] takes away the worktrees Cox made for chats once they
 //!   are done, and makes one again for a chat that goes on in it.
 //! - [`phone`] serves the human's phone a page of the chats, which watches
-//!   them beside the window, and [`push`] tells the phone of the chats that
+//!   them beside the window, and [`phone::push`] tells the phone of the chats that
 //!   need the human while they are away from the Mac.
 
-pub mod asked;
-mod busy;
 pub mod chat;
 pub mod client;
-mod disk;
-mod door;
-pub mod guests;
-mod habits;
 mod launcher;
-pub mod main;
-mod making;
-mod mirrors;
+mod made;
+mod measured;
+pub mod peers;
 pub mod phone;
 pub mod process;
 mod project;
 mod pulls;
-pub mod push;
 mod resolve;
 mod resume;
-mod serving;
 mod standing;
-mod start;
-mod stock;
-mod tidy;
 pub mod wire;
 
 pub use launcher::{Launcher, hands_off, session_meta};
@@ -77,23 +66,23 @@ use crate::agent::mcp::{
 };
 use crate::agent::setup::{Policy, Seat, Setup, StageUse, Withheld, keeps_in_wiki};
 use crate::agent::{Agent, AgentEvent, Start};
-use crate::agents::{Agents, Known, REGISTRY_GROUP};
-use crate::chat::conversation::{Content, Conversation, Entry, Gathered, Patch, State};
-use crate::chat::handover::{Line, Role, Top};
-use crate::chat::judge::{Heard, Starts};
-use crate::chat::spent::Spent;
-use crate::hosting::Hosting;
+use crate::chats::chat::conversation::{Content, Conversation, Entry, Gathered, Patch, State};
+use crate::chats::chat::handover::{Line, Role, Top};
+use crate::chats::chat::judge::{Heard, Starts};
+use crate::chats::chat::spent::Spent;
+use crate::chats::trigger::By;
+use crate::chats::workflow;
+use crate::host::hosting::Hosting;
+use crate::host::storage;
+use crate::host::telemetry::instruments::OTHER as OTHER_PROJECT;
+use crate::host::telemetry::traces::Ids;
+use crate::host::telemetry::{Counter, Gauge, Histogram, Telemetry};
+use crate::programs::agents::{Agents, Known, REGISTRY_GROUP};
+use crate::programs::terminal::run_unseen;
+use crate::project::worktrees;
 use crate::settings::Subagents;
-use crate::storage;
-use crate::telemetry::instruments::OTHER as OTHER_PROJECT;
-use crate::telemetry::traces::Ids;
-use crate::telemetry::{Counter, Gauge, Histogram, Telemetry};
-use crate::terminal::run_unseen;
-use crate::trigger::By;
-use crate::workflow;
-use crate::worktrees;
 use chat::{Again, Chat, Sent, Task, spawn};
-use making::{Child, Making, Worktree};
+use made::making::{Child, Making, Worktree};
 use phone::chosen::{Choosing, Unchosen};
 use resolve::Reopens;
 use standing::Standing;
@@ -141,7 +130,7 @@ pub trait Spawns {
     /// Starts the agent kept as `agent`, of a chat working in `cwd`, an
     /// absolute path, as `start` says, its browser tools reaching the
     /// chat's stage through the chat's door on `door`, a port of coxd's
-    /// own (see [`door`]), when given, and gives it
+    /// own (see [`chat::door`]), when given, and gives it
     /// Cox's own tools, unless the chat's setup says otherwise, but those
     /// a chat that sits where `seat` says does not get, its subagents run
     /// as `subagents` says. A chat the human opened, not one
@@ -164,13 +153,13 @@ pub trait Spawns {
     fn starts(&self, agent: &str) -> Starts;
 
     /// How the other machines of the settings are reached: over `ssh`.
-    fn dial(&self) -> crate::machines::Dial {
-        crate::machines::Dial::ssh()
+    fn dial(&self) -> crate::daemon::peers::machines::Dial {
+        crate::daemon::peers::machines::Dial::ssh()
     }
     /// The MCP servers the human lists in `mcp.json`, which the settings
     /// screen asks of through the daemon, if this starts the agents with
     /// any.
-    fn mcp(&self) -> Option<crate::mcp::Mcp> {
+    fn mcp(&self) -> Option<crate::programs::mcp::Mcp> {
         None
     }
 }
@@ -263,7 +252,7 @@ pub enum Internal {
     /// A connection through the door of the chat `key` asks for the port
     /// of the relay the window that runs now has for it, told on
     /// `answer`, or nothing with no window: one other than the relay on
-    /// `refused`, which is gone (see [`door`]).
+    /// `refused`, which is gone (see [`chat::door`]).
     Relay {
         key: u64,
         refused: Option<u16>,
@@ -377,9 +366,12 @@ pub enum Internal {
     /// each of them that is at work, or asks the human something, does
     /// now and asks, by its key, told on `answer`, for the phone's
     /// Activity, which is told what goes on from them as the window's is
-    /// (see [`crate::activity`]).
+    /// (see [`crate::chats::activity`]).
     Activity {
-        answer: oneshot::Sender<(crate::activity::Told, Vec<(u64, crate::commands::Now)>)>,
+        answer: oneshot::Sender<(
+            crate::chats::activity::Told,
+            Vec<(u64, crate::chats::commands::Now)>,
+        )>,
     },
     /// What the tool call, or the permission request, at `at` in the
     /// conversation of the chat `key` shows, for the phone, which is told
@@ -419,7 +411,7 @@ pub enum Internal {
     },
     /// The human turned the tab `tab` of the stage of the folder `of`
     /// names on, or off, on their phone, to have its page passed on to
-    /// the phone or no more (see [`serving`]): the port it is passed on
+    /// the phone or no more (see [`phone::serving`]): the port it is passed on
     /// at, once on, told on `answer`, or why it is not. The phone names
     /// the tab, never an address.
     Serve {
@@ -443,37 +435,42 @@ pub enum Internal {
     },
     /// What the chats that need the human come to is to be pushed to
     /// their phones, on `to`, while they are away from the Mac (see
-    /// [`push`]).
-    Push { to: UnboundedSender<push::Notice> },
+    /// [`phone::push`]).
+    Push {
+        to: UnboundedSender<phone::push::Notice>,
+    },
     /// The phone's page is made as the settings said, and what became of
     /// it is where the daemon left room for it (see [`Phone::Making`]).
     PhoneMade,
     /// The daemon is to stop, with its chats' agents.
     Quit,
     /// It is time to look which of the triggers on a schedule are due,
-    /// and run them (see [`crate::schedule`]).
+    /// and run them (see [`crate::chats::schedule`]).
     Schedules,
     /// It is time to look which pull requests of the chats are due to be
     /// read (see [`pulls`]).
     Pulls,
     /// `gh` read how `pull` stands, as `read` says.
     Pulled {
-        pull: crate::github::Pull,
-        read: Result<crate::github::Status, crate::github::Problem>,
+        pull: crate::project::github::Pull,
+        read: Result<crate::project::github::Status, crate::project::github::Problem>,
     },
     /// `gh` listed the human's open pull requests of each repository of
     /// `project`, as `read` says (see [`pulls`]).
     Listed {
         project: ProjectId,
-        read: Vec<(String, Result<Vec<pulls::Found>, crate::github::Problem>)>,
+        read: Vec<(
+            String,
+            Result<Vec<pulls::Found>, crate::project::github::Problem>,
+        )>,
     },
     /// Cox took away the worktrees `removed`, of chats that were done
-    /// (see [`tidy`]).
+    /// (see [`made::tidy`]).
     Tidied {
-        removed: Vec<crate::worktrees::Removed>,
+        removed: Vec<crate::project::worktrees::Removed>,
     },
     /// The folder `id`, which a chat waits for to open, is made, where
-    /// `made` says, or is not, with why (see [`making`]).
+    /// `made` says, or is not, with why (see [`made::making`]).
     Made {
         id: u64,
         made: Result<PathBuf, String>,
@@ -482,8 +479,10 @@ pub enum Internal {
     /// standing thread to be woken on it (see [`standing::Gathered`]).
     ChatsGathered,
     /// How the MCP servers of `mcp.json` stand now, for the window to be
-    /// told (see [`crate::mcp`]).
-    Mcp { rows: Vec<crate::mcp::Row> },
+    /// told (see [`crate::programs::mcp`]).
+    Mcp {
+        rows: Vec<crate::programs::mcp::Row>,
+    },
 }
 
 /// Names each event the main loop hears, for telemetry, in one place:
@@ -493,7 +492,7 @@ macro_rules! named {
     ($($event:ident $({ $($fields:tt)* })? => $name:literal,)*) => {
         impl Internal {
             /// What telemetry names it, a value of
-            /// [`crate::telemetry::instruments::EVENT`].
+            /// [`crate::host::telemetry::instruments::EVENT`].
             const fn name(&self) -> &'static str {
                 match self {
                     $(Self::$event $({ $($fields)* })? => $name,)*
@@ -760,7 +759,7 @@ enum OpenedBy {
     /// under that one.
     Chat { key: u64, kept: Option<ChatId> },
     /// A home elsewhere, which coxd runs the chat for: one kept as `kept`
-    /// before it opens (see [`guests`]).
+    /// before it opens (see [`peers::guests`]).
     Home { kept: ChatId },
 }
 
@@ -993,8 +992,8 @@ pub struct Daemon {
     gathered: standing::Gathered,
     /// What the standing thread is yet to be told of this start of coxd,
     /// in a coxd that wakes it on its start, until the wake went (see
-    /// [`start`]).
-    starting: Option<start::Starting>,
+    /// [`standing::start`]).
+    starting: Option<standing::start::Starting>,
     last_key: u64,
     /// Whether `--home` gave the home for this run, so that the settings
     /// do not move it.
@@ -1017,8 +1016,8 @@ pub struct Daemon {
     /// The phones there, by their connections (see [`phone`]).
     viewers: HashMap<u64, Viewer>,
     /// Where what the chats that need the human come to is pushed to
-    /// their phones, if anywhere (see [`push`]).
-    push: Option<UnboundedSender<push::Notice>>,
+    /// their phones, if anywhere (see [`phone::push`]).
+    push: Option<UnboundedSender<phone::push::Notice>>,
     /// The page coxd serves the phones, if it does.
     phone: Phone,
     /// The pages coxd hosts on the Mac's own address, which `show_page`
@@ -1033,13 +1032,13 @@ pub struct Daemon {
     /// coxd logs was last told, for it to point to the turn's trace.
     turns_told: BTreeMap<i64, Ids>,
     /// What the telemetry was told of what Cox does by itself.
-    stock: stock::Stock,
+    stock: measured::stock::Stock,
     /// When coxd measures what Cox keeps on disk, for the telemetry.
-    disk: disk::Measuring,
+    disk: measured::disk::Measuring,
     /// What keeps the Mac from idle sleep while a chat is at work (see
-    /// [`crate::awake`]): nothing, unless coxd runs as a process of its
+    /// [`crate::host::awake`]): nothing, unless coxd runs as a process of its
     /// own.
-    awake: crate::awake::Awake,
+    awake: crate::host::awake::Awake,
     /// What the window was last told of the projects and chats.
     listed: Option<Listing>,
     /// The commands the window runs, by their numbers, with where their
@@ -1057,7 +1056,7 @@ pub struct Daemon {
     /// lets them go once nothing waits.
     stops: HashMap<u64, Task>,
     /// The relays the window there made for the chats' doors.
-    relays: door::WindowRelays,
+    relays: chat::door::WindowRelays,
     last_id: u64,
     /// The chats the window is to show, once it is told of them.
     reveals: Vec<u64>,
@@ -1077,8 +1076,8 @@ pub struct Daemon {
     /// Whether the daemon is to stop.
     done: bool,
     /// When each of the human's schedules last ran (see
-    /// [`crate::schedule`]), read as the daemon first looks.
-    ran: Option<crate::schedule::Ran>,
+    /// [`crate::chats::schedule`]), read as the daemon first looks.
+    ran: Option<crate::chats::schedule::Ran>,
     /// The chat of the last run of each schedule, by the path of its
     /// file.
     scheduled: HashMap<String, u64>,
@@ -1094,27 +1093,27 @@ pub struct Daemon {
     /// repositories (see [`pulls`]).
     listing: pulls::Listing,
     /// Whether coxd looks which worktrees it may take away (see
-    /// [`tidy`]).
-    tidying: tidy::Tidying,
+    /// [`made::tidy`]).
+    tidying: made::tidy::Tidying,
     /// The chats that wait for the folder Cox makes for each, by the
-    /// folder's number (see [`making`]).
+    /// folder's number (see [`made::making`]).
     making: HashMap<u64, Making>,
     /// The maps of the projects, drawn from the indexes of their code,
     /// unless Cox has nowhere to keep those.
     maps: Option<crate::map::Maps>,
     /// The chats coxd runs for homes elsewhere, and the homes that follow
-    /// them now (see [`guests`]).
-    guests: guests::Guests,
+    /// them now (see [`peers::guests`]).
+    guests: peers::guests::Guests,
     /// The other machines that run chats for this coxd, once it serves
-    /// (see [`crate::machines`]).
-    machines: Option<Rc<crate::machines::Machines>>,
+    /// (see [`crate::daemon::peers::machines`]).
+    machines: Option<Rc<crate::daemon::peers::machines::Machines>>,
     /// How each chat that runs on another machine stands there, by the
-    /// key of its copy here (see [`mirrors`]).
-    mirrors: HashMap<u64, mirrors::Mirror>,
+    /// key of its copy here (see [`peers::mirrors`]).
+    mirrors: HashMap<u64, peers::mirrors::Mirror>,
     /// What is told of the chats this coxd opens on other machines as
     /// that goes on, and where it is heard, until it serves.
-    away_said: UnboundedSender<mirrors::AwaySaid>,
-    away_heard: Option<UnboundedReceiver<mirrors::AwaySaid>>,
+    away_said: UnboundedSender<peers::mirrors::AwaySaid>,
+    away_heard: Option<UnboundedReceiver<peers::mirrors::AwaySaid>>,
 }
 
 /// How the daemon is reached: what to tell it.
@@ -1178,12 +1177,12 @@ pub fn start(
     let (to, from_window) = unbounded_channel();
     let (stop, stopped) = oneshot::channel();
     let data = storage::kept_on_this_thread();
-    let trash = crate::trash::kept_on_this_thread();
+    let trash = crate::host::trash::kept_on_this_thread();
     let thread = std::thread::Builder::new()
         .name("daemon".to_owned())
         .spawn(move || {
             storage::keep_on_this_thread(data);
-            crate::trash::keep_on_this_thread(trash);
+            crate::host::trash::keep_on_this_thread(trash);
             let runtime = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -1218,7 +1217,7 @@ pub fn start(
 /// stand each time `rows` says they changed, for the window to be told,
 /// until either is gone.
 async fn tell_mcp(
-    mut rows: tokio::sync::watch::Receiver<Vec<crate::mcp::Row>>,
+    mut rows: tokio::sync::watch::Receiver<Vec<crate::programs::mcp::Row>>,
     internal: UnboundedSender<Internal>,
 ) {
     while rows.changed().await.is_ok() {
@@ -1291,16 +1290,16 @@ impl Daemon {
             telemetry: Telemetry::off(),
             chats_told: BTreeMap::new(),
             turns_told: BTreeMap::new(),
-            stock: stock::Stock::default(),
-            disk: disk::Measuring::default(),
-            awake: crate::awake::Awake::off(),
+            stock: measured::stock::Stock::default(),
+            disk: measured::disk::Measuring::default(),
+            awake: crate::host::awake::Awake::off(),
             listed: None,
             running: HashMap::new(),
             seeing: HashMap::new(),
             looking: HashMap::new(),
             look_for: LOOK_FOR,
             stops: HashMap::new(),
-            relays: door::WindowRelays::default(),
+            relays: chat::door::WindowRelays::default(),
             last_id: 0,
             reveals: Vec::new(),
             first_directories: Vec::new(),
@@ -1314,12 +1313,12 @@ impl Daemon {
             github: None,
             unkept: None,
             listing: pulls::Listing::default(),
-            tidying: tidy::Tidying::default(),
+            tidying: made::tidy::Tidying::default(),
             making: HashMap::new(),
             maps: crate::map::Maps::of_this_cox()
                 .inspect_err(|error| tracing::error!("no map can be drawn: {error:#}"))
                 .ok(),
-            guests: guests::Guests::default(),
+            guests: peers::guests::Guests::default(),
             machines: None,
             mirrors: HashMap::new(),
             away_said,
@@ -1453,7 +1452,7 @@ impl Daemon {
                     );
                     Vec::new()
                 });
-                let habits = habits::Habits::read(&self.store);
+                let habits = standing::habits::Habits::read(&self.store);
                 self.standing = Some(Standing::read(kept, key, cut_off, unseen, booked, habits));
             }
             Ok(None) => {}
@@ -1483,7 +1482,7 @@ impl Daemon {
                         None,
                         Unseen::default(),
                         Vec::new(),
-                        habits::Habits::read(&self.store),
+                        standing::habits::Habits::read(&self.store),
                     ));
                 }
                 Err(error) => tracing::error!("the standing thread is not made: {error:#}"),
@@ -1597,14 +1596,14 @@ impl Daemon {
         window: Option<UnboundedSender<FromDaemon>>,
         mut from_window: UnboundedReceiver<ToDaemon>,
         mut heard: UnboundedReceiver<Internal>,
-        mut from_homes: UnboundedReceiver<guests::HomeSaid>,
+        mut from_homes: UnboundedReceiver<peers::guests::HomeSaid>,
         mut stop: oneshot::Receiver<()>,
     ) {
         self.window = window;
         let (machine_said, mut from_machines) = unbounded_channel();
-        let machines = crate::machines::Machines::new(
+        let machines = crate::daemon::peers::machines::Machines::new(
             Rc::clone(&self.store),
-            guests::this_coxd(),
+            peers::guests::this_coxd(),
             crate::settings::Saved::read().machines,
             self.spawns.dial(),
             machine_said,
@@ -2036,7 +2035,7 @@ impl Daemon {
         }
     }
 
-    /// What chooses the tabs passed on to the phone (see [`serving`]):
+    /// What chooses the tabs passed on to the phone (see [`phone::serving`]):
     /// none while the phone's page is off or being made, or has no relay.
     fn choosing(&self) -> Option<&Choosing> {
         match &self.phone {
@@ -2113,7 +2112,7 @@ impl Daemon {
             self.telemetry.count(Counter::PushHeld, &["looked_at"]);
             return;
         }
-        let _ = push.send(push::Notice {
+        let _ = push.send(phone::push::Notice {
             kept: self.slot(*key).and_then(|slot| slot.kept),
             title: name.clone(),
             body: body.clone(),
@@ -2492,7 +2491,7 @@ impl Daemon {
         let top_level = slot.parent.is_none();
         let subagents = self.subagents_of(slot.kept, &start);
         let door = drives
-            .then(|| door::Door::open(key, self.internal.clone()))
+            .then(|| chat::door::Door::open(key, self.internal.clone()))
             .and_then(|door| {
                 door.inspect_err(|error| {
                     tracing::error!("the agent gets no tools for the stage: {error:#}");
@@ -2631,9 +2630,11 @@ impl Daemon {
                 attached,
                 step,
             } => self.submit(key, &text, attached, step),
-            ToDaemon::Choose { key, index } => self.answer(key, asked::Answer::Chosen(index)),
+            ToDaemon::Choose { key, index } => {
+                self.answer(key, standing::asked::Answer::Chosen(index));
+            }
             ToDaemon::AnswerQuestion { key, answer } => {
-                self.answer(key, asked::Answer::Question(answer));
+                self.answer(key, standing::asked::Answer::Question(answer));
             }
             ToDaemon::TakeBack { key, lines } => {
                 if let Some(chat) = self.chat(key) {
@@ -2798,10 +2799,12 @@ impl Daemon {
                     );
                 }
             }
-            ToDaemon::Habit(edit) => match self.edit_habit(&habits::Editor::Human, edit) {
-                Ok(_) => tracing::info!("the human edited their habits"),
-                Err(why) => tracing::warn!("a habit the human edited is not kept: {why}"),
-            },
+            ToDaemon::Habit(edit) => {
+                match self.edit_habit(&standing::habits::Editor::Human, edit) {
+                    Ok(_) => tracing::info!("the human edited their habits"),
+                    Err(why) => tracing::warn!("a habit the human edited is not kept: {why}"),
+                }
+            }
             ToDaemon::Pulse { from, to } => {
                 let pulse = self.pulse(from, to, &jiff::Zoned::now());
                 self.tell(FromDaemon::Pulse(pulse));
@@ -2840,7 +2843,7 @@ impl Daemon {
 
     /// The wakes of the standing thread from `from` until before `to`,
     /// for its ruler, at `now` (see [`Standing::pulse`]), and the
-    /// stretches of that span in which the chats worked (see [`busy`]):
+    /// stretches of that span in which the chats worked (see [`standing::busy`]):
     /// none while there is no thread.
     fn pulse(&self, from: i64, to: i64, now: &jiff::Zoned) -> wire::Pulse {
         let Some(standing) = &self.standing else {
@@ -2861,7 +2864,7 @@ impl Daemon {
             .filter_map(|slot| slot.kept)
             .collect();
         match self.store.worked(pulse.from, pulse.to, &running) {
-            Ok(turns) => pulse.busy = busy::stretches(turns, &asking),
+            Ok(turns) => pulse.busy = standing::busy::stretches(turns, &asking),
             Err(error) => tracing::error!("when the chats worked cannot be read: {error:#}"),
         }
         pulse
@@ -2924,8 +2927,8 @@ impl Daemon {
         if index == 0 {
             return instructions;
         }
-        let wiki = project.folder.join(crate::wiki::PROJECT_WIKI);
-        let pages = crate::wiki::read(&wiki, crate::wiki::INDEX).ok();
+        let wiki = project.folder.join(crate::kept::wiki::PROJECT_WIKI);
+        let pages = crate::kept::wiki::read(&wiki, crate::kept::wiki::INDEX).ok();
         instructions
             .about(&project.name, project.about.as_deref())
             .wiki(&wiki, pages.as_deref())
@@ -3276,7 +3279,7 @@ impl Daemon {
                 read,
                 "\n\nIt waits for the human to answer now: the chat \"{}\" {}",
                 slot.name,
-                asked::told(at, entry)
+                standing::asked::told(at, entry)
             );
         }
         Ok(read)
@@ -3632,14 +3635,14 @@ impl Daemon {
                 let told = self
                     .listed
                     .as_ref()
-                    .map_or_default(crate::activity::Told::of);
+                    .map_or_default(crate::chats::activity::Told::of);
                 let now = told
                     .chats
                     .iter()
                     .filter(|chat| chat.working || chat.asking)
                     .filter_map(|chat| {
                         let entries = self.chat(chat.key)?.conversation().entries();
-                        let does = crate::commands::Chat::of(chat.key, entries).now();
+                        let does = crate::chats::commands::Chat::of(chat.key, entries).now();
                         Some((chat.key, does))
                     })
                     .collect();
@@ -3688,7 +3691,7 @@ impl Daemon {
                         .unwrap_or_default()
                         .owned(|chat| Some(chat.number())),
                     folder,
-                    logs: crate::storage::path(crate::storage::Kept::Logs),
+                    logs: crate::host::storage::path(crate::host::storage::Kept::Logs),
                 });
                 answer.send(staged).ok();
             }
@@ -3747,7 +3750,8 @@ impl Daemon {
                 // thread to be free.
                 self.wake_on_chats(Instant::now(), &now);
                 self.take_stock(Instant::now());
-                self.telemetry.take_in(&crate::telemetry::aside::ASIDE);
+                self.telemetry
+                    .take_in(&crate::host::telemetry::aside::ASIDE);
                 self.measure_disk(Instant::now());
             }
             Internal::ChatsGathered => self.wake_on_chats(Instant::now(), &jiff::Zoned::now()),
@@ -3770,7 +3774,7 @@ impl Daemon {
     /// each run, in the project of the folder it works in, or of Cox's
     /// own, on the trigger's text, sent in the human's place, its agent
     /// going on unasked with what the trigger allows (see
-    /// [`crate::schedule`]). One of the human's that says `by: standing`
+    /// [`crate::chats::schedule`]). One of the human's that says `by: standing`
     /// wakes the standing thread instead (see [`Self::wake_standing`]).
     fn run_schedules(&mut self, workflow: &Path, now: &jiff::Zoned) {
         // The first is Cox's own, in the home.
@@ -3782,17 +3786,17 @@ impl Daemon {
             .map(|project| project.folder.clone())
             .collect();
         let arranged = storage::path(storage::Kept::Triggers);
-        let scheduled = crate::trigger::scheduled(workflow, &home, &projects, arranged.as_deref());
+        let scheduled =
+            crate::chats::trigger::scheduled(workflow, &home, &projects, arranged.as_deref());
         if scheduled.is_empty() {
             if let Some(standing) = &mut self.standing {
                 standing.plan(None, Vec::new());
             }
             return;
         }
-        let mut ran = self
-            .ran
-            .take()
-            .unwrap_or_else(|| crate::schedule::Ran::read(storage::path(storage::Kept::Schedules)));
+        let mut ran = self.ran.take().unwrap_or_else(|| {
+            crate::chats::schedule::Ran::read(storage::path(storage::Kept::Schedules))
+        });
         let mut wakes = Vec::new();
         let mut waking = Vec::new();
         for (trigger, works) in scheduled {
@@ -3850,12 +3854,12 @@ impl Daemon {
             let store = Rc::clone(&self.store);
             if let Some(slot) = self.slot_mut(key) {
                 slot.name_as(
-                    &crate::schedule::chat_name(&trigger.name, now),
+                    &crate::chats::schedule::chat_name(&trigger.name, now),
                     Named::Human,
                     &store,
                 );
             }
-            let line = crate::schedule::line(&trigger.text, &trigger.name, now, last);
+            let line = crate::chats::schedule::line(&trigger.text, &trigger.name, now, last);
             if let Some(chat) = self.chat(key) {
                 chat.told(&line);
             }
@@ -3877,9 +3881,9 @@ impl Daemon {
     /// while the machine slept does.
     fn wake_standing(
         &mut self,
-        trigger: &crate::trigger::Trigger,
-        cron: &crate::schedule::Cron,
-        ran: &mut crate::schedule::Ran,
+        trigger: &crate::chats::trigger::Trigger,
+        cron: &crate::chats::schedule::Cron,
+        ran: &mut crate::chats::schedule::Ran,
         now: &jiff::Zoned,
     ) {
         let id = trigger.file.display().to_string();
@@ -3899,7 +3903,11 @@ impl Daemon {
                 schedule = id,
                 "a wake waits: the standing thread is not free"
             );
-            self.wake_due(stock::Wakes::Schedule, &id, stock::Due::Waits);
+            self.wake_due(
+                measured::stock::Wakes::Schedule,
+                &id,
+                measured::stock::Due::Waits,
+            );
             return;
         }
         // Its agent starts first: one that starts is told the projects
@@ -3918,11 +3926,19 @@ impl Daemon {
                 schedule = id,
                 "a wake did not go: the standing thread's agent takes no line"
             );
-            self.wake_due(stock::Wakes::Schedule, &id, stock::Due::Failed);
+            self.wake_due(
+                measured::stock::Wakes::Schedule,
+                &id,
+                measured::stock::Due::Failed,
+            );
             return;
         }
         tracing::info!(schedule = id, "a schedule wakes the standing thread");
-        self.wake_due(stock::Wakes::Schedule, &id, stock::Due::Went);
+        self.wake_due(
+            measured::stock::Wakes::Schedule,
+            &id,
+            measured::stock::Due::Went,
+        );
         ran.ran(&id, now.timestamp());
         if let Some(standing) = &mut self.standing {
             standing.told(&waking.projects);
@@ -3946,7 +3962,11 @@ impl Daemon {
                 wake = due.id,
                 "a booked wake waits: the standing thread is not free"
             );
-            self.wake_due(stock::Wakes::Booked, &due.id.to_string(), stock::Due::Waits);
+            self.wake_due(
+                measured::stock::Wakes::Booked,
+                &due.id.to_string(),
+                measured::stock::Due::Waits,
+            );
             return;
         }
         let key = standing.key();
@@ -3966,14 +3986,18 @@ impl Daemon {
                 "a booked wake did not go: the standing thread's agent takes no line"
             );
             self.wake_due(
-                stock::Wakes::Booked,
+                measured::stock::Wakes::Booked,
                 &due.id.to_string(),
-                stock::Due::Failed,
+                measured::stock::Due::Failed,
             );
             return;
         }
         tracing::info!(wake = due.id, "a wake it booked wakes the standing thread");
-        self.wake_due(stock::Wakes::Booked, &due.id.to_string(), stock::Due::Went);
+        self.wake_due(
+            measured::stock::Wakes::Booked,
+            &due.id.to_string(),
+            measured::stock::Due::Went,
+        );
         if let Some(standing) = &mut self.standing {
             standing.unbook(&self.store, due.id);
             standing.told(&waking.projects);
@@ -4081,7 +4105,11 @@ impl Daemon {
             .is_some_and(|standing| standing.wakeable(Instant::now()))
         {
             tracing::debug!("what the chats came to waits: the standing thread is not free");
-            self.wake_due(stock::Wakes::Chats, "", stock::Due::Waits);
+            self.wake_due(
+                measured::stock::Wakes::Chats,
+                "",
+                measured::stock::Due::Waits,
+            );
             return;
         }
         if !self
@@ -4090,7 +4118,11 @@ impl Daemon {
             .is_some_and(|standing| standing.talk_settled(now))
         {
             tracing::debug!("what the chats came to waits: the human talks with the thread");
-            self.wake_due(stock::Wakes::Chats, "", stock::Due::Waits);
+            self.wake_due(
+                measured::stock::Wakes::Chats,
+                "",
+                measured::stock::Due::Waits,
+            );
             return;
         }
         // Its agent starts first, as for a schedule's wake.
@@ -4107,11 +4139,19 @@ impl Daemon {
             tracing::warn!(
                 "what the chats came to did not go: the standing thread's agent takes no line"
             );
-            self.wake_due(stock::Wakes::Chats, "", stock::Due::Failed);
+            self.wake_due(
+                measured::stock::Wakes::Chats,
+                "",
+                measured::stock::Due::Failed,
+            );
             return;
         }
         tracing::info!(chats = told.len(), "the chats wake the standing thread");
-        self.wake_due(stock::Wakes::Chats, "", stock::Due::Went);
+        self.wake_due(
+            measured::stock::Wakes::Chats,
+            "",
+            measured::stock::Due::Went,
+        );
         self.gathered.clear();
         if let Some(standing) = &mut self.standing {
             standing.told(&waking.projects);
@@ -4217,7 +4257,7 @@ impl Daemon {
                 waits.detach();
             }
         }
-        self.relays = door::WindowRelays::default();
+        self.relays = chat::door::WindowRelays::default();
     }
 
     /// Answers a connection through the door of the chat `key` with the
@@ -4458,7 +4498,7 @@ impl Daemon {
                 }
             }
             ChatRequest::Habit { edit, said, answer } => {
-                let editor = habits::Editor::Thread { key, said: &said };
+                let editor = standing::habits::Editor::Thread { key, said: &said };
                 answer.send(self.edit_habit(&editor, edit)).ok();
             }
             ChatRequest::ResolveChat { chat, answer } => {
@@ -4500,7 +4540,7 @@ impl Daemon {
                         // opens it is known turns later, and the chat is
                         // that machine's to tell.
                         self.hands(key, *brief, None);
-                        let asked = mirrors::OpenAway {
+                        let asked = peers::mirrors::OpenAway {
                             text,
                             title,
                             setup,
@@ -4512,7 +4552,7 @@ impl Daemon {
                         self.open_away(key, asked, answer);
                     }
                     within @ Within::Here { .. } => {
-                        let asked = stock::Asked::here(&within, *brief);
+                        let asked = measured::stock::Asked::here(&within, *brief);
                         let ready = match self.ready_here(key, setup, agent.as_deref(), within) {
                             Ok(ready) => ready,
                             Err(why) => {
@@ -4579,7 +4619,7 @@ impl Daemon {
             ChatRequest::WikiWritten { page } => {
                 if let Some(chat) = self.chat(key) {
                     chat.fire(
-                        &crate::trigger::On::WikiWritten {
+                        &crate::chats::trigger::On::WikiWritten {
                             pages: Some(vec![page.clone()]),
                         },
                         format!("The chat's agent wrote the page {page} of the wiki."),
@@ -4922,7 +4962,7 @@ impl Daemon {
                 return Ok((child, name, Stopped::Nothing));
             }
             let stopped = match self.order_away(child, &cox_core::peer::Order::Stop) {
-                Some(mirrors::Owed::Waits(_)) => Stopped::Queued,
+                Some(peers::mirrors::Owed::Waits(_)) => Stopped::Queued,
                 _ => Stopped::Turn,
             };
             return Ok((child, name, stopped));
@@ -5351,7 +5391,7 @@ impl Daemon {
     fn child_opened(
         &mut self,
         key: u64,
-        asked: stock::Asked,
+        asked: measured::stock::Asked,
         answer: oneshot::Sender<Result<OpenedChat, String>>,
         opened: Result<OpenedChat, String>,
     ) {
@@ -5612,7 +5652,7 @@ impl Daemon {
         }
         if self.telemetry.traces() && turns != self.turns_told {
             self.turns_told.clone_from(&turns);
-            crate::telemetry::logs::LINES.within(turns);
+            crate::host::telemetry::logs::LINES.within(turns);
         }
         let known = || self.projects.iter().filter(|project| !project.deleted);
         // A gauge tells its last value for a project that went away until
@@ -5719,7 +5759,7 @@ impl Daemon {
                     archived: project.archived,
                     deleted: project.deleted,
                     about: project.about.clone(),
-                    ael: crate::ael::placement::Placement::of(&project.folder),
+                    ael: crate::map::ael::placement::Placement::of(&project.folder),
                     last: project.last.filter(|&key| self.slot(key).is_some()),
                 })
                 .collect(),
@@ -6045,11 +6085,11 @@ fn waits_for_human(name: &str) -> String {
 
 /// How a chat that works on another machine took a line owed it as `owed`
 /// says, being `at_work` there or not.
-fn took_away(owed: mirrors::Owed, at_work: bool) -> Took {
+fn took_away(owed: peers::mirrors::Owed, at_work: bool) -> Took {
     match owed {
-        mirrors::Owed::Sent if at_work => Took::Away,
-        mirrors::Owed::Sent => Took::Started,
-        mirrors::Owed::Waits(why) => Took::Owed(why),
+        peers::mirrors::Owed::Sent if at_work => Took::Away,
+        peers::mirrors::Owed::Sent => Took::Started,
+        peers::mirrors::Owed::Waits(why) => Took::Owed(why),
     }
 }
 

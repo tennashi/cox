@@ -13,7 +13,7 @@
 //!   window they drag, as a picture.
 //!
 //! What the view shows, and what the human's input means, is coxd's
-//! [`coxd::chat::conversation`], in plain Rust, tested without GPUI.
+//! [`coxd::chats::chat::conversation`], in plain Rust, tested without GPUI.
 
 pub mod hand;
 pub mod launcher;

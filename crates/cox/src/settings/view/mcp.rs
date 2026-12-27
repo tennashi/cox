@@ -1,18 +1,18 @@
 //! The MCP servers on the settings screen, as a list and the detail of
 //! the one chosen there (see [`registry`](super::registry)): the servers
 //! `mcp.json` lists, then every server Cox knows that it does not list
-//! (see [`coxd::mcp::listing`]). A server Cox knows is turned on with its
+//! (see [`coxd::programs::mcp::listing`]). A server Cox knows is turned on with its
 //! switch, and connected, with nothing typed; any other is added with
 //! `Custom…`, by its address or its command.
 //!
 //! The detail says which chats get the server and which of its tools
 //! their agents call without asking. A remote server's has how its
-//! authorization stands, as coxd tells it (see [`coxd::mcp::Row`]), and
+//! authorization stands, as coxd tells it (see [`coxd::programs::mcp::Row`]), and
 //! what the human can ask of it now: `Connect` opens the provider's page
 //! in their browser, and where coxd does not listen for the browser to
 //! come back, the detail takes the address it ended at, pasted. A
 //! program's has the programs found of it on this machine, the one that
-//! runs lit (see [`coxd::mcp::binary`]). What an entry writes by hand of
+//! runs lit (see [`coxd::programs::mcp::binary`]). What an entry writes by hand of
 //! how its server is reached is folded away under `Override`.
 //!
 //! A client's secret is never shown: its input says one is kept, and
@@ -37,17 +37,17 @@ use super::chip;
 use super::form::{self, Tone};
 use super::registry::{self, Item, Registered, Registry, Selection, Switch};
 use super::words::{Part, Words};
-use crate::ui::button::Kind as ButtonKind;
+use crate::ui::controls::button::Kind as ButtonKind;
 use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::vim::hints::Hinted as _;
-use coxd::agents::line;
-use coxd::binaries::Choice;
-use coxd::mcp::listing::{
+use coxd::programs::agents::line;
+use coxd::programs::binaries::Choice;
+use coxd::programs::mcp::listing::{
     self, Change, Client, Entry, Flaw, Key, Kind, Listing, Reach, Seats, Stdio, Written,
 };
-use coxd::mcp::{Ask, Standing, reads_as_redirected};
-use coxd::theme::{ASKING, FAILED, FAINT};
-use coxd::tools::Around;
+use coxd::programs::mcp::{Ask, Standing, reads_as_redirected};
+use coxd::programs::tools::Around;
+use coxd::reading::theme::{ASKING, FAILED, FAINT};
 
 /// The human asked this of an MCP server, for coxd to do.
 pub struct Asked(pub Ask);
@@ -265,7 +265,7 @@ struct Stands {
 /// How the remote server of `entry` stands, which coxd told as `told`,
 /// if it told of it: a server Cox knows that `mcp.json` does not list is
 /// none of coxd's yet.
-fn stands(entry: &Entry, client: &Client, told: Option<&coxd::mcp::Row>) -> Stands {
+fn stands(entry: &Entry, client: &Client, told: Option<&coxd::programs::mcp::Row>) -> Stands {
     let known = match entry.reach {
         Reach::Catalog(known) => Some(known),
         Reach::Overridden(_) | Reach::Own => None,
@@ -365,7 +365,7 @@ pub struct McpSection {
     /// Why `mcp.json` cannot be read, when it cannot.
     unreadable: Option<String>,
     /// How every server stands, as coxd last told it.
-    stands: Vec<coxd::mcp::Row>,
+    stands: Vec<coxd::programs::mcp::Row>,
     /// The server the human asked here to connect, until coxd says where
     /// their browser is to go.
     asked: Option<String>,
@@ -492,7 +492,7 @@ impl McpSection {
     /// Takes in how every server stands, as coxd tells it, and opens the
     /// provider's page in the human's browser for the server they asked
     /// here to connect, once coxd says where it is.
-    pub fn stand(&mut self, stands: Vec<coxd::mcp::Row>, cx: &mut Context<Self>) {
+    pub fn stand(&mut self, stands: Vec<coxd::programs::mcp::Row>, cx: &mut Context<Self>) {
         self.stands = stands;
         let awaited = self.asked.as_ref().and_then(|asked| {
             let told = self.stands.iter().find(|told| told.name == *asked)?;
@@ -515,7 +515,7 @@ impl McpSection {
     }
 
     /// What coxd told of the server listed as `name`, if it told of it.
-    fn told_of(&self, name: &str) -> Option<&coxd::mcp::Row> {
+    fn told_of(&self, name: &str) -> Option<&coxd::programs::mcp::Row> {
         self.stands.iter().find(|told| told.name == name)
     }
 
@@ -561,7 +561,9 @@ impl McpSection {
             move || {
                 let found = programs
                     .iter()
-                    .map(|(name, stdio)| (name.clone(), coxd::mcp::binary(stdio, &around)))
+                    .map(|(name, stdio)| {
+                        (name.clone(), coxd::programs::mcp::binary(stdio, &around))
+                    })
                     .collect();
                 registry::asked(found, |name, binary| {
                     if known.contains(name) {
@@ -1240,8 +1242,8 @@ mod tests {
 
     use super::*;
 
-    fn told(standing: Standing) -> coxd::mcp::Row {
-        coxd::mcp::Row {
+    fn told(standing: Standing) -> coxd::programs::mcp::Row {
+        coxd::programs::mcp::Row {
             name: "server".to_owned(),
             standing,
             sessions: 0,
@@ -1337,7 +1339,7 @@ mod tests {
 
         // Why a session could not be opened is said however it stands.
         let entry = Entry::parse("server", &json!({ "url": "https://example.com/mcp" })).unwrap();
-        let unopened = coxd::mcp::Row {
+        let unopened = coxd::programs::mcp::Row {
             unopened: Some("not enabled".to_owned()),
             ..told(connected(None))
         };

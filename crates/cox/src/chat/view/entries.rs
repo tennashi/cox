@@ -14,7 +14,7 @@
 //! under them, until the human opens the whole of it.
 
 use crate::ui::depth::{self, Stand as _};
-use coxd::theme::{CONTROL, PRIMARY_EDGE};
+use coxd::reading::theme::{CONTROL, PRIMARY_EDGE};
 use gpui::rgba;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -25,16 +25,16 @@ use gpui::{AnyElement, Context, FontWeight, SharedString, Stateful, div, prelude
 use cox_core::entry::{MediaKind, Revision, StepsDone};
 
 use crate::chat::view::ChatView;
-use crate::stage::commands;
-use crate::ui::ellipsis::ellipsis;
+use crate::stage::plugins::commands;
 use crate::ui::markdown;
 use crate::ui::text::Writer;
+use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
-use coxd::chat::conversation::{
+use coxd::chats::chat::conversation::{
     self, Answer, Attachment, Check, CheckState, Content, Entry, LoginOption, Picked, Proposal,
     Proposed, Question, QuestionAnswer, Report, Stands, State, Step, StepState, ToolCallResult,
 };
-use coxd::theme::{
+use coxd::reading::theme::{
     ACCENT, ACCENT_GROUND, ADDED_GROUND, ASKING, ASKING_BUTTON, ASKING_EDGE, ASKING_GROUND, BORDER,
     BORDER_STRONG, BUTTON, BUTTON_HOVER, CODE_FONT, DIM, DISABLED, FAILED, FAILED_GROUND,
     FAILED_MARK, FAINT, FOREGROUND, GROUND, HOVER, LINK, OFFERING_BUTTON, OFFERING_EDGE,
@@ -1628,7 +1628,10 @@ fn render_commits(
             .child(
                 div()
                     .flex_shrink_0()
-                    .child(crate::stage::changes::counts(commit.added, commit.removed)),
+                    .child(crate::stage::files::changes::counts(
+                        commit.added,
+                        commit.removed,
+                    )),
             )
             .on_hint_click(cx.listener(move |view, _, window, cx| {
                 if let Some(stage) = view.stage() {
@@ -1824,7 +1827,7 @@ const ANSWERED_ICON: f32 = 16.;
 /// The icon kept as `file`, as the rail draws a project's, rounded,
 /// `size` points square.
 fn icon_of(file: &str, size: f32) -> Option<AnyElement> {
-    let (path, _) = coxd::media::kept(file)?;
+    let (path, _) = coxd::kept::media::kept(file)?;
     Some(
         gpui::img(path)
             .size(px(size))
@@ -2240,7 +2243,7 @@ fn render_media(
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
     let link = format!("cox://api/media/{file}");
-    let shown = match (kind, coxd::media::kept(file)) {
+    let shown = match (kind, coxd::kept::media::kept(file)) {
         (MediaKind::Image, Some((path, _))) => div()
             .max_w_full()
             .child(
@@ -2481,7 +2484,7 @@ impl PageShown {
     /// What `entry` keeps of a page the agent showed, if it is of one:
     /// the one place that says what each such page goes by.
     fn of(entry: &Entry) -> Option<Self> {
-        use crate::stage::links;
+        use crate::stage::tabs::links;
         use crate::ui::icons::Icon;
         Some(match entry {
             Entry::MapShown { map, at } => {
@@ -2603,7 +2606,7 @@ fn render_thumbnail(
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
     let link = format!("cox://api/media/{file}");
-    let shown = match (kind, coxd::media::kept(file)) {
+    let shown = match (kind, coxd::kept::media::kept(file)) {
         (MediaKind::Image, Some((path, _))) => gpui::img(path)
             .size(px(THUMBNAIL))
             .object_fit(gpui::ObjectFit::Cover)
@@ -2982,7 +2985,7 @@ fn render_diff(path: &str, lines: &[Line], writer: &mut Writer) -> gpui::Div {
                         .text_color(rgb(DIM))
                         .child(writer.plain(path, "\n")),
                 )
-                .child(crate::stage::changes::counts(added, removed)),
+                .child(crate::stage::files::changes::counts(added, removed)),
         )
         .children(lines.iter().map(|line| render_line(line, writer)))
 }
@@ -3065,7 +3068,7 @@ pub(super) fn handed_shown(
     let kept = attachment
         .picture
         .as_ref()
-        .and_then(|picture| Some((picture, coxd::media::block_of(picture)?.0)));
+        .and_then(|picture| Some((picture, coxd::kept::media::block_of(picture)?.0)));
     let Some((picture, path)) = kept else {
         return attachment_chip(id, attachment);
     };

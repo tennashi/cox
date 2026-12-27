@@ -18,8 +18,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use cox_core::entry::Entry;
 use cox_core::peer::{self, Answered, Ask, Frame, Greeting, Handle, Peer, Seq};
 use cox_core::store::{ChatId, KeptChat, Store};
+use coxd::daemon::peers::machines::Dial;
 use coxd::daemon::wire::{FromDaemon, ToDaemon};
-use coxd::machines::Dial;
 use coxd::testing::{run_git, scratch, waits};
 use runner::Runner;
 use serde_json::json;
@@ -53,11 +53,11 @@ impl Home {
     /// Starts it with the other machines reached as `dial` says.
     fn start_with(folder: PathBuf, runner: PathBuf, dial: Dial) -> Self {
         let data = folder.join("data");
-        coxd::storage::keep_on_this_thread(Some(data.clone()));
+        coxd::host::storage::keep_on_this_thread(Some(data.clone()));
         let agent = env!("CARGO_BIN_EXE_cox-fake-agent");
         let played = folder.join("parent.json").display().to_string();
         let launcher = coxd::daemon::Launcher {
-            agents: coxd::agents::Agents::new(
+            agents: coxd::programs::agents::Agents::new(
                 vec![agent.to_owned(), played],
                 Vec::new(),
                 Vec::new(),

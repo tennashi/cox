@@ -19,7 +19,9 @@ use crate::agent::mcp::{
     When, Whereabouts, answered, answered_with_picture,
 };
 use crate::agent::setup::Seat;
-use crate::{raw, wiki, worktrees};
+use crate::kept::raw;
+use crate::kept::wiki;
+use crate::project::worktrees;
 
 mod android;
 mod check;
@@ -1397,7 +1399,7 @@ fn show_file(
 }
 
 /// Asks the chat to show what changed in the repositories of the folder
-/// `arguments` name (see [`crate::repositories::of`]), and
+/// `arguments` name (see [`crate::project::repositories::of`]), and
 /// answers what changed in each.
 fn show_changes(
     arguments: &Value,
@@ -1414,7 +1416,7 @@ fn show_changes(
     };
     let folder = fs::canonicalize(&folder)
         .map_err(|error| format!("cannot read {}: {error}", folder.display()))?;
-    let read = crate::repositories::read(&folder, &[], &[], cwd, &|_| None);
+    let read = crate::project::repositories::read(&folder, &[], &[], cwd, &|_| None);
     if !read.iter().any(|repository| repository.read.is_ok()) {
         let error = read
             .into_iter()
@@ -1539,7 +1541,7 @@ async fn show_media(
         Some(_) => return Err("`caption` is not a string".to_owned()),
     };
     let from = cwd.join(path);
-    let shown = crate::media::keep(&from, None)?;
+    let shown = crate::kept::media::keep(&from, None)?;
     let (answer, done) = oneshot::channel();
     chats
         .send(ChatRequest::ShowMedia {
@@ -1611,7 +1613,7 @@ async fn propose_icon(
     let why = why(arguments)?;
     let from = cwd.join(&path);
     // Drawing an SVG loads the system's fonts, which takes a while.
-    let file = tokio::task::spawn_blocking(move || crate::project_icon::propose(&from))
+    let file = tokio::task::spawn_blocking(move || crate::project::project_icon::propose(&from))
         .await
         .map_err(|_| "the icon was not made".to_owned())??;
     let (answer, now) = oneshot::channel();
@@ -3207,11 +3209,14 @@ mod tests {
         assert_eq!(why.as_deref(), Some("The teal of the shop."));
         // The card shows the icon as the rail would draw it: square, in
         // the logo's teal.
-        let (kept, _) = crate::media::kept(&file).expect("the icon is kept");
+        let (kept, _) = crate::kept::media::kept(&file).expect("the icon is kept");
         let icon = image::open(kept).unwrap().to_rgba8();
         assert_eq!(
             icon.dimensions(),
-            (crate::project_icon::SIZE, crate::project_icon::SIZE)
+            (
+                crate::project::project_icon::SIZE,
+                crate::project::project_icon::SIZE
+            )
         );
         assert_eq!(icon.get_pixel(10, 10).0, [0x0f, 0x76, 0x6e, 255]);
     }
