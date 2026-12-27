@@ -43,7 +43,8 @@ const SAID: &[&str] = &["Hello", "ToDaemon", "FromDaemon", "REVISION"];
 const APART: &[&str] = &["../cox-core/src/peer.rs"];
 
 /// The sources of what coxd does: its code and what it serves, the crates
-/// of Cox's own it runs, and the versions of all the others.
+/// of Cox's own it runs, the files of others that any of them builds in,
+/// and the versions of all the others.
 const DAEMON: &[&str] = &[
     "src",
     "assets",
@@ -58,6 +59,10 @@ const DAEMON: &[&str] = &[
     "../cox-git/Cargo.toml",
     "../cox-mac/src",
     "../cox-mac/Cargo.toml",
+    "../cox-phone-page/src",
+    "../cox-phone-page/page",
+    "../cox-phone-page/Cargo.toml",
+    "../cox/plugins/map",
     "../../Cargo.lock",
 ];
 
@@ -620,6 +625,151 @@ mod tests {
             .map(|(path, _)| path)
             .filter(|path| !path.starts_with("coxd::daemon::wire::"))
             .collect()
+    }
+
+    /// Adds to `crates` the crates of Cox's own that the crate of
+    /// `manifest` runs, by name: those its dependencies name that have a
+    /// folder beside coxd's, and theirs in turn.
+    fn run(manifest: &Path, crates: &mut BTreeSet<String>) {
+        let text = fs::read_to_string(manifest).expect("a crate's manifest is readable");
+        let mut depended = false;
+        for line in text.lines().map(str::trim) {
+            if let Some(table) = line.strip_prefix('[') {
+                let table = table.trim_end_matches(']');
+                depended = table.ends_with("dependencies") && !table.ends_with("dev-dependencies");
+                continue;
+            }
+            let name = line.split(['=', '.', ' ']).next().unwrap_or_default();
+            let of = Path::new("..").join(name).join("Cargo.toml");
+            if depended && !name.is_empty() && of.is_file() && crates.insert(name.to_owned()) {
+                run(&of, crates);
+            }
+        }
+    }
+
+    /// Adds to `paths` each path `tokens` build a file in by, as
+    /// `include_str!("a.md")` does.
+    fn built_in(tokens: TokenStream, paths: &mut Vec<String>) {
+        let mut includes = false;
+        for token in tokens {
+            match token {
+                TokenTree::Ident(ident) => {
+                    includes = ident == "include_str" || ident == "include_bytes";
+                }
+                TokenTree::Punct(punct) if punct.as_char() == '!' => {}
+                TokenTree::Group(group) => {
+                    if includes {
+                        paths.extend(start(group.stream()));
+                    }
+                    includes = false;
+                    built_in(group.stream(), paths);
+                }
+                _ => includes = false,
+            }
+        }
+    }
+
+    /// The path `tokens` give `include_str!`: a string, or what a
+    /// `concat!` starts with before what a macro fills in, as the folder
+    /// of `concat!("../page", $at)`.
+    fn start(tokens: TokenStream) -> Option<String> {
+        let mut path = String::new();
+        for token in tokens {
+            match token {
+                TokenTree::Literal(literal) => {
+                    let literal: syn::LitStr = syn::parse2(literal.to_token_stream()).ok()?;
+                    path.push_str(&literal.value());
+                }
+                TokenTree::Ident(ident) if ident == "concat" => {}
+                TokenTree::Punct(punct) if matches!(punct.as_char(), '!' | ',') => {}
+                TokenTree::Group(group) => {
+                    path.push_str(&start(group.stream())?);
+                    break;
+                }
+                _ => break,
+            }
+        }
+        (!path.is_empty()).then_some(path)
+    }
+
+    #[test]
+    fn a_path_built_in_is_found_whole_or_by_its_start() {
+        let code = "const A: &str = include_str!(\"a/b.md\");
+             macro_rules! page { ($at:literal) => { (include_bytes!(concat!(\"../page\", $at)), 1) }; }
+             fn read() { std::fs::read(\"c.md\"); }";
+        let mut paths = Vec::new();
+        built_in(code.parse().expect("the code is Rust"), &mut paths);
+        assert_eq!(paths, ["a/b.md", "../page"]);
+    }
+
+    #[test]
+    fn a_crate_coxd_runs_is_of_what_coxd_does() {
+        let mut crates = BTreeSet::new();
+        run(Path::new("Cargo.toml"), &mut crates);
+        assert!(crates.contains("cox-core"), "{crates:?}");
+        let left_out: Vec<String> = crates
+            .iter()
+            .flat_map(|name| [format!("../{name}/src"), format!("../{name}/Cargo.toml")])
+            .filter(|source| !DAEMON.contains(&source.as_str()))
+            .collect();
+        assert_eq!(
+            left_out, [""; 0],
+            "coxd runs these, so `DAEMON` is to name them: a change to one changes what coxd does"
+        );
+    }
+
+    #[test]
+    fn a_file_built_into_coxd_is_of_what_coxd_does() {
+        let whole = |path: &Path| path.canonicalize().expect("what coxd is built of is there");
+        let sources: Vec<PathBuf> = DAEMON
+            .iter()
+            .map(|source| whole(Path::new(source)))
+            .collect();
+        let parsed: Vec<(PathBuf, syn::File)> = files(DAEMON)
+            .into_iter()
+            .filter(|file| file.extension().is_some_and(|extension| extension == "rs"))
+            .filter_map(|file| {
+                let parsed = syn::parse_file(&fs::read_to_string(&file).ok()?).ok()?;
+                Some((file, parsed))
+            })
+            .collect();
+        // The files of `#[cfg(test)] mod tests;`, which only tests build.
+        let mut only_tested = Vec::new();
+        for (file, parsed) in &parsed {
+            let under = match file.file_stem().and_then(|stem| stem.to_str()) {
+                Some("lib" | "main" | "mod") => file.with_file_name(""),
+                _ => file.with_extension(""),
+            };
+            for item in parsed.items.iter().filter(|item| tested(item)) {
+                if let Item::Mod(module) = item {
+                    only_tested.push(under.join(format!("{}.rs", module.ident)));
+                    only_tested.push(under.join(module.ident.to_string()));
+                }
+            }
+        }
+        let mut left_out = BTreeSet::new();
+        for (file, parsed) in &parsed {
+            if only_tested.iter().any(|tested| file.starts_with(tested)) {
+                continue;
+            }
+            let mut paths = Vec::new();
+            for item in parsed.items.iter().filter(|item| !tested(item)) {
+                built_in(item.to_token_stream(), &mut paths);
+            }
+            let folder = file.parent().expect("a file is in a folder");
+            for path in paths {
+                let built_in = whole(&folder.join(&path));
+                if !sources.iter().any(|source| built_in.starts_with(source)) {
+                    left_out.insert(format!("{path} of {}", file.display()));
+                }
+            }
+        }
+        assert_eq!(
+            left_out,
+            BTreeSet::new(),
+            "coxd is built with these, so `DAEMON` is to name them: a change to one changes what \
+             coxd does"
+        );
     }
 
     #[test]
