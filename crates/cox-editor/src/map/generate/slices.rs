@@ -1,16 +1,16 @@
 //! What each driver sets working: of the whole map, what is reached
 //! from a node that starts the project working, as a person who uses it
-//! or a system that calls it (see [`Vocabulary`]'s `top.drivers`).
+//! or a system that calls it (see [`Boxes`]' `top.drivers`).
 //!
-//! A driver's walk has two kinds of step. A line a person drew, or a
-//! rule drew on, is followed from the end that starts it: into a box, to
-//! the parts the level inside draws it on to, or, when it draws it on to
-//! none, to all of the box; out of a box, unless the level inside draws
-//! it on from its parts, whose line it then is. The code is followed the
-//! way it goes, each reference of the index once, outside tests: from a
-//! type to what its functions call and name and to what its fields hold,
-//! and on through the functions that are no type's, each on its own, so
-//! that one helper called does not bring in all its box's helpers name.
+//! A driver's walk has two kinds of step. A line between boxes is
+//! followed from the end that starts it: into a box, to the parts the
+//! level inside draws it on to, or, when it draws it on to none, to all
+//! of the box; out of a box, unless the level inside draws it on from its
+//! parts, whose line it then is. The code is followed the way it goes,
+//! each reference of the index once, outside tests: from a type to what
+//! its functions call and name and to what its fields hold, and on
+//! through the functions that are no type's, each on its own, so that
+//! one helper called does not bring in all its box's helpers name.
 //!
 //! The walk goes twice. First along the lines alone, from the driver,
 //! through the people and systems around, and on from a box only once it
@@ -21,16 +21,16 @@
 //! the level inside draws it on from, and else is followed only where
 //! the walk comes to all of the box. And where it comes to another
 //! driver's way in, it shows that and goes no further from it: what
-//! happens from there is the other's. So a type several drivers reach is in each one's slice, and
-//! a driver's slice is not all of the map only because the code is
-//! joined up somewhere.
+//! happens from there is the other's. So a type several drivers reach is
+//! in each one's slice, and a driver's slice is not all of the map only
+//! because the code is joined up somewhere.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use super::code::{Role, SymbolId};
 use super::{Map, layout};
+use crate::map::boxes::{self, Boxes};
 use crate::map::generated::{By, Level, Line};
-use crate::map::vocabulary::{self, Kind, Vocabulary};
 use crate::scip::role;
 
 /// What a driver sets working, before it is placed.
@@ -41,15 +41,12 @@ pub(super) struct Driven {
     pub shown: BTreeSet<String>,
     /// The nodes the walk ended at, shown and not gone into.
     pub ends: BTreeSet<String>,
-    /// The functions of no type of the map that the walk came to.
-    pub functions: BTreeSet<SymbolId>,
 }
 
-/// A line a person drew, or a rule drew on, as the walk follows it.
+/// A line between boxes, as the walk follows it.
 struct Wire<'m> {
     from: &'m str,
     to: &'m str,
-    stops: bool,
 }
 
 /// What a walk comes to: a node of the map, as a type, a box, or a
@@ -90,13 +87,9 @@ impl<'m> Ground<'m> {
                 inside.entry(part.as_str()).or_insert(opened.as_str());
             }
         }
-        let outside = map
-            .vocabulary
-            .nodes
-            .iter()
-            .filter(|(_, node)| node.kind == Kind::Outside)
-            .map(|(id, _)| id.as_str())
-            .collect();
+        let nodes = map.boxes.nodes.iter();
+        let outside = nodes.filter(|(_, node)| node.outside);
+        let outside = outside.map(|(id, _)| id.as_str()).collect();
         let mut ground = Ground {
             levels,
             inside,
@@ -132,7 +125,6 @@ impl<'m> Ground<'m> {
             ground.wires.push(Wire {
                 from: &line.from,
                 to: &line.to,
-                stops: line.stops,
             });
         }
         for (at, wire) in ground.wires.iter().enumerate() {
@@ -158,8 +150,7 @@ impl<'m> Ground<'m> {
     /// outside tests and imports: from the type whose function or
     /// declaration names something, or the function of no type that does,
     /// to the type it names, or a member of, or the function of no type
-    /// it calls; and to the box that owns anything else it names, where
-    /// the box shows no types to name.
+    /// it calls.
     fn read_code(&mut self, map: &'m Map<'_, '_>) {
         let code = map.code;
         // What a symbol is to the walk.
@@ -176,13 +167,7 @@ impl<'m> Ground<'m> {
             {
                 return Some(At::Node(map.types[ty].id.as_str()));
             }
-            let sym = &code.symbols[id];
-            if sym.role == Some(Role::Function) {
-                return Some(At::Function(id));
-            }
-            let owner = map.box_of_symbol(id)?;
-            let node = map.vocabulary.nodes.get_key_value(owner)?;
-            (!node.1.open).then_some(At::Node(node.0.as_str()))
+            (code.symbols[id].role == Some(Role::Function)).then_some(At::Function(id))
         };
         for (id, sym) in code.symbols.iter().enumerate() {
             if sym.own
@@ -191,7 +176,7 @@ impl<'m> Ground<'m> {
                 && map.key(id).is_none()
                 && let Some((owner, _)) = map
                     .box_of_symbol(id)
-                    .and_then(|owner| map.vocabulary.nodes.get_key_value(owner))
+                    .and_then(|owner| map.boxes.nodes.get_key_value(owner))
             {
                 self.owner.insert(id, owner.as_str());
                 self.functions.entry(owner.as_str()).or_default().push(id);
@@ -280,7 +265,7 @@ impl<'m> Ground<'m> {
         loop {
             if let Some(wire) = walk.fired.pop_front() {
                 let wire = &self.wires[wire];
-                walk.enter(wire.to, wire.from, wire.stops);
+                walk.enter(wire.to, wire.from);
             } else if let Some(from) = walk.named.pop_front() {
                 for &to in self.code.get(&from).into_iter().flatten() {
                     walk.reach(to);
@@ -360,13 +345,7 @@ impl<'m> Walk<'_, 'm> {
     /// Follows a wire from `from` into `to`: to the parts the level
     /// inside `to` draws it on to, from `from` or a box it is inside of,
     /// or else to all of it.
-    fn enter(&mut self, to: &'m str, from: &'m str, stops: bool) {
-        if stops {
-            if !self.reached.contains(&At::Node(to)) {
-                self.ends.insert(At::Node(to));
-            }
-            return;
-        }
+    fn enter(&mut self, to: &'m str, from: &'m str) {
         let ground = self.ground;
         if ground.outside.contains(to) {
             self.reach(At::Node(to));
@@ -391,7 +370,7 @@ impl<'m> Walk<'_, 'm> {
             self.all(to);
         }
         for wire in on {
-            self.enter(wire.to, from, wire.stops);
+            self.enter(wire.to, from);
         }
     }
 
@@ -418,8 +397,8 @@ impl Map<'_, '_> {
     /// What each driver of the top sets working, in the top's order, on
     /// the map whose `levels` and `top` lines are drawn whole.
     pub(super) fn driven(&self, levels: &BTreeMap<String, Level>, top: &[Line]) -> Vec<Driven> {
-        let vocabulary = self.vocabulary;
-        let drivers = &vocabulary.top.drivers;
+        let boxes = self.boxes;
+        let drivers = &boxes.top.drivers;
         if drivers.is_empty() {
             return Vec::new();
         }
@@ -451,8 +430,7 @@ impl Map<'_, '_> {
                     .flat_map(|(_, way_in)| way_in.iter().copied())
                     .collect();
                 let walk = ground.walk(driver, true, &theirs, &ways_in[at]);
-                let mut shown: BTreeSet<String> =
-                    [driver.clone(), vocabulary.top.center.clone()].into();
+                let mut shown: BTreeSet<String> = [driver.clone(), boxes.top.center.clone()].into();
                 // What the walk went on from, and the boxes that is in:
                 // a box the walk is inside of is no end of it.
                 let mut inside: BTreeSet<&str> = BTreeSet::new();
@@ -469,15 +447,6 @@ impl Map<'_, '_> {
                 Driven {
                     driver: driver.clone(),
                     shown,
-                    functions: walk
-                        .reached
-                        .iter()
-                        .chain(&walk.ends)
-                        .filter_map(|at| match at {
-                            At::Function(id) => Some(*id),
-                            At::Node(_) => None,
-                        })
-                        .collect(),
                     ends: walk
                         .ends
                         .iter()
@@ -493,36 +462,34 @@ impl Map<'_, '_> {
 }
 
 impl Driven {
-    /// The vocabulary with what the driver does not reach left out: the
-    /// top's nodes and each level's parts that it shows, each level's
-    /// parts closed up over those left out, and the lines between what
-    /// is left. Every node stays, placed or not, as each owns its code
+    /// The boxes with what the driver does not reach left out: the top's
+    /// nodes and each level's parts that it shows, each level's parts
+    /// closed up over those left out, and the lines between what is
+    /// left. Every node stays, placed or not, as each owns its code
     /// whoever drives.
-    pub(super) fn cut(&self, vocabulary: &Vocabulary) -> Vocabulary {
+    pub(super) fn cut(&self, all: &Boxes) -> Boxes {
         let shown = |id: &String| self.shown.contains(id);
-        let kept = |lines: &[vocabulary::Line]| -> Vec<vocabulary::Line> {
+        let kept = |lines: &[boxes::Line]| -> Vec<boxes::Line> {
             lines
                 .iter()
                 .filter(|line| shown(&line.from) && shown(&line.to))
                 .cloned()
                 .collect()
         };
-        let top = &vocabulary.top;
-        let levels = vocabulary
+        let top = &all.top;
+        let levels = all
             .levels
             .iter()
             .filter(|(opened, level)| shown(opened) && level.parts.keys().any(shown))
             .map(|(opened, level)| {
-                let mut level = layout::closed_up(vocabulary, level, &self.shown);
+                let mut level = layout::closed_up(all, level, &self.shown);
                 level.lines = kept(&level.lines);
                 (opened.clone(), level)
             })
             .collect();
-        Vocabulary {
-            says: vocabulary.says.clone(),
-            places: vocabulary.places.clone(),
-            nodes: vocabulary.nodes.clone(),
-            top: vocabulary::Top {
+        Boxes {
+            nodes: all.nodes.clone(),
+            top: boxes::Top {
                 center: top.center.clone(),
                 drivers: std::iter::once(&self.driver)
                     .chain(
@@ -537,8 +504,6 @@ impl Driven {
                 lines: kept(&top.lines),
             },
             levels,
-            states: BTreeMap::new(),
-            agreed: Vec::new(),
         }
     }
 }

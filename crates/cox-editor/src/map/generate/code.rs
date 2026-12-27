@@ -2,11 +2,10 @@
 //! what it is; each file's occurrences; and where in each file the
 //! functions, types and tests are, as spans of lines.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use prost::Message;
 
-use super::Sources;
 use super::conventions::{self, Language};
 use crate::scip::symbol::{self, Descriptor, Suffix, Symbol};
 use crate::scip::{Document, Encoding, Index, Span, SymbolInformation, kind, role};
@@ -26,13 +25,11 @@ pub(super) struct Code<'a> {
     pub documents: Vec<Doc<'a>>,
     pub symbols: Vec<Sym<'a>>,
     ids: HashMap<&'a str, SymbolId>,
-    /// The names of the project's own packages.
-    pub packages: BTreeSet<String>,
 }
 
 pub(super) struct Doc<'a> {
     pub path: &'a str,
-    /// Its lines, if its text could be read.
+    /// Its lines, if the index holds its text.
     pub lines: Vec<String>,
     pub language: Option<Language>,
     /// Whether the indexer that wrote it marks writes and imports by their
@@ -170,12 +167,12 @@ fn function_kind(kind: i32) -> bool {
     )
 }
 
-/// Whether `module` is `claim` or in it: its namespaces start with
-/// those of the claim, whichever of `/`, `.` and `:` parts them.
-pub(super) fn under(module: &str, claim: &str) -> bool {
-    module == claim
-        || (module.starts_with(claim)
-            && matches!(module.as_bytes()[claim.len()], b'/' | b'.' | b':'))
+/// Whether `module` is `outer` or in it: its namespaces start with
+/// those of `outer`, whichever of `/`, `.` and `:` parts them.
+pub(super) fn under(module: &str, outer: &str) -> bool {
+    module == outer
+        || (module.starts_with(outer)
+            && matches!(module.as_bytes()[outer.len()], b'/' | b'.' | b':'))
 }
 
 /// The parts of a module's id, as `cox/daemon` has `cox` and `daemon`.
@@ -183,48 +180,6 @@ pub(super) fn module_parts(module: &str) -> impl Iterator<Item = &str> {
     module
         .split(['/', '.', ':'])
         .filter(|part| !part.is_empty())
-}
-
-impl Sym<'_> {
-    /// The names it is known by, from its package down, as a rule names
-    /// it: its module's parts, then those of what it is in, and its own,
-    /// a method of an `impl` block of rust-analyzer's being its type's,
-    /// by the type's name without its parameters.
-    pub fn names(&self) -> Vec<&str> {
-        let mut names: Vec<&str> = module_parts(&self.module).collect();
-        let Some(parsed) = &self.parsed else {
-            return names;
-        };
-        let inner = &parsed.descriptors[namespaces(parsed).len()..];
-        let Some((last, before)) = inner.split_last() else {
-            return names;
-        };
-        let before = match conventions::impl_block(before) {
-            Some((block, type_name, _)) => {
-                names.extend(named(&before[..block]));
-                names.push(conventions::bare(type_name));
-                &[]
-            }
-            None => before,
-        };
-        names.extend(named(before));
-        names.extend(named(std::slice::from_ref(last)));
-        names
-    }
-}
-
-/// The names of `descriptors` a rule names a thing by: its types', its
-/// terms', its methods' and its macros'.
-fn named<'d>(descriptors: &'d [Descriptor<'_>]) -> impl Iterator<Item = &'d str> {
-    descriptors
-        .iter()
-        .filter(|descriptor| {
-            matches!(
-                descriptor.suffix,
-                Suffix::Type | Suffix::Term | Suffix::Method | Suffix::Macro
-            )
-        })
-        .map(|descriptor| descriptor.name.as_ref())
 }
 
 /// The namespaces a symbol's descriptors start with.
@@ -272,7 +227,7 @@ fn naming_targets<'s>(symbols: &'s [Sym<'_>]) -> HashSet<(&'s str, &'s str, &'s 
 }
 
 impl<'a> Code<'a> {
-    pub fn read(index: &'a Index, sources: &(impl Sources + ?Sized)) -> Self {
+    pub fn read(index: &'a Index) -> Self {
         let mut documents: Vec<&Document> = index.documents.iter().collect();
         // By path, and two of one path by all they hold, so that the order
         // the indexer wrote them in makes no difference.
@@ -285,7 +240,6 @@ impl<'a> Code<'a> {
             documents: Vec::new(),
             symbols: Vec::new(),
             ids: HashMap::new(),
-            packages: BTreeSet::new(),
         };
         for document in &documents {
             for information in &document.symbols {
@@ -318,7 +272,7 @@ impl<'a> Code<'a> {
                 .collect();
             code.documents.push(Doc {
                 path: &document.relative_path,
-                lines: lines(document, sources),
+                lines: lines(document),
                 language: None,
                 writes_by_role: false,
                 imports_by_role: false,
@@ -468,7 +422,6 @@ impl<'a> Code<'a> {
                 own.contains(&(manager.to_owned(), package.to_owned()))
             });
         }
-        self.packages = own.into_iter().map(|(_, package)| package).collect();
     }
 
     /// Finds in each document where its functions, types and tests are,
@@ -618,14 +571,13 @@ impl<'a> Code<'a> {
     }
 }
 
-/// A document's lines: its text in the index, or else its file's.
-fn lines(document: &Document, sources: &(impl Sources + ?Sized)) -> Vec<String> {
-    let text = if document.text.is_empty() {
-        sources.read(&document.relative_path)
-    } else {
-        Some(document.text.clone())
-    };
-    text.map_or_default(|text| text.split('\n').map(str::to_owned).collect())
+/// A document's lines, by its text in the index: none where it holds
+/// none.
+fn lines(document: &Document) -> Vec<String> {
+    if document.text.is_empty() {
+        return Vec::new();
+    }
+    document.text.split('\n').map(str::to_owned).collect()
 }
 
 /// Whether a symbol is a type of the code: a type, in namespaces and

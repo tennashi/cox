@@ -1,5 +1,5 @@
-//! The map generated from small indexes, built here as an indexer would
-//! write them, each file's text in it.
+//! What is generated from small indexes, built here as an indexer would
+//! write them, each file's text in it, and boxes placed here.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -7,8 +7,8 @@ use prost::Message;
 
 use super::text::{doc_of, sig_of};
 use super::*;
-use crate::map::generated::{CallKind, DriftKind, Slice};
-use crate::map::vocabulary::Effect;
+use crate::map::boxes::{Effect, Outer, Side};
+use crate::map::generated::{CallKind, Generated, Slice};
 use crate::scip::{Document, Occurrence, SymbolInformation, kind, role};
 
 /// A file of a project, and what an index says of it.
@@ -195,74 +195,187 @@ fn app() -> Index {
     index(&[server, store, glue, util])
 }
 
-const APP: &str = r#"{
-  "says": "A small app",
-  "nodes": {
-    "app": { "name": "App" },
-    "user": { "name": "User", "icon": "person", "kind": "outside" },
-    "server": { "name": "Server", "claims": ["app/server"] },
-    "store": { "name": "Store", "claims": ["app/store"] },
-    "glue": { "name": "Glue", "claims": ["app/server/glue"] },
-    "gone": { "name": "Gone", "claims": ["app/gone"] }
-  },
-  "top": { "center": "app", "left": ["user"], "lines": [{ "from": "user", "to": "app" }] },
-  "levels": {
-    "app": {
-      "box": [-400, -260, 800, 520],
-      "outer": { "user": ["left", 0] },
-      "parts": { "server": [-350, -200], "store": [100, -200], "glue": [-350, 100], "gone": [100, 100] },
-      "lines": [{ "from": "user", "to": "server", "both": true }]
+/// A part of the project that owns `files`.
+fn part(files: &[&str]) -> boxes::Node {
+    boxes::Node {
+        outside: false,
+        files: ids(files),
     }
-  },
-  "agreed": [
-    { "id": "unowned:app/util", "why": "Helpers every box uses." },
-    { "id": "claim-gone:app/old", "why": "Renamed." }
-  ]
-}"#;
-
-/// [`app`], as the vocabulary of a map told by hand is: each box owns
-/// files, the glue those of a folder, and one a file the index does not
-/// have; and every line is a person's.
-const APP_BY_HAND: &str = r#"{
-  "nodes": {
-    "app": { "name": "App", "lines": "hand" },
-    "user": { "name": "User", "kind": "outside", "lines": "hand" },
-    "server": { "name": "Server", "lines": "hand", "files": ["src/server.rs"] },
-    "store": { "name": "Store", "lines": "hand", "files": ["src/store.rs"] },
-    "glue": { "name": "Glue", "lines": "hand", "files": ["src/server"] },
-    "gone": { "name": "Gone", "lines": "hand", "files": ["src/gone.rs"] }
-  },
-  "top": { "center": "app", "left": ["user"], "lines": [{ "from": "user", "to": "app" }] },
-  "levels": {
-    "app": {
-      "box": [-400, -260, 800, 520],
-      "outer": { "user": ["left", 0] },
-      "parts": { "server": [-350, -200], "store": [100, -200], "glue": [-350, 100], "gone": [100, 100] },
-      "lines": [{ "from": "user", "to": "server", "both": true }]
-    }
-  }
-}"#;
-
-fn generated(vocabulary: &str, index: &Index) -> Generated {
-    generate(
-        index,
-        &Vocabulary::parse(vocabulary).unwrap(),
-        "",
-        &[],
-        &BTreeMap::new(),
-    )
 }
 
-fn drift_ids(map: &Generated) -> Vec<&str> {
-    map.drift.iter().map(|drift| drift.id.as_str()).collect()
+/// A person or a system around the project.
+fn outside() -> boxes::Node {
+    boxes::Node {
+        outside: true,
+        files: Vec::new(),
+    }
+}
+
+fn ids(ids: &[&str]) -> Vec<String> {
+    ids.iter().map(|id| (*id).to_owned()).collect()
+}
+
+/// `items`, each by its id.
+fn by_id<T: Clone>(items: &[(&str, T)]) -> BTreeMap<String, T> {
+    let items = items.iter();
+    items
+        .map(|(id, item)| ((*id).to_owned(), item.clone()))
+        .collect()
+}
+
+/// A line from `from` to `to`.
+fn line(from: &str, to: &str) -> boxes::Line {
+    boxes::Line {
+        from: from.to_owned(),
+        to: to.to_owned(),
+        both: false,
+        effect: None,
+    }
+}
+
+/// A line from `from` to `to`, drawn both ways.
+fn both(from: &str, to: &str) -> boxes::Line {
+    boxes::Line {
+        both: true,
+        ..line(from, to)
+    }
+}
+
+/// A line from `from` to `to` that does what cannot be taken back.
+fn for_good(from: &str, to: &str) -> boxes::Line {
+    boxes::Line {
+        effect: Some(Effect::Irreversible),
+        ..line(from, to)
+    }
+}
+
+/// Left of a level's box, `along` it.
+fn left(along: i32) -> Outer {
+    Outer(Side::Left, along)
+}
+
+/// Right of a level's box, `along` it.
+fn right(along: i32) -> Outer {
+    Outer(Side::Right, along)
+}
+
+/// A level whose box is at `area`, with `parts` inside it, `outer`
+/// beside it, and `lines`.
+fn level(
+    area: [i32; 4],
+    outer: &[(&str, Outer)],
+    parts: &[(&str, [i32; 2])],
+    lines: &[boxes::Line],
+) -> boxes::Level {
+    boxes::Level {
+        area,
+        outer: by_id(outer),
+        parts: by_id(parts),
+        lines: lines.to_vec(),
+    }
+}
+
+/// A top with `center` in the middle, those of `left` on its left, none
+/// of them a driver, and `lines`.
+fn top(center: &str, left: &[&str], lines: &[boxes::Line]) -> boxes::Top {
+    boxes::Top {
+        center: center.to_owned(),
+        drivers: Vec::new(),
+        left: ids(left),
+        right: Vec::new(),
+        lines: lines.to_vec(),
+    }
+}
+
+/// [`app`], as boxes: each owns files, the glue those of a folder, and
+/// one a file the index does not have.
+fn app_boxes() -> Boxes {
+    Boxes {
+        nodes: by_id(&[
+            ("app", part(&[])),
+            ("user", outside()),
+            ("server", part(&["src/server.rs"])),
+            ("store", part(&["src/store.rs"])),
+            ("glue", part(&["src/server"])),
+            ("gone", part(&["src/gone.rs"])),
+        ]),
+        top: top("app", &["user"], &[line("user", "app")]),
+        levels: by_id(&[(
+            "app",
+            level(
+                [-400, -260, 800, 520],
+                &[("user", left(0))],
+                &[
+                    ("server", [-350, -200]),
+                    ("store", [100, -200]),
+                    ("glue", [-350, 100]),
+                    ("gone", [100, 100]),
+                ],
+                &[both("user", "server")],
+            ),
+        )]),
+    }
+}
+
+/// What is generated of `boxes` and `index`, as a map with nothing else
+/// on it.
+fn generated(boxes: &Boxes, index: &Index) -> Generated {
+    generated_from(boxes, index, "")
+}
+
+/// The same, with the files of `boxes` from the folder `files_from`.
+fn generated_from(boxes: &Boxes, index: &Index, files_from: &str) -> Generated {
+    let found = generate(index, boxes, files_from);
+    Generated {
+        says: String::new(),
+        places: BTreeMap::new(),
+        nodes: found.nodes,
+        top: Top {
+            center: String::new(),
+            drivers: Vec::new(),
+            left: Vec::new(),
+            rows: BTreeMap::new(),
+            right: Vec::new(),
+            lines: Vec::new(),
+        },
+        levels: found.levels,
+        types: found.types,
+        drift: Vec::new(),
+        files: BTreeMap::new(),
+        slices: found.slices,
+        states: Vec::new(),
+    }
+}
+
+/// Boxes with one level, inside `center`, at `area`, of `parts`, each
+/// with the files it owns and where it sits.
+fn one_level(center: &str, area: [i32; 4], parts: &[(&str, &[&str], [i32; 2])]) -> Boxes {
+    let mut nodes = by_id(&[(center, part(&[]))]);
+    let mut placed = Vec::new();
+    for &(id, files, at) in parts {
+        nodes.insert(id.to_owned(), part(files));
+        placed.push((id, at));
+    }
+    Boxes {
+        nodes,
+        top: top(center, &[], &[]),
+        levels: by_id(&[(center, level(area, &[], &placed, &[]))]),
+    }
+}
+
+/// Boxes in no level: `app`, and each of `parts` with the files it owns.
+fn in_no_level(parts: &[(&str, &[&str])]) -> Boxes {
+    let mut boxes = one_level("app", [0, 0, 0, 0], &[]);
+    boxes.levels.clear();
+    for &(id, files) in parts {
+        boxes.nodes.insert(id.to_owned(), part(files));
+    }
+    boxes
 }
 
 #[test]
 fn a_library_target_rust_analyzer_names_is_no_module_another_is() {
-    let vocabulary = r#"{ "nodes": { "app": { "name": "App", "lines": "hand" },
-                                     "all": { "name": "All", "lines": "hand", "files": ["src"] } },
-                          "top": { "center": "app" },
-                          "levels": { "app": { "box": [0, 0, 400, 300], "parts": { "all": [0, 0] } } } }"#;
+    let boxes = one_level("app", [0, 0, 400, 300], &[("all", &["src"], [0, 0])]);
     let types = |symbols: &[&str]| -> Vec<String> {
         let mut file = File::new("src/lib.rs", "pub struct Thing;\n");
         for symbol in symbols {
@@ -271,7 +384,7 @@ fn a_library_target_rust_analyzer_names_is_no_module_another_is() {
         // A function of an `extern` block, which no release names a
         // target of.
         file.define(&rust("dlopen()."), kind::FUNCTION, 0, "Thing", (0, 0));
-        generated(vocabulary, &index(&[file]))
+        generated(&boxes, &index(&[file]))
             .types
             .into_keys()
             .collect()
@@ -302,7 +415,7 @@ fn a_library_target_rust_analyzer_names_is_no_module_another_is() {
 
 #[test]
 fn each_box_owns_the_types_of_the_files_it_claims() {
-    let map = generated(APP_BY_HAND, &app());
+    let map = generated(&app_boxes(), &app());
     let server = &map.types["app/server/Server"];
     assert_eq!(server.owner, "server");
     assert_eq!(server.kind, "struct");
@@ -337,27 +450,8 @@ fn each_box_owns_the_types_of_the_files_it_claims() {
 }
 
 #[test]
-fn each_file_a_box_owns_names_the_box() {
-    let map = generated(APP, &app());
-    let files: Vec<(&str, &str)> = map
-        .files
-        .iter()
-        .map(|(file, owner)| (file.as_str(), owner.as_str()))
-        .collect();
-    // The helper's file no box owns.
-    assert_eq!(
-        files,
-        [
-            ("src/server.rs", "server"),
-            ("src/server/glue.rs", "glue"),
-            ("src/store.rs", "store"),
-        ]
-    );
-}
-
-#[test]
 fn uses_and_calls_tell_where_a_member_is_named_and_written() {
-    let map = generated(APP_BY_HAND, &app());
+    let map = generated(&app_boxes(), &app());
     let server = &map.types["app/server/Server"];
     let put = &map.types["app/store/Store"].functions[0];
     assert_eq!(put.uses.len(), 1);
@@ -422,7 +516,7 @@ fn uses_and_calls_tell_where_a_member_is_named_and_written() {
 
 #[test]
 fn the_lines_inside_a_box_come_from_where_its_types_meet_the_boxes_around() {
-    let map = generated(APP_BY_HAND, &app());
+    let map = generated(&app_boxes(), &app());
     // Inside each box, a line from the type that names the other box, and
     // to the type the other box uses; the user's line, which no code
     // backs, goes on to the server's edge.
@@ -448,284 +542,12 @@ fn the_lines_inside_a_box_come_from_where_its_types_meet_the_boxes_around() {
     assert!(!map.levels.contains_key("glue"));
 }
 
-#[test]
-fn the_drift_is_where_the_vocabulary_and_the_code_disagree() {
-    let map = generated(APP, &app());
-    assert_eq!(
-        drift_ids(&map),
-        [
-            "claim-gone:app/gone",
-            "no-types:glue",
-            "unowned:app/util",
-            "agreed-stale:claim-gone:app/old",
-        ]
-    );
-    let kinds: Vec<DriftKind> = map.drift.iter().map(|drift| drift.kind).collect();
-    assert_eq!(
-        kinds,
-        [
-            DriftKind::ClaimGone,
-            DriftKind::NoTypes,
-            DriftKind::Unowned,
-            DriftKind::AgreedStale
-        ]
-    );
-    assert_eq!(map.drift[0].nodes, ["gone"]);
-    assert_eq!(
-        map.drift[1].text,
-        "Glue owns no types of its own, only functions of Server"
-    );
-    assert_eq!(map.drift[2].nodes, ["server"]);
-    assert_eq!(map.drift[2].count, Some(20));
-    assert_eq!(
-        map.drift[2].agreed.as_deref(),
-        Some("Helpers every box uses.")
-    );
-    assert_eq!(map.drift[3].agreed, None);
-}
-
-#[test]
-fn code_that_meets_where_no_level_shows_both_boxes_is_drift() {
-    let vocabulary = APP.replace(r#", "store": [100, -200]"#, "");
-    let map = generated(&vocabulary, &app());
-    let undrawn = map
-        .drift
-        .iter()
-        .find(|drift| drift.kind == DriftKind::Undrawn)
-        .unwrap();
-    assert_eq!(undrawn.id, "undrawn:server|store");
-    assert_eq!(undrawn.count, Some(2));
-    let sites: Vec<(&str, usize, &str)> = undrawn
-        .at
-        .iter()
-        .map(|site| (site.file.as_str(), site.line, site.within.as_str()))
-        .collect();
-    assert_eq!(
-        sites,
-        [
-            ("src/server.rs", 9, "Server::run"),
-            ("src/server.rs", 4, "")
-        ]
-    );
-    // A box with no place has no level of its types, though it has them.
-    assert!(!map.levels.contains_key("store"));
-    assert!(map.types.contains_key("app/store/Store"));
-}
-
-/// [`app`]'s server, and its store in a box of its own, `group`, which
-/// keeps its lines as `lines` says, and holds a line as `line` writes it;
-/// the group's level shows the server around it, as `at` writes it.
-fn grouped(lines: &str, line: &str, at: &str) -> String {
-    format!(
-        r#"{{
-          "nodes": {{
-            "app": {{ "name": "App" }},
-            "server": {{ "name": "Server", "claims": ["app/server"] }},
-            "group": {{ "name": "Group", "lines": "{lines}" }},
-            "store": {{ "name": "Store", "claims": ["app/store"] }}
-          }},
-          "top": {{ "center": "app" }},
-          "levels": {{
-            "app": {{
-              "box": [0, 0, 800, 500],
-              "parts": {{ "server": [0, 0], "group": [300, 0] }},
-              "lines": [{line}]
-            }},
-            "group": {{
-              "box": [0, 0, 800, 500],
-              "at": {{ {at} }},
-              "parts": {{ "store": [300, 0] }}
-            }}
-          }},
-          "agreed": [{{ "id": "unowned:app/util", "why": "Helpers." }}]
-        }}"#
-    )
-}
-
-const SERVER_AT: &str = r#""server": [0, 0]"#;
-
-/// The drift of `map` not agreed on.
-fn open_drift(map: &Generated) -> Vec<&str> {
-    map.drift
-        .iter()
-        .filter(|drift| drift.agreed.is_none())
-        .map(|drift| drift.id.as_str())
-        .collect()
-}
-
 fn line_ends(map: &Generated, level: &str) -> Vec<(String, String, bool)> {
     map.levels[level]
         .lines
         .iter()
         .map(|line| (line.from.clone(), line.to.clone(), line.weak))
         .collect()
-}
-
-#[test]
-fn a_box_drawn_closed_stands_for_the_boxes_inside_it() {
-    let map = generated(&grouped("generated", "", SERVER_AT), &app());
-    let line = |from: &str, to: &str| (from.to_owned(), to.to_owned(), false);
-    // Where the group is closed, its line is the store's, as often.
-    assert_eq!(line_ends(&map, "app"), [line("server", "group")]);
-    assert_eq!(line_ends(&map, "group"), [line("server", "store")]);
-    let edges: Vec<(&str, &str, usize)> = map
-        .edges
-        .iter()
-        .map(|edge| (edge.a.as_str(), edge.b.as_str(), edge.count))
-        .collect();
-    assert_eq!(edges, [("group", "server", 2), ("server", "store", 2)]);
-    // Inside the server, the field that names the store names the group.
-    assert_eq!(
-        line_ends(&map, "server"),
-        [line("app/server/Server", "group")]
-    );
-    assert!(map.levels["store"].parts.contains_key("app/store/Store"));
-    assert_eq!(open_drift(&map), Vec::<&str>::new());
-}
-
-#[test]
-fn a_box_that_keeps_its_lines_by_hand_keeps_those_of_the_boxes_inside_it() {
-    // Inside the group, where the server is around, the code gives the
-    // line; where the group is closed, a person does.
-    let map = generated(&grouped("hand", "", SERVER_AT), &app());
-    assert_eq!(map.levels["app"].lines, []);
-    assert_eq!(line_ends(&map, "group")[0].1, "store");
-    assert_eq!(open_drift(&map), Vec::<&str>::new());
-    // Where the group's level places none around it, the map places the
-    // server there, and the code gives the line all the same.
-    let map = generated(&grouped("hand", "", ""), &app());
-    assert_eq!(line_ends(&map, "group")[0].1, "store");
-    assert_eq!(open_drift(&map), Vec::<&str>::new());
-    let map = generated(
-        &grouped("hand", r#"{ "from": "server", "to": "group" }"#, ""),
-        &app(),
-    );
-    assert_eq!(map.levels["app"].lines.len(), 1);
-    assert_eq!(open_drift(&map), Vec::<&str>::new());
-}
-
-/// The ends of the lines of `map`'s levels that a person placed which
-/// the level shows nowhere, as its level and the end: the page has
-/// nowhere to draw such a line to.
-fn ends_nowhere(map: &Generated) -> Vec<(&str, &str)> {
-    let mut nowhere = Vec::new();
-    for (opened, level) in map.levels.iter().filter(|(_, level)| level.area.is_some()) {
-        for end in level.lines.iter().flat_map(|line| [&line.from, &line.to]) {
-            if end != opened
-                && !level.parts.contains_key(end)
-                && !level.at.contains_key(end)
-                && !level.outer.contains_key(end)
-                && !level.frames.contains_key(end)
-            {
-                nowhere.push((opened.as_str(), end.as_str()));
-            }
-        }
-    }
-    nowhere
-}
-
-#[test]
-fn a_level_shows_around_its_box_what_its_lines_reach_that_no_one_placed() {
-    let project = app();
-    // The group's level places none around it: the code's line from the
-    // server, beside the group in the level above, still goes to the
-    // store, and the server sits left of the group's box, as it does of
-    // the group there.
-    let map = generated(&grouped("generated", "", ""), &project);
-    let level = &map.levels["group"];
-    assert_eq!(line_ways(&map, "group"), [("server", "store", false)]);
-    let [x, y] = level.at["server"];
-    assert!(x + 216 <= 0, "{x}");
-    assert!((0..500).contains(&y), "{y}");
-    // Inside the store, its type's line goes on to the server.
-    assert_eq!(
-        line_ways(&map, "store"),
-        [("server", "app/store/Store", false)]
-    );
-    assert_eq!(ends_nowhere(&map), []);
-
-    // So does an end of a line a person drew: the admin, on the left of
-    // the top, sits left of the box, clear of the server.
-    let to_store = r#"{ "from": "admin", "to": "store" }"#;
-    let map = generated(&people("", "", to_store), &project);
-    let level = &map.levels["group"];
-    let (admin, server) = (level.at["admin"], level.at["server"]);
-    assert!(admin[0] + 248 <= 0, "{admin:?}");
-    assert!((admin[1] - server[1]).abs() >= 60, "{admin:?} {server:?}");
-    assert_eq!(ends_nowhere(&map), []);
-
-    // Where a person places the server, they say what the level shows
-    // around it: the code's lines go to the server alone, and the admin,
-    // which their line still reaches, sits past where they placed it.
-    let map = generated(&people("", r#""server": [-300, 0]"#, to_store), &project);
-    let level = &map.levels["group"];
-    assert_eq!(level.at["server"], [-300, 0]);
-    assert!(level.at["admin"][0] + 248 <= -300, "{:?}", level.at);
-    assert_eq!(ends_nowhere(&map), []);
-}
-
-#[test]
-fn a_level_that_places_nothing_around_its_box_opens_where_the_box_sits_above() {
-    // The server's name is longer than its card: the card is as wide as
-    // any, and the page fits the name to it.
-    let vocabulary =
-        people("", "", "").replace(r#""Server""#, r#""The server that answers everyone""#);
-    let map = generated(&vocabulary, &app());
-    let level = &map.levels["group"];
-    // The group's box grows from the middle of its card, at [300, 0] in
-    // the level above, by 292 to each side and 222 up and down: the level
-    // above stays around it, its box's edge grown as much, the server and
-    // the people left of the card further left, the admin, below it,
-    // further down; the admin, though no line of the group reaches it.
-    assert_eq!(level.area, Some([0, 0, 800, 500]));
-    assert_eq!(level.parts["store"], [300, 0]);
-    assert_eq!(level.frames["app"], [-300, 0, 1384, 944]);
-    assert_eq!(level.at["server"], [-300, 222]);
-    assert_eq!(level.at["user"], [-698, 222]);
-    assert_eq!(level.at["admin"], [-698, 644]);
-    assert!(!level.at.contains_key("group"));
-    assert_eq!(ends_nowhere(&map), []);
-    assert_eq!(open_drift(&map), Vec::<&str>::new());
-}
-
-/// [`app`]'s server, and its store in a box of its own, `group`, which
-/// keeps its lines by hand, among a user and an admin: the user's line
-/// goes to the server; the admin's to the app, and on as `admin` writes
-/// it; the group's level shows those around it that `at` places, and the
-/// lines `lines` writes.
-fn people(admin: &str, at: &str, lines: &str) -> String {
-    format!(
-        r#"{{
-          "nodes": {{
-            "app": {{ "name": "App" }},
-            "user": {{ "name": "User", "kind": "outside" }},
-            "admin": {{ "name": "Admin", "kind": "outside" }},
-            "server": {{ "name": "Server", "claims": ["app/server"] }},
-            "group": {{ "name": "Group", "lines": "hand" }},
-            "store": {{ "name": "Store", "claims": ["app/store"] }}
-          }},
-          "top": {{
-            "center": "app",
-            "left": ["user", "admin"],
-            "lines": [{{ "from": "user", "to": "app", "both": true }}, {{ "from": "admin", "to": "app" }}]
-          }},
-          "levels": {{
-            "app": {{
-              "box": [0, 0, 800, 500],
-              "outer": {{ "user": ["left", 0], "admin": ["left", 200] }},
-              "parts": {{ "server": [0, 0], "group": [300, 0] }},
-              "lines": [{{ "from": "user", "to": "server", "both": true }}{admin}]
-            }},
-            "group": {{
-              "box": [0, 0, 800, 500],
-              "at": {{ {at} }},
-              "parts": {{ "store": [300, 0] }},
-              "lines": [{lines}]
-            }}
-          }},
-          "agreed": [{{ "id": "unowned:app/util", "why": "Helpers." }}]
-        }}"#
-    )
 }
 
 /// The lines of `level`, as `from`, `to` and whether both ways.
@@ -738,53 +560,79 @@ fn line_ways<'m>(map: &'m Generated, level: &str) -> Vec<(&'m str, &'m str, bool
 }
 
 /// [`app`]'s server, and its store in a box of its own, `group`, among
-/// a user, an admin and a mail service, every line a person's: the
-/// user's goes to the server, which mails what cannot be taken back; the
-/// admin's to the group. The group's level shows beside it what `outer`
-/// writes, and has the lines `lines` writes.
-fn people_by_hand(outer: &str, lines: &str) -> String {
-    format!(
-        r#"{{
-          "nodes": {{
-            "app": {{ "name": "App", "lines": "hand" }},
-            "user": {{ "name": "User", "kind": "outside", "lines": "hand" }},
-            "admin": {{ "name": "Admin", "kind": "outside", "lines": "hand" }},
-            "mail": {{ "name": "Mail", "kind": "outside", "lines": "hand" }},
-            "server": {{ "name": "Server", "lines": "hand", "files": ["src/server.rs"] }},
-            "group": {{ "name": "Group", "lines": "hand" }},
-            "store": {{ "name": "Store", "lines": "hand", "files": ["src/store.rs"] }}
-          }},
-          "top": {{
-            "center": "app",
-            "left": ["user", "admin"],
-            "right": ["mail"],
-            "lines": [{{ "from": "user", "to": "app", "both": true }}, {{ "from": "admin", "to": "app" }},
-                      {{ "from": "app", "to": "mail", "effect": "irreversible" }}]
-          }},
-          "levels": {{
-            "app": {{
-              "box": [0, 0, 800, 500],
-              "outer": {{ "user": ["left", 0], "admin": ["left", 200], "mail": ["right", 0] }},
-              "parts": {{ "server": [0, 0], "group": [300, 0] }},
-              "lines": [{{ "from": "user", "to": "server", "both": true }},
-                        {{ "from": "admin", "to": "group" }},
-                        {{ "from": "server", "to": "mail", "effect": "irreversible" }}]
-            }},
-            "group": {{
-              "box": [0, 0, 800, 500],
-              "outer": {{ {outer} }},
-              "parts": {{ "store": [300, 0] }},
-              "lines": [{lines}]
-            }}
-          }}
-        }}"#
-    )
+/// a user, an admin and a mail service: the user's line goes to the
+/// server, which mails what cannot be taken back; the admin's to the
+/// group. The group's level shows beside it what `outer` says, and has
+/// `lines`.
+fn people(outer: &[(&str, Outer)], lines: &[boxes::Line]) -> Boxes {
+    Boxes {
+        nodes: by_id(&[
+            ("app", part(&[])),
+            ("user", outside()),
+            ("admin", outside()),
+            ("mail", outside()),
+            ("server", part(&["src/server.rs"])),
+            ("group", part(&[])),
+            ("store", part(&["src/store.rs"])),
+        ]),
+        top: boxes::Top {
+            right: ids(&["mail"]),
+            ..top(
+                "app",
+                &["user", "admin"],
+                &[
+                    both("user", "app"),
+                    line("admin", "app"),
+                    for_good("app", "mail"),
+                ],
+            )
+        },
+        levels: by_id(&[
+            (
+                "app",
+                level(
+                    [0, 0, 800, 500],
+                    &[("user", left(0)), ("admin", left(200)), ("mail", right(0))],
+                    &[("server", [0, 0]), ("group", [300, 0])],
+                    &[
+                        both("user", "server"),
+                        line("admin", "group"),
+                        for_good("server", "mail"),
+                    ],
+                ),
+            ),
+            (
+                "group",
+                level([0, 0, 800, 500], outer, &[("store", [300, 0])], lines),
+            ),
+        ]),
+    }
+}
+
+#[test]
+fn a_level_that_says_nothing_beside_its_box_opens_where_the_box_sits_above() {
+    let (boxes, index) = (people(&[], &[]), app());
+    let code = Code::read(&index);
+    let placed = layout::place(&Map::new(&code, &boxes, ""));
+    let level = &placed.levels["group"];
+    // The group's box grows from the middle of its card, at [300, 0] in
+    // the level above, by 292 to each side and 222 up and down: the level
+    // above stays around it, its box's edge grown as much, the server and
+    // the people left of the card further left, the admin, below it,
+    // further down; the admin, though no line of the group reaches it.
+    assert_eq!(level.area, Some([0, 0, 800, 500]));
+    assert_eq!(level.parts["store"], [300, 0]);
+    assert_eq!(level.frames["app"], [-300, 0, 1384, 944]);
+    assert_eq!(level.at["server"], [-300, 222]);
+    assert_eq!(level.at["user"], [-698, 222]);
+    assert_eq!(level.at["admin"], [-698, 644]);
+    assert!(!level.at.contains_key("group"));
 }
 
 #[test]
 fn a_box_opened_keeps_the_lines_a_person_drew_to_it() {
     let project = app();
-    let map = generated(&people_by_hand("", ""), &project);
+    let map = generated(&people(&[], &[]), &project);
     // The server opens on its types, which no code ties to the user or
     // to the mail: their lines go to its edge, as they were drawn, both
     // ways or with what cannot be taken back. Its type names the store,
@@ -813,72 +661,32 @@ fn a_box_opened_keeps_the_lines_a_person_drew_to_it() {
     // the store, goes on to the store's edge as the store opens, and the
     // server, which that level does not show, has no line to its type.
     let map = generated(
-        &people_by_hand(
-            r#""admin": ["left", 0]"#,
-            r#"{ "from": "admin", "to": "store" }"#,
-        ),
+        &people(&[("admin", left(0))], &[line("admin", "store")]),
         &project,
     );
     assert_eq!(line_ways(&map, "store"), [("admin", "store", false)]);
 }
 
 #[test]
-fn a_box_opened_keeps_the_lines_of_its_code_its_types_do_not_draw() {
-    // `a`'s free function calls `b`'s, which neither box's types do.
-    let mut a = File::new("src/a.rs", "pub struct A {}\npub fn go() {\n    b::f();\n}");
-    a.define(&rust("a/A#"), kind::STRUCT, 0, "A", (0, 0));
-    a.define(&rust("a/go()."), kind::FUNCTION, 1, "go", (1, 3));
-    a.refer(&rust("b/f()."), 2, "f");
-    let mut b = File::new("src/b.rs", "pub struct B {}\npub fn f() {}");
-    b.define(&rust("b/B#"), kind::STRUCT, 0, "B", (0, 0));
-    b.define(&rust("b/f()."), kind::FUNCTION, 1, "f", (1, 1));
-    let vocabulary = r#"{
-      "nodes": { "app": { "name": "App" },
-                 "a": { "name": "A", "claims": ["app/a"] },
-                 "b": { "name": "B", "claims": ["app/b"] } },
-      "top": { "center": "app" },
-      "levels": { "app": { "box": [0, 0, 800, 500], "parts": { "a": [0, 0], "b": [300, 0] } } }
-    }"#;
-    let map = generated(vocabulary, &index(&[a, b]));
-    assert_eq!(line_ways(&map, "app"), [("a", "b", false)]);
-    // Inside either, the line goes to the edge of the box opened.
-    assert_eq!(line_ways(&map, "a"), [("a", "b", false)]);
-    assert_eq!(line_ways(&map, "b"), [("a", "b", false)]);
-}
-
-#[test]
-fn a_box_that_stays_closed_shows_no_types_but_keeps_its_lines() {
-    let vocabulary = APP.replace(
-        r#""claims": ["app/store"] }"#,
-        r#""claims": ["app/store"], "open": false }"#,
-    );
-    let map = generated(&vocabulary, &app());
-    assert!(!map.types.contains_key("app/store/Store"));
-    assert!(!map.levels.contains_key("store"));
-    assert_eq!(map.edges[0].count, 2);
-    assert_eq!(map.types["app/server/Server"].fields[0].to, ["store"]);
-}
-
-#[test]
-fn the_same_index_and_vocabulary_give_the_same_bytes() {
+fn the_same_index_and_boxes_give_the_same_bytes() {
     let project = app();
-    let first = serde_json::to_vec(&generated(APP_BY_HAND, &project)).unwrap();
+    let first = serde_json::to_vec(&generated(&app_boxes(), &project)).unwrap();
     assert_eq!(
-        serde_json::to_vec(&generated(APP_BY_HAND, &project)).unwrap(),
+        serde_json::to_vec(&generated(&app_boxes(), &project)).unwrap(),
         first
     );
     // Nor does the order the indexer wrote its files in matter.
     let mut index = app();
     index.documents.reverse();
     assert_eq!(
-        serde_json::to_vec(&generated(APP_BY_HAND, &index)).unwrap(),
+        serde_json::to_vec(&generated(&app_boxes(), &index)).unwrap(),
         first
     );
 }
 
 #[test]
 fn the_outline_is_the_map_without_its_types_details() {
-    let map = generated(APP_BY_HAND, &app());
+    let map = generated(&app_boxes(), &app());
     let mut whole = serde_json::to_value(&map).unwrap();
     for ty in whole["types"].as_object_mut().unwrap().values_mut() {
         for detail in ["doc", "fields", "functions", "uses"] {
@@ -886,7 +694,7 @@ fn the_outline_is_the_map_without_its_types_details() {
         }
     }
     assert_eq!(serde_json::to_value(map.outline()).unwrap(), whole);
-    let driven = generated(DRIVEN_BY_HAND, &driven());
+    let driven = generated(&driven_boxes(), &driven());
     assert!(serde_json::to_value(driven.outline()).unwrap()["slices"].is_array());
 }
 
@@ -929,7 +737,7 @@ fn a_types_detail_is_the_type_and_what_the_other_types_fields_it_uses_name() {
     store.define(&rust("store/Store#inner."), kind::FIELD, 1, "inner", (1, 1));
     store.refer(&rust("store/Inner#"), 1, "Inner");
     store.define(&rust("store/Inner#"), kind::STRUCT, 3, "Inner", (3, 3));
-    let map = generated(APP_BY_HAND, &index(&[server, store]));
+    let map = generated(&app_boxes(), &index(&[server, store]));
 
     let detail = map.detail("app/server/Server").unwrap();
     assert_eq!(detail.ty, &map.types["app/server/Server"]);
@@ -941,97 +749,6 @@ fn a_types_detail_is_the_type_and_what_the_other_types_fields_it_uses_name() {
     );
     assert!(map.detail("app/store/Store").unwrap().to.is_empty());
     assert_eq!(map.detail("app/server/Nothing"), None);
-}
-
-/// Boxes `a` to `d`, each a module with a function that calls the
-/// others' as often as `calls` says, from the first to the second.
-fn meeting(calls: &[(&str, &str, usize)]) -> Index {
-    let files = ["a", "b", "c", "d", "x", "y", "z"].map(|module| {
-        let mut file = File::new(&format!("src/{module}.rs"), "pub fn f() {");
-        let mut called = Vec::new();
-        for &(from, to, count) in calls.iter().filter(|(from, _, _)| *from == module) {
-            for _ in 0..count {
-                file.lines.push(format!("    {to}::f();"));
-                called.push((file.lines.len() - 1, to, from));
-            }
-        }
-        file.lines.push("}".to_owned());
-        let end = file.lines.len() - 1;
-        file.define(
-            &rust(&format!("{module}/f().")),
-            kind::FUNCTION,
-            0,
-            "f",
-            (0, end),
-        );
-        for (line, to, _) in called {
-            file.refer(&rust(&format!("{to}/f().")), line, "f");
-        }
-        file
-    });
-    index(&files)
-}
-
-/// A vocabulary of the boxes of [`meeting`], those in `parts` placed in
-/// a level, and those in `at` around it.
-fn boxes(parts: &str, at: &str) -> String {
-    let nodes: Vec<String> = ["a", "b", "c", "d", "x", "y", "z"]
-        .iter()
-        .map(|id| format!(r#""{id}": {{ "name": "{id}", "claims": ["app/{id}"] }}"#))
-        .collect();
-    format!(
-        r#"{{ "nodes": {{ "app": {{ "name": "App" }}, {} }},
-             "top": {{ "center": "app" }},
-             "levels": {{ "app": {{ "box": [0, 0, 1000, 600], "at": {{ {at} }}, "parts": {{ {parts} }} }} }} }}"#,
-        nodes.join(", ")
-    )
-}
-
-#[test]
-fn a_box_keeps_its_two_heaviest_lines_and_the_rest_are_weak() {
-    let project = meeting(&[
-        ("a", "b", 5),
-        ("b", "a", 2),
-        ("a", "c", 4),
-        ("b", "c", 3),
-        ("b", "d", 2),
-        ("a", "d", 1),
-        ("c", "d", 1),
-    ]);
-    let vocabulary = boxes(
-        r#""a": [0, 0], "b": [300, 0], "c": [0, 200], "d": [300, 200]"#,
-        "",
-    );
-    let map = generated(&vocabulary, &project);
-    let lines: Vec<(&str, &str, bool, bool)> = map.levels["app"]
-        .lines
-        .iter()
-        .map(|line| (line.from.as_str(), line.to.as_str(), line.both, line.weak))
-        .collect();
-    assert_eq!(
-        lines,
-        [
-            ("a", "b", true, false),
-            ("a", "c", false, false),
-            ("a", "d", false, false),
-            ("b", "c", false, false),
-            ("b", "d", false, false),
-            ("c", "d", false, true),
-        ]
-    );
-}
-
-#[test]
-fn boxes_swap_places_only_to_shorten_their_lines() {
-    let project = meeting(&[("x", "y", 10)]);
-    let around = r#""x": [0, 0]"#;
-    let map = generated(&boxes(r#""z": [300, 0], "y": [600, 0]"#, around), &project);
-    let parts = &map.levels["app"].parts;
-    assert_eq!((parts["y"], parts["z"]), ([300, 0], [600, 0]));
-    assert_eq!(map.levels["app"].lines[0].from, "x");
-    let map = generated(&boxes(r#""y": [300, 0], "z": [600, 0]"#, around), &project);
-    let parts = &map.levels["app"].parts;
-    assert_eq!((parts["y"], parts["z"]), ([300, 0], [600, 0]));
 }
 
 /// A package of Go, `example.com/m/pkg`, whose files are in `pkg` in
@@ -1057,35 +774,23 @@ fn go_package(within: &str) -> Index {
     index(&[a, b])
 }
 
-/// A vocabulary of [`go_package`] whose box `bee` owns `pkg/b.go`, and
-/// `web` a folder the code does not have.
-const GO_FILES: &str = r#"{
-  "nodes": {
-    "m": { "name": "M" },
-    "pkg": { "name": "Package", "claims": ["example.com/m/pkg"] },
-    "bee": { "name": "B's file", "files": ["pkg/b.go"] },
-    "web": { "name": "Web", "files": ["web/"] }
-  },
-  "top": { "center": "m" },
-  "levels": { "m": { "box": [0, 0, 600, 400], "parts": { "pkg": [0, 0], "bee": [300, 0], "web": [0, 200] } } }
-}"#;
-
-/// A vocabulary of [`go_package`] told by hand, whose boxes own a file
-/// of the package each, and `web` a folder the code does not have.
-const GO_BY_HAND: &str = r#"{
-  "nodes": {
-    "m": { "name": "M", "lines": "hand" },
-    "pkg": { "name": "Package", "lines": "hand", "files": ["pkg/a.go"] },
-    "bee": { "name": "B's file", "lines": "hand", "files": ["pkg/b.go"] },
-    "web": { "name": "Web", "lines": "hand", "files": ["web"] }
-  },
-  "top": { "center": "m" },
-  "levels": { "m": { "box": [0, 0, 600, 400], "parts": { "pkg": [0, 0], "bee": [300, 0], "web": [0, 200] } } }
-}"#;
+/// [`go_package`], as boxes that own a file of the package each, and
+/// `web`, which owns a folder the code does not have.
+fn go_boxes() -> Boxes {
+    one_level(
+        "m",
+        [0, 0, 600, 400],
+        &[
+            ("pkg", &["pkg/a.go"], [0, 0]),
+            ("bee", &["pkg/b.go"], [300, 0]),
+            ("web", &["web"], [0, 200]),
+        ],
+    )
+}
 
 #[test]
 fn a_box_can_own_files_where_a_package_is_the_smallest_module() {
-    let map = generated(GO_BY_HAND, &go_package(""));
+    let map = generated(&go_boxes(), &go_package(""));
     assert_eq!(map.types["example.com/m/pkg/A"].owner, "pkg");
     assert_eq!(map.types["example.com/m/pkg/B"].owner, "bee");
     assert!(map.types["example.com/m/pkg/B"].fields[0].uses[0].writes);
@@ -1105,13 +810,12 @@ fn shown_in_level<'m>(map: &'m Generated, opened: &str) -> Vec<&'m str> {
 }
 
 #[test]
-fn a_repositorys_map_claims_files_from_the_repositorys_folder() {
+fn a_repositorys_boxes_own_files_from_the_repositorys_folder() {
     // The project's index has the repository's files under its folder;
     // the repository's map names them from the repository's.
     let index = go_package("directories/m/");
-    let vocabulary = Vocabulary::parse(GO_BY_HAND).unwrap();
-    let none = BTreeMap::new();
-    let map = generate(&index, &vocabulary, "directories/m/", &[], &none);
+    let boxes = go_boxes();
+    let map = generated_from(&boxes, &index, "directories/m/");
     assert_eq!(map.types["example.com/m/pkg/B"].owner, "bee");
     // The file a type is in is the project's, by its path from its
     // folder, as what changed in it is.
@@ -1119,75 +823,14 @@ fn a_repositorys_map_claims_files_from_the_repositorys_folder() {
         map.types["example.com/m/pkg/B"].file,
         "directories/m/pkg/b.go"
     );
-    // From the project's folder, the claims are of no file there is: no
-    // box owns the package's types, so the map has none.
-    let map = generate(&index, &vocabulary, "", &[], &none);
+    // From the project's folder, the boxes own no file there is: none
+    // owns the package's types, so the map has none.
+    let map = generated_from(&boxes, &index, "");
     assert_eq!(map.types, BTreeMap::new());
-    // Nor is a file of another folder claimed from the repository's.
+    // Nor is a file of another folder owned from the repository's.
     let index = go_package("directories/other/");
-    let map = generate(&index, &vocabulary, "directories/m/", &[], &none);
+    let map = generated_from(&boxes, &index, "directories/m/");
     assert_eq!(map.types, BTreeMap::new());
-}
-
-#[test]
-fn a_claim_of_a_file_no_indexer_reads_is_of_a_file_the_code_has() {
-    // The commit has scripts and a workflow, which are in no index.
-    let index = go_package("directories/m/");
-    let vocabulary = GO_FILES.replace(
-        r#""files": ["web/"]"#,
-        r#""files": ["web/", "scripts", ".github/workflows/ci.yml", "docs"]"#,
-    );
-    let vocabulary = Vocabulary::parse(&vocabulary).unwrap();
-    let tracked = [
-        "directories/m/.github/workflows/ci.yml",
-        "directories/m/scripts/deploy.sh",
-        "directories/m/scripts-old/run.sh",
-        "directories/other/docs/a.md",
-        "directories/other/web/index.html",
-    ]
-    .map(str::to_owned);
-    let map = generate(
-        &index,
-        &vocabulary,
-        "directories/m/",
-        &tracked,
-        &BTreeMap::new(),
-    );
-    // What no commit has is gone still, as is a file of another folder.
-    assert_eq!(drift_ids(&map), ["claim-gone:docs", "claim-gone:web/"]);
-    // A file of the index is there with none of them told.
-    assert_eq!(map.files["directories/m/pkg/b.go"], "bee");
-}
-
-#[test]
-fn the_projects_folder_gives_no_file_outside_it() {
-    let root = crate::scratch::Folder::new();
-    std::fs::create_dir_all(root.join("src")).unwrap();
-    std::fs::write(root.join("src/a.rs"), "fn a() {}").unwrap();
-    let elsewhere = crate::scratch::Folder::new();
-    std::fs::write(elsewhere.join("secret"), "kept").unwrap();
-    assert_eq!(
-        Sources::read(&*root, "src/a.rs").as_deref(),
-        Some("fn a() {}")
-    );
-    assert_eq!(
-        Sources::read(&*root, "src/../src/a.rs").as_deref(),
-        Some("fn a() {}")
-    );
-    assert_eq!(Sources::read(&*root, "../secret"), None);
-    assert_eq!(
-        Sources::read(&*root, &elsewhere.join("secret").to_string_lossy()),
-        None
-    );
-    // A link in the project to a file out of it reads as no file; one to a
-    // file in it, as that file.
-    std::os::unix::fs::symlink(elsewhere.join("secret"), root.join("src/out")).unwrap();
-    std::os::unix::fs::symlink(root.join("src/a.rs"), root.join("src/in")).unwrap();
-    assert_eq!(Sources::read(&*root, "src/out"), None);
-    assert_eq!(
-        Sources::read(&*root, "src/in").as_deref(),
-        Some("fn a() {}")
-    );
 }
 
 #[test]
@@ -1251,13 +894,8 @@ fn members_of_one_name_keep_their_own_uses() {
     t.define(&java("T#call()."), kind::METHOD, 3, "call", (3, 6));
     t.refer(&java("T#m()."), 4, "m");
     t.refer(&java("T#m(+1)."), 5, "m");
-    let vocabulary = r#"{
-      "nodes": { "app": { "name": "App", "lines": "hand" },
-                 "x": { "name": "X", "lines": "hand", "files": ["src/x.rs"] },
-                 "shop": { "name": "Shop", "lines": "hand", "files": ["shop"] } },
-      "top": { "center": "app" }
-    }"#;
-    let map = generated(vocabulary, &index(&[x, t]));
+    let boxes = in_no_level(&[("x", &["src/x.rs"]), ("shop", &["shop"])]);
+    let map = generated(&boxes, &index(&[x, t]));
     let uses = |ty: &str| -> Vec<(String, Vec<usize>)> {
         map.types[ty]
             .functions
@@ -1367,16 +1005,16 @@ fn each_indexer_of_a_mixed_index_marks_imports_and_writes_its_own_way() {
     main.refer_as(&ts("main.ts", "Panel#n."), 5, "n", role::WRITE_ACCESS);
     let mut log = File::new("web/log.ts", "export class Log {}");
     log.define(&ts("log.ts", "Log#"), kind::CLASS, 0, "Log", (0, 0));
-    let vocabulary = r#"{
-      "nodes": { "app": { "name": "App", "lines": "hand" },
-                 "server": { "name": "Server", "lines": "hand", "files": ["src/server.rs"] },
-                 "store": { "name": "Store", "lines": "hand", "files": ["src/store.rs"] },
-                 "web": { "name": "Web", "lines": "hand", "files": ["web"] } },
-      "top": { "center": "app" },
-      "levels": { "app": { "box": [0, 0, 800, 500],
-                           "parts": { "server": [0, 0], "store": [300, 0], "web": [0, 200] } } }
-    }"#;
-    let map = generated(vocabulary, &index(&[server, store, main, log]));
+    let boxes = one_level(
+        "app",
+        [0, 0, 800, 500],
+        &[
+            ("server", &["src/server.rs"], [0, 0]),
+            ("store", &["src/store.rs"], [300, 0]),
+            ("web", &["web"], [0, 200]),
+        ],
+    );
+    let map = generated(&boxes, &index(&[server, store, main, log]));
     let uses = |ty: &str| -> Vec<(&str, usize, &str)> {
         map.types[ty]
             .uses
@@ -1415,10 +1053,8 @@ fn a_broken_range_in_the_index_neither_hangs_nor_panics() {
     a.refer(&rust("a/B#"), 1, "B");
     a.define(&rust("a/B#"), kind::STRUCT, 3, "B", (3, 3));
     a.define(&rust("a/f()."), kind::FUNCTION, 4, "f", (4, 1));
-    let vocabulary = r#"{ "nodes": { "app": { "name": "App", "lines": "hand" },
-                                     "a": { "name": "A", "lines": "hand", "files": ["src/a.rs"] } },
-                          "top": { "center": "app" } }"#;
-    let map = generated(vocabulary, &index(&[a]));
+    let boxes = in_no_level(&[("a", &["src/a.rs"])]);
+    let map = generated(&boxes, &index(&[a]));
     assert_eq!(map.types["app/a/A"].fields[0].to, ["app/a/B"]);
 }
 
@@ -1436,12 +1072,9 @@ fn documents_of_one_path_give_the_same_map_in_either_order() {
         );
         file
     };
-    let vocabulary = r#"{ "nodes": { "app": { "name": "App", "lines": "hand" },
-                                     "a": { "name": "A", "lines": "hand", "files": ["src/a.rs"] } },
-                          "top": { "center": "app" } }"#;
-    let one = serde_json::to_vec(&generated(vocabulary, &index(&[file("A"), file("B")]))).unwrap();
-    let other =
-        serde_json::to_vec(&generated(vocabulary, &index(&[file("B"), file("A")]))).unwrap();
+    let boxes = in_no_level(&[("a", &["src/a.rs"])]);
+    let one = serde_json::to_vec(&generated(&boxes, &index(&[file("A"), file("B")]))).unwrap();
+    let other = serde_json::to_vec(&generated(&boxes, &index(&[file("B"), file("A")]))).unwrap();
     assert_eq!(one, other);
 }
 
@@ -1479,16 +1112,16 @@ fn sides() -> Index {
 #[test]
 fn types_inside_a_box_sit_apart_and_toward_the_boxes_they_name() {
     let project = sides();
-    let vocabulary = r#"{
-      "nodes": { "app": { "name": "App", "lines": "hand" },
-                 "west": { "name": "West", "lines": "hand", "files": ["src/west.rs"] },
-                 "mid": { "name": "Mid", "lines": "hand", "files": ["src/mid.rs"] },
-                 "east": { "name": "East", "lines": "hand", "files": ["src/east.rs"] } },
-      "top": { "center": "app" },
-      "levels": { "app": { "box": [-900, -300, 1800, 600],
-                           "parts": { "west": [-800, 0], "mid": [0, 0], "east": [800, 0] } } }
-    }"#;
-    let map = generated(vocabulary, &project);
+    let boxes = one_level(
+        "app",
+        [-900, -300, 1800, 600],
+        &[
+            ("west", &["src/west.rs"], [-800, 0]),
+            ("mid", &["src/mid.rs"], [0, 0]),
+            ("east", &["src/east.rs"], [800, 0]),
+        ],
+    );
+    let map = generated(&boxes, &project);
     let level = &map.levels["mid"];
     let [width, height] = level.size.unwrap();
     let parts: Vec<(&str, [i32; 2])> = level
@@ -1509,7 +1142,7 @@ fn types_inside_a_box_sit_apart_and_toward_the_boxes_they_name() {
     let all: Vec<i32> = parts.iter().map(|&(_, [x, _])| x).collect();
     assert_eq!(x("app/mid/West"), *all.iter().min().unwrap());
     assert!(x("app/mid/West") < x("app/mid/East"));
-    assert_eq!(generated(vocabulary, &project), map);
+    assert_eq!(generated(&boxes, &project), map);
 }
 
 /// The x of the type of `mid` named `name`, inside `mid`'s level of `map`.
@@ -1519,21 +1152,23 @@ fn x_in_mid(map: &Generated, name: &str) -> i32 {
 
 #[test]
 fn types_sit_toward_a_box_where_coming_in_from_the_left_seats_it() {
-    // A person placed `mid` first, and `east` and `west` right of it, in
-    // that order; the user, left of the top, comes in at `east`.
-    let vocabulary = r#"{
-      "nodes": { "app": { "name": "App", "lines": "hand" },
-                 "user": { "name": "User", "kind": "outside", "lines": "hand" },
-                 "west": { "name": "West", "lines": "hand", "files": ["src/west.rs"] },
-                 "mid": { "name": "Mid", "lines": "hand", "files": ["src/mid.rs"] },
-                 "east": { "name": "East", "lines": "hand", "files": ["src/east.rs"] } },
-      "top": { "center": "app", "left": ["user"], "lines": [{ "from": "user", "to": "app" }] },
-      "levels": { "app": { "box": [-100, -300, 2000, 600],
-                           "outer": { "user": ["left", 0] },
-                           "parts": { "mid": [0, 0], "east": [800, 0], "west": [1600, 0] },
-                           "lines": [{ "from": "user", "to": "east" }] } }
-    }"#;
-    let map = generated(vocabulary, &sides());
+    // `mid` is placed first, and `east` and `west` right of it, in that
+    // order; the user, left of the top, comes in at `east`.
+    let mut boxes = one_level(
+        "app",
+        [-100, -300, 2000, 600],
+        &[
+            ("mid", &["src/mid.rs"], [0, 0]),
+            ("east", &["src/east.rs"], [800, 0]),
+            ("west", &["src/west.rs"], [1600, 0]),
+        ],
+    );
+    boxes.nodes.insert("user".to_owned(), outside());
+    boxes.top = top("app", &["user"], &[line("user", "app")]);
+    let app = boxes.levels.get_mut("app").unwrap();
+    app.outer = by_id(&[("user", left(0))]);
+    app.lines = vec![line("user", "east")];
+    let map = generated(&boxes, &sides());
     // So `east` takes the place furthest left, and `mid` the next: the
     // type that names `east` sits left of the one that names `west`.
     assert_eq!(
@@ -1547,27 +1182,21 @@ fn types_sit_toward_a_box_where_coming_in_from_the_left_seats_it() {
 }
 
 /// [`sides`], with `mid` in a box of its own, `group`, between `west`
-/// and `east`; the group's level shows beside it what `beside` writes,
-/// and has the lines `lines` writes.
-fn sides_grouped(beside: &str, lines: &str) -> String {
-    format!(
-        r#"{{
-          "nodes": {{ "app": {{ "name": "App", "lines": "hand" }},
-                     "west": {{ "name": "West", "lines": "hand", "files": ["src/west.rs"] }},
-                     "group": {{ "name": "Group", "lines": "hand" }},
-                     "mid": {{ "name": "Mid", "lines": "hand", "files": ["src/mid.rs"] }},
-                     "east": {{ "name": "East", "lines": "hand", "files": ["src/east.rs"] }} }},
-          "top": {{ "center": "app" }},
-          "levels": {{
-            "app": {{ "box": [-100, -300, 1400, 600],
-                     "parts": {{ "west": [0, 0], "group": [400, 0], "east": [800, 0] }} }},
-            "group": {{ "box": [0, 0, 600, 400],
-                       "outer": {{ {beside} }},
-                       "parts": {{ "mid": [100, 100] }},
-                       "lines": [{lines}] }}
-          }}
-        }}"#
-    )
+/// and `east`; the group's level shows `beside` it, and has `lines`.
+fn sides_grouped(beside: &[(&str, Outer)], lines: &[boxes::Line]) -> Boxes {
+    let mut boxes = one_level(
+        "app",
+        [-100, -300, 1400, 600],
+        &[
+            ("west", &["src/west.rs"], [0, 0]),
+            ("group", &[], [400, 0]),
+            ("east", &["src/east.rs"], [800, 0]),
+        ],
+    );
+    boxes.nodes.insert("mid".to_owned(), part(&["src/mid.rs"]));
+    let group = level([0, 0, 600, 400], beside, &[("mid", [100, 100])], lines);
+    boxes.levels.insert("group".to_owned(), group);
+    boxes
 }
 
 #[test]
@@ -1576,7 +1205,7 @@ fn types_in_a_level_that_places_nothing_around_it_sit_toward_the_boxes_above() {
     // stays around it, `west` left of where the group sits there and
     // `east` right of it, and the types of `mid` are wired to them, and
     // sit toward them.
-    let map = generated(&sides_grouped("", ""), &sides());
+    let map = generated(&sides_grouped(&[], &[]), &sides());
     assert_eq!(
         line_ways(&map, "mid"),
         [
@@ -1594,10 +1223,7 @@ fn types_in_a_level_that_tells_what_is_beside_it_are_wired_to_that_alone() {
     // the edge of `mid` as it opens, and no type of `mid` is wired to a
     // box, so they sit as those wired to nothing do, in name order.
     let map = generated(
-        &sides_grouped(
-            r#""east": ["left", 0]"#,
-            r#"{ "from": "mid", "to": "east" }"#,
-        ),
+        &sides_grouped(&[("east", left(0))], &[line("mid", "east")]),
         &sides(),
     );
     assert_eq!(line_ways(&map, "mid"), [("mid", "east", false)]);
@@ -1636,10 +1262,10 @@ fn holder_and(loose: &[&str]) -> Index {
     index(&[mid])
 }
 
-const MID: &str = r#"{ "nodes": { "app": { "name": "App", "lines": "hand" },
-                                  "mid": { "name": "Mid", "lines": "hand", "files": ["src/mid.rs"] } },
-                       "top": { "center": "app" },
-                       "levels": { "app": { "box": [0, 0, 600, 400], "parts": { "mid": [0, 0] } } } }"#;
+/// A box `mid`, which owns `src/mid.rs`, alone in the level of `app`.
+fn mid() -> Boxes {
+    one_level("app", [0, 0, 600, 400], &[("mid", &["src/mid.rs"], [0, 0])])
+}
 
 #[test]
 fn types_end_where_no_trade_of_cells_shortens_their_lines() {
@@ -1716,7 +1342,7 @@ fn types_end_where_no_trade_of_cells_shortens_their_lines() {
 #[test]
 fn types_wired_to_nothing_follow_the_others_apart_in_name_order() {
     let map = generated(
-        MID,
+        &mid(),
         &holder_and(&["Zebra", "Mango", "Apple", "Lime", "Fig"]),
     );
     let level = &map.levels["mid"];
@@ -1745,7 +1371,7 @@ fn types_wired_to_nothing_follow_the_others_apart_in_name_order() {
     assert!(rows[0] - wired_bottom > rows[1] - rows[0]);
     assert_eq!(
         generated(
-            MID,
+            &mid(),
             &holder_and(&["Zebra", "Mango", "Apple", "Lime", "Fig"])
         ),
         map
@@ -1854,7 +1480,7 @@ fn handlers() -> Index {
 
 #[test]
 fn a_type_a_function_names_gets_a_line_drawn_while_an_end_is_chosen() {
-    let map = generated(MID, &handlers());
+    let map = generated(&mid(), &handlers());
     let line =
         |from: &str, to: &str, weak| (format!("app/mid/{from}"), format!("app/mid/{to}"), weak);
     // The field's line is always drawn, and is the only one between its
@@ -1982,20 +1608,13 @@ fn a_map_generates_from_what_real_indexers_wrote() {
         }
         index
     };
-    let vocabulary = |file: &str| {
-        format!(
-            r#"{{ "nodes": {{ "shop": {{ "name": "Shop", "lines": "hand" }},
-                             "cart": {{ "name": "Cart", "lines": "hand", "files": ["{file}"] }} }},
-                 "top": {{ "center": "shop" }},
-                 "levels": {{ "shop": {{ "box": [0, 0, 400, 300], "parts": {{ "cart": [0, 0] }} }} }} }}"#
-        )
-    };
+    let boxes = |file: &str| one_level("shop", [0, 0, 400, 300], &[("cart", &[file], [0, 0])]);
     let go = generated(
-        &vocabulary(fixtures::GO_FILE.0),
+        &boxes(fixtures::GO_FILE.0),
         &with_text(fixtures::GO_INDEX, fixtures::GO_FILE),
     );
     let rust = generated(
-        &vocabulary(fixtures::RUST_FILE.0),
+        &boxes(fixtures::RUST_FILE.0),
         &with_text(fixtures::RUST_INDEX, fixtures::RUST_FILE),
     );
     for (map, cart, add) in [
@@ -2030,9 +1649,6 @@ fn a_map_generates_from_what_real_indexers_wrote() {
         "Puts an item in the cart."
     );
 }
-
-mod rules;
-mod states;
 
 /// An app two drivers start: a screen, whose view draws by the core and
 /// a helper; a tool, which runs the core and draws the view; the core,
@@ -2127,66 +1743,51 @@ fn driven() -> Index {
     index(&[ui, core, util, tool, extra])
 }
 
-const DRIVEN: &str = r#"{
-  "nodes": {
-    "app": { "name": "App" },
-    "user": { "name": "User", "kind": "outside" },
-    "admin": { "name": "Admin", "kind": "outside" },
-    "db": { "name": "Database", "kind": "outside" },
-    "ui": { "name": "Screen", "claims": ["app/ui"] },
-    "core": { "name": "Core", "claims": ["app/core"] },
-    "util": { "name": "Helpers", "claims": ["app/util"] },
-    "tool": { "name": "Tool", "claims": ["app/tool"], "lines": "hand" },
-    "extra": { "name": "Extra", "claims": ["app/extra"] }
-  },
-  "top": {
-    "center": "app", "drivers": ["user", "admin"], "right": ["db"],
-    "lines": [{ "from": "user", "to": "app" }, { "from": "admin", "to": "app" },
-              { "from": "app", "to": "db", "both": true }]
-  },
-  "levels": {
-    "app": {
-      "box": [0, 0, 1080, 420],
-      "outer": { "user": ["left", 80], "admin": ["left", 280], "db": ["right", 180] },
-      "parts": { "ui": [60, 80], "core": [380, 80], "util": [700, 80],
-                 "tool": [60, 280], "extra": [380, 280] },
-      "lines": [{ "from": "user", "to": "ui" }, { "from": "admin", "to": "tool" },
-                { "from": "core", "to": "db", "both": true },
-                { "from": "tool", "to": "extra", "stops": true }]
+/// [`driven`], as boxes: each owns a file, the user comes in at the
+/// screen and the admin at the tool, and the core keeps the database.
+fn driven_boxes() -> Boxes {
+    Boxes {
+        nodes: by_id(&[
+            ("app", part(&[])),
+            ("user", outside()),
+            ("admin", outside()),
+            ("db", outside()),
+            ("ui", part(&["src/ui.rs"])),
+            ("core", part(&["src/core.rs"])),
+            ("util", part(&["src/util.rs"])),
+            ("tool", part(&["src/tool.rs"])),
+            ("extra", part(&["src/extra.rs"])),
+        ]),
+        top: boxes::Top {
+            drivers: ids(&["user", "admin"]),
+            right: ids(&["db"]),
+            ..top(
+                "app",
+                &[],
+                &[line("user", "app"), line("admin", "app"), both("app", "db")],
+            )
+        },
+        levels: by_id(&[(
+            "app",
+            level(
+                [0, 0, 1080, 420],
+                &[("user", left(80)), ("admin", left(280)), ("db", right(180))],
+                &[
+                    ("ui", [60, 80]),
+                    ("core", [380, 80]),
+                    ("util", [700, 80]),
+                    ("tool", [60, 280]),
+                    ("extra", [380, 280]),
+                ],
+                &[
+                    line("user", "ui"),
+                    line("admin", "tool"),
+                    both("core", "db"),
+                ],
+            ),
+        )]),
     }
-  }
-}"#;
-
-/// [`driven`], as the vocabulary of a map told by hand is: each box owns
-/// a file, every line is a person's, and none stops where it ends.
-const DRIVEN_BY_HAND: &str = r#"{
-  "nodes": {
-    "app": { "name": "App", "lines": "hand" },
-    "user": { "name": "User", "kind": "outside", "lines": "hand" },
-    "admin": { "name": "Admin", "kind": "outside", "lines": "hand" },
-    "db": { "name": "Database", "kind": "outside", "lines": "hand" },
-    "ui": { "name": "Screen", "lines": "hand", "files": ["src/ui.rs"] },
-    "core": { "name": "Core", "lines": "hand", "files": ["src/core.rs"] },
-    "util": { "name": "Helpers", "lines": "hand", "files": ["src/util.rs"] },
-    "tool": { "name": "Tool", "lines": "hand", "files": ["src/tool.rs"] },
-    "extra": { "name": "Extra", "lines": "hand", "files": ["src/extra.rs"] }
-  },
-  "top": {
-    "center": "app", "drivers": ["user", "admin"], "right": ["db"],
-    "lines": [{ "from": "user", "to": "app" }, { "from": "admin", "to": "app" },
-              { "from": "app", "to": "db", "both": true }]
-  },
-  "levels": {
-    "app": {
-      "box": [0, 0, 1080, 420],
-      "outer": { "user": ["left", 80], "admin": ["left", 280], "db": ["right", 180] },
-      "parts": { "ui": [60, 80], "core": [380, 80], "util": [700, 80],
-                 "tool": [60, 280], "extra": [380, 280] },
-      "lines": [{ "from": "user", "to": "ui" }, { "from": "admin", "to": "tool" },
-                { "from": "core", "to": "db", "both": true }]
-    }
-  }
-}"#;
+}
 
 /// The slice of `map` that `driver` sets working.
 fn slice<'m>(map: &'m Generated, driver: &str) -> &'m Slice {
@@ -2208,7 +1809,7 @@ fn shown_in<'m>(slice: &'m Slice, opened: &str) -> Vec<&'m str> {
 
 #[test]
 fn a_driver_sets_working_what_its_lines_and_the_code_reach_from_it() {
-    let map = generated(DRIVEN_BY_HAND, &driven());
+    let map = generated(&driven_boxes(), &driven());
     assert_eq!(
         map.slices
             .iter()
@@ -2258,13 +1859,9 @@ fn a_driver_sets_working_what_its_lines_and_the_code_reach_from_it() {
     assert_eq!(admin.own, ["app/tool/Tool"]);
 
     // The whole map is as it is with no drivers named.
-    let whole = generated(
-        &DRIVEN_BY_HAND.replace(
-            r#""drivers": ["user", "admin"]"#,
-            r#""left": ["user", "admin"]"#,
-        ),
-        &driven(),
-    );
+    let mut undriven = driven_boxes();
+    undriven.top.left = std::mem::take(&mut undriven.top.drivers);
+    let whole = generated(&undriven, &driven());
     assert_eq!(whole.slices, []);
     assert_eq!(whole.levels, map.levels);
     assert_eq!(whole.types, map.types);
@@ -2276,15 +1873,13 @@ fn a_driver_sets_working_what_its_lines_and_the_code_reach_from_it() {
 fn a_line_is_followed_from_the_end_that_starts_it() {
     // Drawn both ways, the line to the database still starts at the
     // core: turned around, nothing a driver reaches starts it.
-    let turned = DRIVEN_BY_HAND
-        .replace(
-            r#"{ "from": "core", "to": "db", "both": true }"#,
-            r#"{ "from": "db", "to": "core", "both": true }"#,
-        )
-        .replace(
-            r#"{ "from": "app", "to": "db", "both": true }"#,
-            r#"{ "from": "db", "to": "app", "both": true }"#,
-        );
+    let mut turned = driven_boxes();
+    let app = turned.levels.get_mut("app").unwrap();
+    for line in turned.top.lines.iter_mut().chain(&mut app.lines) {
+        if line.to == "db" {
+            std::mem::swap(&mut line.from, &mut line.to);
+        }
+    }
     let map = generated(&turned, &driven());
     for driver in ["user", "admin"] {
         let slice = slice(&map, driver);
@@ -2295,7 +1890,7 @@ fn a_line_is_followed_from_the_end_that_starts_it() {
 
 #[test]
 fn the_types_of_a_slice_are_placed_alone_where_it_leaves_some_out() {
-    let map = generated(DRIVEN_BY_HAND, &driven());
+    let map = generated(&driven_boxes(), &driven());
     let (user, admin) = (slice(&map, "user"), slice(&map, "admin"));
     // Inside a box, the types a driver reaches are laid out alone.
     let whole = &map.levels["util"];
@@ -2337,48 +1932,6 @@ fn the_types_of_a_slice_are_placed_alone_where_it_leaves_some_out() {
             assert!(there.contains(&line.to), "{}: {}", slice.driver, line.to);
         }
     }
-}
-
-#[test]
-fn what_those_on_the_left_come_in_at_sits_in_the_left_column() {
-    // The person placed the screen, where the user comes in, at the far
-    // end of the first row.
-    let far = DRIVEN
-        .replace(r#""ui": [60, 80]"#, r#""ui": [700, 80]"#)
-        .replace(r#""util": [700, 80]"#, r#""util": [60, 80]"#);
-    let map = generated(&far, &driven());
-    let at = |level: &Level, id: &str| level.parts[id];
-    // Drawn whole, each driver's way in is in the left column, in the
-    // drivers' order, and every place is still taken once.
-    let whole = &map.levels["app"];
-    assert_eq!(at(whole, "ui"), [60, 80]);
-    assert_eq!(at(whole, "tool"), [60, 280]);
-    assert_eq!(
-        whole.parts.values().copied().collect::<BTreeSet<_>>(),
-        [[60, 80], [380, 80], [700, 80], [60, 280], [380, 280]].into()
-    );
-    // So it is in each driver's slice, closed up over what it leaves out.
-    assert_eq!(at(&slice(&map, "user").levels["app"], "ui"), [60, 80]);
-    // The admin's slice shows the screen too, as an end: there the tool
-    // is first, and the rest keep the places of the first row and the
-    // start of the next.
-    let admin = &slice(&map, "admin").levels["app"];
-    assert_eq!(at(admin, "tool"), [60, 80]);
-    assert_eq!(
-        admin.parts.values().copied().collect::<BTreeSet<_>>(),
-        [[60, 80], [380, 80], [700, 80], [60, 280]].into()
-    );
-}
-
-#[test]
-fn a_driver_a_level_places_on_another_side_pulls_nothing_to_the_left() {
-    let above = DRIVEN
-        .replace(r#""ui": [60, 80]"#, r#""ui": [700, 80]"#)
-        .replace(r#""util": [700, 80]"#, r#""util": [60, 80]"#)
-        .replace(r#""user": ["left", 80]"#, r#""user": ["top", 700]"#);
-    let map = generated(&above, &driven());
-    // The admin's way in is the only one, so it is first.
-    assert_eq!(map.levels["app"].parts["tool"], [60, 80]);
 }
 
 #[test]
@@ -2446,26 +1999,18 @@ fn the_types_of_a_slice_sit_toward_the_boxes_where_the_slice_places_them() {
     door.refer(&rust("desk/enter()."), 3, "enter");
     let mut attic = File::new("src/attic.rs", "pub struct Dust {}");
     attic.define(&rust("attic/Dust#"), kind::STRUCT, 0, "Dust", (0, 0));
-    let vocabulary = r#"{
-      "nodes": {
-        "app": { "name": "App", "lines": "hand" },
-        "user": { "name": "User", "kind": "outside", "lines": "hand" },
-        "door": { "name": "Door", "lines": "hand", "files": ["src/door.rs"] },
-        "attic": { "name": "Attic", "lines": "hand", "files": ["src/attic.rs"] },
-        "desk": { "name": "Desk", "lines": "hand", "files": ["src/desk.rs"] },
-        "stock": { "name": "Stock", "lines": "hand", "files": ["src/stock.rs"] }
-      },
-      "top": { "center": "app", "drivers": ["user"], "lines": [{ "from": "user", "to": "app" }] },
-      "levels": {
-        "app": {
-          "box": [0, 0, 760, 420],
-          "outer": { "user": ["left", 80] },
-          "parts": { "door": [60, 80], "attic": [380, 80], "desk": [60, 280], "stock": [380, 280] },
-          "lines": [{ "from": "user", "to": "door" }]
-        }
-      }
-    }"#;
-    let map = generated(vocabulary, &index(&[desk, stock, door, attic]));
+    let mut boxes = one_level(
+        "app",
+        [0, 0, 760, 420],
+        &[
+            ("door", &["src/door.rs"], [60, 80]),
+            ("attic", &["src/attic.rs"], [380, 80]),
+            ("desk", &["src/desk.rs"], [60, 280]),
+            ("stock", &["src/stock.rs"], [380, 280]),
+        ],
+    );
+    driven_by(&mut boxes, "user", 80, "door");
+    let map = generated(&boxes, &index(&[desk, stock, door, attic]));
     let x = |level: &Level, name: &str| level.parts[&format!("app/desk/{name}")][0];
     // Drawn whole, the stock is right of the desk: the back, which names
     // it, sits right of the front.
@@ -2482,46 +2027,56 @@ fn the_types_of_a_slice_sit_toward_the_boxes_where_the_slice_places_them() {
     assert!(x(cut, "Back") < x(cut, "Front"));
 }
 
+/// Has `driver`, a node outside, drive `boxes`, left of the center's
+/// level `along` its box: its line goes to the center, and on to
+/// `way_in` there.
+fn driven_by(boxes: &mut Boxes, driver: &str, along: i32, way_in: &str) {
+    boxes.nodes.insert(driver.to_owned(), outside());
+    boxes.top.drivers.push(driver.to_owned());
+    boxes.top.lines.push(line(driver, &boxes.top.center));
+    let center = boxes.levels.get_mut(&boxes.top.center).unwrap();
+    center.outer.insert(driver.to_owned(), left(along));
+    center.lines.push(line(driver, way_in));
+}
+
 /// The app of [`driven`] with the screen and the core inside one box,
-/// `inner`, which the user comes in at by `way_in`, and whose level has
-/// the lines `inside`, and shows `beside` its box what they reach; the
-/// line to the database leaves `inner`.
-fn grouped_drivers(way_in: &str, beside: &str, inside: &str) -> String {
-    format!(
-        r#"{{
-          "nodes": {{
-            "app": {{ "name": "App", "lines": "hand" }},
-            "user": {{ "name": "User", "kind": "outside", "lines": "hand" }},
-            "db": {{ "name": "Database", "kind": "outside", "lines": "hand" }},
-            "inner": {{ "name": "Inner", "lines": "hand" }},
-            "ui": {{ "name": "Screen", "lines": "hand", "files": ["src/ui.rs"] }},
-            "core": {{ "name": "Core", "lines": "hand", "files": ["src/core.rs"] }},
-            "util": {{ "name": "Helpers", "lines": "hand", "files": ["src/util.rs"] }}
-          }},
-          "top": {{ "center": "app", "drivers": ["user"], "right": ["db"],
-                   "lines": [{{ "from": "user", "to": "app" }}, {{ "from": "app", "to": "db" }}] }},
-          "levels": {{
-            "app": {{
-              "box": [0, 0, 760, 220],
-              "outer": {{ "user": ["left", 80], "db": ["right", 80] }},
-              "parts": {{ "inner": [60, 80], "util": [380, 80] }},
-              "lines": [{{ "from": "user", "to": {way_in} }}, {{ "from": "inner", "to": "db" }}]
-            }},
-            "inner": {{
-              "box": [0, 0, 760, 220],
-              "outer": {{ {beside} }},
-              "parts": {{ "ui": [60, 80], "core": [380, 80] }},
-              "lines": [{inside}]
-            }}
-          }}
-        }}"#
-    )
+/// `inner`, which the user comes in at, and whose level has the lines
+/// `inside`, and shows `beside` its box what they reach; the line to the
+/// database leaves `inner`.
+fn grouped_drivers(beside: &[(&str, Outer)], inside: &[boxes::Line]) -> Boxes {
+    let mut boxes = one_level(
+        "app",
+        [0, 0, 760, 220],
+        &[
+            ("inner", &[], [60, 80]),
+            ("util", &["src/util.rs"], [380, 80]),
+        ],
+    );
+    driven_by(&mut boxes, "user", 80, "inner");
+    boxes.nodes.extend(by_id(&[
+        ("db", outside()),
+        ("ui", part(&["src/ui.rs"])),
+        ("core", part(&["src/core.rs"])),
+    ]));
+    boxes.top.right = ids(&["db"]);
+    boxes.top.lines.push(line("app", "db"));
+    let app = boxes.levels.get_mut("app").unwrap();
+    app.outer.insert("db".to_owned(), right(80));
+    app.lines.push(line("inner", "db"));
+    let inner = level(
+        [0, 0, 760, 220],
+        beside,
+        &[("ui", [60, 80]), ("core", [380, 80])],
+        inside,
+    );
+    boxes.levels.insert("inner".to_owned(), inner);
+    boxes
 }
 
 #[test]
 fn a_line_that_leaves_a_box_of_boxes_is_the_parts_the_level_inside_draws_it_on_from() {
-    let reaches_db = |way_in: &str, beside: &str, inside: &str| {
-        let map = generated(&grouped_drivers(way_in, beside, inside), &driven());
+    let reaches_db = |beside: &[(&str, Outer)], inside: &[boxes::Line]| {
+        let map = generated(&grouped_drivers(beside, inside), &driven());
         let user = slice(&map, "user");
         // Whichever way, the code leads from the screen to the core.
         assert_eq!(shown_in(user, "inner"), ["core", "ui"]);
@@ -2529,19 +2084,14 @@ fn a_line_that_leaves_a_box_of_boxes_is_the_parts_the_level_inside_draws_it_on_f
     };
     // The user comes in at the screen alone: the line that leaves the
     // box around it is no part's, so nothing the user reaches starts it.
-    assert!(!reaches_db(
-        r#""inner""#,
-        r#""user": ["left", 0]"#,
-        r#"{ "from": "user", "to": "ui" }"#
-    ));
+    assert!(!reaches_db(&[("user", left(0))], &[line("user", "ui")]));
     // Drawn on from the core, it is the core's, which the code comes to.
     assert!(reaches_db(
-        r#""inner""#,
-        r#""user": ["left", 0], "db": ["left", 0]"#,
-        r#"{ "from": "user", "to": "ui" }, { "from": "core", "to": "db" }"#
+        &[("user", left(0)), ("db", left(0))],
+        &[line("user", "ui"), line("core", "db")]
     ));
     // And a user who comes in at all of the box starts all its lines.
-    assert!(reaches_db(r#""inner""#, "", ""));
+    assert!(reaches_db(&[], &[]));
 }
 
 #[test]
@@ -2549,28 +2099,28 @@ fn the_types_of_a_node_no_level_places_have_no_level_and_are_found_from_what_use
     // The box `inner` opens on boxes, and owns the screen's code too, as
     // what those share: a node of its own, which no level places, owns
     // that.
-    let vocabulary = r#"{
-      "nodes": {
-        "app": { "name": "App", "lines": "hand" },
-        "admin": { "name": "Admin", "kind": "outside", "lines": "hand" },
-        "tool": { "name": "Tool", "lines": "hand", "files": ["src/tool.rs"] },
-        "inner": { "name": "Inner", "lines": "hand" },
-        "inner:code": { "name": "inner:code", "lines": "hand", "files": ["src/ui.rs"] },
-        "core": { "name": "Core", "lines": "hand", "files": ["src/core.rs"] },
-        "util": { "name": "Helpers", "lines": "hand", "files": ["src/util.rs"] }
-      },
-      "top": { "center": "app", "drivers": ["admin"], "lines": [{ "from": "admin", "to": "app" }] },
-      "levels": {
-        "app": {
-          "box": [0, 0, 760, 220],
-          "outer": { "admin": ["left", 80] },
-          "parts": { "tool": [60, 80], "inner": [380, 80] },
-          "lines": [{ "from": "admin", "to": "tool" }]
-        },
-        "inner": { "box": [0, 0, 760, 220], "parts": { "core": [60, 80], "util": [380, 80] } }
-      }
-    }"#;
-    let map = generated(vocabulary, &driven());
+    let mut boxes = one_level(
+        "app",
+        [0, 0, 760, 220],
+        &[
+            ("tool", &["src/tool.rs"], [60, 80]),
+            ("inner", &[], [380, 80]),
+        ],
+    );
+    driven_by(&mut boxes, "admin", 80, "tool");
+    boxes.nodes.extend(by_id(&[
+        ("inner:code", part(&["src/ui.rs"])),
+        ("core", part(&["src/core.rs"])),
+        ("util", part(&["src/util.rs"])),
+    ]));
+    let inner = level(
+        [0, 0, 760, 220],
+        &[],
+        &[("core", [60, 80]), ("util", [380, 80])],
+        &[],
+    );
+    boxes.levels.insert("inner".to_owned(), inner);
+    let map = generated(&boxes, &driven());
     // The view is that node's, and what uses it tells of it: the tool,
     // which draws it.
     let view = &map.types["app/ui/View"];
@@ -2587,13 +2137,14 @@ fn the_types_of_a_node_no_level_places_have_no_level_and_are_found_from_what_use
             .any(|level| level.parts.contains_key("app/ui/View"))
     };
     assert!(!map.levels.contains_key("inner:code"));
-    assert_eq!(map.levels["inner"].size, None);
+    assert!(!map.levels.contains_key("inner"));
     assert!(!placed(&map.levels));
     // The admin's walk goes on through it all the same, to the core it
     // works by and, through the helper it calls, to the type that names;
     // the slice counts the types it places, and not the view.
     let admin = slice(&map, "admin");
     assert!(!placed(&admin.levels));
+    assert_eq!(admin.levels["inner"].size, None);
     assert_eq!(shown_in(admin, "inner"), ["core", "util"]);
     assert_eq!(shown_in(admin, "util"), ["app/util/Aux"]);
     assert_eq!((admin.boxes, admin.types), (4, 4));
@@ -2666,21 +2217,16 @@ fn ts_shop() -> Index {
 
 #[test]
 fn a_constant_whose_value_is_a_function_is_a_function_of_no_type() {
-    let vocabulary = r#"{
-      "nodes": {
-        "shop": { "name": "Shop", "lines": "hand" },
-        "staff": { "name": "Staff", "kind": "outside", "lines": "hand" },
-        "kernel": { "name": "Kernel", "lines": "hand", "files": ["src/kernel"] },
-        "log": { "name": "Log", "lines": "hand", "files": ["src/log"] }
-      },
-      "top": { "center": "shop", "drivers": ["staff"], "lines": [{ "from": "staff", "to": "shop" }] },
-      "levels": { "shop": {
-        "box": [0, 0, 600, 400], "outer": { "staff": ["left", 0] },
-        "parts": { "kernel": [0, 0], "log": [300, 0] },
-        "lines": [{ "from": "staff", "to": "kernel" }]
-      } }
-    }"#;
-    let map = generated(vocabulary, &ts_shop());
+    let mut boxes = one_level(
+        "shop",
+        [0, 0, 600, 400],
+        &[
+            ("kernel", &["src/kernel"], [0, 0]),
+            ("log", &["src/log"], [300, 0]),
+        ],
+    );
+    driven_by(&mut boxes, "staff", 0, "kernel");
+    let map = generated(&boxes, &ts_shop());
     // The staff come in at the kernel, which has no type, only a
     // constant: a function of its box, which the walk goes on from,
     // through the log's two, the one that calls and the one that writes,

@@ -17,7 +17,6 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use cox_editor::map::generate::Sources as _;
 use cox_editor::scip::Index;
 use prost::Message as _;
 
@@ -275,12 +274,25 @@ fn indexed(
         .map_err(|error| format!("the index {} wrote does not read: {error}", indexer.name))?;
     for document in &mut index.documents {
         if document.text.is_empty()
-            && let Some(text) = copy.read(&document.relative_path)
+            && let Some(text) = text_of(copy, &document.relative_path)
         {
             document.text = text;
         }
     }
     Ok(index)
+}
+
+/// The text of the file at `path` of the copy of the code in `copy`, if
+/// there is one: a path that leaves the copy, as by `..` or a link to
+/// elsewhere, is no file of the code.
+fn text_of(copy: &Path, path: &str) -> Option<String> {
+    let root = std::fs::canonicalize(copy).ok()?;
+    let file = std::fs::canonicalize(root.join(path)).ok()?;
+    if !file.starts_with(&root) {
+        return None;
+    }
+    let bytes = std::fs::read(file).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Where `indexer` keeps what it builds from one index to the next, if

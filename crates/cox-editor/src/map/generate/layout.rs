@@ -1,23 +1,19 @@
-//! Where things sit on the map. A person places the levels the
-//! vocabulary has; the map adds the lines the code gives between their
-//! boxes, and swaps two boxes' places when that shortens those lines, so
-//! that a box moves only to untangle them. The boxes of a level that
-//! those on the left of the top come in at take its places furthest
-//! left, and stay there. A level the person placed
-//! nothing around opens where its box sits in the level above, which
-//! stays around it. Around another, what its lines reach and the person
-//! did not place, the map places beside the box, on the side it lies on
-//! in the level above. The types inside
-//! a box are placed on a grid, the one most lines end on in the middle
-//! and each near what it is wired to, pulled toward the side of the box
-//! that the boxes it is wired to are on; those wired to nothing after
-//! them, in name order.
+//! Where things sit on the map. The levels of boxes come placed. The
+//! boxes of a level that those on the left of the top come in at take
+//! its places furthest left. A level that says nothing beside its box
+//! opens where the box sits in the level above, which stays around it.
+//! Around another, what its lines reach and it places nowhere, the map
+//! places beside the box, on the side it lies on in the level above.
+//! The types inside a box are placed on a grid, the one most lines end on
+//! in the middle and each near what it is wired to, pulled toward the
+//! side of the box that the boxes it is wired to are on; those wired to
+//! nothing after them, in name order.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::Map;
-use crate::map::generated::{By, Level, Line};
-use crate::map::vocabulary::{self, Side};
+use crate::map::boxes::{self, Boxes, Outer, Side};
+use crate::map::generated::{Level, Line};
 
 /// A card's width and its height, as the page draws them, whatever its
 /// name is long: the page fits the name to the card.
@@ -26,11 +22,11 @@ const CARD_HEIGHT: i32 = 56;
 /// The card of a person or a system, as the page draws it.
 const OUTSIDE_CARD: [i32; 2] = [248, 60];
 /// How far from a level's box the page draws those around it that the
-/// vocabulary places by side: beside it, and above or below it.
+/// level places by side: beside it, and above or below it.
 const BESIDE: i32 = 150;
 const ABOVE: i32 = 90;
 /// The room between two cards the map places around a level's box, and
-/// between them and what the person placed there.
+/// between them and what the level places there.
 const BETWEEN: i32 = 18;
 /// The grid the types of a box are placed on.
 const COLUMN: i32 = 280;
@@ -44,104 +40,52 @@ const MOST_COLUMNS: usize = 5;
 /// The room between the types wired to something and those wired to
 /// nothing, beyond a row's.
 const APART: i32 = CARD_HEIGHT;
-/// What a line no code backs weighs, against `1 + log10(references)` for
-/// one the code gives: a person drew it, so it holds its ends together.
-const HAND_WEIGHT: f64 = 6.0;
 /// What a line between types that is always drawn weighs as the types
 /// are placed, against one drawn only while an end is chosen.
 const DRAWN: f64 = 3.0;
 
-/// The levels of the vocabulary, with the lines the code gives, and
-/// where each box of them sits now, by the level it is in; and how often
-/// the code of each two boxes meets that a level draws a line between
-/// for boxes inside them.
+/// The levels of boxes, as drawn, and where each box of them sits, by
+/// the level it is in.
 pub(super) struct Placed<'c> {
     pub levels: BTreeMap<String, Level>,
     pub slots: HashMap<&'c str, (&'c str, [i32; 2])>,
-    pub standing: BTreeMap<(&'c str, &'c str), usize>,
 }
 
-/// Places the vocabulary's levels: each with its hand lines and, between
-/// its boxes whose lines come from the code, a line for each two that
-/// meet in it, all but each box's two heaviest weak; then swaps boxes
-/// while that shortens the lines. A box drawn closed stands for the
-/// boxes inside it, its lines for theirs. The parts a level's lines join
-/// to those on the left of the top take its places furthest left first,
-/// whether a person placed them there or not, and no swap moves them:
-/// who comes in from the left reads on to the right.
+/// Places the levels of boxes, each with its lines. The parts a level's
+/// lines join to those on the left of the top take its places furthest
+/// left first, whether they were placed there or not: who comes in from
+/// the left reads on to the right.
 ///
-/// A level that places nothing around its box shows the level above
-/// around it, moved aside for the box to grow where it sits there, and
-/// has the code's lines go on to the boxes the levels above show closed.
-/// Every end of a level's lines that is placed nowhere then, the map
-/// places around its box.
+/// A level that says nothing beside its box shows the level above around
+/// it, moved aside for the box to grow where it sits there. Every end of
+/// a level's lines that is placed nowhere then, the map places around its
+/// box.
 pub(super) fn place<'c>(map: &Map<'c, '_>) -> Placed<'c> {
-    let vocabulary = map.vocabulary;
+    let boxes = map.boxes;
     let mut levels = BTreeMap::new();
     let mut slots = HashMap::new();
-    let mut found: BTreeMap<&str, BTreeMap<(&'c str, &'c str), usize>> = BTreeMap::new();
     // From the top down: where a box lies in a level above tells the
     // side it is placed on further down.
-    let mut down: Vec<(&'c String, &'c vocabulary::Level)> = vocabulary.levels.iter().collect();
+    let mut down: Vec<(&'c String, &'c boxes::Level)> = boxes.levels.iter().collect();
     down.sort_by_key(|(opened, _)| map.and_around(opened).len());
     for (opened, level) in down {
-        let mut lines: Vec<Line> = level.lines.iter().map(super::hand_line).collect();
-        let mut parts = level.parts.clone();
-        if level.parts.keys().any(|id| vocabulary.generates(id)) {
-            let (counts, directed) = meeting(map, opened, level);
-            let edges: Vec<((&str, &str), usize)> =
-                counts.iter().map(|(&pair, &count)| (pair, count)).collect();
-            let shown: BTreeSet<&str> = edges.iter().flat_map(|((a, b), _)| [*a, *b]).collect();
-            let mut strong = BTreeSet::new();
-            for &node in &shown {
-                let mut own: Vec<&((&str, &str), usize)> = edges
-                    .iter()
-                    .filter(|((a, b), _)| *a == node || *b == node)
-                    .collect();
-                own.sort_by(|x, y| y.1.cmp(&x.1).then(x.0.cmp(&y.0)));
-                strong.extend(own.iter().take(2).map(|(pair, _)| *pair));
-            }
-            for &((a, b), _) in &edges {
-                let forth = directed.get(&(a, b)).copied().unwrap_or(0);
-                let back = directed.get(&(b, a)).copied().unwrap_or(0);
-                let (from, to) = if forth >= back { (a, b) } else { (b, a) };
-                lines.push(Line {
-                    from: from.to_owned(),
-                    to: to.to_owned(),
-                    both: 4 * forth.min(back) >= forth.max(back),
-                    sides: None,
-                    weak: !strong.contains(&(a, b)),
-                    stops: false,
-                    effect: None,
-                    by: By::Code,
-                });
-            }
-            found.insert(opened.as_str(), counts);
-        }
-        let ways_in = ways_in(&vocabulary.top, level, &lines);
-        parts = on_the_left(&parts, &ways_in);
-        if let Some(counts) = found.get(opened.as_str()) {
-            parts = swapped(&parts, &level.at, &lines, counts, map, &ways_in);
-        }
+        let lines: Vec<Line> = level.lines.iter().map(super::hand_line).collect();
+        let parts = on_the_left(&level.parts, &ways_in(&boxes.top, level, &lines));
         for (part, &at) in &parts {
-            if let Some((part, _)) = vocabulary.nodes.get_key_value(part) {
+            if let Some((part, _)) = boxes.nodes.get_key_value(part) {
                 slots.insert(part.as_str(), (opened.as_str(), at));
             }
         }
-        let mut at = level.at.clone();
-        let mut frames = level.frames.clone();
-        // A level that places nothing around its box opens where the box
+        // A level that says nothing beside its box opens where the box
         // sits in the level above, which stays around it.
-        if level.at.is_empty()
-            && level.outer.is_empty()
-            && level.frames.is_empty()
-            && let Some(&outer) = map.inside_of.get(opened.as_str())
-            && let Some(above) = levels.get(outer)
-            && let Some(&(_, slot)) = slots.get(opened.as_str())
-        {
-            (at, frames) =
-                above_moved_aside(map, (outer, above), (opened.as_str(), slot), level.area);
-        }
+        let above = (level.outer.is_empty())
+            .then(|| map.inside_of.get(opened.as_str()))
+            .flatten()
+            .and_then(|&outer| Some((outer, levels.get(outer)?)))
+            .zip(slots.get(opened.as_str()));
+        let (at, frames) = above.map_or_default(|(above, &(_, slot))| {
+            above_moved_aside(map, above, (opened.as_str(), slot), level.area)
+        });
         let mut placed = Level {
             area: Some(level.area),
             size: None,
@@ -155,74 +99,7 @@ pub(super) fn place<'c>(map: &Map<'c, '_>) -> Placed<'c> {
         placed.at.extend(more);
         levels.insert(opened.clone(), placed);
     }
-    let mut standing = BTreeMap::new();
-    for counts in found.values() {
-        for (&pair, &count) in counts {
-            if !map.edges.contains_key(&pair) {
-                standing.entry(pair).or_insert(count);
-            }
-        }
-    }
-    Placed {
-        levels,
-        slots,
-        standing,
-    }
-}
-
-/// How often the code of each two boxes the level inside `opened` shows
-/// meets, as a pair in order, and from the first to the second, a box
-/// drawn closed standing for the boxes inside it. It shows its parts and
-/// what `level` places in `at`; where the person places none around it,
-/// the boxes the levels above show closed, which are those beside a box
-/// this one is in, each for where it meets a part.
-#[expect(
-    clippy::type_complexity,
-    reason = "two maps of counts by a pair of boxes, read where they are made"
-)]
-fn meeting<'c>(
-    map: &Map<'c, '_>,
-    opened: &str,
-    level: &vocabulary::Level,
-) -> (
-    BTreeMap<(&'c str, &'c str), usize>,
-    HashMap<(&'c str, &'c str), usize>,
-) {
-    let vocabulary = map.vocabulary;
-    let above = map.and_around(opened);
-    let placed = |id: &str| level.parts.contains_key(id) || level.at.contains_key(id);
-    let beside = |id: &str| {
-        level.at.is_empty()
-            && level.outer.is_empty()
-            && !above.contains(&id)
-            && map
-                .inside_of
-                .get(id)
-                .is_some_and(|outer| above[1..].contains(outer))
-    };
-    let drawn = |id: &'c str| {
-        map.shown_as(id, |at| placed(at) || beside(at))
-            .filter(|&at| vocabulary.generates(at))
-    };
-    let meets = |a: &'c str, b: &'c str| match (drawn(a), drawn(b)) {
-        (Some(x), Some(y)) if x != y && (placed(x) || placed(y)) => Some((x, y)),
-        _ => None,
-    };
-    let mut counts: BTreeMap<(&'c str, &'c str), usize> = BTreeMap::new();
-    for (&(a, b), &count) in &map.edges {
-        if let Some((x, y)) = meets(a, b) {
-            *counts
-                .entry(if x < y { (x, y) } else { (y, x) })
-                .or_default() += count;
-        }
-    }
-    let mut directed: HashMap<(&'c str, &'c str), usize> = HashMap::new();
-    for (&(a, b), &count) in &map.directed {
-        if let Some(pair) = meets(a, b) {
-            *directed.entry(pair).or_default() += count;
-        }
-    }
-    (counts, directed)
+    Placed { levels, slots }
 }
 
 /// Where the map places, around the box of the level inside `opened`,
@@ -257,7 +134,7 @@ fn around(
             if placed(end)
                 || above.contains(&end.as_str())
                 || map.and_around(end).contains(&opened)
-                || !map.vocabulary.nodes.contains_key(end)
+                || !map.boxes.nodes.contains_key(end)
             {
                 continue;
             }
@@ -275,20 +152,13 @@ fn around(
         left + width + BESIDE,
         top + height + ABOVE,
     ];
-    let by_hand = level
-        .at
-        .iter()
-        .map(|(id, &[x, y])| (card(map, id), [x, y]))
-        .chain(
-            level
-                .outer
-                .iter()
-                .map(|(id, &vocabulary::Outer(side, along))| {
-                    let size = card(map, id);
-                    (size, beside(area, side, along, size))
-                }),
-        );
-    for ([w, h], [x, y]) in by_hand {
+    let by_place = level.at.iter();
+    let by_place = by_place.map(|(id, &[x, y])| (card(map, id), [x, y]));
+    let by_side = level.outer.iter().map(|(id, &Outer(side, along))| {
+        let size = card(map, id);
+        (size, beside(area, side, along, size))
+    });
+    for ([w, h], [x, y]) in by_place.chain(by_side) {
         edges = [
             edges[0].min(x - 2 * BETWEEN),
             edges[1].min(y - 2 * BETWEEN),
@@ -385,9 +255,7 @@ fn above_moved_aside(
     let by_side = above
         .outer
         .iter()
-        .map(|(id, &vocabulary::Outer(side, along))| {
-            (id, beside(above_area, side, along, card(map, id)))
-        });
+        .map(|(id, &Outer(side, along))| (id, beside(above_area, side, along, card(map, id))));
     let at = placed
         .chain(by_side)
         .filter(|(id, _)| id.as_str() != opened)
@@ -413,7 +281,7 @@ fn lies(
     above: &[&str],
     node: &str,
 ) -> Side {
-    let top = &map.vocabulary.top;
+    let top = &map.boxes.top;
     for id in map.and_around(node) {
         let Some(outer) = map.inside_of.get(id) else {
             return if top.on_the_left().any(|left| left == id) {
@@ -445,12 +313,12 @@ fn lies(
 
 /// How big the page draws the card of the node `id`.
 fn card(map: &Map<'_, '_>, id: &str) -> [i32; 2] {
-    card_of(map.vocabulary, id)
+    card_of(map.boxes, id)
 }
 
-fn card_of(vocabulary: &vocabulary::Vocabulary, id: &str) -> [i32; 2] {
-    match vocabulary.nodes.get(id) {
-        Some(node) if node.kind == vocabulary::Kind::Outside => OUTSIDE_CARD,
+fn card_of(boxes: &Boxes, id: &str) -> [i32; 2] {
+    match boxes.nodes.get(id) {
+        Some(node) if node.outside => OUTSIDE_CARD,
         _ => [CARD_WIDTH, CARD_HEIGHT],
     }
 }
@@ -460,30 +328,21 @@ fn card_of(vocabulary: &vocabulary::Vocabulary, id: &str) -> [i32; 2] {
 /// clear of each other.
 const STEP: [i32; 2] = [320, 200];
 
-/// `level`, a level of `vocabulary`, with only what is `shown` of what
-/// it places, and no room left where the rest was: a level that loses
-/// none of its parts keeps them where a person put them; one that loses
-/// some has those left in rows, in the order they read in, from the top
-/// left, on the level's own grid, and its box as much smaller as the
-/// rows and columns it lost. What it places beside its box by `outer`
-/// closes up around the middle of each side; what it places by `at`
-/// right of the box or below it, and the edges around, follow the box's
-/// edge in.
+/// `level`, a level of `boxes`, with only what is `shown` of what it
+/// places, and no room left where the rest was: a level that loses none
+/// of its parts keeps them where they were placed; one that loses some
+/// has those left in rows, in the order they read in, from the top left,
+/// on the level's own grid, and its box as much smaller as the rows and
+/// columns it lost. What it places beside its box closes up around the
+/// middle of each side.
 pub(super) fn closed_up(
-    vocabulary: &vocabulary::Vocabulary,
-    level: &vocabulary::Level,
+    boxes: &Boxes,
+    level: &boxes::Level,
     shown: &BTreeSet<String>,
-) -> vocabulary::Level {
-    if level
-        .parts
-        .keys()
-        .chain(level.outer.keys())
-        .all(|id| shown.contains(id))
-    {
-        let mut same = level.clone();
-        same.at.retain(|id, _| shown.contains(id));
-        same.frames.retain(|id, _| shown.contains(id));
-        return same;
+) -> boxes::Level {
+    let mut placed = level.parts.keys().chain(level.outer.keys());
+    if placed.all(|id| shown.contains(id)) {
+        return level.clone();
     }
     let mut left: Vec<(&String, [i32; 2])> = level
         .parts
@@ -497,8 +356,8 @@ pub(super) fn closed_up(
     let mut parts: BTreeMap<String, [i32; 2]> =
         left.iter().map(|&(id, at)| (id.clone(), at)).collect();
     if left.len() < level.parts.len() {
-        // The grid the person placed the parts on: where it starts, its
-        // steps, and how many columns it has.
+        // The grid the parts were placed on: where it starts, its steps,
+        // and how many columns it has.
         let along = |axis: usize| -> (i32, i32, i32) {
             let mut all: Vec<i32> = level.parts.values().map(|at| at[axis]).collect();
             all.sort_unstable();
@@ -540,49 +399,23 @@ pub(super) fn closed_up(
             (area_height - (last_y - bottom)).max(CARD_HEIGHT),
         ];
     }
-    let less = [area_width - area[2], area_height - area[3]];
-    let outer = beside_closed_up(vocabulary, level, area, shown);
-    let past = [area_x + area_width, area_y + area_height];
-    vocabulary::Level {
+    boxes::Level {
         area,
-        outer,
-        at: level
-            .at
-            .iter()
-            .filter(|(id, _)| shown.contains(*id))
-            .map(|(id, &at)| {
-                let moved = [0, 1].map(|axis| {
-                    if at[axis] >= past[axis] {
-                        at[axis] - less[axis]
-                    } else {
-                        at[axis]
-                    }
-                });
-                (id.clone(), moved)
-            })
-            .collect(),
-        frames: level
-            .frames
-            .iter()
-            .filter(|(id, _)| shown.contains(*id))
-            .map(|(id, &[x, y, width, height])| {
-                (id.clone(), [x, y, width - less[0], height - less[1]])
-            })
-            .collect(),
+        outer: beside_closed_up(boxes, level, area, shown),
         parts,
         lines: level.lines.clone(),
     }
 }
 
-/// What `level` places beside its box by `outer`, of what is `shown`,
-/// around the box as it is at `area` now: each side's cards as far apart
-/// as the person put them, around the middle of the side.
+/// What `level` places beside its box, of what is `shown`, around the
+/// box as it is at `area` now: each side's cards as far apart as they
+/// were put, around the middle of the side.
 fn beside_closed_up(
-    vocabulary: &vocabulary::Vocabulary,
-    level: &vocabulary::Level,
+    boxes: &Boxes,
+    level: &boxes::Level,
     area: [i32; 4],
     shown: &BTreeSet<String>,
-) -> BTreeMap<String, vocabulary::Outer> {
+) -> BTreeMap<String, Outer> {
     let mut outer = BTreeMap::new();
     for side in [Side::Left, Side::Right, Side::Top, Side::Bottom] {
         let axis = usize::from(matches!(side, Side::Left | Side::Right));
@@ -595,7 +428,7 @@ fn beside_closed_up(
         all.sort_unstable();
         let most = all
             .iter()
-            .map(|(_, id)| card_of(vocabulary, id)[axis])
+            .map(|(_, id)| card_of(boxes, id)[axis])
             .max()
             .unwrap_or(0);
         let step = all
@@ -610,14 +443,11 @@ fn beside_closed_up(
             .filter(|id| shown.contains(*id))
             .collect();
         let long = kept.last().map_or(0, |id| {
-            card_of(vocabulary, id)[axis] + int(kept.len() - 1) * step
+            card_of(boxes, id)[axis] + int(kept.len() - 1) * step
         });
         let from = area[axis] + area[2 + axis] / 2 - long / 2;
         for (index, id) in kept.into_iter().enumerate() {
-            outer.insert(
-                id.clone(),
-                vocabulary::Outer(side, from + int(index) * step),
-            );
+            outer.insert(id.clone(), Outer(side, from + int(index) * step));
         }
     }
     outer
@@ -627,16 +457,12 @@ fn beside_closed_up(
 /// part that one of `lines` joins to a node there, unless the level
 /// places that node on another side of its box; in the order of those
 /// nodes, from the top, and then as the parts read.
-fn ways_in<'p>(
-    top: &vocabulary::Top,
-    level: &'p vocabulary::Level,
-    lines: &[Line],
-) -> Vec<&'p str> {
+fn ways_in<'p>(top: &boxes::Top, level: &'p boxes::Level, lines: &[Line]) -> Vec<&'p str> {
     let from_the_left = |node: &String| {
         level
             .outer
             .get(node)
-            .is_none_or(|&vocabulary::Outer(side, _)| side == Side::Left)
+            .is_none_or(|&Outer(side, _)| side == Side::Left)
             .then(|| top.on_the_left().position(|left| left == node))
             .flatten()
     };
@@ -677,71 +503,6 @@ fn on_the_left(parts: &BTreeMap<String, [i32; 2]>, ways_in: &[&str]) -> BTreeMap
     let first = ways_in.iter().map(|&id| id.to_owned()).zip(places);
     let then = rest.into_iter().map(|(id, _)| id.clone()).zip(others);
     first.chain(then).collect()
-}
-
-/// `parts`, with their places swapped, two at a time, the swap that
-/// shortens the weighted length of the lines most each time, while one
-/// does; `fixed` are the boxes around, which stay, and so do the parts
-/// that `stay`. A line weighs as often as the code of its ends meets, as
-/// `counts` has it for the level, or else as their own code does.
-fn swapped(
-    parts: &BTreeMap<String, [i32; 2]>,
-    fixed: &BTreeMap<String, [i32; 2]>,
-    lines: &[Line],
-    counts: &BTreeMap<(&str, &str), usize>,
-    map: &Map<'_, '_>,
-    stay: &[&str],
-) -> BTreeMap<String, [i32; 2]> {
-    let mut weights: BTreeMap<&str, Vec<(&str, f64)>> = BTreeMap::new();
-    for line in lines.iter().filter(|line| !line.weak) {
-        let (a, b) = (line.from.as_str(), line.to.as_str());
-        let pair = if a < b { (a, b) } else { (b, a) };
-        let weight = counts
-            .get(&pair)
-            .or_else(|| map.edges.get(&pair))
-            .map_or(HAND_WEIGHT, |&count| 1.0 + float(count).log10());
-        weights.entry(a).or_default().push((b, weight));
-        weights.entry(b).or_default().push((a, weight));
-    }
-    let cost = |at: &BTreeMap<String, [i32; 2]>| -> f64 {
-        let mut total = 0.0;
-        for (node, &here) in at {
-            for &(other, weight) in weights.get(node.as_str()).into_iter().flatten() {
-                let inside = at.get(other);
-                if let Some(&there) = inside.or_else(|| fixed.get(other))
-                    && (inside.is_none() || node.as_str() < other)
-                {
-                    total += weight * distance(here, there);
-                }
-            }
-        }
-        total
-    };
-    let mut current = parts.clone();
-    let mut best = cost(&current);
-    let names: Vec<&String> = parts
-        .keys()
-        .filter(|id| !stay.contains(&id.as_str()))
-        .collect();
-    loop {
-        let mut gain: Option<(f64, BTreeMap<String, [i32; 2]>)> = None;
-        for (index, a) in names.iter().enumerate() {
-            for b in &names[index + 1..] {
-                let mut tried = current.clone();
-                tried.insert((*a).clone(), current[*b]);
-                tried.insert((*b).clone(), current[*a]);
-                let cost = cost(&tried);
-                if cost < best - 1e-6 && gain.as_ref().is_none_or(|(most, _)| cost < *most) {
-                    gain = Some((cost, tried));
-                }
-            }
-        }
-        let Some((cost, tried)) = gain else {
-            return current;
-        };
-        best = cost;
-        current = tried;
-    }
 }
 
 /// A type, as its card shows it.
@@ -1206,16 +967,11 @@ fn far(a: (f64, f64), b: (f64, f64)) -> f64 {
     ((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt()
 }
 
-fn distance(a: [i32; 2], b: [i32; 2]) -> f64 {
-    let (dx, dy) = (f64::from(a[0] - b[0]), f64::from(a[1] - b[1]));
-    (dx * dx + dy * dy).sqrt()
-}
-
 #[expect(
     clippy::cast_precision_loss,
     reason = "counts of the code's things, far below 2^52"
 )]
-pub(super) fn float(count: usize) -> f64 {
+fn float(count: usize) -> f64 {
     count as f64
 }
 

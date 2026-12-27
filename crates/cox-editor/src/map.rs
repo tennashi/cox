@@ -5,15 +5,19 @@
 //! working. A project can have several maps, each by its name (see
 //! [`Named`]).
 //!
-//! A map is told as [`generated`]. What the code cannot say, the boxes
-//! and where they sit, and the code each box owns, is a [`vocabulary`]:
-//! [`generate`] reads the rest from an index of the code.
+//! A map is told as [`generated`]. What the code gives of it, everything
+//! below the boxes that own code, [`generate`] reads from an index of the
+//! code and the map's [`boxes`], as they are placed.
 
+pub mod boxes;
 pub mod generate;
 pub mod generated;
-pub mod vocabulary;
 
 use serde::Serialize;
+
+/// What stands for all of a map with drivers, whoever drives, where a
+/// driver's id would: in the page's address, and for `show_map`.
+pub const EVERYTHING: &str = "*";
 
 /// A map of a project, by its name, before it is read.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

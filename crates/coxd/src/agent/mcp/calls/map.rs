@@ -10,10 +10,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
+use cox_editor::map::EVERYTHING;
+use cox_editor::map::generated::Effect;
 use cox_editor::map::generated::{
     CallKind, Function, Generated, Level, Line, NodeKind, Slice, Top, Type, Use, Writer,
 };
-use cox_editor::map::vocabulary::{EVERYTHING, Effect};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
@@ -697,7 +698,7 @@ fn top_told(map: &Generated, view: View<'_>, changed: &BTreeMap<String, Changed>
     for id in top.left.iter().chain([&top.center]).chain(&top.right) {
         text.push_str(&node_line(map, view, changed, id));
     }
-    text.push_str(&lines_told(map, &top.lines));
+    text.push_str(&lines_told(&top.lines));
     text
 }
 
@@ -787,7 +788,7 @@ fn level_told(
             None => text.push_str(&node_line(map, view, changed, id)),
         }
     }
-    text.push_str(&lines_told(map, &level.lines));
+    text.push_str(&lines_told(&level.lines));
     text
 }
 
@@ -805,9 +806,6 @@ fn node_line(
     let mut line = format!("\n`{id}` {}", node.name);
     if let Some(code) = &node.code {
         let _ = write!(line, " ({code})");
-    }
-    if node.many {
-        line.push_str(", several of it");
     }
     if let Some(level) = view.levels.get(id) {
         let types = level
@@ -831,7 +829,7 @@ fn node_line(
     let drift = map
         .drift
         .iter()
-        .filter(|drift| drift.agreed.is_none() && drift.nodes.iter().any(|node| node == id))
+        .filter(|drift| drift.nodes.iter().any(|node| node == id))
         .count();
     if drift > 0 {
         let _ = write!(line, "; drift: {drift}");
@@ -851,9 +849,8 @@ fn changed_told(changed: Option<&Changed>) -> String {
     })
 }
 
-/// `lines`, as the agent is told them, with how often the code of their
-/// ends meets.
-fn lines_told(map: &Generated, lines: &[Line]) -> String {
+/// `lines`, as the agent is told them.
+fn lines_told(lines: &[Line]) -> String {
     if lines.is_empty() {
         return String::new();
     }
@@ -861,31 +858,19 @@ fn lines_told(map: &Generated, lines: &[Line]) -> String {
         .iter()
         .map(|line| {
             let arrow = if line.both { "↔" } else { "→" };
-            let count = map
-                .edges
-                .iter()
-                .find(|edge| {
-                    (edge.a == line.from && edge.b == line.to)
-                        || (edge.a == line.to && edge.b == line.from)
-                })
-                .map_or_else(String::new, |edge| format!(" ({})", edge.count));
             let weak = if line.weak { ", weak" } else { "" };
             let effect = line
                 .effect
                 .map_or_else(String::new, |effect| format!(", {}", effect_word(effect)));
-            format!("`{}` {arrow} `{}`{count}{weak}{effect}", line.from, line.to)
+            format!("`{}` {arrow} `{}`{weak}{effect}", line.from, line.to)
         })
         .collect();
-    format!(
-        "\nLines, with how often the code of their ends meets: {}",
-        told.join(", ")
-    )
+    format!("\nLines: {}", told.join(", "))
 }
 
 /// An effect, in a word.
 fn effect_word(effect: Effect) -> &'static str {
     match effect {
-        Effect::Commit => "commit",
         Effect::Irreversible => "irreversible",
     }
 }
@@ -968,8 +953,7 @@ fn effects_told(map: &Generated) -> String {
     }
     let mut text = String::from(
         "\nLines with an effect, what is done once the line's `to` has taken what it carries: \
-         `commit`, kept from there on whatever fails after; `irreversible`, outside the \
-         project and not to be taken back:",
+         `irreversible`, outside the project and not to be taken back:",
     );
     for (opens, line, effect) in lines {
         let within = opens.map_or_else(

@@ -1,27 +1,21 @@
 //! The lines a box keeps as it opens. Opening a box replaces its lines
-//! with those of the level inside it, which go on to the parts there: a
-//! person's, as from a user to the part that serves them, or the code's.
-//! A line the level inside draws on to none of its parts stays, to the
+//! with those of the level inside it, which go on to the parts there. A
+//! line the level inside draws on to none of its parts stays, to the
 //! edge of the box opened, so that what the box is wired to stays in
-//! sight: a person's to a person or a system, which no code tells the
-//! part of, or one whose code is not among the types' lines, as a call
-//! from a function of no type.
+//! sight: as one to a person or a system, which no code tells the part
+//! of.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::map::boxes::Boxes;
 use crate::map::generated::{Level, Line};
-use crate::map::vocabulary::Vocabulary;
 
 /// Has each of `levels` keep the lines its box has where it is drawn
 /// closed, in the level it is in, or the top's `top_lines` for the top's
 /// center, that it draws on to none of its parts: drawn to the box, its
 /// edge there, when the level shows the line's other end.
-pub(super) fn keep(
-    vocabulary: &Vocabulary,
-    top_lines: &[Line],
-    levels: &mut BTreeMap<String, Level>,
-) {
-    let inside_of = vocabulary.inside_of();
+pub(super) fn keep(boxes: &Boxes, top_lines: &[Line], levels: &mut BTreeMap<String, Level>) {
+    let inside_of = boxes.inside_of();
     let mut kept: Vec<(String, Line)> = Vec::new();
     for (opened, level) in levels.iter() {
         let above = match inside_of.get(opened.as_str()) {
@@ -29,10 +23,10 @@ pub(super) fn keep(
                 Some(above) => &above.lines[..],
                 None => continue,
             },
-            None if *opened == vocabulary.top.center => top_lines,
+            None if *opened == boxes.top.center => top_lines,
             None => continue,
         };
-        let Some(around) = around(vocabulary, &inside_of, levels, opened) else {
+        let Some(around) = around(boxes, &inside_of, levels, opened) else {
             continue;
         };
         let reached = reached(level, opened);
@@ -64,10 +58,10 @@ pub(super) fn keep(
 /// node each node a level places is inside of.
 ///
 /// A level of types grows out of the level above, which it shows all of
-/// around it, but the box opened and the one whose edge it is; a person
-/// places what a level of boxes shows.
-pub(super) fn around<'l>(
-    vocabulary: &'l Vocabulary,
+/// around it, but the box opened and the one whose edge it is; a level
+/// of boxes shows what it places.
+fn around<'l>(
+    boxes: &'l Boxes,
     inside_of: &BTreeMap<&str, &str>,
     levels: &'l BTreeMap<String, Level>,
     opened: &str,
@@ -84,8 +78,8 @@ pub(super) fn around<'l>(
         );
     }
     let Some(&parent) = inside_of.get(opened) else {
-        return (opened == vocabulary.top.center)
-            .then(|| vocabulary.top.around().map(String::as_str).collect());
+        return (opened == boxes.top.center)
+            .then(|| boxes.top.around().map(String::as_str).collect());
     };
     let above = levels.get(parent)?;
     Some(

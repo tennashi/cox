@@ -1,16 +1,14 @@
 //! The types of an AEL map, and what each of its drivers sets working:
 //! what the indexes of the repository's code say below the boxes that own
-//! code, put on the map `.ael/` tells (see [`super::map`]) as they are on
-//! a map of a vocabulary.
+//! code, put on the map `.ael/` tells (see [`super::map`]).
 //!
-//! The map and the files its boxes own are written as a vocabulary (see
-//! [`Vocabulary`]), whose every line is a person's and whose drivers are
-//! the map's, and the map is generated of it and the indexes (see
-//! [`cox_editor::map::generate`]). Of what is generated, the types are
-//! kept, the level each box that owns code opens on, and each driver's
-//! slice, which the lines alone give while there is no index, with its
-//! levels of components placed as the map's are, of those it shows: the
-//! rest of the map stays as `.ael/` tells it, its drift too.
+//! The map's boxes, as it places them, each with the files it owns, are
+//! what the code is read against (see [`Boxes`] and
+//! [`cox_editor::map::generate`]): that gives the types, the level each
+//! box that owns code opens on, and each driver's slice, which the lines
+//! alone give while there is no index, with its levels of components
+//! placed as the map's are, of those it shows. The rest of the map stays
+//! as `.ael/` tells it, its drift too.
 //!
 //! A box that opens on the boxes inside it and owns code itself, as
 //! what those share, keeps its level: the types of that code are its
@@ -18,16 +16,15 @@
 
 use std::collections::BTreeMap;
 
+use cox_editor::map::boxes::{self, Boxes, Outer, Side};
 use cox_editor::map::generated::{Generated, Level, Line, NodeKind, Slice, Type, Use};
-use cox_editor::map::vocabulary::{Outer, Side, Vocabulary};
 use cox_editor::scip::Index;
-use serde_json::{Value, json};
 
 use super::read::Bundle;
 
-/// What follows a box's id in the id of the node that owns its code in
-/// the vocabulary, where a box with a level owns none: no component's id
-/// has a `:`.
+/// What follows a box's id in the id of the node that owns its code
+/// among the [`Boxes`], where a box with a level owns none: no
+/// component's id has a `:`.
 const CODE: &str = ":code";
 
 /// `map`, the map `bundle` tells of an AEL repository, with the types
@@ -39,7 +36,8 @@ const CODE: &str = ":code";
 ///
 /// # Errors
 ///
-/// When the map does not read as a vocabulary: why.
+/// When the code cannot be read against the map's boxes, as where a
+/// component is inside itself: why (see [`Boxes::check`]).
 pub(crate) fn typed(
     bundle: &Bundle,
     map: &Generated,
@@ -66,31 +64,24 @@ pub(crate) fn typed(
         .filter(|owner| map.levels.contains_key(**owner))
         .map(|owner| (format!("{owner}{CODE}"), *owner))
         .collect();
-    let vocabulary = Vocabulary::parse(&vocabulary(map, &claimed, &stands).to_string())
-        .map_err(|error| error.problems.join("; "))?;
-    let mut generated =
-        cox_editor::map::generate::generate(index, &vocabulary, files_from, &[], &BTreeMap::new());
+    let boxes = boxes(map, &claimed, &stands);
+    boxes.check().map_err(|problems| problems.join("; "))?;
+    let found = cox_editor::map::generate::generate(index, &boxes, files_from);
     let mut typed = map.clone();
-    for (owner, level) in generated.levels {
-        if level.size.is_some() && !map.levels.contains_key(&owner) {
-            typed.levels.insert(owner, level);
-        }
+    for (owner, level) in found.levels {
+        typed.levels.entry(owner).or_insert(level);
     }
-    for (id, mut ty) in generated.types {
-        if let Some(node) = generated.nodes.remove(&id) {
-            owned_by_the_boxes(&mut ty, &stands);
-            typed.nodes.insert(id.clone(), node);
-            typed.types.insert(id, ty);
-        }
+    typed.nodes.extend(found.nodes);
+    for (id, mut ty) in found.types {
+        owned_by_the_boxes(&mut ty, &stands);
+        typed.types.insert(id, ty);
     }
     for writer in typed.states.iter_mut().flat_map(|state| &mut state.writers) {
-        let reach = generated
-            .slices
-            .iter()
-            .filter(|slice| shows(slice, &writer.node));
+        let reach = found.slices.iter();
+        let reach = reach.filter(|slice| shows(slice, &writer.node));
         writer.drivers = reach.map(|slice| slice.driver.clone()).collect();
     }
-    typed.slices = generated.slices;
+    typed.slices = found.slices;
     for slice in &mut typed.slices {
         bundle.place(slice);
     }
@@ -166,42 +157,44 @@ pub(super) fn claims<'f>(
     }
 }
 
-/// `map` as a vocabulary, in JSON: its nodes, each with the files it
-/// owns, of `claimed`, its top, with its drivers, and its levels, every
-/// line a person's, so that none is made of the code between two boxes.
+/// The boxes of `map`, as it places them: its nodes, each with the files
+/// it owns, of `claimed`, its top, with its drivers, and its levels of
+/// components, each with its lines.
 ///
-/// A vocabulary's box opens on a level or owns code, not both: each node
-/// of `stands`, by id, is in no level, and owns there what the box it
-/// stands for claims.
-fn vocabulary(
+/// A box opens on a level or owns code, not both: each node of `stands`,
+/// by id, is in no level, and owns there what the box it stands for
+/// claims.
+fn boxes(
     map: &Generated,
     claimed: &BTreeMap<&str, Vec<&str>>,
     stands: &BTreeMap<String, &str>,
-) -> Value {
-    let files = |owner: &str| claimed.get(owner).map_or(&[][..], Vec::as_slice);
+) -> Boxes {
+    let files = |owner: &str| -> Vec<String> {
+        let claimed = claimed.get(owner).into_iter().flatten();
+        claimed.map(|file| (*file).to_owned()).collect()
+    };
     let standing = stands.iter().map(|(id, owner)| {
-        let node = json!({ "name": id, "kind": "part", "lines": "hand", "files": files(owner) });
+        let node = boxes::Node {
+            outside: false,
+            files: files(owner),
+        };
         (id.clone(), node)
     });
     let nodes = map.nodes.iter().map(|(id, node)| {
-        let name = match node.name.trim() {
-            "" => id,
-            _ => &node.name,
+        let owns = !map.levels.contains_key(id);
+        let node = boxes::Node {
+            outside: node.kind != NodeKind::Part,
+            files: if owns { files(id) } else { Vec::new() },
         };
-        let kind = match node.kind {
-            NodeKind::Part => "part",
-            _ => "outside",
-        };
-        let files = if map.levels.contains_key(id) {
-            &[][..]
-        } else {
-            files(id)
-        };
-        let node = json!({ "name": name, "kind": kind, "lines": "hand", "files": files });
         (id.clone(), node)
     });
-    let lines = |lines: &[Line]| -> Vec<Value> {
-        let line = |line: &Line| json!({ "from": line.from, "to": line.to, "both": line.both, "effect": line.effect });
+    let lines = |lines: &[Line]| -> Vec<boxes::Line> {
+        let line = |line: &Line| boxes::Line {
+            from: line.from.clone(),
+            to: line.to.clone(),
+            both: line.both,
+            effect: line.effect,
+        };
         lines.iter().map(line).collect()
     };
     // A level that keeps the level above around it is told with what
@@ -220,27 +213,27 @@ fn vocabulary(
         } else {
             reached(level)
         };
-        let level = json!({
-            "box": level.area?,
-            "outer": outer,
-            "parts": level.parts,
-            "lines": lines(&level.lines),
-        });
+        let level = boxes::Level {
+            area: level.area?,
+            outer,
+            parts: level.parts.clone(),
+            lines: lines(&level.lines),
+        };
         Some((id.clone(), level))
     });
     let driver = |id: &&String| map.top.drivers.contains(id);
-    let others: Vec<&String> = map.top.left.iter().filter(|id| !driver(id)).collect();
-    json!({
-        "nodes": nodes.chain(standing).collect::<serde_json::Map<String, Value>>(),
-        "top": {
-            "center": map.top.center,
-            "drivers": map.top.drivers,
-            "left": others,
-            "right": map.top.right,
-            "lines": lines(&map.top.lines),
+    let others = map.top.left.iter().filter(|id| !driver(id));
+    Boxes {
+        nodes: nodes.chain(standing).collect(),
+        top: boxes::Top {
+            center: map.top.center.clone(),
+            drivers: map.top.drivers.clone(),
+            left: others.cloned().collect(),
+            right: map.top.right.clone(),
+            lines: lines(&map.top.lines),
         },
-        "levels": levels.collect::<serde_json::Map<String, Value>>(),
-    })
+        levels: levels.collect(),
+    }
 }
 
 #[cfg(test)]

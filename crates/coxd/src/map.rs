@@ -555,7 +555,7 @@ impl Maps {
             Err(why) => {
                 let why = format!(
                     "the map has no types, and no slice of what each driver sets \
-                     working, as what `.ael/` tells reads as no vocabulary: {why}"
+                     working, as what `.ael/` tells does not hold together: {why}"
                 );
                 (map.clone(), Some(why))
             }
