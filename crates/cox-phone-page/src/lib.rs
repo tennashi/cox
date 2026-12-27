@@ -70,6 +70,7 @@ pub const FILES: &[(&str, &str, &str)] = &[
     script!("/kit/wire.js"),
     script!("/readings/bubbles.js"),
     script!("/readings/fresh.js"),
+    script!("/readings/inline.js"),
     script!("/readings/pulse.js"),
     script!("/readings/queue.js"),
     script!("/readings/words.js"),

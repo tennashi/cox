@@ -2,6 +2,7 @@
 // with no HTML of the agent's own.
 
 import { el } from "../kit/dom.js";
+import { spansOf } from "../readings/inline.js";
 
 function firstLine(text) {
   return text.trim().split("\n")[0];
@@ -199,25 +200,19 @@ function table(rows, aligns) {
       el("tbody", {}, rows.slice(1).map((one) => row(one, "td")))));
 }
 
+// The nodes of a line's text, of what it reads as.
 function inline(text) {
-  const nodes = [];
-  const pattern = /`([^`]+)`|\*\*([^*]+)\*\*|\*([^*\s][^*]*)\*|\[([^\]]+)\]\(([^)\s]+)\)/g;
-  let last = 0;
-  for (const match of text.matchAll(pattern)) {
-    if (match.index > last) nodes.push(text.slice(last, match.index));
-    if (match[1] !== undefined) nodes.push(el("code", {}, match[1]));
-    else if (match[2] !== undefined) nodes.push(el("strong", {}, inline(match[2])));
-    else if (match[3] !== undefined) nodes.push(el("em", {}, inline(match[3])));
-    else if (/^https?:\/\//.test(match[5])) {
-      nodes.push(el("a", { href: match[5], target: "_blank", rel: "noopener noreferrer" }, match[4]));
-    } else if (/^cox:\/\/kept\/\d+$/.test(match[5])) {
-      // A link to a chat, by the number it is kept by: the page goes to it.
-      nodes.push(el("a", { href: `#kept/${match[5].slice("cox://kept/".length)}` }, match[4]));
-    } else nodes.push(match[4]);
-    last = match.index + match[0].length;
-  }
-  if (last < text.length) nodes.push(text.slice(last));
-  return nodes;
+  return spansOf(text).map(drawn);
+}
+
+function drawn(span) {
+  if (typeof span === "string") return span;
+  if (span.code !== undefined) return el("code", {}, span.code);
+  if (span.strong) return el("strong", {}, span.strong.map(drawn));
+  if (span.em) return el("em", {}, span.em.map(drawn));
+  if (span.web) return el("a", { href: span.web, target: "_blank", rel: "noopener noreferrer" }, span.label);
+  // A link to a chat, by the number it is kept by: the page goes to it.
+  return el("a", { href: `#kept/${span.kept}` }, span.label);
 }
 
 export { drawnDiagram, firstLine, markdown, shorten };
