@@ -3037,7 +3037,7 @@ fn a_line_for_a_copy_at_work_is_owed_its_machine_and_not_refused() {
         store.keep_report(away.chat(), Some("working")).unwrap();
         let home = TempDir::new();
         let (mut daemon, _told) = daemon_of_silent(&store, &home);
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+        daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Mirrored {
             away,
             stands: there(Phase::Busy, 0),
         });
@@ -3067,8 +3067,8 @@ fn a_line_for_a_copy_at_work_is_owed_its_machine_and_not_refused() {
             ),
             "its coxd steers or holds it: {owed:?}"
         );
-        assert_eq!(took_away(mirrors::Owed::Sent, true), Took::Away);
-        assert_eq!(took_away(mirrors::Owed::Sent, false), Took::Started);
+        assert_eq!(took_away(peers::mirrors::Owed::Sent, true), Took::Away);
+        assert_eq!(took_away(peers::mirrors::Owed::Sent, false), Took::Started);
     });
 }
 
@@ -5988,12 +5988,12 @@ fn a_copy_the_human_took_is_news_once_for_each_turn_that_ended() {
         let (mut daemon, mut told) = daemon_of(&store, &home);
         let key = keyed(&daemon, away.chat().number());
         assert!(matches!(daemon.slot(key).unwrap().whose, Whose::Human));
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+        daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Mirrored {
             away,
             stands: there(Phase::Busy, 0),
         });
         daemon.settle();
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+        daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Mirrored {
             away,
             stands: there(Phase::Idle, 1),
         });
@@ -6027,12 +6027,12 @@ fn a_copy_that_comes_to_ask_the_human_is_reported_to_its_opener() {
         store.keep_report(away.chat(), Some("working")).unwrap();
         let home = TempDir::new();
         let (mut daemon, _told) = daemon_of_silent(&store, &home);
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+        daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Mirrored {
             away,
             stands: there(Phase::Busy, 0),
         });
         daemon.review();
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+        daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Mirrored {
             away,
             stands: cox_core::peer::Stands {
                 asking: Some("permission to run ls".to_owned()),
@@ -6063,7 +6063,7 @@ fn a_copy_whose_line_was_taken_but_set_nothing_to_work_is_reported_to_its_opener
         let home = TempDir::new();
         let (mut daemon, _told) = daemon_of_silent(&store, &home);
         let key = keyed(&daemon, away.chat().number());
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+        daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Mirrored {
             away,
             stands: there(Phase::Idle, 1),
         });
@@ -6082,7 +6082,7 @@ fn a_copy_whose_line_was_taken_but_set_nothing_to_work_is_reported_to_its_opener
         assert!(daemon.slot(key).unwrap().at_work(Instant::now()));
 
         // Its coxd took the line, but its agent did not start again.
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+        daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Mirrored {
             away,
             stands: cox_core::peer::Stands {
                 taken: Seq(1),
@@ -6163,7 +6163,7 @@ fn a_report_left_pending_as_coxd_went_says_what_came_back_once_it_starts_again()
         submit(&mut daemon, opener);
         pump(&mut daemon, &mut heard).await;
 
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+        daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Mirrored {
             away,
             stands: Stands {
                 commit: Some(fixed.to_owned()),
@@ -6172,9 +6172,9 @@ fn a_report_left_pending_as_coxd_went_says_what_came_back_once_it_starts_again()
                 ..there(Phase::Idle, 1)
             },
         });
-        daemon.hear_machine(crate::machines::MachineSaid::Fetched {
+        daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Fetched {
             away,
-            fetched: Ok(crate::machines::Fetched {
+            fetched: Ok(crate::daemon::peers::machines::Fetched {
                 commit: fixed.to_owned(),
                 past: 1,
             }),
@@ -6226,13 +6226,13 @@ fn a_copy_done_is_owed_its_closing_once_however_often_coxd_starts() {
         for _ in 0..2 {
             let (mut daemon, _told) = daemon_of_silent(&store, &home);
             let copy = keyed(&daemon, away.chat().number());
-            daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+            daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Mirrored {
                 away,
                 stands: there(cox_core::peer::Phase::Idle, 1),
             });
             daemon.settle();
             daemon.resolve(copy, ResolvedBy::Human);
-            daemon.hear_machine(crate::machines::MachineSaid::Fetched {
+            daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Fetched {
                 away,
                 fetched: Err("it timed out".to_owned()),
             });
@@ -6290,7 +6290,7 @@ fn a_branch_away_whose_fetch_failed_is_reported_with_why_and_fetched_again_later
         if let Some(slot) = daemon.slot_mut(copy) {
             slot.whose = Whose::opened(Some(opener));
         }
-        daemon.hear_machine(crate::machines::MachineSaid::Mirrored {
+        daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Mirrored {
             away,
             stands: Stands {
                 commit: Some("2222222".to_owned()),
@@ -6303,7 +6303,7 @@ fn a_branch_away_whose_fetch_failed_is_reported_with_why_and_fetched_again_later
             "it is fetched"
         );
 
-        daemon.hear_machine(crate::machines::MachineSaid::Fetched {
+        daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Fetched {
             away,
             fetched: Err("ssh: connect to host sub port 22: Operation timed out".to_owned()),
         });
@@ -6326,7 +6326,7 @@ fn a_branch_away_whose_fetch_failed_is_reported_with_why_and_fetched_again_later
             tokio::task::yield_now().await;
         }
         assert!(
-            matches!(heard.try_recv(), Ok(mirrors::AwaySaid::Refetch { key }) if key == copy),
+            matches!(heard.try_recv(), Ok(peers::mirrors::AwaySaid::Refetch { key }) if key == copy),
             "fetched again once a while passed"
         );
     });
@@ -6355,7 +6355,7 @@ fn a_copy_gone_where_it_ran_is_marked_done_and_reported_to_its_opener_once() {
             slot.whose = Whose::opened(Some(opener));
         }
         for _ in 0..2 {
-            daemon.hear_machine(crate::machines::MachineSaid::Gone { away });
+            daemon.hear_machine(crate::daemon::peers::machines::MachineSaid::Gone { away });
             daemon.settle();
         }
         let gone: Vec<String> = cox_lines(&mut daemon, opener)
@@ -6401,7 +6401,7 @@ fn a_copy_whose_opening_never_reached_its_machine_is_not_kept() {
     };
     daemon.told_away(
         copy,
-        mirrors::Opened::NotSent("it cannot be reached: Host is down".to_owned()),
+        peers::mirrors::Opened::NotSent("it cannot be reached: Host is down".to_owned()),
         opened,
         answer,
     );
@@ -6437,11 +6437,11 @@ fn an_agent_that_waits_for_a_copy_whose_machine_cannot_be_reached_hears_so_after
             speaks: cox_core::peer::SPEAKS,
             build: "a test".to_owned(),
         };
-        daemon.machines = Some(Rc::new(crate::machines::Machines::new(
+        daemon.machines = Some(Rc::new(crate::daemon::peers::machines::Machines::new(
             Rc::clone(&store),
             me,
             Vec::new(),
-            crate::machines::Dial::ssh(),
+            crate::daemon::peers::machines::Dial::ssh(),
             said,
         )));
         let mut heard = daemon.away_heard.take().unwrap();
@@ -11751,11 +11751,11 @@ fn the_telemetry_is_told_how_cox_stands_with_the_other_machines_and_what_it_aske
             data: crate::settings::MACHINE_DATA.to_owned(),
             permissions: None,
         };
-        let machines = crate::machines::Machines::new(
+        let machines = crate::daemon::peers::machines::Machines::new(
             Rc::clone(&store),
             me,
             vec![sub],
-            crate::machines::Dial::ssh(),
+            crate::daemon::peers::machines::Dial::ssh(),
             unbounded_channel().0,
         )
         .measured_by(daemon.telemetry.clone());
@@ -12123,7 +12123,7 @@ fn a_wake_on_a_start_that_coxd_went_under_is_sent_anew_once() {
             let entries = daemon.chat(key).unwrap().conversation().entries().to_vec();
             entries
                 .iter()
-                .filter(|entry| **entry == Entry::Aside(start::WOKEN_AGAIN.to_owned()))
+                .filter(|entry| **entry == Entry::Aside(standing::start::WOKEN_AGAIN.to_owned()))
                 .count()
         };
 

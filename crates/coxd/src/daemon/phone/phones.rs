@@ -35,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::COOKIE;
-use crate::daemon::push::Pushes;
+use crate::daemon::phone::push::Pushes;
 use crate::host::secret::{self, Secret};
 use crate::host::storage::{self, Kept};
 

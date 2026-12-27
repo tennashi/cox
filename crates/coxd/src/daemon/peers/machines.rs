@@ -1,5 +1,5 @@
 //! The other machines whose coxd runs chats for this one, as this coxd,
-//! their home, reaches them (see [`crate::daemon::guests`] for the other
+//! their home, reaches them (see [`crate::daemon::peers::guests`] for the other
 //! side).
 //!
 //! Each machine of the settings ([`Machine`]) has one connection, on a
@@ -610,7 +610,7 @@ pub fn ssh(machine: &Machine) -> Command {
     let socket = format!(
         "{}/run/{}",
         machine.data.trim_end_matches('/'),
-        crate::daemon::guests::SOCKET
+        crate::daemon::peers::guests::SOCKET
     );
     let relay = format!(
         "{} {} {}",

@@ -588,7 +588,7 @@ pub struct Waited {
     pub asking: Option<String>,
     /// All of what it asks, with each question and its options, when it
     /// waits for the human to answer: what the agent told passes on to
-    /// the human (see [`crate::daemon::asked::told`]).
+    /// the human (see [`crate::daemon::standing::asked::told`]).
     pub asked: Option<String>,
     /// What came last in its last turn: its agent's reply, or Cox's note
     /// of how the turn ended, if anything did.

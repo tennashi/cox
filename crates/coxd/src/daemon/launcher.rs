@@ -15,7 +15,7 @@
 //!
 //! The window starts the chat's stage, and the relay to it (see
 //! `cox::chat::launcher`), which the door passes on to (see
-//! [`super::door`]).
+//! [`super::chat::door`]).
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -46,7 +46,7 @@ pub struct Launcher {
     pub exe: Option<PathBuf>,
     /// How the other machines of the settings are reached, when not over
     /// `ssh`, as in a test.
-    pub dial: Option<crate::machines::Dial>,
+    pub dial: Option<crate::daemon::peers::machines::Dial>,
     /// The MCP servers the human lists in `mcp.json`, which every chat's
     /// agent is handed, or `None` to hand none, as in a test.
     pub mcp: Option<crate::programs::mcp::Mcp>,
@@ -69,8 +69,10 @@ impl Spawns for Launcher {
         crate::settings::subagent_agent()
     }
 
-    fn dial(&self) -> crate::machines::Dial {
-        self.dial.clone().unwrap_or_else(crate::machines::Dial::ssh)
+    fn dial(&self) -> crate::daemon::peers::machines::Dial {
+        self.dial
+            .clone()
+            .unwrap_or_else(crate::daemon::peers::machines::Dial::ssh)
     }
 
     /// Starts the agent kept as `agent` working in `cwd`, as `start`

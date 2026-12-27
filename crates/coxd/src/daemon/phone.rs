@@ -140,7 +140,7 @@
 //! tag, with the line the human was writing.
 //!
 //! The page asks, too, to be told of the chats that need the human while
-//! they are away from the Mac, with Web Push (see [`super::push`]): it
+//! they are away from the Mac, with Web Push (see [`self::push`]): it
 //! reads coxd's key on `/push`, and posts where to push to it there, or
 //! to `/push/end` to be told no more, its service worker, `/sw.js`,
 //! showing what is pushed.
@@ -180,13 +180,15 @@ pub mod chosen;
 mod home_icon;
 mod listed;
 mod phones;
+pub mod push;
 pub mod relay;
+pub(super) mod serving;
 mod stage;
 pub(crate) mod tailnet;
 
 use self::chosen::{Choosing, Chosen, Handing};
 pub use self::phones::Phones;
-use super::push::{self, Notice, Pushed, Pushes, Subscription};
+use self::push::{Notice, Pushed, Pushes, Subscription};
 use super::wire::{FromDaemon, ToDaemon};
 use super::{Internal, Staged, WhoseFolder};
 use crate::chats::activity;

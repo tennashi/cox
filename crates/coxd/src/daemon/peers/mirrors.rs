@@ -1,5 +1,5 @@
 //! The chats this coxd keeps a copy of, as their home, while the coxd of
-//! another machine runs them (see [`crate::machines`]): a subagent an
+//! another machine runs them (see [`crate::daemon::peers::machines`]): a subagent an
 //! agent ran with `agent`'s `machine`.
 //!
 //! A copy has a slot as any chat has, under the chat that opened it, and
@@ -21,13 +21,13 @@ use cox_core::peer::{Answered, Ask, Handle, Order, Phase, Seq, Speaker, Spec, St
 use cox_core::store::{Away, KeptAway, Named, Seen};
 use tokio::sync::oneshot;
 
-use super::stock::Asked;
-use super::{Behind, Daemon, NAME_LENGTH, Reopens, Slot, State, Whose};
+use super::super::measured::stock::Asked;
+use super::super::{Behind, Daemon, NAME_LENGTH, Reopens, Slot, State, Whose};
 use crate::agent::mcp::OpenedChat;
 use crate::agent::setup::{Setup, StageUse, Withheld};
 use crate::chats::chat::handover::Line;
+use crate::daemon::peers::machines::{Fetched, MachineSaid, Machines, NotDone};
 use crate::daemon::wire::ToDaemon;
-use crate::machines::{Fetched, MachineSaid, Machines, NotDone};
 use crate::project::worktrees;
 
 /// How long home waits to fetch a branch again whose fetch failed, at
@@ -44,7 +44,7 @@ const GRACE: Duration = Duration::from_secs(10);
 /// How a chat that runs on another machine stands, as its home keeps it.
 /// How it stood as the daemon last looked is its slot's state, with
 /// [`Self::turns`], both kept with the report its opener is owed.
-pub(super) struct Mirror {
+pub(in crate::daemon) struct Mirror {
     away: Away,
     machine: String,
     work: Option<Work>,
@@ -98,7 +98,7 @@ impl Mirror {
     /// at work while a line owed it is not taken, or its branch is not
     /// fetched; as its coxd said otherwise, at work for a state this Cox
     /// does not know; and, until its coxd said in this run, as it stood.
-    pub(super) fn state(&self, last: State) -> State {
+    pub(in crate::daemon) fn state(&self, last: State) -> State {
         let Some(stands) = &self.stands else {
             return if self.awaited > Seq::default() {
                 State::Busy
@@ -137,7 +137,7 @@ impl Mirror {
     /// How it stood, having stood as `last` as the daemon last looked (see
     /// [`Self::was`]), and how it stands now (see [`Self::state`]), taken
     /// as how it stood from now on.
-    pub(super) fn reviewed(&mut self, last: State) -> (State, State) {
+    pub(in crate::daemon) fn reviewed(&mut self, last: State) -> (State, State) {
         let (was, now) = (self.was(last), self.state(last));
         self.looked(now);
         (was, now)
@@ -150,7 +150,7 @@ impl Mirror {
             return;
         };
         self.turns = stands.turns_ended;
-        if !super::at_work(now) {
+        if !super::super::at_work(now) {
             self.back = self.says_back();
         }
     }
@@ -182,7 +182,7 @@ impl Mirror {
                 let commits = if self.past == 1 { "commit" } else { "commits" };
                 format!(
                     "Fetched `{}` at `{}`, {} {commits} past `{from}`; {left}.",
-                    crate::machines::fetched_as(machine, &work.branch),
+                    crate::daemon::peers::machines::fetched_as(machine, &work.branch),
                     short(fetched),
                     self.past
                 )
@@ -250,14 +250,14 @@ fn stood(word: Option<&str>) -> State {
 
 /// A chat an agent asked to run on another machine, as it waits for the
 /// machine to be ready.
-pub(super) struct Opening {
+pub(in crate::daemon) struct Opening {
     /// The chat whose agent asked.
     parent: u64,
     project: usize,
     name: String,
     setup: Setup,
     withheld: Withheld,
-    pub(super) spec: Spec,
+    pub(in crate::daemon) spec: Spec,
     /// The agent it is to talk to, as `spec` names it by its id, by the
     /// name the human knows it by.
     agent: Option<String>,
@@ -266,7 +266,7 @@ pub(super) struct Opening {
 
 /// What the daemon hears of a chat it opens on another machine, as that
 /// goes on apart from it.
-pub(super) enum AwaySaid {
+pub(in crate::daemon) enum AwaySaid {
     /// The machine is ready for `opening`, with where its repository is
     /// there, or cannot take it, with why.
     Ready {
@@ -290,7 +290,7 @@ pub(super) enum AwaySaid {
 
 /// How the opening of a chat on another machine went, as far as home can
 /// tell.
-pub(super) enum Opened {
+pub(in crate::daemon) enum Opened {
     /// The machine took it.
     Taken,
     /// It went, but the answer did not come back, or this Cox reaches no
@@ -304,7 +304,7 @@ pub(super) enum Opened {
 }
 
 /// Where an order owed a chat that runs on another machine is.
-pub(super) enum Owed {
+pub(in crate::daemon) enum Owed {
     /// Sent to the machine, which is up.
     Sent,
     /// Kept until Cox reaches the machine again, as it cannot now: why.
@@ -312,7 +312,7 @@ pub(super) enum Owed {
 }
 
 /// What a chat an agent asked to run on another machine is to be.
-pub(super) struct OpenAway {
+pub(in crate::daemon) struct OpenAway {
     pub text: String,
     pub title: Option<String>,
     pub setup: Setup,
@@ -347,7 +347,7 @@ impl Daemon {
     }
 
     /// Reads the copies kept, by the chats listed of them.
-    pub(super) fn read_mirrors(&mut self) {
+    pub(in crate::daemon) fn read_mirrors(&mut self) {
         let kept = match self.store.away() {
             Ok(kept) => kept,
             Err(error) => {
@@ -363,7 +363,7 @@ impl Daemon {
                 .find(|slot| slot.kept == Some(copy.chat.chat()));
             if let Some(slot) = slot {
                 slot.state = stood(copy.seen.stood.as_deref());
-                let report = slot.whose.report().map(super::Report::word);
+                let report = slot.whose.report().map(super::super::Report::word);
                 self.mirrors.insert(slot.key, Mirror::of(&copy, report));
             }
         }
@@ -371,13 +371,13 @@ impl Daemon {
 
     /// Keeps how each copy stood as the daemon last looked, with the
     /// report its opener is owed, where either changed, in one write.
-    pub(super) fn keep_mirrors(&mut self) {
+    pub(in crate::daemon) fn keep_mirrors(&mut self) {
         for slot in self.chats.iter_mut().chain(&mut self.archived) {
             let Some(mirror) = self.mirrors.get_mut(&slot.key) else {
                 continue;
             };
             let report = slot.whose.report();
-            let word = report.map(super::Report::word);
+            let word = report.map(super::super::Report::word);
             let Some(seen) = mirror.to_keep(slot.state, word) else {
                 continue;
             };
@@ -402,7 +402,11 @@ impl Daemon {
     /// How the copy `key` stands, as the agent that waits for it hears:
     /// as its chat says, asking what its coxd says it asks, with what came
     /// back of its branch.
-    pub(super) fn mirror_stands(&self, key: u64, stands: &mut crate::agent::mcp::Waited) {
+    pub(in crate::daemon) fn mirror_stands(
+        &self,
+        key: u64,
+        stands: &mut crate::agent::mcp::Waited,
+    ) {
         let Some(mirror) = self.mirrors.get(&key) else {
             return;
         };
@@ -422,7 +426,7 @@ impl Daemon {
     /// `asked` says, and answers on `answer` how it goes by, once the
     /// machine is ready for it; or why not, at once when the machine
     /// cannot be reached, with nothing kept.
-    pub(super) fn open_away(
+    pub(in crate::daemon) fn open_away(
         &mut self,
         key: u64,
         asked: OpenAway,
@@ -456,7 +460,7 @@ impl Daemon {
 
     /// What the chat `asked` opens under the chat `key` is to be, and the
     /// machines, or why it cannot open.
-    pub(super) fn ready_away(
+    pub(in crate::daemon) fn ready_away(
         &self,
         key: u64,
         asked: OpenAway,
@@ -593,7 +597,7 @@ impl Daemon {
         let report = self
             .slot(key)
             .and_then(|slot| slot.whose.report())
-            .map(super::Report::word);
+            .map(super::super::Report::word);
         let mirror = Mirror::of(
             &KeptAway {
                 chat: away,
@@ -682,7 +686,7 @@ impl Daemon {
     /// `told`: taken, or owed still, as it may have been taken; refused,
     /// which marks the copy done and owes it nothing more; or not sent, as
     /// the machine could not be reached, which keeps nothing of it.
-    pub(super) fn told_away(
+    pub(in crate::daemon) fn told_away(
         &mut self,
         key: u64,
         told: Opened,
@@ -757,7 +761,7 @@ impl Daemon {
             shows: false,
             setup: Some(setup),
             folder: None,
-            pulls: super::pulls::Pulls::default(),
+            pulls: super::super::pulls::Pulls::default(),
             spent: None,
             resolved: None,
             active: cox_core::store::now(),
@@ -773,7 +777,7 @@ impl Daemon {
     }
 
     /// Does what was heard of a chat being opened on another machine.
-    pub(super) fn hear_away(&mut self, said: AwaySaid) {
+    pub(in crate::daemon) fn hear_away(&mut self, said: AwaySaid) {
         match said {
             AwaySaid::Ready {
                 opening,
@@ -794,7 +798,7 @@ impl Daemon {
     /// Has the agents that wait for the copy `key`, if it is one, told how
     /// it stands once they have waited [`GRACE`], should its machine not
     /// be reached then (see [`Self::waited_away`]).
-    pub(super) fn wait_away(&self, key: u64) {
+    pub(in crate::daemon) fn wait_away(&self, key: u64) {
         if !self.mirrors.contains_key(&key) {
             return;
         }
@@ -820,7 +824,7 @@ impl Daemon {
             .machines
             .as_ref()
             .map(|machines| machines.reached(&machine));
-        let Some(crate::machines::Reached::Down { why, since }) = reached else {
+        let Some(crate::daemon::peers::machines::Reached::Down { why, since }) = reached else {
             self.wait_away(key);
             return;
         };
@@ -876,14 +880,14 @@ impl Daemon {
         if let Some(slot) = self.slot_mut(key) {
             slot.state = State::Closed;
             if let Some((_, report)) = slot.whose.reports() {
-                *report = super::Report::Pending;
+                *report = super::super::Report::Pending;
             }
         }
         self.resolve(key, cox_core::store::ResolvedBy::Agent);
     }
 
     /// Does what a machine's connection told.
-    pub(super) fn hear_machine(&mut self, said: MachineSaid) {
+    pub(in crate::daemon) fn hear_machine(&mut self, said: MachineSaid) {
         match said {
             MachineSaid::Mirrored { away, stands } => {
                 let Some(key) = self.key_of(away) else {
@@ -971,7 +975,7 @@ impl Daemon {
 
     /// Owes the copy `key` `order`, and sends it now if its machine is up:
     /// answers whether it went, or `None` for a chat that is no copy.
-    pub(super) fn order_away(&mut self, key: u64, order: &Order) -> Option<Owed> {
+    pub(in crate::daemon) fn order_away(&mut self, key: u64, order: &Order) -> Option<Owed> {
         let mirror = self.mirrors.get_mut(&key)?;
         let seq = match self.store.owe(mirror.away, order) {
             Ok(seq) => seq,
@@ -988,7 +992,7 @@ impl Daemon {
             Some(Owed::Sent)
         } else {
             let why = match machines.reached(&machine) {
-                crate::machines::Reached::Down { why, .. } => why.to_string(),
+                crate::daemon::peers::machines::Reached::Down { why, .. } => why.to_string(),
                 _ => "it is not reached yet".to_owned(),
             };
             Some(Owed::Waits(format!(
@@ -1001,7 +1005,7 @@ impl Daemon {
     /// branch is fetched, with the commit fetched, for the coxd that runs
     /// it to close its agent and take its worktree away when nothing there
     /// is past that.
-    pub(super) fn close_away(&mut self, key: u64) {
+    pub(in crate::daemon) fn close_away(&mut self, key: u64) {
         let done = self.slot(key).is_some_and(|slot| slot.resolved.is_some());
         let Some(mirror) = self.mirrors.get(&key) else {
             return;
@@ -1024,7 +1028,7 @@ impl Daemon {
     /// Does what the human did in the window to a copy as the order it
     /// owes it, and answers `None`; or answers `message` as it came, for a
     /// chat that is no copy, or for what is not owed.
-    pub(super) fn act_away(&mut self, message: ToDaemon) -> Option<ToDaemon> {
+    pub(in crate::daemon) fn act_away(&mut self, message: ToDaemon) -> Option<ToDaemon> {
         let key = match &message {
             ToDaemon::Submit { key, .. }
             | ToDaemon::Choose { key, .. }

@@ -1,7 +1,7 @@
 //! The standing thread is woken as coxd starts again, by itself, to get
 //! going what the last coxd left stopped: after an update, a restart or
 //! a crash, and as the human logs in. Cox has the chats whose turn it
-//! went under go on (see [`super::resume`]), and no more: a chat left as
+//! went under go on (see [`super::super::resume`]), and no more: a chat left as
 //! it was cut off, one whose turn ended with a command left running
 //! behind it, and one stopped half-way through its plan stay stopped
 //! with no one to send them a line. The thread's agent is told them, and
@@ -41,8 +41,9 @@ use cox_core::store::{ChatId, Ended, TurnEnd};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
-use super::resume::{Left, Resumed, coxd_went};
-use super::{Daemon, Report, Slot, State, Whose, stock};
+use super::super::measured::stock;
+use super::super::resume::{Left, Resumed, coxd_went};
+use super::super::{Daemon, Report, Slot, State, Whose};
 use crate::chats::chat::conversation::Entry;
 
 /// How long before the last coxd went a chat last moved, at most, to be
@@ -79,7 +80,7 @@ const GET_GOING: &str = "Cox wakes you on this by itself, each time it starts ag
 
 /// What the standing thread is yet to be told of this start of coxd.
 #[derive(Debug)]
-pub(super) struct Starting {
+pub(in crate::daemon) struct Starting {
     /// When a chat last moved before coxd started, in milliseconds since
     /// the epoch: about when the last coxd went.
     before: i64,
@@ -96,7 +97,7 @@ pub(super) struct Starting {
 impl Starting {
     /// Keeps that the chat `key`, whose turn the last coxd went under,
     /// came to `came`.
-    pub(super) fn resumed(&mut self, key: u64, came: Resumed) {
+    pub(in crate::daemon) fn resumed(&mut self, key: u64, came: Resumed) {
         self.resumed.push((key, came));
     }
 
@@ -316,7 +317,7 @@ impl Daemon {
     /// [`self`]). The coxd that serves the human's Cox says so before it
     /// serves; a daemon made otherwise, as for a test of the window,
     /// wakes none.
-    pub(super) fn tells_start(&mut self) {
+    pub(in crate::daemon) fn tells_start(&mut self) {
         let before = self
             .every()
             .map(|slot| slot.active)
@@ -352,11 +353,11 @@ impl Daemon {
     /// went. It never goes when there is no thread, when the human
     /// turned it off, or when the last coxd went under such a wake's
     /// turn that was itself sent anew.
-    pub(super) fn wake_on_start(&mut self, now: Instant, at: &jiff::Zoned) {
+    pub(in crate::daemon) fn wake_on_start(&mut self, now: Instant, at: &jiff::Zoned) {
         if self.starting.is_none() {
             return;
         }
-        let Some(key) = self.standing.as_ref().map(super::Standing::key) else {
+        let Some(key) = self.standing.as_ref().map(super::super::Standing::key) else {
             tracing::debug!("no wake on the start: there is no standing thread");
             self.starting = None;
             return;

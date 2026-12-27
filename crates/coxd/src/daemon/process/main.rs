@@ -1,7 +1,7 @@
 //! Running coxd, `cox --daemon`, from its start: the login shell's
 //! environment, where it keeps what lasts, its log, the agents and
 //! settings it follows, and the store of the chats, before
-//! [`super::process::run`] serves them.
+//! [`super::run`] serves them.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -11,8 +11,8 @@ use std::time::Duration;
 use anyhow::Context as _;
 use cox_core::store::{Newer, Store};
 
-use super::launcher::Launcher;
-use super::process::Chats;
+use super::super::launcher::Launcher;
+use super::Chats;
 use crate::programs::agents::Agents;
 
 /// Runs coxd until it is stopped, keeping what lasts in `data` when

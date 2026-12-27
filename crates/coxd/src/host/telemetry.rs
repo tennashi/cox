@@ -212,7 +212,7 @@ impl Sender {
     fn this() -> Self {
         Self {
             host: host(),
-            install: crate::daemon::guests::install().into(),
+            install: crate::daemon::peers::guests::install().into(),
         }
     }
 

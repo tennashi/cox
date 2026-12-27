@@ -118,10 +118,10 @@ pub enum Kept {
     /// [`crate::host::secret::stage`]).
     StageSecret,
     /// The key coxd signs what it pushes to the phones with, which their
-    /// browsers' push services know it by (see [`crate::daemon::push`]).
+    /// browsers' push services know it by (see [`crate::daemon::phone::push`]).
     PushKey,
     /// Where coxd pushes to each phone that asked to be told of the
-    /// chats (see [`crate::daemon::push`]).
+    /// chats (see [`crate::daemon::phone::push`]).
     Pushes,
     /// The pages the stage visited (see `cox::stage::page::history`).
     History,

@@ -28,7 +28,7 @@ use std::fmt::Write as _;
 
 use cox_core::entry::{Entry, Picked, Question, QuestionAnswer};
 
-use super::Daemon;
+use super::super::Daemon;
 use crate::agent::mcp::{Gives, Relayed};
 
 /// How much of what a request for permission is for is told, at most, in
@@ -123,7 +123,7 @@ fn wrote<'a>(lines: impl Iterator<Item = &'a str>, said: &str) -> bool {
 /// An answer to what a chat asks the human, as they give it on the card,
 /// or in the standing thread, which passes it on.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Answer {
+pub(in crate::daemon) enum Answer {
     /// The option at this index, of a request for permission, of the ways
     /// to log in, or of the one question asked.
     Chosen(usize),
@@ -211,7 +211,7 @@ pub(super) enum Unsaid {
 impl Daemon {
     /// Answers what the chat `key` asks the human with `answer`, which is
     /// theirs: given on the card, or passed on by the standing thread.
-    pub(super) fn answer(&mut self, key: u64, answer: Answer) {
+    pub(in crate::daemon) fn answer(&mut self, key: u64, answer: Answer) {
         let Some(chat) = self.chat(key) else {
             return;
         };
@@ -274,7 +274,11 @@ impl Daemon {
     /// answers on, only in a turn a line of the human's started, only
     /// with words they wrote there, and only to the ask it was told of,
     /// while the chat still waits on it.
-    pub(super) fn answer_chat(&mut self, thread: u64, relayed: Relayed) -> Result<String, String> {
+    pub(in crate::daemon) fn answer_chat(
+        &mut self,
+        thread: u64,
+        relayed: Relayed,
+    ) -> Result<String, String> {
         if !self.standing_is(thread) {
             return Err(
                 "Only the human's standing thread passes their answers on: the human \

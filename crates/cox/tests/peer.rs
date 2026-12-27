@@ -17,7 +17,7 @@ fn a_home_reaches_coxd_through_the_relay_it_runs_over_ssh() {
     let folder = scratch::made("peer-relay");
     let data = folder.join("data");
     let socket = data.join("run").join("coxd.sock");
-    let homes = socket.with_file_name(coxd::daemon::guests::SOCKET);
+    let homes = socket.with_file_name(coxd::daemon::peers::guests::SOCKET);
     let coxd = {
         let (socket, home) = (socket.clone(), folder.join("home"));
         std::thread::spawn(move || {

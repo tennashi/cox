@@ -84,7 +84,7 @@ fn main() -> ExitCode {
             }
             app::run(settings)
         }
-        Mode::Daemon { data } => coxd::daemon::main::run(data.as_deref()),
+        Mode::Daemon { data } => coxd::daemon::process::main::run(data.as_deref()),
         Mode::Bridge(socket) => {
             coxd::host::logs::init(None);
             match coxd::agent::mcp::bridge(&socket) {

@@ -9,7 +9,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::{Daemon, Internal};
+use super::super::{Daemon, Internal};
 use crate::project::worktrees::{self, Busy, Removed};
 
 /// How long after Cox last looked which worktrees it may take away it
@@ -19,7 +19,7 @@ const TIDY_EVERY: Duration = Duration::from_mins(2);
 /// Whether Cox looks which worktrees it may take away, and when it last
 /// did.
 #[derive(Default)]
-pub(super) struct Tidying {
+pub(in crate::daemon) struct Tidying {
     /// Whether it looks now.
     now: bool,
     /// Whether it is to look again once it is done, a chat having been
@@ -32,7 +32,7 @@ pub(super) struct Tidying {
 impl Daemon {
     /// Looks which worktrees Cox may take away, in the background, if it
     /// is time to, at `now`, or `soon`, as a chat was marked done.
-    pub(super) fn tidy_worktrees(&mut self, now: Instant, soon: bool) {
+    pub(in crate::daemon) fn tidy_worktrees(&mut self, now: Instant, soon: bool) {
         let tidying = &mut self.tidying;
         if tidying.now {
             tidying.again |= soon;
@@ -64,13 +64,13 @@ impl Daemon {
 
     /// Whether Cox looks which worktrees it may take away now.
     #[cfg(test)]
-    pub(super) fn tidying_now(&self) -> bool {
+    pub(in crate::daemon) fn tidying_now(&self) -> bool {
         self.tidying.now
     }
 
     /// What Cox leaves be for the chats the human did not archive: those
     /// not done, and the folders they work in.
-    pub(super) fn busy(&self) -> Busy {
+    pub(in crate::daemon) fn busy(&self) -> Busy {
         let open = self.chats.iter().filter(|slot| slot.resolved.is_none());
         Busy {
             chats: open
@@ -88,7 +88,7 @@ impl Daemon {
     /// Tells each chat of the worktrees made for it that Cox took away,
     /// as `removed` says, and looks again if a chat was marked done since
     /// it looked.
-    pub(super) fn tidied(&mut self, removed: Vec<Removed>) {
+    pub(in crate::daemon) fn tidied(&mut self, removed: Vec<Removed>) {
         for Removed { chat, said } in removed {
             tracing::info!(chat, "{said}");
             let key = self
@@ -118,7 +118,7 @@ impl Daemon {
     /// # Errors
     ///
     /// When Cox cannot make it again, with why, as the chat is told.
-    pub(super) fn remake_worktree(&mut self, key: u64) -> Result<(), String> {
+    pub(in crate::daemon) fn remake_worktree(&mut self, key: u64) -> Result<(), String> {
         let Some(cwd) = self
             .chat(key)
             .and_then(|chat| chat.again_cwd())

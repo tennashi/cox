@@ -10,15 +10,15 @@
 //! with a chat marked done: every change of a stage's tabs is kept in one
 //! place, [`Daemon::keep_stage`], which lets go there. What is chosen is
 //! kept in memory alone, with the phone's page (see
-//! [`super::phone::chosen`]).
+//! [`super::chosen`]).
 
 use std::path::Path;
 
 use cox_core::tabs::{KeptTabs, TabId};
 
-use super::phone::chosen::{Tab, Unchosen};
-use super::wire::FromDaemon;
-use super::{Daemon, WhoseFolder};
+use super::super::wire::FromDaemon;
+use super::super::{Daemon, WhoseFolder};
+use super::chosen::{Tab, Unchosen};
 
 impl Daemon {
     /// Has the page of the tab `tab`, of the stage `of` names, passed on
@@ -33,7 +33,7 @@ impl Daemon {
     /// When there is no such chat or project; or, to turn it on, no
     /// relay runs, the stage has no such tab, or it is no page served on
     /// the Mac's own address.
-    pub(super) fn serve_tab(
+    pub(in crate::daemon) fn serve_tab(
         &self,
         of: WhoseFolder,
         tab: TabId,
@@ -80,7 +80,7 @@ impl Daemon {
     /// else keeps a stage's tabs, so that every way a tab goes, closed in
     /// the window, with a chat marked done, or with no window there, lets
     /// go alike.
-    pub(super) fn keep_stage(&self, folder: &Path, tabs: &KeptTabs) {
+    pub(in crate::daemon) fn keep_stage(&self, folder: &Path, tabs: &KeptTabs) {
         if let Err(error) = self.store.keep_stage(folder, tabs) {
             tracing::error!("the stage's tabs are not kept: {error:#}");
         }

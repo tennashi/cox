@@ -103,7 +103,7 @@ pub struct Standing {
     /// turns it off.
     pub chats: bool,
     /// Whether it is woken as Cox starts again, on the chats that
-    /// stopped with the last Cox (see `crate::daemon::start`). On unless
+    /// stopped with the last Cox (see `crate::daemon::standing::start`). On unless
     /// the human turns it off.
     pub start: bool,
 }

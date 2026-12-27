@@ -9,8 +9,8 @@ use std::path::PathBuf;
 
 use tokio::sync::oneshot;
 
-use super::stock::Asked;
-use super::{Daemon, Internal};
+use super::super::measured::stock::Asked;
+use super::super::{Daemon, Internal};
 use crate::agent::mcp::OpenedChat;
 use crate::agent::setup::{Setup, Withheld};
 use crate::programs::agents::Known;
@@ -18,7 +18,7 @@ use crate::project::worktrees;
 
 /// A subagent's chat that waits for the worktree it is to work in, which
 /// Cox makes.
-pub(super) struct Making {
+pub(in crate::daemon) struct Making {
     /// The chat it opens under, which it was asked for in.
     pub opener: u64,
     /// The project it opens in, by its place in the projects.
@@ -32,14 +32,14 @@ pub(super) struct Making {
 /// A worktree of a repository of the project in `project`, as Cox makes
 /// it.
 #[derive(Clone)]
-pub(super) struct Worktree {
+pub(in crate::daemon) struct Worktree {
     pub project: PathBuf,
     pub asked: worktrees::Asked,
 }
 
 /// What a chat an agent opens on this machine opens with, beside its
 /// setup.
-pub(super) struct Child {
+pub(in crate::daemon) struct Child {
     /// Its first line.
     pub text: String,
     /// What it goes by until its agent titles it, or else its first line.
@@ -67,7 +67,7 @@ impl Daemon {
     /// Has the worktree `making` waits for made, on a thread of its own,
     /// for the chat to open once it is there (see [`Self::made`]), unless
     /// one is being made there for another.
-    pub(super) fn make(&mut self, making: Making) {
+    pub(in crate::daemon) fn make(&mut self, making: Making) {
         if let Some(place) = making.worktree.place()
             && self
                 .making
@@ -93,7 +93,7 @@ impl Daemon {
     /// never hear of it, nor when the chat to open it under is gone; an
     /// archived chat's agent works on, and waits for it. The worktree no
     /// chat has then goes.
-    pub(super) fn made(&mut self, id: u64, made: Result<PathBuf, String>) {
+    pub(in crate::daemon) fn made(&mut self, id: u64, made: Result<PathBuf, String>) {
         let Some(making) = self.making.remove(&id) else {
             return;
         };
@@ -136,13 +136,13 @@ impl Daemon {
 
     /// Whether a chat of the project at `project` waits for its worktree,
     /// which Git writes from the project's repositories.
-    pub(super) fn makes_in(&self, project: usize) -> bool {
+    pub(in crate::daemon) fn makes_in(&self, project: usize) -> bool {
         self.making.values().any(|making| making.project == project)
     }
 
     /// Whether a chat that is to open under the chat `key` waits for its
     /// worktree.
-    pub(super) fn makes_for(&self, key: u64) -> bool {
+    pub(in crate::daemon) fn makes_for(&self, key: u64) -> bool {
         self.making.values().any(|making| making.opener == key)
     }
 }

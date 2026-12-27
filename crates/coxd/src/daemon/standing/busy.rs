@@ -18,12 +18,12 @@ use std::collections::BTreeMap;
 
 use cox_core::store::{ChatId, WorkedTurn};
 
-use super::wire::{Busy, Step, Worked};
+use super::super::wire::{Busy, Step, Worked};
 
 /// The stretches `turns` make, the first first, in whatever order the
 /// turns come. A chat of `asking` whose turn runs still waits on the
 /// human.
-pub(super) fn stretches(mut turns: Vec<WorkedTurn>, asking: &[ChatId]) -> Vec<Busy> {
+pub(in crate::daemon) fn stretches(mut turns: Vec<WorkedTurn>, asking: &[ChatId]) -> Vec<Busy> {
     turns.retain(|turn| turn.until.is_none_or(|until| until > turn.from));
     turns.sort_by_key(|turn| (turn.root.number(), turn.from));
     let mut pieces: Vec<Worked> = Vec::new();

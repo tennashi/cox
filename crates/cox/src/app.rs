@@ -16,7 +16,7 @@
 //!    process there, so nothing runs after `run`.
 //!
 //! [`run`] is steps 2 to 5, each a function of its own, called in that
-//! order. coxd runs apart (see [`coxd::daemon::main`]).
+//! order. coxd runs apart (see [`coxd::daemon::process::main`]).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;

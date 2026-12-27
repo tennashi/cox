@@ -1,4 +1,4 @@
-//! A home reaching the coxd of another machine, as `coxd::machines` does:
+//! A home reaching the coxd of another machine, as `coxd::daemon::peers::machines` does:
 //! through a command that runs Cox's relay, here on this machine in place
 //! of `ssh`, to a real coxd whose chats' agents are `cox-fake-agent`, or
 //! to a coxd the test plays.
@@ -18,7 +18,7 @@ use cox_core::peer::{
     self, Answered, Ask, Frame, Greeting, Handle, Hosted, Order, Peer, Seq, Spec, Work,
 };
 use cox_core::store::{Resolved, ResolvedBy, Store};
-use coxd::machines::{Dial, Down, Machines, NotDone, Reached, Up};
+use coxd::daemon::peers::machines::{Dial, Down, Machines, NotDone, Reached, Up};
 use coxd::settings::{MACHINE_COX, MACHINE_DATA, Machine};
 use coxd::testing::{run_git, scratch, waits};
 use runner::Runner;
@@ -82,7 +82,7 @@ fn machines_telling(
     dial: Dial,
 ) -> (
     Machines,
-    tokio::sync::mpsc::UnboundedReceiver<coxd::machines::MachineSaid>,
+    tokio::sync::mpsc::UnboundedReceiver<coxd::daemon::peers::machines::MachineSaid>,
 ) {
     let (said, heard) = tokio::sync::mpsc::unbounded_channel();
     (Machines::new(store, home(), vec![sub()], dial, said), heard)
@@ -649,7 +649,7 @@ fn a_chat_its_coxd_keeps_no_more_is_told_to_the_daemon_as_gone() {
             .expect("the daemon is told")
             .unwrap();
         assert!(
-            matches!(said, coxd::machines::MachineSaid::Gone { away: of } if of == away),
+            matches!(said, coxd::daemon::peers::machines::MachineSaid::Gone { away: of } if of == away),
             "{said:?}"
         );
     });

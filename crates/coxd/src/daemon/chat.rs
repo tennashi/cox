@@ -9,6 +9,8 @@
 //! chat's key and the generation of its agent, so that what an agent
 //! stopped since says is let be.
 
+pub(super) mod door;
+
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
@@ -2231,7 +2233,7 @@ impl Chat {
             asked: self
                 .conversation
                 .asks_now()
-                .map(|(at, entry)| super::asked::told(at, entry)),
+                .map(|(at, entry)| super::standing::asked::told(at, entry)),
             said: self.conversation.last_told().map(str::to_owned),
             reply: self.conversation.turn_reply().map(str::to_owned),
             unoffered: self.conversation.unoffered().map(str::to_owned),

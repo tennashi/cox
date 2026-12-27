@@ -43,7 +43,7 @@ gpui::actions!(
 pub(super) const HABITS: &str = "Habits";
 
 /// How many habits hold at once, and how long one is, in characters, at
-/// most: what coxd refuses beyond (see `coxd::daemon::habits`).
+/// most: what coxd refuses beyond (see `coxd::daemon::standing::habits`).
 const HABITS_MOST: usize = 30;
 const HABIT_MOST: usize = 300;
 

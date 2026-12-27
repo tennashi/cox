@@ -8,9 +8,8 @@
 //! - [`daemon`] is coxd itself: it runs the chats, answers the windows
 //!   and the phones, and starts each chat's agent; its `process::main` is
 //!   what `cox --daemon` runs, and its `client` the window's side of the
-//!   wire.
-//! - [`machines`] is the other machines whose coxd runs chats for this
-//!   one, and the connection to each.
+//!   wire; and [`daemon::peers::machines`] is the other machines whose
+//!   coxd runs chats for this one, and the connection to each.
 //! - [`chats`] is the chats: [`chats::chat`] is one chat, apart from how
 //!   the window draws it; [`chats::activity`] what goes on in the chats,
 //!   as the Activity page of the window's stage and of the phone tells
@@ -85,7 +84,6 @@ pub mod contracts;
 pub mod daemon;
 pub mod host;
 pub mod kept;
-pub mod machines;
 pub mod map;
 pub mod programs;
 pub mod project;

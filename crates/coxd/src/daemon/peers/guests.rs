@@ -40,7 +40,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::UnixStream;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
-use super::{Daemon, NAME_LENGTH, OpenedBy, Reopens, State};
+use super::super::{Daemon, NAME_LENGTH, OpenedBy, Reopens, State};
 use crate::agent::setup::{Policy, Setup, StageUse};
 use crate::host::socket::Listener;
 use crate::host::storage;
@@ -50,10 +50,10 @@ use crate::project::worktrees;
 pub const SOCKET: &str = "peer.sock";
 
 /// What a home elsewhere does, as the daemon hears it. Apart from
-/// [`super::Internal`], which is among the types the window's protocol
+/// [`super::super::Internal`], which is among the types the window's protocol
 /// is hashed from, so that a change here leaves a window of another
 /// build joined to coxd.
-pub(super) enum HomeSaid {
+pub(in crate::daemon) enum HomeSaid {
     /// The home `home` came, as the connection `id`, to be told on
     /// `tell` what coxd answers it, and how the guests it follows go.
     Came {
@@ -70,7 +70,7 @@ pub(super) enum HomeSaid {
 
 /// The chats coxd runs for homes elsewhere, and the homes there now.
 #[derive(Default)]
-pub(super) struct Guests {
+pub(in crate::daemon) struct Guests {
     /// Each guest, by the handle its home names it by.
     runs: HashMap<Handle, Guest>,
     /// The homes there now, by their connections.
@@ -79,7 +79,7 @@ pub(super) struct Guests {
 
 impl Guests {
     /// Whether the chat `key` is one coxd runs for a home elsewhere.
-    pub(super) fn runs(&self, key: u64) -> bool {
+    pub(in crate::daemon) fn runs(&self, key: u64) -> bool {
         self.runs.values().any(|guest| guest.key == key)
     }
 }
@@ -148,7 +148,7 @@ struct Sent {
 
 /// Takes each home that comes to `listener`, telling the daemon, on
 /// `daemon`, that it came, what it asks, and that it went.
-pub(super) async fn serve(listener: Listener, daemon: UnboundedSender<HomeSaid>) {
+pub(in crate::daemon) async fn serve(listener: Listener, daemon: UnboundedSender<HomeSaid>) {
     let mut last = 0;
     loop {
         let stream = match listener.accept().await {
@@ -261,7 +261,7 @@ pub(crate) fn this_coxd() -> Peer {
     Peer {
         install: install(),
         speaks: peer::SPEAKS,
-        build: serde_json::to_string(&super::wire::VERSION).unwrap_or_default(),
+        build: serde_json::to_string(&super::super::wire::VERSION).unwrap_or_default(),
     }
 }
 
@@ -398,7 +398,7 @@ fn held_after(lines: &VecDeque<Held>, order: &Order) -> VecDeque<Held> {
 
 impl Daemon {
     /// Reads the guests kept, by the chats listed of them.
-    pub(super) fn read_guests(&mut self) {
+    pub(in crate::daemon) fn read_guests(&mut self) {
         let kept = match self.store.guests() {
             Ok(kept) => kept,
             Err(error) => {
@@ -429,7 +429,7 @@ impl Daemon {
     /// Does what a home did, `said`: a home that came is told, from then
     /// on, the answers to what it asks, and one that went is forgotten,
     /// with what it was sent.
-    pub(super) fn hear_home(&mut self, said: HomeSaid) {
+    pub(in crate::daemon) fn hear_home(&mut self, said: HomeSaid) {
         match said {
             HomeSaid::Came { id, home, tell } => {
                 self.guests.homes.insert(
@@ -718,7 +718,7 @@ impl Daemon {
             }
             Order::Set { id, value } => {
                 if let Some(chat) = self.chat(key) {
-                    chat.set(&id, &value, super::chat::Chosen::ForNewChats);
+                    chat.set(&id, &value, super::super::chat::Chosen::ForNewChats);
                 }
             }
             Order::Close { have } => self.close_guest(key, have.as_deref()),
@@ -788,7 +788,7 @@ impl Daemon {
     /// starting its agent again first if it closed, going on with its
     /// session; one at work takes a line of the agent that opened it
     /// into its turn, when its agent takes lines so.
-    pub(super) fn send_guests_lines(&mut self) {
+    pub(in crate::daemon) fn send_guests_lines(&mut self) {
         let due: Vec<(Handle, u64)> = self
             .guests
             .runs
@@ -829,7 +829,7 @@ impl Daemon {
             };
             let went = match line.from {
                 Speaker::Human => {
-                    chat.submit(&line.text, line.attached, None) != super::chat::Sent::Not
+                    chat.submit(&line.text, line.attached, None) != super::super::chat::Sent::Not
                 }
                 Speaker::Parent | Speaker::Unknown => {
                     chat.conversation().state() != State::Closed && {
@@ -850,7 +850,7 @@ impl Daemon {
     /// Sends each home what the record of each guest it follows holds
     /// past what it was sent of it, with how the guest stands now, when
     /// either changed: the one way a home both catches up and follows.
-    pub(super) fn tell_homes(&mut self) {
+    pub(in crate::daemon) fn tell_homes(&mut self) {
         let followed: Vec<(u64, Handle)> = self
             .guests
             .homes
@@ -939,7 +939,7 @@ impl Daemon {
 impl Daemon {
     /// Has the daemon run the chat `key` for a home that sent it `lines`,
     /// each from who it says, which it holds.
-    pub(super) fn guest_holds(&mut self, key: u64, lines: &[(&str, Speaker)]) {
+    pub(in crate::daemon) fn guest_holds(&mut self, key: u64, lines: &[(&str, Speaker)]) {
         let handle: Handle = "home-1/1".parse().expect("a handle");
         let kept = self.slot(key).and_then(|slot| slot.kept).expect("kept");
         let lines = lines
@@ -956,7 +956,7 @@ impl Daemon {
     }
 
     /// The lines its home sent the guest `key` that it holds still.
-    pub(super) fn guest_held(&self, key: u64) -> Vec<String> {
+    pub(in crate::daemon) fn guest_held(&self, key: u64) -> Vec<String> {
         self.guests
             .runs
             .values()

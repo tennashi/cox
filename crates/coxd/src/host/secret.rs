@@ -12,7 +12,7 @@ use crate::host::storage::{self, Kept};
 
 /// The secret the browser tools of every chat's agent name as they
 /// connect to the stage, through the chat's door and the window's relay
-/// (see `crate::daemon::door` and `cox_browser::relay`), which both let
+/// (see `crate::daemon::chat::door` and `cox_browser::relay`), which both let
 /// in no one who does not name it: they listen on ports of `127.0.0.1`,
 /// which anything on the machine reaches. coxd makes it the first time,
 /// and it stays, so that an agent that outlives a window, or a window

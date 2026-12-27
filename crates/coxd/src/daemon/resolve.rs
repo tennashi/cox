@@ -5,7 +5,7 @@
 //! counted among what waits for the human, and its agent closes, its
 //! turn stopped first if one runs; its tabs on the stage close, and what
 //! the human had passed on to the phone of them is passed on no more
-//! (see [`super::serving`]). A line sent to it reopens it, and
+//! (see [`super::phone::serving`]). A line sent to it reopens it, and
 //! starts its agent again, going on with its session. Its report asked
 //! again does not, as nothing is sent to it, nor does CI that ends on a
 //! pull request it opened: its project holds that (see

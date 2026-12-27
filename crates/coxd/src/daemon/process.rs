@@ -26,7 +26,9 @@
 //!
 //! The coxd of another machine reaches it on another socket beside the
 //! window's, `run/peer.sock`, to have it run chats for it (see
-//! [`super::guests`]).
+//! [`super::peers::guests`]).
+
+pub mod main;
 
 use std::collections::VecDeque;
 use std::os::unix::fs::MetadataExt as _;
@@ -129,11 +131,11 @@ pub fn run(
         let (internal, heard) = unbounded_channel();
         let (stop, stopped) = oneshot::channel();
         tokio::task::spawn_local(accept(listener, to, internal.clone()));
-        let homes = socket.with_file_name(super::guests::SOCKET);
+        let homes = socket.with_file_name(super::peers::guests::SOCKET);
         let (from_home, from_homes) = unbounded_channel();
         let homes_bound = match listen(&homes) {
             Ok(listener) => {
-                tokio::task::spawn_local(super::guests::serve(listener, from_home));
+                tokio::task::spawn_local(super::peers::guests::serve(listener, from_home));
                 std::fs::metadata(&homes)
                     .ok()
                     .map(|metadata| metadata.ino())

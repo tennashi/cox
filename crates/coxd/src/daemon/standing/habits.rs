@@ -24,16 +24,16 @@
 //! - what the human sees of a habit the thread wrote: a note in the
 //!   thread's conversation, from Cox, whatever its agent goes on to say.
 //!
-//! [`Standing::projects`]: super::standing::Standing::projects
+//! [`Standing::projects`]: super::Standing::projects
 
 use std::fmt::Write as _;
 
 use cox_core::store::{Habit, Store, Wrote};
 
-use super::Daemon;
+use super::super::Daemon;
+use super::super::wire::HabitEdit;
 use super::asked::Unsaid;
-use super::standing::told_as;
-use super::wire::HabitEdit;
+use super::told_as;
 
 /// How many habits hold at once, at most: a list the human reads at a
 /// glance, and the thread's agent is told whole.
@@ -61,7 +61,7 @@ const NO_HABITS: &str = "The human's habits, as Cox keeps them for you: none yet
     is how the human would have you work, said once so that they need not say it again.";
 
 /// How the thread comes to keep a habit, told with every list: what the
-/// thread is told it is (see [`super::standing::STANCE`]) reaches only a
+/// thread is told it is (see [`super::STANCE`]) reaches only a
 /// session that starts anew, and says nothing of habits.
 const HOW_KEPT: &str = "When the human corrects how you work in a way that holds beyond this \
     once, as when they have you do something again another way, or say always or never, keep \
@@ -75,7 +75,7 @@ const HOW_KEPT: &str = "When the human corrects how you work in a way that holds
 /// The human's habits, as the store keeps them, the first kept first,
 /// with what the thread's agent holds of them.
 #[derive(Debug, Default)]
-pub(super) struct Habits {
+pub(in crate::daemon) struct Habits {
     holding: Vec<Habit>,
     /// What the thread's agent was last told of them, as [`told_as`]
     /// marks it: told again when it differs. Not kept, and forgotten as
@@ -84,7 +84,7 @@ pub(super) struct Habits {
 }
 
 /// Who edits the habits.
-pub(super) enum Editor<'a> {
+pub(in crate::daemon) enum Editor<'a> {
     /// The human, in the window or on a phone.
     Human,
     /// The standing thread's agent, whose chat goes by `key`, from the
@@ -135,7 +135,7 @@ impl Edited {
 
 impl Habits {
     /// The habits `store` keeps; none when they cannot be read.
-    pub(super) fn read(store: &Store) -> Self {
+    pub(in crate::daemon) fn read(store: &Store) -> Self {
         let holding = store.habits().unwrap_or_else(|error| {
             tracing::error!("the human's habits cannot be read: {error:#}");
             Vec::new()
@@ -319,7 +319,7 @@ impl Daemon {
     /// human's standing thread, in a turn a line of theirs started, with
     /// words they wrote there. Of what it wrote, Cox leaves a note in the
     /// thread's conversation.
-    pub(super) fn edit_habit(
+    pub(in crate::daemon) fn edit_habit(
         &mut self,
         editor: &Editor<'_>,
         edit: HabitEdit,

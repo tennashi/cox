@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use super::Daemon;
+use super::super::Daemon;
 use crate::host::storage::{self, Kept};
 use crate::host::telemetry::{Gauge, Histogram, Telemetry};
 use crate::project::worktrees::WORKTREES;
@@ -28,7 +28,7 @@ const EVERY: Duration = Duration::from_mins(30);
 
 /// When coxd measures next, and whether it measures now.
 #[derive(Default)]
-pub(super) struct Measuring {
+pub(in crate::daemon) struct Measuring {
     next: Option<Instant>,
     busy: Arc<AtomicBool>,
 }
@@ -118,7 +118,7 @@ fn measure(telemetry: &Telemetry, kinds: &[Kind]) {
 impl Daemon {
     /// Measures what Cox keeps on disk, for the telemetry, when it is due
     /// at `now` and the last pass ended: on a thread of its own.
-    pub(super) fn measure_disk(&mut self, now: Instant) {
+    pub(in crate::daemon) fn measure_disk(&mut self, now: Instant) {
         if !self.telemetry.on() || !self.disk.starts(now) {
             return;
         }

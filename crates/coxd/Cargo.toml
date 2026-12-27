@@ -43,7 +43,7 @@ http-body = "1.1.0"
 http-body-util = "0.1.5"
 bytes = "1.12.1"
 # Telling the phones of the chats with Web Push, encrypted for each and
-# signed as coxd: see `src/daemon/push.rs`. The version rustls, for ureq,
+# signed as coxd: see `src/daemon/phone/push.rs`. The version rustls, for ureq,
 # has already.
 ring = "0.17.14"
 # The version gpui uses, to read the pictures the conversations show:

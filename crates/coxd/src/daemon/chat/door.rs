@@ -16,7 +16,7 @@
 //! 2. Each connection through it asks the daemon for the relay of the
 //!    window that runs now ([`Internal::Relay`]), which the daemon asks
 //!    that window for the first time, with
-//!    [`super::wire::FromDaemon::Prepare`], and keeps until the window
+//!    [`super::super::wire::FromDaemon::Prepare`], and keeps until the window
 //!    leaves ([`WindowRelays`]).
 //! 3. The door passes on what the two say, byte for byte: it reads
 //!    nothing of it but the first line.
@@ -42,8 +42,8 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 use tokio::task::JoinSet;
 
-use super::Internal;
-use super::chat::{Task, spawn};
+use super::super::Internal;
+use super::{Task, spawn};
 use crate::host::secret::Secret;
 
 /// How long the first line of what connects may be, the address it asks

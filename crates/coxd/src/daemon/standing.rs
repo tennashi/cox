@@ -37,7 +37,7 @@
 //!   it opened, which report to it;
 //! - how a start of coxd wakes it ([`Standing::wake_on_start`]): by
 //!   itself too, on the chats that stopped with the last coxd, which is
-//!   [`super::start`]'s to say;
+//!   [`self::start`]'s to say;
 //! - when the human talks with it ([`Talk`]): while they do, what the
 //!   chats came to, and the reports of the chats it opened, start no turn
 //!   of it, and are held until the talk has rested for [`SETTLES`];
@@ -66,6 +66,11 @@
 //!   looks ([`Standing::ended`], [`Standing::pill`]);
 //! - what rings the human ([`rings`]): only its asking them something.
 
+pub mod asked;
+pub(super) mod busy;
+pub(super) mod habits;
+pub(super) mod start;
+
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::hash::{Hash as _, Hasher as _};
@@ -78,9 +83,9 @@ use cox_core::store::{BookedWake, KeptChat, Store, TurnEnd, Unseen};
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, Zoned};
 
-use super::habits::Habits;
+use self::habits::Habits;
 use super::wire::{self, ChatRow, Pill, ProjectPull, Pulse, StandingRow, ToDaemon, Woke};
-use super::{Behind, Project, Slot, Whose, asked, pulls, working};
+use super::{Behind, Project, Slot, Whose, pulls, working};
 use crate::agent::mcp::When;
 use crate::agent::setup::{Policy, Setup};
 use crate::chats::chat::conversation::{QUIET, State, found_nothing, gist, told_in_turn};
@@ -1722,7 +1727,7 @@ impl Standing {
     }
 
     /// The wake on a start of coxd, going at `now`, whose line starts as
-    /// `line` says (see [`super::start`]), which tells of the chats
+    /// `line` says (see [`self::start`]), which tells of the chats
     /// `named`, as the human knows each, that stopped with the last
     /// coxd: then what a schedule's wake says (see [`Self::wake`]).
     pub(super) fn wake_on_start(

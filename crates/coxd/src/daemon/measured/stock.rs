@@ -13,12 +13,12 @@ use std::time::Instant;
 
 use cox_core::store::ResolvedBy;
 
-use super::Daemon;
+use super::super::Daemon;
 use crate::agent::mcp::Within;
 use crate::chats::chat::handover::{Brief, Handover};
+use crate::daemon::peers::machines::{Down, Reached};
 use crate::host::telemetry::instruments::PROJECT;
 use crate::host::telemetry::{Counter, Gauge, Histogram, Telemetry};
-use crate::machines::{Down, Reached};
 
 /// How many of something there are, by the values of a gauge's labels.
 type Counts = BTreeMap<Vec<String>, u32>;
@@ -26,7 +26,7 @@ type Counts = BTreeMap<Vec<String>, u32>;
 /// What the telemetry was told of how the automation stands, and what is
 /// kept to tell it more.
 #[derive(Default)]
-pub(super) struct Stock {
+pub(in crate::daemon) struct Stock {
     /// What each gauge was last told, by its place among the gauges and
     /// the values of its labels.
     told: BTreeMap<(usize, Vec<String>), u32>,
@@ -64,7 +64,7 @@ impl Stock {
 
     /// Tells `telemetry` none of what was told of each project that is
     /// `gone`, while it still tells the project by its name.
-    pub(super) fn forget(&mut self, telemetry: &Telemetry, gone: impl Fn(&str) -> bool) {
+    pub(in crate::daemon) fn forget(&mut self, telemetry: &Telemetry, gone: impl Fn(&str) -> bool) {
         self.told.retain(|(of, labels), _| {
             let gauge = Gauge::ALL[*of];
             let of_project = gauge.spec().labels.first() == Some(&&PROJECT);
@@ -78,7 +78,7 @@ impl Stock {
 
     /// What `gauge` was last told for the values `labels` of its labels.
     #[cfg(test)]
-    pub(super) fn told(&self, gauge: Gauge, labels: &[&str]) -> Option<u32> {
+    pub(in crate::daemon) fn told(&self, gauge: Gauge, labels: &[&str]) -> Option<u32> {
         let labels = labels.iter().map(|label| (*label).to_owned()).collect();
         self.told.get(&(gauge as usize, labels)).copied()
     }
@@ -101,7 +101,7 @@ fn set(telemetry: &Telemetry, gauge: Gauge, labels: &[String], count: u32) {
 
 /// How an agent asked for a subagent.
 #[derive(Clone, Copy)]
-pub(super) struct Asked {
+pub(in crate::daemon) struct Asked {
     machine: bool,
     worktree: bool,
     /// How much the agent said, for one whose handover is told as it
@@ -112,14 +112,14 @@ pub(super) struct Asked {
 
 impl Asked {
     /// On another machine, which makes a worktree for it.
-    pub(super) const AWAY: Self = Self {
+    pub(in crate::daemon) const AWAY: Self = Self {
         machine: true,
         worktree: true,
         brief: None,
     };
 
     /// On this machine, as `within` says, saying as much as `brief` says.
-    pub(super) fn here(within: &Within, brief: Brief) -> Self {
+    pub(in crate::daemon) fn here(within: &Within, brief: Brief) -> Self {
         Self {
             brief: Some(brief),
             machine: false,
@@ -136,7 +136,7 @@ impl Asked {
 
 /// What woke, or is to wake, the standing thread.
 #[derive(Clone, Copy)]
-pub(super) enum Wakes {
+pub(in crate::daemon) enum Wakes {
     Schedule,
     Booked,
     Chats,
@@ -156,7 +156,7 @@ impl Wakes {
 
 /// What came of a wake that was due.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Due {
+pub(in crate::daemon) enum Due {
     /// It went.
     Went,
     /// It waits, as for the thread to be free.
@@ -204,7 +204,7 @@ impl Daemon {
     /// here as the chat numbered `child`, if it did: under the turn of
     /// `parent` that runs, with what that turn did before. Answers the
     /// handover, for the subagent's first turn to tell.
-    pub(super) fn hands(
+    pub(in crate::daemon) fn hands(
         &mut self,
         parent: u64,
         brief: Brief,
@@ -217,7 +217,12 @@ impl Daemon {
     /// Counts that the agent of the chat `parent` asked for a subagent as
     /// `how` says, which opened as the chat kept as `number`, or did
     /// not: of the project the subagent is in, or else of its parent's.
-    pub(super) fn subagent_asked(&mut self, parent: u64, how: Asked, number: Option<i64>) {
+    pub(in crate::daemon) fn subagent_asked(
+        &mut self,
+        parent: u64,
+        how: Asked,
+        number: Option<i64>,
+    ) {
         let child = number.and_then(|number| {
             self.every()
                 .find(|slot| slot.kept.is_some_and(|kept| kept.number() == number))
@@ -262,7 +267,7 @@ impl Daemon {
 
     /// Records how long the subagent `key` lasted, as it is marked done
     /// by `by`, if it is one an agent opened in this run.
-    pub(super) fn subagent_done(&mut self, key: u64, by: ResolvedBy) {
+    pub(in crate::daemon) fn subagent_done(&mut self, key: u64, by: ResolvedBy) {
         let Some(since) = self.stock.subagents.remove(&key) else {
             return;
         };
@@ -283,7 +288,7 @@ impl Daemon {
     /// Counts that the schedule `id`, which opens a chat in the project
     /// at `project`, if Cox knows it, was due, and `ran`, or waits for
     /// the chat of its last run: once for as long as it waits.
-    pub(super) fn schedule_due(&mut self, id: &str, project: Option<usize>, ran: bool) {
+    pub(in crate::daemon) fn schedule_due(&mut self, id: &str, project: Option<usize>, ran: bool) {
         let waiting = format!("run {id}");
         let result = if ran {
             self.stock.went(&waiting);
@@ -301,7 +306,7 @@ impl Daemon {
     /// Counts what came of the wake of the standing thread `id`, of the
     /// kind `by`, which was due: once for as long as it waits, or does
     /// not go.
-    pub(super) fn wake_due(&mut self, by: Wakes, id: &str, came: Due) {
+    pub(in crate::daemon) fn wake_due(&mut self, by: Wakes, id: &str, came: Due) {
         let waits = format!("waits {} {id}", by.word());
         let fails = format!("fails {} {id}", by.word());
         let result = match came {
@@ -321,7 +326,7 @@ impl Daemon {
     /// Tells the telemetry how many subagents are at work at `now`, how
     /// many pull requests Cox reads, how many wakes the standing thread
     /// booked, and how Cox stands with the other machines.
-    pub(super) fn take_stock(&mut self, now: Instant) {
+    pub(in crate::daemon) fn take_stock(&mut self, now: Instant) {
         if !self.telemetry.on() {
             return;
         }
@@ -368,7 +373,10 @@ impl Daemon {
             .away()
             .inspect_err(|error| tracing::error!("the chats away cannot be read: {error:#}"))
             .map_or(0, |copies| copies.iter().filter(|copy| copy.owes).count());
-        let booked = self.standing.as_ref().map(super::Standing::booked_wakes);
+        let booked = self
+            .standing
+            .as_ref()
+            .map(super::super::Standing::booked_wakes);
         let none = Vec::new();
         let one =
             |count: usize| Counts::from([(none.clone(), count.try_into().unwrap_or(u32::MAX))]);
