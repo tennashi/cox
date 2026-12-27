@@ -8,8 +8,8 @@
 use gpui::{Context, Entity, Focusable as _, Subscription, Window, prelude::*};
 use serde_json::Value;
 
-use super::form;
-use super::words::Words;
+use super::super::form;
+use super::super::words::Words;
 use crate::ui::input::{Blurred, LineInput, Submitted};
 use coxd::reading::theme::FAILED;
 use coxd::settings::{DEFAULT_SEARCH, SearchEngine};

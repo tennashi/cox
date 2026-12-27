@@ -13,15 +13,15 @@
 //! is kept (see [`coxd::settings::keep_home`]), and the window opens the
 //! chats in no project there from then on. Under it on that pane are the
 //! folders of the human's workflow and wiki, and of what the agents read
-//! (see [`folder`]), on macOS whether coxd starts as the human logs in
-//! (see [`login`]), and the rest of what is set of Cox itself (see
+//! (see [`general::folder`]), on macOS whether coxd starts as the human logs in
+//! (see [`general::login`]), and the rest of what is set of Cox itself (see
 //! [`general`]). The other panes are the agents the human runs (see
 //! [`agents`]), the MCP servers every agent is handed (see [`mcp`]), the
 //! language they read in (see [`translation`]), the language servers of
 //! the code tabs (see [`servers`]), the tools Cox reads a repository's
 //! map and checks a contract's model with (see [`tools`]), whether the
 //! keys work as in Vim (see [`keys`]) with the engine the stage searches
-//! with (see [`search`]), whether coxd serves the phone its page, with
+//! with (see [`general::search`]), whether coxd serves the phone its page, with
 //! the code a phone pairs with (see [`phone`]), which Android SDK and
 //! virtual devices the stage runs (see [`android`]), and the other
 //! machines whose Cox may run chats for this one (see [`machines`]).
@@ -39,17 +39,13 @@
 
 mod agents;
 mod android;
-mod folder;
 mod form;
 mod general;
 mod keys;
-#[cfg(target_os = "macos")]
-mod login;
 mod machines;
 mod mcp;
 mod phone;
 mod registry;
-mod search;
 mod servers;
 mod tools;
 mod translation;
@@ -67,18 +63,18 @@ use gpui::{
 
 use self::agents::AgentsSection;
 use self::android::AndroidSection;
-use self::folder::FolderField;
 use self::form::Tone;
 use self::general::GeneralSection;
-use self::keys::KeysSection;
+use self::general::folder::FolderField;
 #[cfg(target_os = "macos")]
-use self::login::LoginSection;
+use self::general::login::LoginSection;
+use self::general::search::SearchSection;
+use self::keys::KeysSection;
 use self::machines::MachinesSection;
 pub use self::mcp::Asked;
 use self::mcp::McpSection;
 use self::phone::PhoneSection;
 pub use self::phone::{PhoneChanged, UnpairPhones};
-use self::search::SearchSection;
 use self::servers::ServersSection;
 use self::tools::ToolsSection;
 use self::translation::TranslationSection;

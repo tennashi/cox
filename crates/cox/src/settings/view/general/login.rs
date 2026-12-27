@@ -8,8 +8,8 @@
 
 use gpui::{Context, Window, prelude::*};
 
-use super::form;
-use super::words::Words;
+use super::super::form;
+use super::super::words::Words;
 use crate::app::login_item::{self, State};
 use crate::ui::controls::switch::switch;
 use crate::vim::hints::Hinted as _;

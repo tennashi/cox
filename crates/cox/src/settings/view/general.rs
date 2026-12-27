@@ -12,6 +12,11 @@
 //! holds beside it, as the rest of `telemetry`, stays. All but the
 //! waking is read as Cox starts, which the row says once it changed.
 
+pub(super) mod folder;
+#[cfg(target_os = "macos")]
+pub(super) mod login;
+pub(super) mod search;
+
 use gpui::{App, Context, Entity, Focusable as _, Subscription, Window, prelude::*};
 use serde_json::Value;
 

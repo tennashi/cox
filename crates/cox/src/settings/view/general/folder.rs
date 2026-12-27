@@ -15,8 +15,8 @@ use gpui::{
 };
 use serde_json::Value;
 
-use super::form;
-use super::words::Words;
+use super::super::form;
+use super::super::words::Words;
 use crate::ui::controls::button::{INPUT_HEIGHT, Kind, button};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::input::{Blurred, LineInput, Submitted};
