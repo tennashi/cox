@@ -122,6 +122,7 @@ Every key is optional. Paths may be absolute or start with `~`.
       "vLLM": {"url": "http://gpu-box:8000/v1"}
     }
   },
+  "pages": {"port": 7420},
   "phone": {"port": 7421, "tailscale": true},
   "telemetry": {"endpoint": "http://127.0.0.1:4318"},
   "vim": true,
@@ -137,7 +138,7 @@ Every key is optional. Paths may be absolute or start with `~`.
 | Key | Meaning | Default |
 | --- | --- | --- |
 | `agent` | The name, in `agents.json`, of the agent a new chat starts when Cox has no `<agent command>`. | none |
-| `home` | Cox's home: where Cox's own chats work, and where `projects`, `workflow`, `wiki` and `raw` are by default. | `~/cox` |
+| `home` | Cox's home: where Cox's own chats work, where `projects`, `workflow`, `wiki` and `raw` are by default, and where `pages` is. | `~/cox` |
 | `workflow` | Your [workflow folder](#the-workflow-folder). | `workflow` in the home |
 | `wiki` | Your wiki: Markdown pages the agents write, such as an Obsidian vault or a Git repository. | `wiki` in the home |
 | `raw` | Where agents keep the sources they read (`raw_keep`) in Cox's own chats, or when told to keep them for every project. A project's chats keep theirs in the project's `raw/`. | `raw` in the home |
@@ -160,9 +161,10 @@ Every key is optional. Paths may be absolute or start with `~`.
 | `translation.server.idle` | Still read. With `start`, how many seconds the server stays without text to translate before `coxd` stops it. | `300` |
 | `translation.server.model` | Still read. The model's name, sent as `model` in each request. | none: the request names no model |
 | `translation.server.style` | Still read. `"plamo"` for a PLaMo Translate model, as `dialect` says it of an engine. | none |
+| `pages.port` | The port of `127.0.0.1` on which `coxd` hosts the files of `pages` in the home, whether the page for the phone is on or not. See [The pages Cox hosts](#the-pages-cox-hosts). | `7420` for an installed Cox, a free port the system picks for any other |
 | `phone` | `true` turns on the page for the phone: `coxd` serves it on `127.0.0.1`, and an installed Cox runs `tailscale serve` to hand it to your tailnet. An object, such as `{"port": 7421}`, turns it on too. Cox serves no page when `settings.json` cannot be read, or when `phone` is anything else. | `false` |
 | `phone.on` | `false` turns the page off and keeps the rest of the object. The **Phone** switch of the settings card writes it. | `true` |
-| `phone.port` | The port of the page for the phone. The relay, which passes the pages served on the Mac's own address on to the phone, listens on the next port, and the HTML files an agent serves to the phone when you ask it to are served on the one after. | `7421` |
+| `phone.port` | The port of the page for the phone. The relay, which passes on to the phone [the tabs you turn on there](#the-tabs-on-the-phone), listens on the next port. | `7421` |
 | `phone.tailscale` | `false` stops `coxd` from running `tailscale serve` for the page and the pages the relay passes on, and `true` has a Cox that is not installed run it. | `true` for an installed Cox, `false` for any other |
 | `telemetry.endpoint` | The OTLP endpoint `coxd` and the window send what they measure of themselves to, `coxd` with the traces of the agents' turns, and both with the warnings and the errors they log, from `http://` or `https://`. See [Telemetry](#telemetry). | none: nothing is sent |
 | `telemetry.projects` | `false` keeps the names of your projects out of what is sent: a metric tells every project as `other`, and a log record tells none. See [What is told](#what-is-told). | `true` |
@@ -190,6 +192,57 @@ runs `tailscale serve --https=<port> off` for each port of the tailnet
 that it had handed to the page or to the relay. It leaves what
 `tailscale serve` hands to anything else. An installed Cox that starts
 with the page off does the same for what an earlier `coxd` left.
+
+### The tabs on the phone
+
+The phone's list of a stage's tabs has a switch, **On phone**, beside
+each tab that is a page served over plain HTTP on the Mac's own address,
+such as `http://localhost:5173/` or a page [Cox hosts](#the-pages-cox-hosts).
+Until you turn it on, the phone gets a picture of the tab and nothing of
+the page itself. Turned on, the relay passes the tab's port on to your
+paired phones, at the same port of the Mac's name in the tailnet, and
+the row opens the page there, in a frame.
+
+- What passes is a port, not a path. With one tab of `localhost:5173`
+  on, a paired phone reaches every page served at that port, and with
+  one page Cox hosts on, every file of `pages`.
+- A tab is let go when you turn it off, when it closes, when its page
+  goes to another port, and when its chat is marked done. A tab that
+  left its port, as for a sign-in elsewhere, stays off when it comes
+  back.
+- Once no tab on is at a port, the relay ends what it passed on to it,
+  a WebSocket too, and `coxd` runs `tailscale serve --https=<port> off`.
+- What you turned on is not kept: after `coxd` starts again, or the page
+  for the phone goes off and on, no tab is on.
+
+### The pages Cox hosts
+
+`coxd` hosts the files of `pages` in the home, such as
+`~/cox/pages/shop/cart-mock/index.html`, at
+`http://127.0.0.1:7420/shop/cart-mock/index.html`, for the stage to show
+them as a site: a page there loads ES modules and reads the files beside
+it with `fetch()`, and its address is the same after `coxd` starts again.
+`coxd` makes the folder as it starts, and never deletes a file in it.
+
+- It answers only `GET`, only on `127.0.0.1`, and only a request whose
+  `Host` is `127.0.0.1:<port>` or `localhost:<port>`.
+- It answers no file whose path has a part that starts with a dot, no
+  file a symbolic link leads to outside the folder, and no file over
+  50 MB.
+- A folder is answered with its `index.html`. It lists no folder.
+- The pages of all your projects are one site, so a page there can read
+  what another keeps in `localStorage`.
+
+When another program has the port, `coxd` runs without the pages, logs a
+warning once, and asks for the port again every five seconds.
+
+A Cox that is not installed, such as one `cargo xtask run` starts, hosts
+its pages on a free port the system picks, so that it runs beside the
+installed one. That port is another after each start, so the address of
+a page shown before does not outlast it. Set `pages.port` to keep one.
+
+An agent shows a file as a page only where it is hosted: a report made
+elsewhere, as in `target/`, is copied into `pages` first.
 
 ### Translating with an engine
 

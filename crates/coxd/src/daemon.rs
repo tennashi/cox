@@ -82,6 +82,7 @@ use crate::chat::conversation::{Content, Conversation, Entry, Gathered, Patch, S
 use crate::chat::handover::{Line, Role, Top};
 use crate::chat::judge::{Heard, Starts};
 use crate::chat::spent::Spent;
+use crate::hosting::Hosting;
 use crate::settings::Subagents;
 use crate::storage;
 use crate::telemetry::instruments::OTHER as OTHER_PROJECT;
@@ -93,6 +94,7 @@ use crate::workflow;
 use crate::worktrees;
 use chat::{Again, Chat, Sent, Task, spawn};
 use making::{Child, Making, Worktree};
+use phone::chosen::{Choosing, Unchosen};
 use resolve::Reopens;
 use standing::Standing;
 use wire::{
@@ -409,12 +411,22 @@ pub enum Internal {
         answer: oneshot::Sender<wire::Pulse>,
     },
     /// The stage of the folder `of` names, for the phone to list its tabs
-    /// and read them, and to offer its pages of the Mac's own address to
-    /// try, told on `answer`, or nothing of a chat or a project there is
-    /// none of.
+    /// and read them, told on `answer`, or nothing of a chat or a project
+    /// there is none of.
     Tabs {
         of: WhoseFolder,
         answer: oneshot::Sender<Option<Staged>>,
+    },
+    /// The human turned the tab `tab` of the stage of the folder `of`
+    /// names on, or off, on their phone, to have its page passed on to
+    /// the phone or no more (see [`serving`]): the port it is passed on
+    /// at, once on, told on `answer`, or why it is not. The phone names
+    /// the tab, never an address.
+    Serve {
+        of: WhoseFolder,
+        tab: TabId,
+        on: bool,
+        answer: oneshot::Sender<Result<Option<u16>, Unchosen>>,
     },
     /// What the tab `tab` of the stage of the folder `of` names shows,
     /// for the phone to show as it goes, once it is not what the phone
@@ -525,6 +537,7 @@ named! {
     Content { .. } => "content",
     Entries { .. } => "entries",
     Tabs { .. } => "tabs",
+    Serve { .. } => "serve",
     Look { .. } => "look",
     Push { .. } => "push",
     PhoneMade => "phone_made",
@@ -1008,6 +1021,9 @@ pub struct Daemon {
     push: Option<UnboundedSender<push::Notice>>,
     /// The page coxd serves the phones, if it does.
     phone: Phone,
+    /// The pages coxd hosts on the Mac's own address, which `show_page`
+    /// shows a file at: none, for a daemon that serves no one.
+    pub(crate) hosting: Hosting,
     /// Where what coxd measures of itself goes, if anywhere.
     telemetry: Telemetry,
     /// How many chats whose agent runs the telemetry was last told, by
@@ -1271,6 +1287,7 @@ impl Daemon {
             viewers: HashMap::new(),
             push: None,
             phone: Phone::Still(None),
+            hosting: Hosting::none(),
             telemetry: Telemetry::off(),
             chats_told: BTreeMap::new(),
             turns_told: BTreeMap::new(),
@@ -2019,12 +2036,11 @@ impl Daemon {
         }
     }
 
-    /// Where coxd serves the folders the agents have it serve (see
-    /// [`serving`]), unless it serves the
-    /// phone nothing.
-    fn mocks(&self) -> Option<&phone::mocks::Mocks> {
+    /// What chooses the tabs passed on to the phone (see [`serving`]):
+    /// none while the phone's page is off or being made, or has no relay.
+    fn choosing(&self) -> Option<&Choosing> {
         match &self.phone {
-            Phone::Still(Some(serving)) => serving.mocks.as_ref(),
+            Phone::Still(Some(serving)) => serving.choosing.as_ref(),
             _ => None,
         }
     }
@@ -2124,6 +2140,21 @@ impl Daemon {
     /// from what is kept from here on, so that no chat opened again has
     /// them back.
     fn stage_in(&self, folder: &Path) -> Option<KeptTabs<u64>> {
+        let tabs = self.close_tabs_of_the_done(folder)?;
+        Some(tabs.owned(|owner| {
+            self.chats
+                .iter()
+                .chain(&self.archived)
+                .find(|chat| chat.kept == Some(owner))
+                .map(|chat| chat.key)
+        }))
+    }
+
+    /// Closes the tabs of the chats done on the stage of `folder`, as it
+    /// is kept, and answers the tabs left: with no window there to close
+    /// them, they are gone all the same, and passed on to the phone no
+    /// more (see [`Self::keep_stage`]).
+    fn close_tabs_of_the_done(&self, folder: &Path) -> Option<KeptTabs> {
         let kept = self
             .kept_stage(folder)
             .inspect_err(|error| tracing::error!("the stage's tabs cannot be read: {error:#}"))
@@ -2138,18 +2169,10 @@ impl Daemon {
                     .iter()
                     .any(|slot| of(slot) && slot.resolved.is_some())
         });
-        if tabs.tabs.len() != had
-            && let Err(error) = self.store.keep_stage(folder, &tabs)
-        {
-            tracing::error!("the stage's tabs are not kept: {error:#}");
+        if tabs.tabs.len() != had {
+            self.keep_stage(folder, &tabs);
         }
-        Some(tabs.owned(|owner| {
-            self.chats
-                .iter()
-                .chain(&self.archived)
-                .find(|chat| chat.kept == Some(owner))
-                .map(|chat| chat.key)
-        }))
+        Some(tabs)
     }
 
     /// The tabs kept for the stage of `folder`, a project's, if any are,
@@ -2674,10 +2697,7 @@ impl Daemon {
             }
             ToDaemon::Tabs { folder, tabs } => {
                 let tabs = tabs.owned(|key| self.slot(key).and_then(|slot| slot.kept));
-                if let Err(error) = self.store.keep_stage(&folder, &tabs) {
-                    tracing::error!("the stage's tabs are not kept: {error:#}");
-                }
-                self.tell_phones(&FromDaemon::Staged {});
+                self.keep_stage(&folder, &tabs);
             }
             ToDaemon::Seen { id, seen } => {
                 if let Some(answer) = self.seeing.remove(&id) {
@@ -3672,6 +3692,14 @@ impl Daemon {
                 });
                 answer.send(staged).ok();
             }
+            Internal::Serve {
+                of,
+                tab,
+                on,
+                answer,
+            } => {
+                answer.send(self.serve_tab(of, tab, on)).ok();
+            }
             Internal::Look {
                 of,
                 tab,
@@ -4436,22 +4464,8 @@ impl Daemon {
             ChatRequest::ResolveChat { chat, answer } => {
                 answer.send(self.resolve_chat(key, chat)).ok();
             }
-            ChatRequest::ServePage {
-                page,
-                folder,
-                answer,
-            } => {
-                answer
-                    .send(self.serve_page(key, &page, folder.as_deref()))
-                    .ok();
-            }
-            ChatRequest::ShowPage { url, answer } => {
-                answer.send(self.show_page(key, url)).ok();
-            }
-            ChatRequest::StopServing { named, at, answer } => {
-                answer
-                    .send(self.stop_serving(key, named.as_deref(), at.as_deref()))
-                    .ok();
+            ChatRequest::ShowPage { page, answer } => {
+                answer.send(self.show_page(key, page)).ok();
             }
             ChatRequest::RenameChat { name, answer } => {
                 answer.send(self.rename_chat(key, &name)).ok();
@@ -5482,7 +5496,9 @@ impl Daemon {
             tracing::error!("whether the chat is archived is not kept: {error:#}");
         }
         if archived {
+            let stage = self.staged_in(&slot);
             self.archived.push(slot);
+            self.close_tabs_of_the_done(&stage);
         } else {
             // Brought back, it is shown.
             self.add(slot);

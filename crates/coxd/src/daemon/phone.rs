@@ -77,18 +77,20 @@
 //! asks, it reads on `/entries`, at the place the list gives, and answers
 //! on `/act` by that chat's number, not by the thread's.
 //!
-//! The page lists, too, the pages a chat has for the human to try, on
-//! `/pages`: the pages of its stage served on the Mac's own address, as
-//! the web app the agent makes is, and shows one in a frame over the chat, as the relay passes it on
-//! at the same port of the Mac's name (see [`relay`]). An HTML file of
-//! the Mac that a stage shows opens so too, from the stage's tabs, while
-//! an agent has it served (see [`mocks`]).
-//!
 //! The page lists, too, the tabs the Mac's stage has where a chat works,
 //! or in a project's own folder, on `/stage`, and reads those coxd can
 //! read itself, as a file or what changed, on `/stage/read`, whether a
 //! window runs or not (see [`stage`]). A page that lists them reads them
 //! again as `/events` says a stage changed, [`FromDaemon::Staged`].
+//!
+//! A tab of a page served on the Mac's own address, as the web app the
+//! agent makes is, or a page Cox hosts (see [`crate::hosting`]), the
+//! human turns on in that list, for the phone to touch it: the page posts
+//! to `/stage/serve`, naming the tab, and shows it in a frame, as the
+//! relay passes it on at the same port of the Mac's name (see [`relay`]).
+//! Nothing is passed on that the human did not turn on, and a tab stays
+//! on until they turn it off, it closes or leaves its port, or the page
+//! is made again (see [`chosen`]).
 //!
 //! The page shows, too, a map of the project the agent showed on the
 //! stage, where it showed it, in a frame over the chat: the window's own
@@ -165,7 +167,6 @@ use anyhow::Context as _;
 use bytes::Bytes;
 use cox_core::entry::Attachment;
 use cox_core::store::{ChatId, ProjectId};
-use cox_core::tabs::KeptTab;
 use cox_phone_page::{page_tag, tag_of, versioned};
 use http_body::Frame;
 use hyper::body::Incoming;
@@ -175,14 +176,15 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::{JoinHandle, JoinSet};
 
+pub mod chosen;
 mod home_icon;
 mod listed;
-pub mod mocks;
 mod phones;
 pub mod relay;
 mod stage;
 pub(crate) mod tailnet;
 
+use self::chosen::{Choosing, Chosen, Handing};
 pub use self::phones::Phones;
 use super::push::{self, Notice, Pushed, Pushes, Subscription};
 use super::wire::{FromDaemon, ToDaemon};
@@ -597,16 +599,18 @@ pub fn link() -> anyhow::Result<String> {
 }
 
 /// Has the tailnet hand the page on `port` to the phone, at the Mac's
-/// name there, and each port the relay passes on to, as `ports` wants
-/// them, at that port of it, to the relay, asking Tailscale again every
-/// few minutes.
-pub async fn follow_tailnet(port: u16, ports: Option<Rc<relay::Ports>>) {
+/// name there, and each port the relay passes on to, as the tabs chosen
+/// of `relayed` are at them, at that port of it, to the relay, asking
+/// Tailscale again every few minutes: what an earlier coxd left handed
+/// to the relay, it has the tailnet hand no more, as nothing is chosen
+/// when coxd starts.
+pub async fn follow_tailnet(port: u16, relayed: Option<(Chosen, Handing)>) {
     let mut page = (false, None);
     // What the tailnet hands to the relay, once read, as an earlier coxd
     // may have left it, and why it does not hand each port it does not.
-    let mut relayed: Option<BTreeSet<u16>> = None;
+    let mut handed: Option<BTreeSet<u16>> = None;
     let mut why_not: BTreeMap<u16, String> = BTreeMap::new();
-    let mut changes = ports.as_ref().map(|ports| ports.changes());
+    let mut changes = relayed.as_ref().map(|(chosen, _)| chosen.clone());
     let mut told_dns = false;
     loop {
         let status = tokio::task::spawn_blocking(tailnet::status)
@@ -636,15 +640,17 @@ pub async fn follow_tailnet(port: u16, ports: Option<Rc<relay::Ports>>) {
                     }
                 }
             }
-            if let Some(ports) = &ports {
-                let relay = ports.relay();
-                if relayed.is_none() {
-                    relayed = tokio::task::spawn_blocking(move || tailnet::relayed(program, relay))
+            if let Some((chosen, handing)) = &relayed {
+                let relay = chosen.relay();
+                if handed.is_none() {
+                    handed = tokio::task::spawn_blocking(move || tailnet::relayed(program, relay))
                         .await
                         .ok();
                 }
-                if let Some(relayed) = &mut relayed {
-                    relay_in_the_tailnet(program, ports, relayed, &mut why_not).await;
+                if let Some(handed) = &mut handed {
+                    let wanted = chosen.ports();
+                    relay_in_the_tailnet(program, relay, &wanted, handed, &mut why_not).await;
+                    handing.say(handed.clone());
                 }
             }
         }
@@ -652,9 +658,7 @@ pub async fn follow_tailnet(port: u16, ports: Option<Rc<relay::Ports>>) {
             Some(changes) => {
                 tokio::select! {
                     () = tokio::time::sleep(LOOKS_AT_THE_TAILNET) => {}
-                    told = changes.changed() => if told.is_err() {
-                        tokio::time::sleep(LOOKS_AT_THE_TAILNET).await;
-                    },
+                    () = changes.changed() => {}
                 }
             }
             None => tokio::time::sleep(LOOKS_AT_THE_TAILNET).await,
@@ -674,18 +678,19 @@ async fn serve_in_the_tailnet(
         .map_err(|error| format!("cannot ask tailscale: {error}"))?
 }
 
-/// Has the tailnet, through `program`, hand to the relay each port
-/// `ports` wants, and no other, where `relayed` are those it does: saying
-/// why it does not hand a port only when that changes, in `why_not`.
+/// Has the tailnet, through `program`, hand to the relay, on `relay`,
+/// each port of `wanted`, and no other, where `relayed` are those it
+/// does: saying why it does not hand a port only when that changes, in
+/// `why_not`.
 async fn relay_in_the_tailnet(
     program: &'static str,
-    ports: &relay::Ports,
+    relay: u16,
+    wanted: &BTreeSet<u16>,
     relayed: &mut BTreeSet<u16>,
     why_not: &mut BTreeMap<u16, String>,
 ) {
-    let wanted = ports.wanted();
     for &port in wanted.difference(&relayed.clone()) {
-        match serve_in_the_tailnet(program, ports.relay(), port).await {
+        match serve_in_the_tailnet(program, relay, port).await {
             Ok(done) => {
                 relayed.insert(port);
                 why_not.remove(&port);
@@ -702,7 +707,7 @@ async fn relay_in_the_tailnet(
             }
         }
     }
-    for &port in relayed.clone().difference(&wanted) {
+    for &port in relayed.clone().difference(wanted) {
         match tokio::task::spawn_blocking(move || tailnet::unserve(program, port)).await {
             Ok(Ok(())) => {
                 relayed.remove(&port);
@@ -715,7 +720,6 @@ async fn relay_in_the_tailnet(
         }
     }
     why_not.retain(|port, _| wanted.contains(port));
-    ports.served(relayed.clone());
 }
 
 /// How often coxd asks Tailscale again of the tailnet.
@@ -732,32 +736,33 @@ pub async fn listen(port: u16) -> anyhow::Result<TcpListener> {
         .with_context(|| format!("cannot listen for the phone on port {port}"))
 }
 
-/// The page as coxd serves it now: the phones it lets in, the mocks it
-/// serves beside it, and what serves them, until it is stopped.
+/// The page as coxd serves it now: the phones it lets in, the tabs the
+/// human chose to have passed on to them, and what serves them, until it
+/// is stopped.
 pub struct Serving {
     /// How it is served, as the settings said when it started.
     pub config: Config,
     pub phones: Rc<Phones>,
-    /// Where the folders agents have served are served, unless their port is
-    /// taken.
-    pub mocks: Option<mocks::Mocks>,
-    /// What accepts on the page's port, the relay's and the mocks', and
-    /// what follows the tailnet.
+    /// What chooses the tabs the relay passes on, unless no relay runs,
+    /// as its port is taken.
+    pub choosing: Option<Choosing>,
+    /// What accepts on the page's port and the relay's, and what follows
+    /// the tailnet.
     tasks: Vec<JoinHandle<()>>,
 }
 
 impl Serving {
-    /// A page that serves `mocks`, on the two ports before theirs, with
-    /// nothing that listens.
+    /// A page with a relay, and nothing that listens.
     #[cfg(test)]
-    pub(super) fn of_mocks(mocks: mocks::Mocks) -> Self {
+    pub(super) fn relaying() -> Self {
+        let (choosing, _, _) = chosen::chosen(PORT, PORT + 1, false);
         Self {
             config: Config {
-                port: mocks.port - 2,
+                port: PORT,
                 tailscale: false,
             },
             phones: Rc::new(Phones::holding("secret", None)),
-            mocks: Some(mocks),
+            choosing: Some(choosing),
             tasks: Vec::new(),
         }
     }
@@ -882,9 +887,9 @@ pub async fn remake(
 }
 
 /// Serves the page as `config` says: listens for the phone, passes on to
-/// it what is served on the Mac's own address, serves the folders agents
-/// have served, and, when `config` leaves the tailnet to coxd, has it hand them
-/// to the phone.
+/// it the tabs the human chooses of what is served on the Mac's own
+/// address, and, when `config` leaves the tailnet to coxd, has it hand
+/// them to the phone.
 ///
 /// # Errors
 ///
@@ -905,86 +910,67 @@ async fn start(
     let phones = Rc::new(Phones::open(link, pushes));
     let mut tasks = Vec::new();
     let relayed = relay(port, &phones, tailscale, &mut tasks).await;
-    let mocks = relayed.as_ref().and_then(|relayed| relayed.mocks.clone());
+    let (choosing, chosen, handing) = match relayed {
+        Some((choosing, chosen, handing)) => (Some(choosing), Some(chosen), Some(handing)),
+        None => (None, None, None),
+    };
     if tailscale {
         tasks.push(tokio::task::spawn_local(follow_tailnet(
             port,
-            relayed.as_ref().map(|relayed| Rc::clone(&relayed.ports)),
+            chosen.clone().zip(handing),
         )));
     }
     tasks.push(tokio::task::spawn_local(serve(
         listener,
         Rc::clone(&phones),
-        relayed,
+        chosen,
         internal,
         telemetry,
     )));
     Ok(Serving {
         config,
         phones,
-        mocks,
+        choosing,
         tasks,
     })
 }
 
-/// Starts the relay, which passes what is served on the Mac's own
-/// address on to the phone, on the port after the page's `port`, to the
-/// page's `phones`, and serves the folders an agent has served, on the
-/// port after it, for it to pass them on too:
-/// what it passes on, unless it cannot listen, with what serves them
-/// added to `tasks`. With `tailscale`, the phone waits for the tailnet to
-/// hand a port to the relay before it is told of it.
+/// Starts the relay, which passes on to the phone the tabs the human
+/// chooses of what is served on the Mac's own address, on the port after
+/// the page's `port`, to the page's `phones`: what chooses them and what
+/// reads them, unless it cannot listen, with what serves added to
+/// `tasks`. With `tailscale`, the phone waits for the tailnet to hand a
+/// port to the relay as it turns a tab on.
 async fn relay(
     port: u16,
     phones: &Rc<Phones>,
     tailscale: bool,
     tasks: &mut Vec<JoinHandle<()>>,
-) -> Option<Relayed> {
+) -> Option<(Choosing, Chosen, Handing)> {
     let at = relay::port(port)?;
     let listener = listen(at)
         .await
         .inspect_err(|error| tracing::warn!("nothing is passed on to the phone: {error:#}"))
         .ok()?;
-    let ports = Rc::new(relay::Ports::new(port, at, tailscale));
+    let (choosing, chosen, handing) = chosen::chosen(port, at, tailscale);
     tasks.push(tokio::task::spawn_local(relay::serve(
         listener,
-        relay::Relay::new(Rc::clone(phones), port, Rc::clone(&ports)),
+        relay::Relay::new(Rc::clone(phones), port, chosen.clone()),
     )));
-    let mocks = match mocks::port(port) {
-        Some(mocks) => match listen(mocks).await {
-            Ok(listener) => {
-                let mocks = mocks::Mocks {
-                    port: mocks,
-                    served: Rc::default(),
-                };
-                tasks.push(tokio::task::spawn_local(mocks::serve(
-                    listener,
-                    mocks.clone(),
-                )));
-                ports.want(relay::Wanting::Mocks, [mocks.port].into());
-                Some(mocks)
-            }
-            Err(error) => {
-                tracing::warn!("the folders agents have served are not served: {error:#}");
-                None
-            }
-        },
-        None => None,
-    };
-    Some(Relayed { mocks, ports })
+    Some((choosing, chosen, handing))
 }
 
 /// Serves the page on `listener` to the `phones`, telling the daemon, on
 /// `internal`, of the phones that follow the chats, and pushing to them
 /// what it says of the chats; the pages it frames being passed on by the
-/// relay, as `relayed` has it, if they are (see [`relay`]). How long
-/// each answer took, and how large it is, is recorded on `telemetry`,
-/// under the pattern of what was asked for (see
+/// relay, as the tabs of `relayed` are chosen, if one runs (see
+/// [`relay`]). How long each answer took, and how large it is, is
+/// recorded on `telemetry`, under the pattern of what was asked for (see
 /// [`instruments::route`]).
 pub async fn serve(
     listener: TcpListener,
     phones: Rc<Phones>,
-    relayed: Option<Relayed>,
+    relayed: Option<Chosen>,
     internal: UnboundedSender<Internal>,
     telemetry: Telemetry,
 ) {
@@ -1033,8 +1019,6 @@ pub async fn serve(
                         page.pulse(&request).await
                     } else if request.uri().path() == "/changes" {
                         page.changes(&request).await
-                    } else if request.uri().path() == "/pages" {
-                        page.pages(&request).await
                     } else if request.uri().path() == "/stage" {
                         page.stage(&request).await
                     } else if request.uri().path() == "/stage/read" {
@@ -1084,18 +1068,11 @@ type Refused = (StatusCode, &'static str);
 struct Page {
     phones: Rc<Phones>,
     internal: UnboundedSender<Internal>,
-    /// What the relay passes on to the phone, if it does.
-    relayed: Option<Relayed>,
+    /// The tabs chosen, which the relay passes on to the phone, if one
+    /// runs.
+    relayed: Option<Chosen>,
     /// Where what the page's answers took goes, if anywhere.
     telemetry: Telemetry,
-}
-
-/// What the relay passes on to the phone: the folders agents have served,
-/// on a port of the Mac's own, if they are,
-/// and the ports it passes on to.
-pub struct Relayed {
-    pub mocks: Option<mocks::Mocks>,
-    pub ports: Rc<relay::Ports>,
 }
 
 impl Page {
@@ -1204,70 +1181,6 @@ impl Page {
                 .headers_mut()
                 .insert(header::CONTENT_SECURITY_POLICY, policy);
         }
-    }
-
-    /// The pages the chat `request` names, `?kept=<number>`, has for the
-    /// human to try, as JSON, each its name, the port of the Mac's own
-    /// address it is served on, which the relay passes on at the same
-    /// port of the Mac's name, and its path there: the pages of its
-    /// stage served on the Mac's own address, as a web app being made
-    /// is. Told once the tailnet hands their ports to the relay, or after
-    /// a while, if it does not.
-    async fn pages(&self, request: &Request<Incoming>) -> Response<Body> {
-        if !self.paired(request) {
-            return answer(StatusCode::UNAUTHORIZED, TEXT, "Not paired");
-        }
-        let key = match self.chat_named(request).await {
-            Ok(key) => key,
-            Err((status, why)) => return answer(status, TEXT, why),
-        };
-        let Some(relayed) = &self.relayed else {
-            return answer(
-                StatusCode::OK,
-                "application/json",
-                serde_json::json!({ "pages": [] }).to_string(),
-            );
-        };
-        let staged = match self.staged(WhoseFolder::Chat(key)).await {
-            Ok(staged) => staged,
-            Err((status, why)) => return answer(status, TEXT, why),
-        };
-        let folder = staged.folder;
-        let mut pages = Vec::new();
-        let mut ports = BTreeSet::new();
-        let mut stage = BTreeSet::new();
-        for tab in staged.tabs.tabs {
-            let KeptTab::Page {
-                url: address,
-                title,
-            } = tab
-            else {
-                continue;
-            };
-            let Some((port, path)) = relay::on_the_mac(&address) else {
-                continue;
-            };
-            stage.insert(port);
-            let name = if title.is_empty() { address } else { title };
-            pages.push(serde_json::json!({ "name": name, "port": port, "path": path }));
-        }
-        relayed
-            .ports
-            .want(relay::Wanting::Stage(folder), stage.clone());
-        ports.extend(stage);
-        ports.retain(|port| relayed.ports.passes(*port));
-        pages.retain(|page| {
-            page["port"]
-                .as_u64()
-                .and_then(|port| u16::try_from(port).ok())
-                .is_some_and(|port| ports.contains(&port))
-        });
-        relayed.ports.until_served(&ports).await;
-        answer(
-            StatusCode::OK,
-            "application/json",
-            serde_json::json!({ "pages": pages }).to_string(),
-        )
     }
 
     /// The stage of the folder `of` names, as coxd keeps it, or the
@@ -1747,6 +1660,11 @@ impl Page {
         }
         let path = request.uri().path().to_owned();
         let kept = chat_asked(&request);
+        // What it names, read before its body is taken.
+        let tab = match path.as_str() {
+            stage::SERVE => Some(self.tab_asked(&request).await),
+            _ => None,
+        };
         let reports = path == "/telemetry";
         if reports && !self.telemetry.on() {
             return answer(StatusCode::NOT_FOUND, TEXT, "Not found");
@@ -1770,6 +1688,11 @@ impl Page {
             "/activity/fix" => self.say(kept, Some(&body)).await,
             "/push" => self.subscribe(&body),
             "/push/end" => self.unsubscribe(&body),
+            stage::SERVE => match tab {
+                Some(Ok((of, tab))) => self.stage_serve(of, tab, &body).await,
+                Some(Err((status, why))) => answer(status, TEXT, why),
+                None => answer(StatusCode::NOT_FOUND, TEXT, "Not found"),
+            },
             "/telemetry" => {
                 self.telemetry.report(&body, client);
                 answer(StatusCode::NO_CONTENT, TEXT, "")
@@ -2224,15 +2147,6 @@ fn done_on_the_page(message: &mut ToDaemon) -> Option<Done<'_>> {
         | ToDaemon::Habit(_) => Some(Done::Apart),
         _ => None,
     }
-}
-
-/// The path of `parts`, each as a URL has it, as `/a%20b/c.html`.
-fn path_of<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
-    let mut url = url::Url::parse("http://mac/").expect("an address");
-    if let Ok(mut path) = url.path_segments_mut() {
-        path.clear().extend(parts);
-    }
-    url.path().to_owned()
 }
 
 /// The chat the query of `request` names by the number it is kept by,
@@ -3214,16 +3128,16 @@ mod tests {
         assert_eq!(left.as_deref(), Some(broken));
     }
 
-    /// A port for the page that nothing listens on, nor on the two after
+    /// A port for the page that nothing listens on, nor on the one after
     /// it, below those the system hands a test that asks for any: one of
     /// those, let go, may be handed to another test before the page is
     /// served on it again.
     fn unused_port() -> u16 {
         let start = 20_000 + u16::try_from(std::process::id() % 2_000).unwrap() * 10;
         (start..40_000)
-            .step_by(3)
+            .step_by(2)
             .find(|&port| {
-                (port..port + 3)
+                (port..port + 2)
                     .all(|port| std::net::TcpStream::connect(("127.0.0.1", port)).is_err())
             })
             .expect("a free port")
@@ -3428,7 +3342,7 @@ mod tests {
     /// As [`served`], with what the relay passes on to the phone being
     /// `relayed`.
     pub(super) async fn served_relaying(
-        relayed: Option<Relayed>,
+        relayed: Option<Chosen>,
         telemetry: Telemetry,
     ) -> (u16, UnboundedReceiver<Internal>) {
         let listener = listen(0).await.unwrap();

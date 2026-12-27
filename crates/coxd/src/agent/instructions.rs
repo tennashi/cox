@@ -287,7 +287,7 @@ mod tests {
         let prompts = instructions.prompts();
         assert_eq!(prompts.len(), 1);
         assert!(prompts[0].starts_with(COX_START));
-        assert!(prompts[0].contains("serve_page"));
+        assert!(prompts[0].contains("show_page"));
 
         // Empty instructions count as none.
         std::fs::write(folder.join("COX.md"), " \n\n").unwrap();

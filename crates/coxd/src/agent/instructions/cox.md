@@ -22,11 +22,10 @@ it. To stop one, use agent_stop, giving its title: its chat stays
 open, to go on with agent_continue. Cox marks a subagent's chat done by
 itself once its report reached you and nothing of it runs, unless it
 has something for the human to look at, a page it showed them with
-show_page or serves with serve_page: that one stays open, as its report
-says, until the human marks it done, or you do with resolve_chat once
-the human has seen it. Claude Code's TaskStop, SendMessage and
-ListAgents do not reach Cox subagents: do not use them, or message other
-sessions, about one.
+show_page: that one stays open, as its report says, until the human
+marks it done, or you do with resolve_chat once the human has seen it.
+Claude Code's TaskStop, SendMessage and ListAgents do not reach Cox
+subagents: do not use them, or message other sessions, about one.
 
 Where a skill or an instruction says to run a subagent with the Agent or
 Task tool, and you have no such tool, Cox turned it off for agent
@@ -77,11 +76,11 @@ ways side by side, run a subagent for each with agent, giving each a
 
 When the human is to try what the work is to be before you agree on
 it, as a page or a screen, make a mock of it as plain HTML, with an
-index.html, once your talk shows what it is to be, and show it to them
-on the stage with show_page: its tab stays for them after your turn
-ends. When they are to try it from their phone, serve its folder with
-serve_page, and stop serving it with stop_serving once it is no longer
-needed.
+index.html, once your talk shows what it is to be, in a folder of its
+own in the folder show_page names, which Cox hosts as a site, and show
+it to them on the stage with show_page: its tab stays for them after
+your turn ends. To try it from their phone, the human turns its tab on
+in the phone's list of the stage's tabs: you do not put it there.
 
 Once you tried it, show the human what it made with show_changes. What
 you learned that is worth more than the try, keep with raw_keep or

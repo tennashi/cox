@@ -1,16 +1,5 @@
-/* The pages of a chat, to try, as chips, and the frame that shows one
-   over the chat. */
-.tries { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.tries .label { margin-right: 4px; }
-.tries button {
-  height: 28px;
-  padding: 0 11px;
-  border: 0;
-  border-radius: 14px;
-  background: var(--button);
-  color: var(--link);
-  font-size: 13px;
-}
+/* What opens over the page, a bar over what it shows, and the frame that
+   shows a page of the Mac's own address so. */
 body.trying { overflow: hidden; }
 #trial, #changes, #reading, #settings, #framed, #stage, #look { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; background: var(--ground); }
 #trial .bar, #changes .bar, #reading .bar, #settings .bar, #framed .bar, #stage .bar, #look .bar { padding: calc(env(safe-area-inset-top) + 6px) 8px 6px; background: var(--surface); border-bottom: 1px solid var(--border); }

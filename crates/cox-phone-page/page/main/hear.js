@@ -15,7 +15,6 @@ import { askPulse, pulse, shownQuiet } from "../regions/pulse.js";
 import { readActivity } from "../screens/activity.js";
 import { forgetFolds, showOpened } from "../screens/home.js";
 import { changes } from "../viewers/changes.js";
-import { pages } from "../viewers/pages.js";
 import { stageChanged } from "../viewers/stage.js";
 
 let events = null;
@@ -156,9 +155,7 @@ function hear(told) {
     // Of a long conversation, coxd tells the last entries first, from
     // `from`, and those before them as the human reads back to them.
     if (patch.from !== undefined) chat.from = patch.from;
-    // A turn that ended may have opened a page on the stage.
-    if (working(chat.state) && !working(patch.state) && pages) pages.asked = false;
-    // And changed the files.
+    // A turn that ended may have changed the files.
     if (working(chat.state) && !working(patch.state) && changes) changes.asked = false;
     // And, in the thread, a wake's turn, which came to something.
     if (chat.thread && chat.state !== patch.state) askPulse();
