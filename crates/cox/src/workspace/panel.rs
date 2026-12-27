@@ -13,14 +13,14 @@ use gpui::{
 use super::list_rows::{self, Fold, Folds, ListRow, ListRows};
 use super::roster::Roster;
 use super::{CancelRename, Chat, LIST, RENAMING, ROW_HEIGHT, ROW_RADIUS, Workspace};
-use crate::checkouts::Chip;
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::input::LineInput;
 use crate::ui::{card, keys_edge, tip};
 use crate::vim::hints::{self, Hinted as _, Part};
 use crate::vim::picker::Picker;
-use crate::widths::{self, Boundary};
+use crate::workspace::stages::checkouts::Chip;
+use crate::workspace::widths::{self, Boundary};
 use cox_core::store::ChatId;
 use coxd::chats::chat::conversation::State;
 use coxd::chats::needs::Needs;
@@ -269,7 +269,7 @@ impl Panel {
             .track_focus(&self.card)
             .relative()
             .child(hints::part(Part::Chat))
-            .w(px(crate::widths::drawn(cx).chat))
+            .w(px(crate::workspace::widths::drawn(cx).chat))
             .h_full()
             .flex_shrink_0()
             .flex()
@@ -805,7 +805,7 @@ impl Panel {
             .debug_selector(|| "folded-chat".to_owned())
             .relative()
             .child(hints::part(Part::Chat))
-            .w(px(crate::widths::CHAT_FOLDED))
+            .w(px(crate::workspace::widths::CHAT_FOLDED))
             .h_full()
             .flex_shrink_0()
             .flex()

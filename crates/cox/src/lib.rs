@@ -41,12 +41,10 @@
 
 pub mod app;
 pub mod chat;
-pub mod checkouts;
 pub mod float;
 pub mod inspect;
 pub mod settings;
 pub mod stage;
 pub mod ui;
 pub mod vim;
-pub mod widths;
 pub mod workspace;

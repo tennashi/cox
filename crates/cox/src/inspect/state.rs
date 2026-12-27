@@ -12,7 +12,7 @@ use gpui::{App, Focusable as _, Window};
 use crate::chat::view::ChatView;
 use crate::float::queue::Answered;
 use crate::ui::translation::Shown;
-use crate::workspace::{Chat, Gives, Workspace};
+use crate::workspace::{Chat, Gives, Workspace, widths};
 use coxd::chats::chat::bubbles::Row;
 use coxd::chats::chat::conversation::{
     Answer, Attachment, Check, CheckState, Content, Entry, Proposal, Proposed, State, Step,
@@ -74,7 +74,7 @@ pub fn describe(
         "Cox's own chats work in {}",
         workspace.home().display()
     );
-    let (set, drawn) = (crate::widths::set(cx), crate::widths::drawn(cx));
+    let (set, drawn) = (widths::set(cx), widths::drawn(cx));
     let _ = writeln!(
         told,
         "The chat's panel is {} points wide and the stage's column of tabs {}, unfolded; the human set {} and {}",

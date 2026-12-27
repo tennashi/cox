@@ -1,13 +1,16 @@
 //! What opens over the whole window: the settings screen, and the card
 //! of a project, where the human edits one or makes one.
 
+pub(crate) mod project_card;
+pub(super) mod sheet;
+
 use gpui::{
     AnyView, App, Context, Entity, FocusHandle, Focusable as _, MouseButton, Subscription, Window,
     deferred, div, prelude::*, px,
 };
 
-use super::project_card::{
-    self, KeepAel, Make, NewProjectCard, ProjectCard, Rename, SetAbout, Standing, ToIcon,
+use self::project_card::{
+    KeepAel, Make, NewProjectCard, ProjectCard, Rename, SetAbout, Standing, ToIcon,
 };
 use super::rail::Rail;
 use super::{BACKDROP, Workspace};

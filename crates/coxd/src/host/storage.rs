@@ -142,7 +142,7 @@ pub enum Kept {
     /// the next (see [`crate::map`]).
     IndexBuilds,
     /// How wide the human made the parts of the window (see
-    /// `cox::widths`).
+    /// `cox::workspace::widths`).
     Window,
     /// Whether the standing thread's float is open in the window, and
     /// where the human put it (see `cox::float`).

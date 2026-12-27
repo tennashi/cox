@@ -377,7 +377,7 @@ fn panel_width(cx: &mut VisualTestContext) -> f32 {
 
 #[gpui::test]
 fn control_w_makes_the_part_with_the_keyboard_wider_and_narrower(cx: &mut TestAppContext) {
-    use cox::widths::{self, CHAT, LEAST_CHAT, STEP, Widths};
+    use cox::workspace::widths::{self, CHAT, LEAST_CHAT, STEP, Widths};
 
     cx.update(|cx| widths::keep(Widths::default(), None, cx));
     let (workspace, cx) = open_window(cx, "widths");
@@ -415,7 +415,7 @@ fn control_w_makes_the_part_with_the_keyboard_wider_and_narrower(cx: &mut TestAp
 fn a_drag_of_the_handle_between_the_stage_and_the_chat_moves_their_boundary(
     cx: &mut TestAppContext,
 ) {
-    use cox::widths::{self, CHAT, LEAST_CHAT, Widths};
+    use cox::workspace::widths::{self, CHAT, LEAST_CHAT, Widths};
     use gpui::{Modifiers, MouseButton, point};
 
     cx.update(|cx| widths::keep(Widths::default(), None, cx));
@@ -3127,7 +3127,7 @@ impl gpui::Render for ColumnBeside {
 
 #[gpui::test]
 fn control_w_in_the_column_of_tabs_makes_the_column_wider(cx: &mut TestAppContext) {
-    use cox::widths::{self, CHAT, COLUMN as COLUMN_WIDTH, STEP, Widths};
+    use cox::workspace::widths::{self, CHAT, COLUMN as COLUMN_WIDTH, STEP, Widths};
     use gpui::AppContext as _;
 
     cx.update(|cx| widths::keep(Widths::default(), None, cx));

@@ -16,7 +16,7 @@ use gpui::{App, Entity, Image};
 use super::{COX, Chat, Project, icon_of};
 use crate::app::notices::AppNotices;
 use crate::chat::view::{ChatView, Row};
-use crate::checkouts;
+use crate::workspace::stages::checkouts;
 
 /// The projects and chats, as the daemon lists them, and which of them
 /// the window shows.
@@ -338,7 +338,7 @@ impl Roster {
     /// The branch of the worktree `chat` works in, for its row to tell:
     /// of the worktree Cox made its folder in, there or taken away, or
     /// of the one Cox made for it to work in beside its project's
-    /// folder (see [`crate::checkouts`]).
+    /// folder (see [`crate::workspace::stages::checkouts`]).
     pub(super) fn branch_of(&self, chat: &Chat, cx: &App) -> Option<checkouts::Chip> {
         let project = &self.projects[chat.project].folder;
         let setup = chat.setup.as_ref();

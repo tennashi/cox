@@ -12,8 +12,8 @@
 
 use std::time::Duration;
 
-use super::roster::Roster;
-use super::{Chat, PROJECT_RADIUS, PROJECT_SIZE};
+use super::super::roster::Roster;
+use super::super::{Chat, PROJECT_RADIUS, PROJECT_SIZE};
 use coxd::chats::chat::conversation::State;
 
 /// How a project's chats stand, as far as its square shows: the strongest
@@ -107,7 +107,7 @@ pub(super) fn reduce_motion() -> bool {
 
 impl Roster {
     /// Whether a chat of the project at `index` is at work.
-    pub(super) fn project_at_work(&self, index: usize) -> bool {
+    pub(in crate::workspace) fn project_at_work(&self, index: usize) -> bool {
         self.activity(index) != Activity::Idle
     }
 

@@ -233,7 +233,7 @@ impl Region {
                 ..Props::NONE
             },
             Self::ProjectCard => Props {
-                context: crate::workspace::project_card::KEY_CONTEXT,
+                context: crate::workspace::overlays::project_card::KEY_CONTEXT,
                 is: &[Form, Hinter, Hinted, Mover, Visual, Fields],
                 enters_in: NORMAL,
                 hints: Some(hints::Part::ProjectCard),

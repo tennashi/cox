@@ -14,7 +14,7 @@
 //! it. Folded, the column is the tabs' icons alone, named where the mouse
 //! rests, a line between the groups, which every stage folds or unfolds
 //! together. Unfolded, it is as wide as the human made it (see
-//! [`crate::widths`]).
+//! [`crate::workspace::widths`]).
 
 use std::cell::Cell;
 
@@ -27,12 +27,12 @@ use super::groups::{Group, Row};
 use super::owners::ShowChat;
 use super::tab::{Place, Tab, TabContent};
 use super::{Stage, TITLE_LENGTH};
-use crate::checkouts::Chip;
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::tip;
 use crate::vim::hints::{self, Hinted as _};
-use crate::widths;
+use crate::workspace::stages::checkouts::Chip;
+use crate::workspace::widths;
 use coxd::reading::theme::{
     BORDER, BUTTON_HOVER, CODE_FONT, DIM, FAINT, FOREGROUND, HOVER, SELECTED, chat_color,
 };
@@ -120,7 +120,7 @@ pub(super) fn is_folded(cx: &App) -> bool {
 }
 
 /// How wide the column is drawn: folded, or as the human made it (see
-/// [`crate::widths`]).
+/// [`crate::workspace::widths`]).
 pub(super) fn width(cx: &App) -> f32 {
     if is_folded(cx) {
         widths::COLUMN_FOLDED
@@ -283,14 +283,14 @@ impl Stage {
     /// What tells which checkout `tab` is in, when something needs to: the
     /// branch a file read from Git is of, or the branch of the checkout
     /// that holds its file, or the folder its program runs in (see
-    /// [`crate::checkouts`]).
+    /// [`crate::workspace::stages::checkouts`]).
     pub(super) fn chip_of(&self, tab: &Tab, cx: &App) -> Option<Chip> {
         match tab.content.place(cx)? {
             Place::On(on) => Some(Chip {
                 label: on.branch.into(),
                 root: on.repository,
             }),
-            Place::At(path) => crate::checkouts::chip_at(&path, &self.cwd, cx),
+            Place::At(path) => crate::workspace::stages::checkouts::chip_at(&path, &self.cwd, cx),
         }
     }
 

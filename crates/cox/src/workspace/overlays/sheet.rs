@@ -7,7 +7,7 @@ use gpui::{
 
 use std::rc::Rc;
 
-use super::{Workspace, handing};
+use super::super::{Workspace, handing};
 use crate::chat::region::{self, CancelRegion};
 use crate::chat::view::{ChatView, LayRegion};
 use coxd::reading::theme::{ACCENT, BORDER_STRONG, FAINT, RAISED};
@@ -41,7 +41,7 @@ impl Sheet {
 
     /// Lays the sheet over the window, for the human to drag a region of
     /// it for `chat`.
-    pub(super) fn lay(
+    pub(in crate::workspace) fn lay(
         &mut self,
         chat: Entity<ChatView>,
         window: &mut Window,
@@ -92,7 +92,10 @@ impl Sheet {
     /// The sheet, while it is laid: the window dimmed but for the region
     /// dragged, and what to do on it, over all else that lies over the
     /// window, as the standing thread's float, but the hints' labels.
-    pub(super) fn render(&self, cx: &mut Context<Workspace>) -> Option<impl IntoElement + use<>> {
+    pub(in crate::workspace) fn render(
+        &self,
+        cx: &mut Context<Workspace>,
+    ) -> Option<impl IntoElement + use<>> {
         let sheet = self.laid.as_ref()?;
         let dragged = sheet.from.and_then(|from| region::between(from, sheet.to));
         let hint = format!(

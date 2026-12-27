@@ -604,7 +604,7 @@ impl Stage {
 /// Counts the files that changed in the project of `cx`'s stage, looks
 /// which of the pages of [`OWN`] it has files of, reads the checkouts of
 /// its directories, which tell the branch of a tab (see
-/// [`crate::checkouts`]), and counts the chats of the folder that wait
+/// [`crate::workspace::stages::checkouts`]), and counts the chats of the folder that wait
 /// for the human, now and then, while the stage is open, for the bar to show "Changes" only in a Git repository, or a
 /// project with one among its directories (see
 /// [`coxd::project::repositories::of`]), with the count of the files of all of
@@ -628,7 +628,7 @@ pub(super) fn count_changes(cx: &mut Context<Stage>) -> Task<()> {
                 let (changed, owned, waiting, checkouts) = cx
                     .background_executor()
                     .spawn(async move {
-                        let checkouts = crate::checkouts::read(&cwd);
+                        let checkouts = crate::workspace::stages::checkouts::read(&cwd);
                         let owned = owned(&cwd);
                         let waiting = super::activity::waiting(&cwd);
                         let compared = |name: Option<&str>| {
@@ -651,7 +651,7 @@ pub(super) fn count_changes(cx: &mut Context<Stage>) -> Task<()> {
                     .await;
                 let counted = this.update(cx, |stage, cx| {
                     // The list of chats tells a chat's branch from them too.
-                    if crate::checkouts::keep(&project, checkouts, cx) {
+                    if crate::workspace::stages::checkouts::keep(&project, checkouts, cx) {
                         cx.refresh_windows();
                     }
                     let had = (stage.changed, &stage.owned, stage.waiting);

@@ -2,6 +2,9 @@
 //! badges, and the menu of a project on it, under the bell that counts
 //! what waits for the human.
 
+pub(super) mod at_work;
+pub(super) mod waits;
+
 use crate::ui::depth::{self};
 use coxd::reading::theme::{CONTROL, PANE};
 use gpui::rgba;
@@ -10,12 +13,12 @@ use gpui::{
     SharedString, Stateful, Svg, Window, anchored, deferred, div, img, prelude::*, px, rgb, svg,
 };
 
-use super::at_work::{Activity, GAP, STEP, STEPS, arc_path, reduce_motion};
+use self::at_work::{Activity, GAP, STEP, STEPS, arc_path, reduce_motion};
+use self::waits::Waits;
 use super::overlays::Overlays;
-use super::project_card::Drawing;
+use super::overlays::project_card::Drawing;
 use super::restarting;
 use super::roster::Roster;
-use super::waits::Waits;
 use super::{PROJECT_RADIUS, PROJECT_SIZE, Project, RAIL, RAIL_WIDTH, Workspace, icon_of};
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, app_icon, icon};
@@ -51,7 +54,7 @@ pub(super) struct Rail {
     /// asked, until it is asked again.
     not_drawn: HashMap<ProjectId, String>,
     /// Whether the arcs of the projects at work move, and the step they
-    /// are at (see [`super::at_work`]).
+    /// are at (see [`self::at_work`]).
     moving: bool,
     step: u16,
     /// The project Vim's keys select along the rail.
@@ -164,7 +167,7 @@ impl Rail {
     /// counts what waits for the human, then a button for each project,
     /// which chooses it, marked when it is the one chosen, counting its
     /// chats that wait for the human, and with an arc running around it
-    /// while one of them is at work (see [`super::at_work`]), and at its
+    /// while one of them is at work (see [`self::at_work`]), and at its
     /// foot the button that restarts Cox, while something waits for a
     /// restart (see [`super::restarting`]), the button that opens a
     /// folder, and the gear that opens the settings.
@@ -256,7 +259,7 @@ impl Rail {
     /// The bell at the head of the rail, which counts the chats of every
     /// project that need the human, but the one shown, in amber when
     /// one of them asks, and opens the list of them (see
-    /// [`super::waits`]); faint, with nothing to open, while none waits.
+    /// [`self::waits`]); faint, with nothing to open, while none waits.
     fn render_waits_button(
         roster: &Roster,
         open: bool,

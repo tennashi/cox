@@ -64,40 +64,37 @@ use coxd::placement::Placement;
 use coxd::programs::agents::Agents;
 
 mod asks;
-mod at_work;
 mod handing;
 mod list_rows;
 mod opens;
-mod overlays;
+pub(crate) mod overlays;
 mod panel;
-pub(crate) mod project_card;
 mod rail;
 mod render;
 mod restarting;
 mod roster;
-mod sheet;
-mod stages;
+pub mod stages;
 mod thread_links;
 mod vim;
-mod waits;
+pub mod widths;
 
 use asks::Asks;
 pub use list_rows::{Fold, ListRow, ListRows};
 use overlays::Overlays;
+pub(crate) use overlays::sheet::Sheet;
 use panel::Panel;
 use rail::Rail;
+use rail::waits::Waits;
 use roster::Roster;
-pub(crate) use sheet::Sheet;
 use stages::Staging;
 pub(crate) use thread_links::opens_for_thread;
 use vim::Vim;
-use waits::Waits;
 
 use crate::stage::{NewPage, NewTerminal, OpenFile};
 use crate::ui::input::{LineInput, Submitted};
-pub use at_work::arc_file;
-pub use project_card::Gives;
-use project_card::{NewProjectCard, ProjectCard};
+pub use overlays::project_card::Gives;
+use overlays::project_card::{NewProjectCard, ProjectCard};
+pub use rail::at_work::arc_file;
 
 actions!(
     cox,
@@ -163,7 +160,7 @@ fn icon_of(id: ProjectId) -> Option<Arc<Image>> {
 /// Binds the keys that open chats and move between them, and the one
 /// that closes the card of a project.
 pub fn bind_keys(cx: &mut App) {
-    project_card::bind_keys(cx);
+    overlays::project_card::bind_keys(cx);
     cx.bind_keys([
         KeyBinding::new("secondary-n", NewChat, Some("Workspace")),
         KeyBinding::new("secondary-shift-n", NewProject, Some("Workspace")),
@@ -177,7 +174,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("secondary-p", OpenFile, Some("Workspace")),
         KeyBinding::new("secondary-\\", ToggleChat, Some("Workspace")),
         KeyBinding::new("escape", CancelRename, Some(RENAMING)),
-        KeyBinding::new("escape", waits::Close, Some(waits::WAITS)),
+        KeyBinding::new("escape", rail::waits::Close, Some(rail::waits::WAITS)),
     ]);
 }
 

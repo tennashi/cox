@@ -13,7 +13,7 @@ use crate::float::ToggleStanding;
 use crate::settings::view::OpenSettings;
 use crate::stage::{NewPage, NewTerminal, OpenFile, Stage};
 use crate::vim::hints;
-use crate::widths::{self, Room};
+use crate::workspace::widths::{self, Room};
 use coxd::reading::theme::{
     ASKING, ASKING_EDGE, ASKING_GROUND, FOREGROUND, GAP, GROUND, TEXT_BODY, UI_FONT,
 };
@@ -22,7 +22,7 @@ impl Workspace {}
 
 impl Workspace {
     /// Tells the parts the room the window has for them now (see
-    /// [`crate::widths`]).
+    /// [`crate::workspace::widths`]).
     fn measure(&self, window: &Window, cx: &mut App) {
         let beside = self
             .staging

@@ -13,8 +13,8 @@ use gpui::{
     div, point, prelude::*, px, rgb,
 };
 
-use super::roster::Roster;
-use super::{Chat, RAIL_WIDTH, Workspace};
+use super::super::roster::Roster;
+use super::super::{Chat, RAIL_WIDTH, Workspace};
 use crate::chat::view::ChatView;
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::tip;
@@ -32,7 +32,7 @@ actions!(
 );
 
 /// The key context of the list of what waits for the human.
-pub(super) const WAITS: &str = "Waits";
+pub(in crate::workspace) const WAITS: &str = "Waits";
 
 /// How wide the list is.
 const WIDTH: f32 = 420.;
@@ -108,7 +108,7 @@ impl Workspace {
 /// The list of what waits for the human, beside the rail, over the
 /// window.
 #[derive(Default)]
-pub(super) struct Waits {
+pub(in crate::workspace) struct Waits {
     /// Where the list's keys go, while it is open.
     focus: Option<FocusHandle>,
 }
@@ -179,7 +179,7 @@ impl Waits {
     /// Follows the chats, while the list is open: each in it gets a view,
     /// for its card to be drawn, and the list closes once none needs the
     /// human.
-    pub(super) fn follow(
+    pub(in crate::workspace) fn follow(
         workspace: &mut Workspace,
         window: &mut Window,
         cx: &mut Context<Workspace>,
@@ -220,7 +220,7 @@ impl Waits {
 
     /// The list of what waits for the human, beside the rail, while it is
     /// open.
-    pub(super) fn render(
+    pub(in crate::workspace) fn render(
         &self,
         roster: &Roster,
         window: &Window,
@@ -396,7 +396,7 @@ impl Roster {
     /// The chats that need the human, as every number counts them, each
     /// with what, in the order of the list, those archived too (see
     /// [`Needs::of`]).
-    pub(super) fn rings(&self) -> impl Iterator<Item = (&Chat, Needs)> {
+    pub(in crate::workspace) fn rings(&self) -> impl Iterator<Item = (&Chat, Needs)> {
         let listed = self.chats.iter().map(|chat| (chat, false));
         let archived = self.archived.iter().map(|chat| (chat, true));
         listed
@@ -408,7 +408,7 @@ impl Roster {
     /// those that ask first, each kind in the order of the list (see
     /// [`Self::rings`]).
     #[must_use]
-    pub(super) fn waits(&self) -> Vec<(&Chat, Needs)> {
+    pub(in crate::workspace) fn waits(&self) -> Vec<(&Chat, Needs)> {
         let shown = self.shown().map(Chat::key);
         in_order(
             self.rings()

@@ -149,7 +149,7 @@ use crate::stage::tree::{Chosen, Rerooted, Tree};
 use crate::stage::windows::{ShowWindow, Windows};
 use crate::ui::Panel;
 use crate::ui::snippet::Snippet;
-use crate::widths::{self, Boundary};
+use crate::workspace::widths::{self, Boundary};
 use coxd::programs::terminal::{Program, Running};
 use coxd::reading::theme::BORDER;
 

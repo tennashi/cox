@@ -3,6 +3,8 @@
 //! making them, telling them how the chats stand, and carrying out what
 //! the daemon asks of them for the chats' agents.
 
+pub mod checkouts;
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};

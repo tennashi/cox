@@ -14,7 +14,7 @@ use crate::vim::keymap::{Act, Toward, Width};
 use crate::vim::line::{Line, OpenLine, Run};
 use crate::vim::picker::Picker;
 use crate::vim::{DoInWindow, Region};
-use crate::widths::{self, Boundary};
+use crate::workspace::widths::{self, Boundary};
 use coxd::daemon::wire::ToDaemon;
 
 /// The parts of the window `ctrl-w` moves the keyboard among, from left
@@ -541,7 +541,7 @@ mod tests {
     #[test]
     fn control_w_widens_the_part_with_the_keyboard() {
         use crate::vim::keymap::Width;
-        use crate::widths::Boundary;
+        use crate::workspace::widths::Boundary;
 
         let of = |region, width| Part::of(region).widens(width);
         for region in [
