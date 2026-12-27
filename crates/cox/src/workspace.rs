@@ -40,7 +40,6 @@
 //! and the app's icon counts the chats that need them: a turn that only
 //! ended unseen counts nowhere. A click on what a chat told shows it.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -68,6 +67,7 @@ use coxd::daemon::wire::{
 };
 use coxd::placement::Placement;
 
+mod asks;
 mod at_work;
 mod list_rows;
 mod opens;
@@ -83,6 +83,7 @@ mod thread_links;
 mod vim;
 mod waits;
 
+use asks::Asks;
 pub use list_rows::{Fold, ListRow, ListRows};
 use panel::Panel;
 use rail::Rail;
@@ -481,16 +482,8 @@ pub struct Workspace {
     staging: Staging,
     /// The agents the chats can talk to.
     agents: Option<Agents>,
-    /// What waits for the daemon to settle, by the number it was asked
-    /// with.
-    syncs: HashMap<u64, tokio::sync::oneshot::Sender<()>>,
-    last_sync: u64,
-    /// Where the maps the stages' pages asked the daemon for go, by the
-    /// number each was asked with (see [`crate::stage::map::told`]).
-    /// When each was asked, for those no page waits for any longer, as of
-    /// a coxd that went without answering, to be let go.
-    maps_asked: HashMap<u64, (std::time::Instant, std::sync::mpsc::Sender<String>)>,
-    last_map: u64,
+    /// What the window asked the daemon, and waits to hear of.
+    asks: Asks,
     focus_handle: FocusHandle,
     /// The rail of projects down the window's left side.
     rail: Rail,
@@ -502,12 +495,9 @@ pub struct Workspace {
     /// The standing thread, apart from the chats: its float over the
     /// stage.
     pub(crate) float: crate::float::Float,
-    _from_daemon: Task<()>,
-    /// What sends the chats the lines the human writes on the steps of
-    /// their plans on the Activity page.
-    _said_on_steps: Task<()>,
-    /// What asks the daemon for the maps the stages' pages ask for.
-    _asking_maps: Task<()>,
+    /// What hears the daemon, and what sends the chats the lines the
+    /// human writes on the steps of their plans on the Activity page.
+    _hearing: [Task<()>; 2],
 }
 
 impl Workspace {
@@ -562,7 +552,6 @@ impl Workspace {
                 }
             }
         });
-        let asking_maps = Self::asking_maps(cx);
         let float = crate::float::Float::new(link.clone(), agents.clone(), cx);
         Self {
             roster: Roster::new(home),
@@ -573,20 +562,15 @@ impl Workspace {
             project_card: None,
             region: None,
             staging: Staging::new(link.clone(), stages),
-            link,
             agents,
-            syncs: HashMap::new(),
-            last_sync: 0,
-            maps_asked: HashMap::new(),
-            last_map: 0,
+            asks: Asks::new(link.clone(), cx),
+            link,
             focus_handle: cx.focus_handle(),
             rail: Rail::new(cx),
             line: cx.new(|cx| crate::vim::line::Line::new(window, cx)),
             stage_card: cx.focus_handle(),
             float,
-            _from_daemon: heard,
-            _said_on_steps: said_on_steps,
-            _asking_maps: asking_maps,
+            _hearing: [heard, said_on_steps],
         }
     }
 
@@ -598,44 +582,7 @@ impl Workspace {
     /// Answers once the daemon has done all the window asked of it before,
     /// and the window has heard all it said of it.
     pub fn sync(&mut self) -> tokio::sync::oneshot::Receiver<()> {
-        self.last_sync += 1;
-        let (settled, heard) = tokio::sync::oneshot::channel();
-        self.syncs.insert(self.last_sync, settled);
-        self.tell(ToDaemon::Sync { id: self.last_sync });
-        heard
-    }
-
-    /// What asks the daemon for the maps the stages' pages ask for from
-    /// now on (see [`crate::stage::map::told`]).
-    fn asking_maps(cx: &mut Context<Self>) -> Task<()> {
-        let mut maps = crate::stage::map::listen();
-        cx.spawn(async move |this, cx| {
-            while let Some(ask) = maps.recv().await {
-                if this
-                    .update(cx, |workspace, _| workspace.ask_map(ask))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-    }
-
-    /// Asks the daemon for the map a page asks for, for its answer to go
-    /// where the page waits for it.
-    fn ask_map(&mut self, ask: crate::stage::map::Ask) {
-        self.maps_asked
-            .retain(|_, (asked, _)| asked.elapsed() < crate::stage::map::PATIENCE);
-        self.last_map += 1;
-        self.maps_asked
-            .insert(self.last_map, (std::time::Instant::now(), ask.answer));
-        self.tell(ToDaemon::Map {
-            id: self.last_map,
-            folder: ask.folder,
-            name: ask.name,
-            again: ask.again,
-            part: ask.part,
-        });
+        self.asks.sync()
     }
 
     /// Does what the daemon says.
@@ -690,11 +637,7 @@ impl Workspace {
                 after,
                 width,
             } => self.staging.look(id, &folder, tab, after, width, cx),
-            FromDaemon::Settled { id } => {
-                if let Some(settled) = self.syncs.remove(&id) {
-                    let _ = settled.send(());
-                }
-            }
+            FromDaemon::Settled { id } => self.asks.settled(id),
             FromDaemon::Unpaired { failed } => {
                 if let Some((settings, _)) = &self.settings {
                     settings.update(cx, |settings, cx| settings.phones_unpaired(failed, cx));
@@ -715,11 +658,7 @@ impl Workspace {
                 self.float.pulsed(pulse);
                 cx.notify();
             }
-            FromDaemon::Map { id, told } => {
-                if let Some((_, answer)) = self.maps_asked.remove(&id) {
-                    let _ = answer.send(told);
-                }
-            }
+            FromDaemon::Map { id, told } => self.asks.map_told(id, told),
             FromDaemon::Mcp(stands) => {
                 if let Some((settings, _)) = &self.settings {
                     settings.update(cx, |settings, cx| settings.mcp_stands(stands, cx));
