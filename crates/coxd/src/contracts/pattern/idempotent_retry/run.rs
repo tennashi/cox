@@ -4,6 +4,10 @@
 //! of each property of the contract. What it says of the code follows
 //! from the counts read back, and from nothing the run says of itself.
 
+pub(super) mod drawn;
+pub(super) mod figure;
+pub(super) mod steps;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;

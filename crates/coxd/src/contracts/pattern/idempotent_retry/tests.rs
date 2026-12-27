@@ -7,8 +7,8 @@ use std::fmt::Write as _;
 use serde_json::{Value, json};
 
 use super::declared::{Declared, read};
-use super::figure::{Card, Figure, Part, Row};
 use super::model::{Finds, Itf, searches, together};
+use super::run::figure::{Card, Figure, Part, Row};
 use super::run::{Cut, How, Is, Run};
 use super::scenario::Scenario;
 use crate::contracts::trace::Judged;

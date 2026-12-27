@@ -5,8 +5,8 @@
 
 use serde_json::{Map, Value, json};
 
-use super::ID;
-use super::run::{Counts, Event, How, Is, Run};
+use super::super::ID;
+use super::{Counts, Event, How, Is, Run};
 
 impl Run<'_> {
     /// The Cox trace it stands for, as JSON.

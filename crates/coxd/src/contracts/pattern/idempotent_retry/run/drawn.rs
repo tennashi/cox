@@ -6,13 +6,13 @@
 
 use serde::Serialize;
 
-use super::advice::Other;
-use super::declared::Fault;
+use super::super::advice::Other;
+use super::super::declared::Fault;
+use super::super::rule::Decision;
+use super::super::scenario::Scenario;
+use super::super::words::{Words, capitalized, listed, ordinal};
 use super::figure::Figure;
-use super::rule::Decision;
-use super::run::{Counts, Cut, How, Is, Met, Ruled, Run, Verdict};
-use super::scenario::Scenario;
-use super::words::{Words, capitalized, listed, ordinal};
+use super::{Counts, Cut, How, Is, Met, Ruled, Run, Verdict};
 use crate::contracts::japanese::{Phrase, named};
 use crate::contracts::trace::{Effect as Kind, Judged, Judges, Own};
 
@@ -114,7 +114,7 @@ pub struct Why {
     /// The code did something else than the contract says.
     pub parts: bool,
     /// What the contract's rules say.
-    pub(super) rule: Decision,
+    pub(in crate::contracts::pattern::idempotent_retry) rule: Decision,
 }
 
 /// An effect, and how many of it the run made.
@@ -214,7 +214,7 @@ impl Run<'_> {
             .collect()
     }
 
-    pub(super) fn told_beside(&self) -> Told {
+    pub(in crate::contracts::pattern::idempotent_retry) fn told_beside(&self) -> Told {
         let parts = self.ruled.iter().any(Ruled::parts);
         let properties = self.declared.properties.iter().zip(self.verdicts());
         let each = properties.map(|(property, verdict)| Finding {

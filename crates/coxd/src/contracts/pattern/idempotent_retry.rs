@@ -11,8 +11,8 @@
 //!   then.
 //! - [`rule`] is what the contract says its server does.
 //! - [`run`] is what happened, and what it says of each property;
-//!   [`steps`] is the trace it stands for, [`figure`] the run drawn side
-//!   by side, and [`drawn`] what its page is told.
+//!   [`run::steps`] is the trace it stands for, [`run::figure`] the run drawn side
+//!   by side, and [`run::drawn`] what its page is told.
 //! - [`status`] is how each property stands, by the rules and the runs.
 //! - [`grounded`] is the code the contract rests on, [`advice`] what to
 //!   change of its switches, and [`page`] all of it as its page shows it,
@@ -31,9 +31,7 @@
 
 mod advice;
 mod declared;
-mod drawn;
 mod fields;
-mod figure;
 mod grounded;
 mod helper;
 mod model;
@@ -43,16 +41,12 @@ mod rule;
 mod run;
 mod scenario;
 mod status;
-mod steps;
 #[cfg(test)]
 pub(super) mod tests;
 mod under;
 mod words;
 
 pub(crate) use self::declared::{Declared, Ground, read};
-pub use self::drawn::Drawn;
-pub(crate) use self::drawn::Told;
-pub use self::figure::{Figure, Part};
 pub use self::grounded::Grounded;
 pub(crate) use self::helper::{filled, is_helper};
 pub use self::model::Modelled;
@@ -61,6 +55,9 @@ pub(crate) use self::model::{
 };
 pub(crate) use self::page::Given;
 pub use self::page::{Case, Mutated, Page, Promise, Tone};
+pub use self::run::drawn::Drawn;
+pub(crate) use self::run::drawn::Told;
+pub use self::run::figure::{Figure, Part};
 pub(crate) use self::run::{Acts, Met, Run, acts};
 pub(crate) use self::status::{By, Checking, Ran, Recorded, shows, standings};
 pub use self::status::{Model, OfCode, OfScenario, Proven, Standing, Status};

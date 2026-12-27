@@ -6,10 +6,10 @@
 use serde::Serialize;
 
 use super::declared::{Declared, Keeps, Property};
-use super::drawn::{Finding, Told, Why};
-use super::figure::Figure;
 use super::model::{searches, together};
 use super::run::Run;
+use super::run::drawn::{Finding, Told, Why};
+use super::run::figure::Figure;
 use super::scenario::{Meets, Play, Scenario, Send};
 use super::words::Words;
 use crate::contracts::japanese::Phrase;

@@ -11,11 +11,11 @@ use serde::Serialize;
 
 use super::advice::{Advice, Other};
 use super::declared::{Declared, Effect, Keeps, MatchBy, Property, StandsFor, Var};
-use super::figure::{Figure, Part};
 use super::grounded::{self, Grounded, Reacts};
 use super::model::{LIBRARY, Modelled, Search, searches, together};
 use super::rule::Because;
 use super::run::How;
+use super::run::figure::{Figure, Part};
 use super::scenario::Scenario;
 use super::status::{Fix, Model, OfCode, OfScenario, Proven, Ran, Standing, Status, Target};
 use super::words::Words;

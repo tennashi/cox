@@ -4,8 +4,8 @@
 use serde::Serialize;
 
 use super::declared::Declared;
-use super::drawn::{Finding, Told};
 use super::model::{searches, together};
+use super::run::drawn::{Finding, Told};
 use super::scenario::Scenario;
 use super::status::By;
 use crate::contracts::trace::Judged;

@@ -12,10 +12,10 @@ use std::collections::BTreeSet;
 
 use serde::Serialize;
 
-use super::declared::{Identifies, Keeps, Property, Var, When};
-use super::rule::Because;
-use super::run::{Counts, Cut, How, Is, Run, Second};
-use super::words::Words;
+use super::super::declared::{Identifies, Keeps, Property, Var, When};
+use super::super::rule::Because;
+use super::super::words::Words;
+use super::{Counts, Cut, How, Is, Run, Second};
 use crate::contracts::contract::millis;
 use crate::contracts::japanese::{length, named};
 
