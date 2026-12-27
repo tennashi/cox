@@ -13,6 +13,7 @@ use gpui::{
     prelude::*, px, rgb,
 };
 
+use super::roster::Roster;
 use super::{Chat, RAIL_WIDTH, Workspace};
 use crate::chat::view::ChatView;
 use crate::ui::ellipsis::ellipsis;
@@ -88,22 +89,7 @@ impl Workspace {
     /// [`Self::rings`]).
     #[must_use]
     pub fn waits(&self) -> Vec<(&Chat, Needs)> {
-        let shown = self.shown().map(Chat::key);
-        in_order(
-            self.rings()
-                .map(|(chat, needs)| (chat, (Some(chat.key) != shown).then_some(needs))),
-        )
-    }
-
-    /// The chats that need the human, as every number counts them, each
-    /// with what, in the order of the list, those archived too (see
-    /// [`Needs::of`]).
-    pub(super) fn rings(&self) -> impl Iterator<Item = (&Chat, Needs)> {
-        let listed = self.roster.chats.iter().map(|chat| (chat, false));
-        let archived = self.roster.archived.iter().map(|chat| (chat, true));
-        listed
-            .chain(archived)
-            .filter_map(|(chat, archived)| Some((chat, chat.needs(archived)?)))
+        self.roster.waits()
     }
 
     /// Whether the list of what waits for the human is open.
@@ -136,7 +122,7 @@ impl Workspace {
     /// Whether the keyboard is in the input of a chat not shown, where a
     /// card answered in the list leaves it.
     fn keys_unseen(&self, window: &Window, cx: &App) -> bool {
-        let shown = self.shown().map(Chat::key);
+        let shown = self.roster.shown().map(Chat::key);
         self.roster
             .chats
             .iter()
@@ -169,7 +155,12 @@ impl Workspace {
         if self.waits.is_none() {
             return;
         }
-        let keys: Vec<u64> = self.waits().iter().map(|(chat, _)| chat.key).collect();
+        let keys: Vec<u64> = self
+            .roster
+            .waits()
+            .iter()
+            .map(|(chat, _)| chat.key)
+            .collect();
         if keys.is_empty() {
             self.close_waits(window, cx);
             return;
@@ -199,6 +190,7 @@ impl Workspace {
     ) -> Option<impl IntoElement + use<>> {
         let focus = self.waits.as_ref()?;
         let rows: Vec<AnyElement> = self
+            .roster
             .waits()
             .into_iter()
             .enumerate()
@@ -355,6 +347,31 @@ impl Workspace {
             )
             .child(open)
             .into_any_element()
+    }
+}
+
+impl Roster {
+    /// The chats that need the human, as every number counts them, each
+    /// with what, in the order of the list, those archived too (see
+    /// [`Needs::of`]).
+    pub(super) fn rings(&self) -> impl Iterator<Item = (&Chat, Needs)> {
+        let listed = self.chats.iter().map(|chat| (chat, false));
+        let archived = self.archived.iter().map(|chat| (chat, true));
+        listed
+            .chain(archived)
+            .filter_map(|(chat, archived)| Some((chat, chat.needs(archived)?)))
+    }
+
+    /// The chats that need the human, but the one shown, each with what,
+    /// those that ask first, each kind in the order of the list (see
+    /// [`Self::rings`]).
+    #[must_use]
+    pub(super) fn waits(&self) -> Vec<(&Chat, Needs)> {
+        let shown = self.shown().map(Chat::key);
+        in_order(
+            self.rings()
+                .map(|(chat, needs)| (chat, (Some(chat.key) != shown).then_some(needs))),
+        )
     }
 }
 

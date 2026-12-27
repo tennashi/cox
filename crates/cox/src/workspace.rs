@@ -57,7 +57,6 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use crate::chat::Stages;
 use crate::chat::view::{ChatView, OpenLink, Row, ShowChat, StageView};
-use crate::checkouts;
 use crate::notices::AppNotices;
 use crate::settings::view::{
     Asked, Dismissed, HomeChanged, OpenSettings, PhoneChanged, SettingsView, UnpairPhones,
@@ -748,6 +747,7 @@ impl Workspace {
             FromDaemon::Listing(listing) => self.list(listing, window, cx),
             FromDaemon::Patch { key, patch } => {
                 let view = self
+                    .roster
                     .chat(key)
                     .and_then(Chat::view)
                     .or_else(|| self.float.view_of(key));
@@ -764,8 +764,9 @@ impl Workspace {
                 for key in self.restaging.remove(&folder).unwrap_or_default() {
                     // A chat that moved on since asks for where it is now.
                     if self
+                        .roster
                         .chat(key)
-                        .is_some_and(|chat| self.stage_folder_of(chat) == folder)
+                        .is_some_and(|chat| self.roster.stage_folder_of(chat) == folder)
                     {
                         self.make_stage(key, None, window, cx);
                     } else {
@@ -782,7 +783,8 @@ impl Workspace {
             }
             FromDaemon::Icon { project } => self.read_icon(project, cx),
             FromDaemon::News { key, name, body } => {
-                let shown = self.shown().map(Chat::key) == Some(key) || self.float.shows(key);
+                let shown =
+                    self.roster.shown().map(Chat::key) == Some(key) || self.float.shows(key);
                 let seen = shown && window.is_window_active();
                 if !seen && let Some(notices) = cx.try_global::<AppNotices>() {
                     notices.0.notify(key, &name, &body);
@@ -904,7 +906,7 @@ impl Workspace {
                 .is_some_and(|p| p.id.is_some())
         });
         let shown = self.roster.chats.shown_index();
-        let shown_key = self.shown().map(Chat::key);
+        let shown_key = self.roster.shown().map(Chat::key);
         let mut views: HashMap<u64, Entity<ChatView>> = self
             .roster
             .chats
@@ -927,11 +929,13 @@ impl Workspace {
             .collect();
         self.forget_folds_of_chats_gone();
         // A chat out of the list has no menu, nor an input that renames it.
-        self.menu = self.menu.filter(|(_, key)| self.index_of(*key).is_some());
+        self.menu = self
+            .menu
+            .filter(|(_, key)| self.roster.index_of(*key).is_some());
         self.renaming = self
             .renaming
             .take()
-            .filter(|(key, ..)| self.index_of(*key).is_some());
+            .filter(|(key, ..)| self.roster.index_of(*key).is_some());
         if self
             .roster
             .projects
@@ -941,7 +945,7 @@ impl Workspace {
             self.roster.chosen = 0;
         }
         // The chat shown stays shown, or the one in its place is.
-        match (shown_key.and_then(|key| self.index_of(key)), shown) {
+        match (shown_key.and_then(|key| self.roster.index_of(key)), shown) {
             (Some(index), _) => {
                 self.roster.chats.show(index);
             }
@@ -963,7 +967,7 @@ impl Workspace {
             .chats
             .iter()
             .chain(&self.roster.archived)
-            .filter_map(|chat| Some((chat.view.clone()?, self.row_of(chat))))
+            .filter_map(|chat| Some((chat.view.clone()?, self.roster.row_of(chat))))
             .collect();
         for (view, row) in rows {
             view.update(cx, |view, cx| view.follow_row(row, cx));
@@ -988,7 +992,7 @@ impl Workspace {
     /// one was put away, showing a chat of it, unless something showed one
     /// already.
     fn choose_at_start(&mut self, chosen: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.roster.listed, true) || self.shown().is_some() {
+        if std::mem::replace(&mut self.roster.listed, true) || self.roster.shown().is_some() {
             return;
         }
         let chosen = Some(chosen)
@@ -1065,7 +1069,7 @@ impl Workspace {
                 .chats
                 .iter()
                 .chain(&self.roster.archived)
-                .filter(|chat| chat.project == index && self.stage_folder_of(chat) == from)
+                .filter(|chat| chat.project == index && self.roster.stage_folder_of(chat) == from)
                 .map(|chat| chat.key)
                 .collect();
             for key in keys {
@@ -1073,25 +1077,6 @@ impl Workspace {
             }
             self.folders.remove(&from);
             self.asked_stages.remove(&from);
-        }
-    }
-
-    /// How `chat` stands, as its view shows it.
-    fn row_of(&self, chat: &Chat) -> Row {
-        Row {
-            open: chat.open,
-            again: chat.again,
-            agent: chat.agent.clone(),
-            cwd: self.cwd_of(chat),
-            gone: chat
-                .setup
-                .as_ref()
-                .is_none_or(|setup| setup.folder.is_none())
-                && chat.folder.is_none()
-                && self.roster.projects[chat.project].missing,
-            setup: chat.setup.clone(),
-            pulls: chat.pulls.clone(),
-            spent: chat.spent.clone(),
         }
     }
 
@@ -1109,7 +1094,7 @@ impl Workspace {
                 .roster
                 .chats
                 .iter()
-                .filter(|chat| workspace.stage_folder_of(chat) == folder)
+                .filter(|chat| workspace.roster.stage_folder_of(chat) == folder)
                 .filter_map(|chat| {
                     let view = chat.view.as_ref()?.read(cx);
                     let written = cox_core::entry::written(view.conversation().entries());
@@ -1119,77 +1104,23 @@ impl Workspace {
         })
     }
 
-    /// The folder of the stage `chat` is on: its project's, wherever it
-    /// works, in a checkout of the project or apart from it.
-    fn stage_folder_of(&self, chat: &Chat) -> PathBuf {
-        self.roster.projects[chat.project].folder.clone()
-    }
-
-    /// Where `chat` works, as its view shows it: the folder of its
-    /// worktree, or another it was set up to work in, or the folder of its project it keeps to, or its
-    /// project's; and its project's while Cox has taken away the worktree
-    /// it works in (see [`coxd::worktrees::taken_away`]).
-    fn cwd_of(&self, chat: &Chat) -> PathBuf {
-        let project = &self.roster.projects[chat.project].folder;
-        chat.setup
-            .as_ref()
-            .and_then(|setup| setup.folder.clone())
-            .or_else(|| chat.folder.clone())
-            .filter(|cwd| !coxd::worktrees::taken_away(cwd))
-            .unwrap_or_else(|| project.clone())
-    }
-
-    /// The branch of the worktree `chat` works in, for its row to tell:
-    /// of the worktree Cox made its folder in, there or taken away, or
-    /// of the one Cox made for it to work in beside its project's
-    /// folder (see [`crate::checkouts`]).
-    fn branch_of(&self, chat: &Chat, cx: &App) -> Option<checkouts::Chip> {
-        let project = &self.roster.projects[chat.project].folder;
-        let setup = chat.setup.as_ref();
-        let works = setup
-            .and_then(|setup| setup.folder.as_ref())
-            .or(chat.folder.as_ref())
-            .filter(|works| {
-                works
-                    .ancestors()
-                    .any(|folder| cox_core::tabs::is_worktree_of(folder, project))
-            });
-        match works {
-            Some(works) => checkouts::chip_at(works, project, cx),
-            None => checkouts::made_for(chat.kept?.number(), project, cx),
-        }
-    }
-
-    /// The index in the list of the chat `key`, if it is in the list.
-    fn index_of(&self, key: u64) -> Option<usize> {
-        self.roster.chats.iter().position(|chat| chat.key == key)
-    }
-
-    fn chat_mut(&mut self, key: u64) -> Option<&mut Chat> {
-        self.roster
-            .chats
-            .iter_mut()
-            .chain(&mut self.roster.archived)
-            .find(|chat| chat.key == key)
-    }
-
     /// The view of the chat `key`, given it unless it had one, as a chat
     /// shown is, for what reads a chat the human does not see.
     pub fn watch(&mut self, key: u64, cx: &mut Context<Self>) -> Option<Entity<ChatView>> {
         self.view(key, cx);
-        self.chat(key)?.view.clone()
+        self.roster.chat(key)?.view.clone()
     }
 
     /// Gives the chat `key` its view, unless it has one, and has the
     /// daemon tell it the conversation, and the tabs its stage had.
     fn view(&mut self, key: u64, cx: &mut Context<Self>) {
-        let Some(chat) = self.chat(key) else {
+        let Some(chat) = self.roster.chat(key) else {
             return;
         };
         if chat.view.is_some() {
             return;
         }
-        let row = self.row_of(chat);
+        let row = self.roster.row_of(chat);
         let link = self.link.clone();
         let agents = self.agents.clone();
         let show_chat = Self::shows_linked(cx);
@@ -1207,25 +1138,10 @@ impl Workspace {
             cx.notify();
         })
         .detach();
-        if let Some(chat) = self.chat_mut(key) {
+        if let Some(chat) = self.roster.chat_mut(key) {
             chat.view = Some(view);
         }
         self.tell(ToDaemon::Watch { key });
-    }
-
-    /// How many chats `chat` is under: none for a chat the human opened,
-    /// one for a chat opened from such a chat, and so on.
-    fn depth(&self, chat: &Chat) -> u8 {
-        let mut depth = 0_u8;
-        let mut parent = chat.parent;
-        while let Some(key) = parent {
-            let Some(found) = self.roster.chats.iter().find(|other| other.key == key) else {
-                break;
-            };
-            depth = depth.saturating_add(1);
-            parent = found.parent;
-        }
-        depth
     }
 
     /// The projects, Cox's own first.
@@ -1251,7 +1167,7 @@ impl Workspace {
     /// The chat shown, if any is.
     #[must_use]
     pub fn shown(&self) -> Option<&Chat> {
-        self.roster.chats.shown()
+        self.roster.shown()
     }
 
     /// Gives what the human handed to the chat that takes it (see
@@ -1302,20 +1218,13 @@ impl Workspace {
     /// The chats in the order of the list, each with how many chats it is
     /// under (see [`Self::depth`]).
     pub fn listed(&self) -> impl Iterator<Item = (&Chat, u8)> {
-        self.roster
-            .chats
-            .iter()
-            .map(|chat| (chat, self.depth(chat)))
+        self.roster.listed()
     }
 
     /// The chat that goes by `key` for this run, in the list or archived.
     #[must_use]
     pub fn chat(&self, key: u64) -> Option<&Chat> {
-        self.roster
-            .chats
-            .iter()
-            .chain(&self.roster.archived)
-            .find(|chat| chat.key == key)
+        self.roster.chat(key)
     }
 
     /// The chats the human archived, in the order they were archived.
@@ -1474,7 +1383,7 @@ impl Workspace {
             cx.notify();
             return;
         }
-        if self.project_at_work(index) {
+        if self.roster.project_at_work(index) {
             return;
         }
         self.project_menu = None;
@@ -1492,11 +1401,6 @@ impl Workspace {
             self.choose(0, window, cx);
         }
         cx.notify();
-    }
-
-    /// Whether a chat of the project at `index` is at work.
-    fn project_at_work(&self, index: usize) -> bool {
-        self.activity(index) != at_work::Activity::Idle
     }
 
     /// Reads again the icon of the project kept as `id`, as it is now.
@@ -1533,7 +1437,7 @@ impl Workspace {
         if let Some(card) = self.new_project_card() {
             return window.focus(&card.focus_handle(cx));
         }
-        let projects = self.home().join(coxd::settings::PROJECTS);
+        let projects = self.roster.home().join(coxd::settings::PROJECTS);
         let listed = self
             .roster
             .projects
@@ -1598,7 +1502,7 @@ impl Workspace {
     /// Where Cox's own chats work: Cox's home.
     #[must_use]
     pub fn home(&self) -> &Path {
-        &self.roster.projects[0].folder
+        self.roster.home()
     }
 
     /// Has Cox's own chats opened from now on work in `home`, as
@@ -1621,7 +1525,7 @@ impl Workspace {
         let view = if let Some((view, _)) = &self.settings {
             view.clone()
         } else {
-            let home = self.home().to_owned();
+            let home = self.roster.home().to_owned();
             let given = self.home_given;
             let view = cx.new(|cx| SettingsView::new(home, given, window, cx));
             let changed = cx.subscribe(&view, |workspace, _, HomeChanged(home), cx| {
@@ -1681,7 +1585,7 @@ impl Workspace {
                     .map_or(Drawing::Ready, |why| Drawing::NotDrawn(why.clone())),
                 None => Drawing::Unable,
             },
-            at_work: self.project_at_work(index),
+            at_work: self.roster.project_at_work(index),
             busy: self
                 .chats(index)
                 .filter(|chat| !chat.is_resolved())
@@ -1866,7 +1770,7 @@ impl Workspace {
                 .map(|(chat, archived)| crate::stage::activity::Chat {
                     key: chat.key,
                     name: chat.name.to_string(),
-                    cwd: self.cwd_of(chat),
+                    cwd: self.roster.cwd_of(chat),
                     project: self.roster.projects[chat.project].folder.clone(),
                     asking: chat.state == State::Asking,
                     unread: chat.unread,
@@ -1901,7 +1805,7 @@ impl Workspace {
                 .collect(),
             home: self.roster.projects[0].folder.clone(),
             github: self.roster.github.clone(),
-            shown: self.shown().map(Chat::key),
+            shown: self.roster.shown().map(Chat::key),
             pulls: self
                 .roster
                 .pulls
@@ -1917,7 +1821,7 @@ impl Workspace {
                 })
                 .collect(),
         });
-        let count = self.rings().count();
+        let count = self.roster.rings().count();
         if count != self.roster.badged {
             self.roster.badged = count;
             if let Some(notices) = cx.try_global::<AppNotices>() {
@@ -1950,7 +1854,7 @@ impl Workspace {
     pub fn reveal(&mut self, key: u64, window: &mut Window, cx: &mut Context<Self>) {
         if self.float.key() == Some(key) {
             self.float.summon(window, cx);
-        } else if let Some(index) = self.index_of(key) {
+        } else if let Some(index) = self.roster.index_of(key) {
             self.show(index, window, cx);
         } else if self.roster.archived.iter().any(|chat| chat.key == key) {
             self.tell(ToDaemon::Archive {
@@ -2084,7 +1988,7 @@ impl Workspace {
     /// workflow says to (see [`coxd::workflow::WIKI_SAVE`]).
     pub fn save_to_wiki(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
-        if !self.saves_to_wiki(index) {
+        if !self.roster.saves_to_wiki(index) {
             return;
         }
         self.show(index, window, cx);
@@ -2092,15 +1996,6 @@ impl Workspace {
             self.tell(ToDaemon::SaveToWiki { key: chat.key });
         }
         cx.notify();
-    }
-
-    /// Whether the human can ask the agent of the chat at `index` to keep
-    /// what it learned in the wiki: it is not at work, and has the tool.
-    fn saves_to_wiki(&self, index: usize) -> bool {
-        self.roster
-            .chats
-            .get(index)
-            .is_some_and(|chat| coxd::daemon::saves_to_wiki(chat.state, chat.setup.as_ref()))
     }
 
     /// Takes the chat at `index` out of the list, to "Archived" at its
@@ -2204,7 +2099,7 @@ impl Focusable for Workspace {
         if self.is_folded() {
             return self.focus_handle.clone();
         }
-        match self.shown().and_then(Chat::view) {
+        match self.roster.shown().and_then(Chat::view) {
             Some(view) => view.focus_handle(cx),
             None => self.focus_handle.clone(),
         }

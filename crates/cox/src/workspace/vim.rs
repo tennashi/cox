@@ -127,7 +127,7 @@ impl Workspace {
             }
             Act::Pick(pick) => {
                 let rows = match region {
-                    Region::Rail => self.rail_rows().len(),
+                    Region::Rail => self.roster.rail_rows().len(),
                     Region::List => self.list_rows().rows.len(),
                     _ => return,
                 };
@@ -203,6 +203,7 @@ impl Workspace {
                 .map(|index| self.roster.chats[index].name().to_owned())
                 .collect(),
             projects: self
+                .roster
                 .rail_rows()
                 .into_iter()
                 .map(|index| self.roster.projects[index].name().to_owned())
@@ -234,7 +235,7 @@ impl Workspace {
                 cx,
             ),
             Does::Stop => {
-                if let Some(chat) = self.shown() {
+                if let Some(chat) = self.roster.shown() {
                     self.tell(ToDaemon::Stop { key: chat.key });
                 }
             }
@@ -260,12 +261,14 @@ impl Workspace {
                 Some(index) => self.show(index, window, cx),
                 None => self.say(format!("No chat fits {args}"), cx),
             },
-            Does::Project => match self.fitting(&self.rail_rows(), args, |index, workspace| {
-                workspace.roster.projects[index].name()
-            }) {
-                Some(index) => self.choose(index, window, cx),
-                None => self.say(format!("No project fits {args}"), cx),
-            },
+            Does::Project => {
+                match self.fitting(&self.roster.rail_rows(), args, |index, workspace| {
+                    workspace.roster.projects[index].name()
+                }) {
+                    Some(index) => self.choose(index, window, cx),
+                    None => self.say(format!("No project fits {args}"), cx),
+                }
+            }
             Does::Restart => self.restart(cx),
             Does::Help => {}
         }
@@ -293,17 +296,6 @@ impl Workspace {
         self.line.update(cx, |line, cx| line.say(said, cx));
     }
 
-    /// The rows of the rail, by their indices among the projects.
-    pub(super) fn rail_rows(&self) -> Vec<usize> {
-        self.roster
-            .projects
-            .iter()
-            .enumerate()
-            .filter(|(_, project)| !project.archived && !project.deleted)
-            .map(|(index, _)| index)
-            .collect()
-    }
-
     fn picker(&mut self, region: Region) -> Option<&mut Picker> {
         match region {
             Region::Rail => Some(&mut self.rail),
@@ -314,7 +306,7 @@ impl Workspace {
 
     /// The index of the project selected on the rail.
     fn picked_project(&self) -> Option<usize> {
-        let rows = self.rail_rows();
+        let rows = self.roster.rail_rows();
         rows.get(self.rail.at.min(rows.len().checked_sub(1)?))
             .copied()
     }
@@ -353,7 +345,7 @@ impl Workspace {
     fn go(&mut self, part: Part, window: &mut Window, cx: &mut Context<Self>) {
         match part {
             Part::Rail => {
-                let rows = self.rail_rows();
+                let rows = self.roster.rail_rows();
                 self.rail.at = rows
                     .iter()
                     .position(|index| *index == self.roster.chosen)
@@ -378,7 +370,7 @@ impl Workspace {
                 window.focus(&self.focus_handle(cx));
             }
             Part::Reading => {
-                let Some(view) = self.shown().and_then(super::Chat::view).cloned() else {
+                let Some(view) = self.roster.shown().and_then(super::Chat::view).cloned() else {
                     return self.go(Part::List, window, cx);
                 };
                 self.panel = Panel::Chat;

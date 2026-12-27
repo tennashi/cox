@@ -42,7 +42,7 @@ impl Workspace {
     /// of the agent and the settings of the chat; then its conversation,
     /// under the list while it is open.
     pub(super) fn render_panel(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let view = self.shown().and_then(Chat::view).cloned();
+        let view = self.roster.shown().and_then(Chat::view).cloned();
         let settings = view
             .as_ref()
             .and_then(|view| view.update(cx, |view, cx| view.render_settings(cx)));
@@ -137,6 +137,7 @@ impl Workspace {
     fn render_switcher(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         let shown = self.roster.chats.shown_index();
         let others: Vec<Needs> = self
+            .roster
             .waits()
             .into_iter()
             .filter(|(chat, _)| chat.project == self.roster.chosen)
@@ -174,7 +175,7 @@ impl Workspace {
                     }
                 },
             ))
-            .when_some(self.shown().map(Chat::key), |button, key| {
+            .when_some(self.roster.shown().map(Chat::key), |button, key| {
                 button.on_mouse_down(
                     MouseButton::Right,
                     cx.listener(move |workspace, event: &MouseDownEvent, _, cx| {
@@ -183,14 +184,14 @@ impl Workspace {
                     }),
                 )
             })
-            .map(|button| match self.shown() {
+            .map(|button| match self.roster.shown() {
                 Some(chat) => {
                     let name = self.render_name(chat, true, cx);
                     // A chat an agent opened: the list shows it under
                     // the chat that opened it, which the head cannot.
-                    let opened =
-                        (self.depth(chat) > 0).then(|| small("↳", "shown-opened".to_owned()));
-                    let branch = self.branch_of(chat, cx);
+                    let opened = (self.roster.depth(chat) > 0)
+                        .then(|| small("↳", "shown-opened".to_owned()));
+                    let branch = self.roster.branch_of(chat, cx);
                     button
                         .children(opened)
                         .children(render_marks(chat, "shown", name, branch))
@@ -428,7 +429,7 @@ impl Workspace {
                 chat,
                 &format!("chat-{number}"),
                 name,
-                self.branch_of(chat, cx),
+                self.roster.branch_of(chat, cx),
             ))
             .children(below)
     }
@@ -748,8 +749,8 @@ impl Workspace {
     /// The menu of the right button on a chat, if it is open.
     pub(super) fn render_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
         let (at, key) = self.menu?;
-        let index = self.index_of(key)?;
-        let saves_to_wiki = self.saves_to_wiki(index);
+        let index = self.roster.index_of(key)?;
+        let saves_to_wiki = self.roster.saves_to_wiki(index);
         let resolved = self
             .roster
             .chats

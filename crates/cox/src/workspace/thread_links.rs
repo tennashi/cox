@@ -63,6 +63,7 @@ impl Workspace {
     /// the stage in the middle of the window, once that stage is made.
     pub(super) fn open_thread_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(open_link) = self
+            .roster
             .centered_folder()
             .and_then(|folder| self.folders.get(&folder))
             .map(|(_, open_link)| Rc::clone(open_link))
