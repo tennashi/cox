@@ -86,7 +86,7 @@ impl Chat {
 impl Workspace {
     /// The chats that need the human, but the one shown, each with what,
     /// those that ask first, each kind in the order of the list (see
-    /// [`Self::rings`]).
+    /// [`Roster::rings`]).
     #[must_use]
     pub fn waits(&self) -> Vec<(&Chat, Needs)> {
         self.roster.waits()

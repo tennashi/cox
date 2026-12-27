@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use cox_core::list::List;
-use cox_core::store::ProjectId;
+use cox_core::store::{ProjectId, ResolvedBy};
+use coxd::chat::conversation::State;
 use coxd::daemon::wire::{ChatRow, ProjectPull, ProjectRow};
 use coxd::placement::Placement;
 use gpui::{App, Entity, Image};
@@ -15,6 +16,7 @@ use gpui::{App, Entity, Image};
 use super::{COX, Chat, Project, icon_of};
 use crate::chat::view::{ChatView, Row};
 use crate::checkouts;
+use crate::notices::AppNotices;
 
 /// The projects and chats, as the daemon lists them, and which of them
 /// the window shows.
@@ -141,6 +143,94 @@ impl Roster {
 }
 
 impl Roster {
+    /// Counts on the app's icon the chats that need the human (see
+    /// [`coxd::needs`]), and tells the stages' pages how the chats stand
+    /// (see [`crate::stage::activity`]).
+    pub(super) fn badge(&mut self, cx: &App) {
+        crate::stage::activity::tell(crate::stage::activity::Told {
+            chats: self
+                .chats
+                .iter()
+                .map(|chat| (chat, false))
+                .chain(self.archived.iter().map(|chat| (chat, true)))
+                .map(|(chat, archived)| crate::stage::activity::Chat {
+                    key: chat.key,
+                    name: chat.name.to_string(),
+                    cwd: self.cwd_of(chat),
+                    project: self.projects[chat.project].folder.clone(),
+                    asking: chat.state == State::Asking,
+                    unread: chat.unread,
+                    working: matches!(chat.state, State::Busy | State::Checking | State::Stopping)
+                        || chat.in_background(),
+                    background: if chat.in_background() {
+                        chat.background.clone()
+                    } else {
+                        Vec::new()
+                    },
+                    parent: chat.parent,
+                    kept: chat.kept,
+                    pulls: chat.pulls.clone(),
+                    spent: chat.spent.clone(),
+                    resolved: chat.is_resolved(),
+                    reported: chat
+                        .resolved
+                        .is_some_and(|resolved| resolved.by == ResolvedBy::Agent),
+                    archived,
+                    steers: chat.steers,
+                    on_steps: chat.on_steps.clone(),
+                    active: chat.active,
+                    cut_off: chat.cut_off.clone(),
+                })
+                .collect(),
+            projects: self
+                .projects
+                .iter()
+                .filter(|project| !project.deleted)
+                .map(|project| (project.folder.clone(), project.name.to_string()))
+                .collect(),
+            home: self.projects[0].folder.clone(),
+            github: self.github.clone(),
+            shown: self.shown().map(Chat::key),
+            pulls: self
+                .pulls
+                .iter()
+                .filter_map(|pull| {
+                    let project = self.projects.get(pull.project)?;
+                    (!project.deleted).then(|| crate::stage::activity::Pull {
+                        project: project.folder.clone(),
+                        pull: pull.pull.clone(),
+                        status: pull.status.clone(),
+                        author: pull.author,
+                    })
+                })
+                .collect(),
+        });
+        let count = self.rings().count();
+        if count != self.badged {
+            self.badged = count;
+            if let Some(notices) = cx.try_global::<AppNotices>() {
+                notices.0.badge(count);
+            }
+        }
+    }
+
+    /// The project to choose as the daemon first lists the chats to the
+    /// window that starts: the one chosen last, at `chosen`, or Cox's own
+    /// once that one was put away. `None` once the chats were listed
+    /// before, or while something showed one already.
+    pub(super) fn start(&mut self, chosen: usize) -> Option<usize> {
+        if std::mem::replace(&mut self.listed, true) || self.shown().is_some() {
+            return None;
+        }
+        Some(chosen)
+            .filter(|&index| {
+                self.projects
+                    .get(index)
+                    .is_some_and(|project| !project.archived && !project.deleted)
+            })
+            .or(Some(0))
+    }
+
     /// Names the chat `key` of the list `name`, as the human did, and
     /// says whether the list has the chat.
     pub(super) fn name(&mut self, key: u64, name: &str) -> bool {

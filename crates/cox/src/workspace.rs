@@ -44,7 +44,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 
-use cox_core::store::{ChatId, Named, ProjectId, Resolved, ResolvedBy, TurnEnd};
+use cox_core::store::{ChatId, Named, ProjectId, Resolved, TurnEnd};
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, Image, ImageFormat, KeyBinding, SharedString,
     Task, Window, actions, prelude::*,
@@ -60,13 +60,12 @@ use coxd::agents::Agents;
 use coxd::chat::conversation::State;
 use coxd::chat::spent::Spent;
 use coxd::daemon::Link;
-use coxd::daemon::wire::{
-    Background, ChatRow, FromDaemon, Listing, OnStepLine, ProjectRow, PullRow, ToDaemon,
-};
+use coxd::daemon::wire::{Background, ChatRow, FromDaemon, Listing, OnStepLine, PullRow, ToDaemon};
 use coxd::placement::Placement;
 
 mod asks;
 mod at_work;
+mod handing;
 mod list_rows;
 mod opens;
 mod overlays;
@@ -468,9 +467,6 @@ pub struct Workspace {
     rail: Rail,
     /// Vim's keys, and the line at the window's foot they open.
     vim: Vim,
-    /// What the stage's card holds, for its edge while it has the
-    /// keyboard.
-    stage_card: FocusHandle,
     /// The standing thread, apart from the chats: its float over the
     /// stage.
     pub(crate) float: crate::float::Float,
@@ -502,7 +498,7 @@ impl Workspace {
             .detach();
         // What the human hands the chat shown from elsewhere on the screen.
         cx.observe_global_in::<crate::chat::hand::Handed>(window, |workspace, window, cx| {
-            workspace.take_handed(window, cx);
+            handing::take(workspace, window, cx);
         })
         .detach();
         let heard = cx.spawn_in(window, async move |this, cx| {
@@ -538,14 +534,13 @@ impl Workspace {
             waits: Waits::default(),
             overlays: Overlays::new(link.clone(), home_given),
             region: Sheet::default(),
-            staging: Staging::new(link.clone(), stages),
+            staging: Staging::new(link.clone(), stages, cx),
             agents,
             asks: Asks::new(link.clone(), cx),
             link,
             focus_handle: cx.focus_handle(),
             rail: Rail::new(cx),
             vim: Vim::new(window, cx),
-            stage_card: cx.focus_handle(),
             float,
             _hearing: [heard, said_on_steps],
         }
@@ -664,14 +659,6 @@ impl Workspace {
         self.roster.unkept.clone()
     }
 
-    /// Gives each chat the daemon asked a stage of before it listed it
-    /// the view that what was asked waits for.
-    fn view_waiting(&mut self, cx: &mut Context<Self>) {
-        for key in self.staging.awaited() {
-            self.view(key, cx);
-        }
-    }
-
     /// Shows the projects and chats as the daemon lists them now, each
     /// chat with the view it had, and the chat shown still shown, or, once
     /// it is out of the list, the one in its place.
@@ -691,7 +678,7 @@ impl Workspace {
         self.roster.github = github;
         self.roster.unkept = unkept;
         self.roster.pulls = pulls;
-        self.forget_moved(&projects);
+        self.staging.forget_moved(&self.roster, &projects);
         self.roster.list_projects(projects);
         self.rail.follow(&self.roster);
         let shown = self.roster.chats.shown_index();
@@ -715,7 +702,9 @@ impl Workspace {
             }
             (None, None) => {}
         }
-        self.choose_at_start(chosen, window, cx);
+        if let Some(project) = self.roster.start(chosen) {
+            self.choose(project, window, cx);
+        }
         let rows: Vec<(Entity<ChatView>, Row)> = self
             .roster
             .chats
@@ -726,7 +715,11 @@ impl Workspace {
         for (view, row) in rows {
             view.update(cx, |view, cx| view.follow_row(row, cx));
         }
-        self.view_waiting(cx);
+        // Each chat the daemon asked a stage of before it listed it gets
+        // the view that what was asked waits for.
+        for key in self.staging.awaited() {
+            self.view(key, cx);
+        }
         self.staging.restage(&self.roster, window, cx);
         self.staging.stage_chosen(&self.roster);
         Overlays::follow_project_card(self, cx);
@@ -735,84 +728,10 @@ impl Workspace {
         self.staging.at_work(&self.roster, cx);
         self.staging.tell_done(&self.roster, window, cx);
         Staging::follow_commands(self, cx);
-        self.badge(cx);
+        self.roster.badge(cx);
         Waits::follow(self, window, cx);
         crate::float::Float::follow_queue(self, window, cx);
         cx.notify();
-    }
-
-    /// Chooses, as the daemon first lists the chats to the window that
-    /// starts, the project chosen last, at `chosen`, or Cox's own once that
-    /// one was put away, showing a chat of it, unless something showed one
-    /// already.
-    fn choose_at_start(&mut self, chosen: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if std::mem::replace(&mut self.roster.listed, true) || self.roster.shown().is_some() {
-            return;
-        }
-        let chosen = Some(chosen)
-            .filter(|&index| {
-                self.roster
-                    .projects
-                    .get(index)
-                    .is_some_and(|project| !project.archived && !project.deleted)
-            })
-            .unwrap_or(0);
-        self.choose(chosen, window, cx);
-    }
-
-    /// Lets go of the stages of the projects whose folders moved, or that
-    /// were deleted, as `projects` lists them now, with the chats' hold on
-    /// them, so that each chat gets the stage of where its project is now,
-    /// as the daemon tells it its tabs again.
-    fn forget_moved(&mut self, projects: &[ProjectRow]) {
-        // A project deleted is gone from where it was too.
-        let moved: Vec<(usize, PathBuf)> = self
-            .roster
-            .projects
-            .iter()
-            .enumerate()
-            .filter(|(_, project)| project.id.is_some() && !project.deleted)
-            .filter_map(|(index, project)| {
-                let now = projects.get(index).filter(|row| row.id == project.id)?;
-                (now.folder != project.folder || now.deleted)
-                    .then(|| (index, project.folder.clone()))
-            })
-            .collect();
-        for (index, from) in moved {
-            let keys: Vec<u64> = self
-                .roster
-                .chats
-                .iter()
-                .chain(&self.roster.archived)
-                .filter(|chat| chat.project == index && self.roster.stage_folder_of(chat) == from)
-                .map(|chat| chat.key)
-                .collect();
-            self.staging.forget(&from, keys);
-        }
-    }
-
-    /// What tells the stage of `folder` which files the agents of its
-    /// chats wrote: of the chats whose conversations are read, as those
-    /// the window showed.
-    fn wrote_in(folder: PathBuf, cx: &Context<Self>) -> crate::stage::tree::Wrote {
-        let workspace = cx.entity().downgrade();
-        Rc::new(move |cx: &App| {
-            let Some(workspace) = workspace.upgrade() else {
-                return Vec::new();
-            };
-            let workspace = workspace.read(cx);
-            workspace
-                .roster
-                .chats
-                .iter()
-                .filter(|chat| workspace.roster.stage_folder_of(chat) == folder)
-                .filter_map(|chat| {
-                    let view = chat.view.as_ref()?.read(cx);
-                    let written = cox_core::entry::written(view.conversation().entries());
-                    Some((chat.key, written))
-                })
-                .collect()
-        })
     }
 
     /// The view of the chat `key`, given it unless it had one, as a chat
@@ -881,38 +800,6 @@ impl Workspace {
         self.roster.shown()
     }
 
-    /// Gives what the human handed to the chat that takes it (see
-    /// [`Self::handed_to`]); with no such chat, it goes nowhere.
-    fn take_handed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let handed = crate::chat::hand::take(cx);
-        if handed.is_empty() {
-            return;
-        }
-        if let Some(view) = self.handed_to(window, cx) {
-            self.give(&view, handed, window, cx);
-        }
-    }
-
-    /// Gives `handed` to the chat `view`, unfolding the panel, unless it
-    /// is the standing thread's, for the human to see it there.
-    pub(super) fn give(
-        &mut self,
-        view: &Entity<ChatView>,
-        handed: Vec<cox_core::entry::Attachment>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.float.view() != Some(view) {
-            self.panel.show_chat();
-        }
-        view.update(cx, |view, cx| {
-            for attachment in handed {
-                view.attach(attachment, window, cx);
-            }
-        });
-        cx.notify();
-    }
-
     /// Whether the list of chats is open, at the head of the panel.
     #[must_use]
     pub fn is_switching(&self) -> bool {
@@ -939,7 +826,7 @@ impl Workspace {
     }
 
     /// The chats in the order of the list, each with how many chats it is
-    /// under (see [`Self::depth`]).
+    /// under (see [`Roster::depth`]).
     pub fn listed(&self) -> impl Iterator<Item = (&Chat, u8)> {
         self.roster.listed()
     }
@@ -1077,96 +964,15 @@ impl Workspace {
         Staging::shows(&self.roster, key, cx);
         self.staging.sight(&self.roster, cx);
         // The stages' pages mark the chat shown.
-        self.badge(cx);
+        self.roster.badge(cx);
         window.focus(&self.focus_handle(cx));
         cx.notify();
-    }
-
-    /// Counts on the app's icon the chats that need the human (see
-    /// [`coxd::needs`]), and tells the stages' pages how the chats stand
-    /// (see [`crate::stage::activity`]).
-    fn badge(&mut self, cx: &App) {
-        crate::stage::activity::tell(crate::stage::activity::Told {
-            chats: self
-                .roster
-                .chats
-                .iter()
-                .map(|chat| (chat, false))
-                .chain(self.roster.archived.iter().map(|chat| (chat, true)))
-                .map(|(chat, archived)| crate::stage::activity::Chat {
-                    key: chat.key,
-                    name: chat.name.to_string(),
-                    cwd: self.roster.cwd_of(chat),
-                    project: self.roster.projects[chat.project].folder.clone(),
-                    asking: chat.state == State::Asking,
-                    unread: chat.unread,
-                    working: matches!(chat.state, State::Busy | State::Checking | State::Stopping)
-                        || chat.in_background(),
-                    background: if chat.in_background() {
-                        chat.background.clone()
-                    } else {
-                        Vec::new()
-                    },
-                    parent: chat.parent,
-                    kept: chat.kept,
-                    pulls: chat.pulls.clone(),
-                    spent: chat.spent.clone(),
-                    resolved: chat.is_resolved(),
-                    reported: chat
-                        .resolved
-                        .is_some_and(|resolved| resolved.by == ResolvedBy::Agent),
-                    archived,
-                    steers: chat.steers,
-                    on_steps: chat.on_steps.clone(),
-                    active: chat.active,
-                    cut_off: chat.cut_off.clone(),
-                })
-                .collect(),
-            projects: self
-                .roster
-                .projects
-                .iter()
-                .filter(|project| !project.deleted)
-                .map(|project| (project.folder.clone(), project.name.to_string()))
-                .collect(),
-            home: self.roster.projects[0].folder.clone(),
-            github: self.roster.github.clone(),
-            shown: self.roster.shown().map(Chat::key),
-            pulls: self
-                .roster
-                .pulls
-                .iter()
-                .filter_map(|pull| {
-                    let project = self.roster.projects.get(pull.project)?;
-                    (!project.deleted).then(|| crate::stage::activity::Pull {
-                        project: project.folder.clone(),
-                        pull: pull.pull.clone(),
-                        status: pull.status.clone(),
-                        author: pull.author,
-                    })
-                })
-                .collect(),
-        });
-        let count = self.roster.rings().count();
-        if count != self.roster.badged {
-            self.roster.badged = count;
-            if let Some(notices) = cx.try_global::<AppNotices>() {
-                notices.0.badge(count);
-            }
-        }
     }
 
     /// The standing thread's float (see [`crate::float`]).
     #[must_use]
     pub const fn float(&self) -> &crate::float::Float {
         &self.float
-    }
-
-    /// Summons the standing thread's float, or puts it away while it has
-    /// the keyboard.
-    pub fn toggle_float(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let otherwise = self.focus_handle(cx);
-        self.float.toggle(&otherwise, window, cx);
     }
 
     /// Puts the standing thread's float away to its pill.

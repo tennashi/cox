@@ -1,13 +1,13 @@
 //! The sheet over the window the human drags a region of the screen on.
 
 use gpui::{
-    App, Context, Entity, FocusHandle, Focusable, MouseButton, MouseDownEvent, Pixels, Point,
-    Window, deferred, div, prelude::*, px, rgb,
+    Context, Entity, FocusHandle, Focusable, MouseButton, MouseDownEvent, Pixels, Point, Window,
+    deferred, div, prelude::*, px, rgb,
 };
 
 use std::rc::Rc;
 
-use super::{Chat, Workspace};
+use super::{Workspace, handing};
 use crate::chat::region::{self, CancelRegion};
 use crate::chat::view::{ChatView, LayRegion};
 use coxd::theme::{ACCENT, BORDER_STRONG, FAINT, RAISED};
@@ -20,19 +20,6 @@ struct Laid {
     to: Point<Pixels>,
     focus: FocusHandle,
     chat: Entity<ChatView>,
-}
-
-impl Workspace {
-    /// The chat that takes what the human hands with a key, which says
-    /// no chat: the standing thread while its float has the keyboard, or
-    /// else the chat shown.
-    pub(super) fn handed_to(&self, window: &Window, cx: &App) -> Option<Entity<ChatView>> {
-        let thread = self.float.view();
-        thread
-            .filter(|_| self.float.has_keyboard(window, cx))
-            .or_else(|| self.roster.shown().and_then(Chat::view))
-            .cloned()
-    }
 }
 
 /// The sheet over the window the human drags a region on, for a chat,
@@ -96,7 +83,7 @@ impl Sheet {
         cx.spawn_in(window, async move |workspace, cx| {
             let attachment = taken.await;
             let _ = workspace.update_in(cx, |workspace, window, cx| {
-                workspace.give(&sheet.chat, vec![attachment], window, cx);
+                handing::give(workspace, &sheet.chat, vec![attachment], window, cx);
             });
         })
         .detach();

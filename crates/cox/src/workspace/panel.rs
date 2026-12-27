@@ -5,9 +5,9 @@ use crate::ui::depth;
 use crate::ui::depth::Stand as _;
 use coxd::theme::OVERLAY;
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, FontWeight, MouseButton,
-    MouseDownEvent, Pixels, Point, Stateful, Subscription, Window, anchored, deferred, div,
-    prelude::*, px, rgb, rgba,
+    AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, FontWeight,
+    MouseButton, MouseDownEvent, Pixels, Point, Stateful, Subscription, Window, anchored, deferred,
+    div, prelude::*, px, rgb, rgba,
 };
 
 use super::list_rows::{self, Fold, Folds, ListRow, ListRows};
@@ -20,6 +20,7 @@ use crate::ui::input::LineInput;
 use crate::ui::{card, keys_edge, tip};
 use crate::vim::hints::{self, Hinted as _, Part};
 use crate::vim::picker::Picker;
+use crate::widths::{self, Boundary};
 use cox_core::store::ChatId;
 use coxd::chat::conversation::State;
 use coxd::daemon::Link;
@@ -134,6 +135,31 @@ impl Panel {
     pub(super) fn fold(&mut self, folded: bool, cx: &mut Context<Workspace>) {
         self.shows = if folded { Shows::Folded } else { Shows::Chat };
         cx.notify();
+    }
+
+    /// The panel as it is laid in the window: folded to its right edge,
+    /// or with the chat shown.
+    pub(super) fn render_in(
+        &self,
+        roster: &Roster,
+        window: &Window,
+        cx: &mut Context<Workspace>,
+    ) -> AnyElement {
+        if self.is_folded() {
+            Self::render_folded(roster, cx).into_any_element()
+        } else {
+            self.render(roster, window, cx).into_any_element()
+        }
+    }
+
+    /// What lies between the stage and the panel: the handle that drags
+    /// the panel wider, or a gap alone while it is folded.
+    pub(super) fn render_handle(&self, cx: &App) -> AnyElement {
+        if self.is_folded() {
+            div().flex_shrink_0().w(px(GAP)).into_any_element()
+        } else {
+            widths::handle(Boundary::Chat, cx).into_any_element()
+        }
     }
 
     /// Closes the menu of a chat.
