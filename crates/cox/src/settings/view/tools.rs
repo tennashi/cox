@@ -7,8 +7,8 @@
 //!
 //! `BINARY`, or `FILE` for the jar, lists every one of the tool found on
 //! this machine and what gets it when none is (see
-//! [`coxd::tools::Tool::binary`]), and a click on one has it run from
-//! then on (see [`coxd::binaries::choose`]). While an environment
+//! [`coxd::programs::tools::Tool::binary`]), and a click on one has it run from
+//! then on (see [`coxd::programs::binaries::choose`]). While an environment
 //! variable names the tool, the one it names runs, and a click changes
 //! nothing.
 //!
@@ -32,10 +32,10 @@ use super::words::{Part, Words};
 use crate::ui::button::{INPUT_HEIGHT, Kind, button};
 use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::vim::hints::Hinted as _;
-use coxd::binaries::{self, Binary, Choice};
-use coxd::paths::shortened;
-use coxd::theme::FAILED;
-use coxd::tools::Tool;
+use coxd::host::paths::shortened;
+use coxd::programs::binaries::{self, Binary, Choice};
+use coxd::programs::tools::Tool;
+use coxd::reading::theme::FAILED;
 
 /// The tools Cox runs, as a list and the detail of one.
 pub struct ToolsSection {
@@ -223,7 +223,7 @@ impl ToolsSection {
             }
             return;
         }
-        let Some(path) = coxd::home::expanded(&text) else {
+        let Some(path) = coxd::host::home::expanded(&text) else {
             return self.tell("There is no home directory for ~ to stand for.", cx);
         };
         if !path.is_absolute() {

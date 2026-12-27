@@ -6,15 +6,15 @@
 //! directory named as its project is renamed with it, until the human
 //! names it otherwise. A repository's worktrees go with it, wherever they
 //! are, rather than being directories of their own, even those in
-//! `directories` beside it (see [`coxd::worktrees`]).
+//! `directories` beside it (see [`coxd::project::worktrees`]).
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use cox_git::git::{CHECKOUT_WAIT, NETWORK_WAIT};
+use coxd::project::worktrees::{self, Worktree};
 use coxd::settings::DIRECTORIES;
-use coxd::worktrees::{self, Worktree};
 
 /// A directory of a project, as it stands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -406,7 +406,7 @@ mod tests {
         origin(&app);
         let beside = folder_of(&project, "app-fix");
         let made = project
-            .join(coxd::worktrees::WORKTREES)
+            .join(coxd::project::worktrees::WORKTREES)
             .join("app")
             .join("feature");
         for (branch, path) in [("fix", &beside), ("feature", &made)] {
@@ -442,7 +442,7 @@ mod tests {
         let path = beside.to_str().unwrap();
         run_git(&app, &["worktree", "add", "--quiet", "-b", "fix", path]).unwrap();
         let moved = project
-            .join(coxd::worktrees::WORKTREES)
+            .join(coxd::project::worktrees::WORKTREES)
             .join("app")
             .join("fix");
         make(moved.parent().unwrap()).unwrap();

@@ -25,7 +25,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _};
 use serde::{Deserialize, Serialize};
 
-use crate::storage::{self, Kept};
+use crate::host::storage::{self, Kept};
 
 /// How long a push service keeps what coxd pushes for a phone it cannot
 /// reach, as one switched off: a chat that waited a day is in the list.

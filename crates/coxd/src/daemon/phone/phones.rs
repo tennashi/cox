@@ -36,8 +36,8 @@ use sha2::{Digest as _, Sha256};
 
 use super::COOKIE;
 use crate::daemon::push::Pushes;
-use crate::secret::{self, Secret};
-use crate::storage::{self, Kept};
+use crate::host::secret::{self, Secret};
+use crate::host::storage::{self, Kept};
 
 /// How long a link goes on pairing phones after it first paired one.
 const LINK_PAIRS_FOR: Duration = Duration::from_mins(10);

@@ -31,7 +31,7 @@ use crate::stage::pointer;
 use crate::stage::tab::Shows;
 use crate::ui::button::{Kind, button};
 use crate::vim::hints::Hinted as _;
-use coxd::theme::{BORDER, DIM, FAILED, FOREGROUND, RAISED};
+use coxd::reading::theme::{BORDER, DIM, FAILED, FOREGROUND, RAISED};
 
 pub(crate) const KEY_CONTEXT: &str = "Android";
 

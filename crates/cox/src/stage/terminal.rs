@@ -15,7 +15,7 @@
 //! Control-C.
 //!
 //! The program, its pseudoterminal and its colors are
-//! [`coxd::terminal`]'s, which runs a command with no tab too.
+//! [`coxd::programs::terminal`]'s, which runs a command with no tab too.
 //!
 //! - [`keys`] says what the program gets for the human's keys and pastes.
 //! - [`grid`] draws the grid.
@@ -65,11 +65,11 @@ use crate::vim::keymap::Motion;
 use crate::vim::search::{Direction, Find};
 use crate::vim::{Move, Region, Visual};
 use coxd::agent::mcp::{Ended, Ran};
-use coxd::paths::shortened;
-use coxd::terminal::colors::color_at;
-use coxd::terminal::pty::{Listener, START_SIZE, Size};
-use coxd::terminal::{Program, Running, START_CELL, ended_of, text_of};
-use coxd::theme::{ACCENT, BORDER, DIM, FAILED};
+use coxd::host::paths::shortened;
+use coxd::programs::terminal::colors::color_at;
+use coxd::programs::terminal::pty::{Listener, START_SIZE, Size};
+use coxd::programs::terminal::{Program, Running, START_CELL, ended_of, text_of};
+use coxd::reading::theme::{ACCENT, BORDER, DIM, FAILED};
 
 pub(crate) const KEY_CONTEXT: &str = "Terminal";
 

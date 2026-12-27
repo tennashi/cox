@@ -2,7 +2,7 @@
 //! when it stuck, or did not keep up, without being the one who notices:
 //! this process sends it itself, as the service `cox-window`, where
 //! `settings.json` says, and nowhere unless it names an endpoint (see
-//! [`coxd::telemetry`]). The window's instruments are the lines of
+//! [`coxd::host::telemetry`]). The window's instruments are the lines of
 //! coxd's table that end in `by Window`.
 //!
 //! Each is recorded where the window finds what it tells, on the thread
@@ -17,8 +17,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use coxd::daemon::client::Reached;
-use coxd::telemetry::aside::ASIDE;
-use coxd::telemetry::{Counter, Gauge, Histogram, Telemetry};
+use coxd::host::telemetry::aside::ASIDE;
+use coxd::host::telemetry::{Counter, Gauge, Histogram, Telemetry};
 use gpui::{IntoElement, Styled as _, canvas};
 
 /// Where this process's measurements go, once [`start`] read the
@@ -77,7 +77,7 @@ pub fn stop() {
                 let _ = done.send(());
             });
     }
-    coxd::telemetry::logs::LINES.stop();
+    coxd::host::telemetry::logs::LINES.stop();
     if telemetry.on() {
         let _ = stopped.recv_timeout(STOPS_WITHIN);
     }
@@ -128,8 +128,8 @@ fn drawn_on(telemetry: &'static Telemetry, started: Instant) -> Option<impl Into
 
 #[cfg(test)]
 pub(crate) mod testing {
-    use coxd::telemetry::Telemetry;
-    use coxd::telemetry::testing::{Collector, Held};
+    use coxd::host::telemetry::Telemetry;
+    use coxd::host::telemetry::testing::{Collector, Held};
 
     /// What `telemetry` sent to `collector` by the time it stopped, which
     /// stops it: each series as its name with its labels, and how many
@@ -160,7 +160,7 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
-    use coxd::telemetry::testing::Collector;
+    use coxd::host::telemetry::testing::Collector;
     use gpui::{Context, IntoElement, ParentElement as _, Render, Window, div};
 
     use super::testing::sent;

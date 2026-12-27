@@ -1,7 +1,7 @@
 //! What the human selected, read in their language: [`Translate`] in any
 //! part of the window with text selected, or "Translate" in the menu the
 //! right button opens on it (see [`offer`]), shows a card by the mouse with the text's
-//! translation as it arrives (see [`coxd::translate`]), which the human
+//! translation as it arrives (see [`coxd::reading::translate`]), which the human
 //! copies, and closes with Escape, the ×, or a click beside it. The menu
 //! also hands the selection to the chat shown, as [`crate::chat::hand`]
 //! says, where it knows where the selection is from.
@@ -11,7 +11,7 @@
 //! its code and lists as they were.
 
 use crate::ui::depth::Stand as _;
-use coxd::theme::OVERLAY;
+use coxd::reading::theme::OVERLAY;
 use gpui::{
     App, AppContext, ClipboardItem, Context, Entity, FocusHandle, Focusable, Global,
     InteractiveElement, IntoElement, KeyBinding, MouseButton, ParentElement, Pixels, Point, Render,
@@ -24,8 +24,8 @@ use cox_core::entry::Attachment;
 use crate::ui::markdown::{self, Block};
 use crate::ui::text::Reading;
 use crate::vim::hints::Hinted as _;
-use coxd::theme::{BUTTON_HOVER, DIM, FAILED, FAINT, FOREGROUND, RAISED};
-use coxd::translate::{Arriving, Way};
+use coxd::reading::theme::{BUTTON_HOVER, DIM, FAILED, FAINT, FOREGROUND, RAISED};
+use coxd::reading::translate::{Arriving, Way};
 
 actions!(
     cox,
@@ -199,7 +199,7 @@ impl TranslationCard {
     /// Asks for the translation, which the card shows once it arrives.
     fn translate(&mut self, cx: &mut Context<Self>) {
         self.offered = false;
-        let Some((way, mut answer)) = coxd::translate::text(&self.text) else {
+        let Some((way, mut answer)) = coxd::reading::translate::text(&self.text) else {
             self.translated = Some(Err(NO_LANGUAGE.to_owned()));
             cx.notify();
             return;
@@ -442,7 +442,7 @@ fn button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
 
 #[cfg(test)]
 mod tests {
-    use coxd::translate::Arriving;
+    use coxd::reading::translate::Arriving;
     use gpui::{Bounds, Point, TestAppContext, point, px, size};
 
     use super::{TranslationCard, Written};

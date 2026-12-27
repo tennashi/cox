@@ -9,7 +9,7 @@
 //! there, as a link to it would (see [`crate::stage`]).
 //!
 //! A project's folder is not a repository itself: its repositories are
-//! its directories (see [`coxd::repositories`]). The tab of such a
+//! its directories (see [`coxd::project::repositories`]). The tab of such a
 //! folder shows what changed in one of them at a time, which the human
 //! chooses by its name under the heading, beside how many files changed
 //! in each.
@@ -25,7 +25,7 @@
 //!
 //! A repository is seen in one of its checkouts at a time: its own, or
 //! another of its worktrees, wherever it is (see
-//! [`coxd::repositories::checkouts`]), which the human chooses under the
+//! [`coxd::project::repositories::checkouts`]), which the human chooses under the
 //! repositories, from a menu of them, each marked as Cox's, made by hand,
 //! or outside the folder, with how many files changed in it; then its
 //! branches no checkout has, each seen by everything it committed, read
@@ -81,9 +81,9 @@ use crate::ui::icons::{Icon, icon};
 use crate::vim::hints::Hinted as _;
 use crate::vim::keymap::Motion;
 use crate::vim::{Move, NextStretch, Open, PreviousStretch};
-use coxd::paths::shortened;
-use coxd::repositories::{self, Checkout, Repository};
-use coxd::theme::{
+use coxd::host::paths::shortened;
+use coxd::project::repositories::{self, Checkout, Repository};
+use coxd::reading::theme::{
     ACCENT, ADDED_GROUND, ADDED_WORD, ASKING, BORDER, CODE_FONT, DIM, DISABLED, FAILED,
     FAILED_MARK, FAINT, FOREGROUND, HOVER, LINK, RAISED, REMOVED_GROUND, REMOVED_WORD, SELECTED,
     UI_FONT,
@@ -1850,7 +1850,7 @@ async fn look(this: &WeakEntity<Changes>, cx: &mut AsyncApp) -> bool {
         return false;
     };
     // Where the store is, as this thread was told.
-    let store = coxd::storage::path(coxd::storage::Kept::Chats);
+    let store = coxd::host::storage::path(coxd::host::storage::Kept::Chats);
     let asked = (chosen.clone(), comparing.clone());
     let (read, histories, kept_as, kept) = cx
         .background_executor()

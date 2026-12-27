@@ -1,6 +1,6 @@
 //! `show_contract`: shows the human a contract of the project on the
 //! stage, at an item, a situation or a cell, and tells the agent what
-//! the page says there, as [`crate::contract`] worked it out, so that
+//! the page says there, as [`crate::contracts::contract`] worked it out, so that
 //! the two talk of the same picture. A contract that does not read is
 //! shown with its problems, which the agent is told with how a contract
 //! is written.
@@ -15,13 +15,13 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::ask;
 use crate::agent::mcp::ToolRequest;
-use crate::contract::{
+use crate::chats::workflow;
+use crate::contracts::contract::{
     At, Baseline, By, Cell, Contract, Decided, Does, EvidenceIs, Exit, Finding, Fresh, Invariant,
     ItemKind, Met, Mutation, Outcome, Owed, PathDrawn, Proof, Record, Row, Rule, Shown, Told, When,
 };
-use crate::contract::{FORMAT, Kind, MODEL_FORMAT};
-use crate::trace::{Judged, Stands};
-use crate::workflow;
+use crate::contracts::contract::{FORMAT, Kind, MODEL_FORMAT};
+use crate::contracts::trace::{Judged, Stands};
 
 pub(super) const SHOW_CONTRACT: &str = "show_contract";
 
@@ -186,7 +186,7 @@ pub(super) async fn show_contract(
             for problem in problems {
                 let _ = write!(text, "\n- {problem}");
             }
-            if file.ends_with(crate::ael::AEL) {
+            if file.ends_with(crate::map::ael::AEL) {
                 let _ = write!(
                     text,
                     "\n\nThe repository declares it in its AEL specification: a \
@@ -239,7 +239,7 @@ const AT_TAKES: &str = "the id of a rule, an invariant, a way out or a mutation,
 
 async fn read(cwd: &Path, asked: &str) -> Result<Told, String> {
     let (folder, asked) = (cwd.to_owned(), asked.to_owned());
-    tokio::task::spawn_blocking(move || crate::contract::told(&folder, &asked, None))
+    tokio::task::spawn_blocking(move || crate::contracts::contract::told(&folder, &asked, None))
         .await
         .map_err(|error| format!("the contract could not be read: {error}"))
 }
@@ -247,7 +247,7 @@ async fn read(cwd: &Path, asked: &str) -> Result<Told, String> {
 /// That the contract `name` has nothing at `at`, with what it has.
 fn no_such(name: &str, contract: &Contract, at: &str) -> String {
     let matrix = &contract.matrix;
-    let ids = |named: &[crate::contract::Named]| {
+    let ids = |named: &[crate::contracts::contract::Named]| {
         named
             .iter()
             .map(|named| named.id.as_str())

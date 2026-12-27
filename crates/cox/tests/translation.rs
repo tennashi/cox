@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use cox::settings::view::SettingsView;
 use cox::workspace::Workspace;
-use coxd::paths::shortened;
+use coxd::host::paths::shortened;
 use fake_daemon::{FakeStages, Fakes, Kept, settled};
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};
@@ -41,7 +41,7 @@ fn machine() -> PathBuf {
     let own = scratch::made("translation-machine");
     let home = own.join("home");
     std::fs::create_dir_all(home.join("bin")).unwrap();
-    coxd::tools::look_on_this_thread(Some(coxd::tools::Around {
+    coxd::programs::tools::look_on_this_thread(Some(coxd::programs::tools::Around {
         path: Some(home.join("bin").into_os_string()),
         home: Some(home.clone()),
         root: own.join("root"),

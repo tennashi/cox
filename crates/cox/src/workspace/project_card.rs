@@ -20,8 +20,8 @@ mod new;
 pub use new::{Make, NewProjectCard};
 
 use crate::ui::depth::Stand as _;
-use coxd::theme::OVERLAY;
-use coxd::theme::{CARD, INPUT_RADIUS, PANE};
+use coxd::reading::theme::OVERLAY;
+use coxd::reading::theme::{CARD, INPUT_RADIUS, PANE};
 use directory::Directory;
 use gpui::rgba;
 
@@ -45,10 +45,10 @@ use crate::ui::switch::switch;
 use crate::ui::tip;
 use crate::vim::Move;
 use crate::vim::hints::Hinted as _;
-use coxd::paths::shortened;
+use coxd::host::paths::shortened;
 use coxd::placement::Placement;
-use coxd::theme::{ACCENT, ASKING, BORDER, DIM, FAILED, FAINT, FOREGROUND, HOVER, RAISED};
-use coxd::worktrees::{self, Worktree};
+use coxd::project::worktrees::{self, Worktree};
+use coxd::reading::theme::{ACCENT, ASKING, BORDER, DIM, FAILED, FAINT, FOREGROUND, HOVER, RAISED};
 
 actions!(
     cox,
@@ -100,7 +100,7 @@ pub struct Dismissed;
 pub struct KeepAel(pub Placement);
 
 /// What the human asks of the project's icon (see
-/// [`coxd::project_icon`]).
+/// [`coxd::project::project_icon`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToIcon {
     /// A picture they choose, as its icon.

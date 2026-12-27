@@ -1,5 +1,5 @@
 //! The chooser of the repositories of a project's folder and of their
-//! checkouts (see [`coxd::repositories`]), one kind wherever it is drawn:
+//! checkouts (see [`coxd::project::repositories`]), one kind wherever it is drawn:
 //! under the heading of the tab of what changed (see
 //! [`crate::stage::changes`]), and above the tree of the files (see
 //! [`crate::stage::tree`]). The repositories are side by side, each by
@@ -24,12 +24,12 @@ use gpui::{
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::icons::{Icon, icon};
 use crate::vim::hints::Hinted as _;
-use coxd::paths::shortened;
-use coxd::repositories::Checkout;
-use coxd::theme::{
+use coxd::host::paths::shortened;
+use coxd::project::repositories::Checkout;
+pub(crate) use coxd::project::tree::name_of;
+use coxd::reading::theme::{
     ACCENT, ASKING, BORDER, CODE_FONT, DIM, FAINT, FOREGROUND, HOVER, RAISED, SELECTED, UI_FONT,
 };
-pub(crate) use coxd::tree::name_of;
 
 /// How tall a button that opens a menu under the repositories is.
 pub(crate) const MENU_BUTTON_HEIGHT: f32 = 26.;

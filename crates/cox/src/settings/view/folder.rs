@@ -21,9 +21,9 @@ use crate::ui::button::{INPUT_HEIGHT, Kind, button};
 use crate::ui::icons::{Icon, icon};
 use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::vim::hints::Hinted as _;
-use coxd::home::home;
-use coxd::paths::shortened;
-use coxd::theme::{DIM, FAILED};
+use coxd::host::home::home;
+use coxd::host::paths::shortened;
+use coxd::reading::theme::{DIM, FAILED};
 
 /// A folder of the settings, by its key in `settings.json`.
 pub struct FolderField {

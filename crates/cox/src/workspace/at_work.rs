@@ -14,7 +14,7 @@ use std::time::Duration;
 
 use super::roster::Roster;
 use super::{Chat, PROJECT_RADIUS, PROJECT_SIZE};
-use coxd::chat::conversation::State;
+use coxd::chats::chat::conversation::State;
 
 /// How a project's chats stand, as far as its square shows: the strongest
 /// of how each of its chats does.

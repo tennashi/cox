@@ -19,7 +19,7 @@
 //! The stage stays as it is while the human switches between chats that
 //! work in one folder, which share it. The head of the panel names the
 //! chat shown, and counts the project's other chats that need the human
-//! (see [`coxd::needs`]); a click on it opens the list of the project's
+//! (see [`coxd::chats::needs`]); a click on it opens the list of the project's
 //! chats, each telling whether its agent is at work, waits for the human, or finished
 //! a turn the human has not seen yet, and the
 //! project's button on the rail counts its chats that need the human.
@@ -56,12 +56,12 @@ use crate::chat::view::{ChatView, Row, ShowChat};
 use crate::notices::AppNotices;
 use crate::settings::view::{OpenSettings, SettingsView};
 use coxd::agent::setup::Setup;
-use coxd::agents::Agents;
-use coxd::chat::conversation::State;
-use coxd::chat::spent::Spent;
+use coxd::chats::chat::conversation::State;
+use coxd::chats::chat::spent::Spent;
 use coxd::daemon::Link;
 use coxd::daemon::wire::{Background, ChatRow, FromDaemon, Listing, OnStepLine, PullRow, ToDaemon};
 use coxd::placement::Placement;
+use coxd::programs::agents::Agents;
 
 mod asks;
 mod at_work;
@@ -154,9 +154,9 @@ const NO_TERMINAL: &str = "its terminal went away";
 const NO_TAB: &str = "the stage went away before it answered";
 
 /// The icon of the project kept as `id`, for GPUI to draw, if it has one
-/// (see [`coxd::project_icon`]).
+/// (see [`coxd::project::project_icon`]).
 fn icon_of(id: ProjectId) -> Option<Arc<Image>> {
-    let bytes = std::fs::read(coxd::project_icon::path(id)?).ok()?;
+    let bytes = std::fs::read(coxd::project::project_icon::path(id)?).ok()?;
     Some(Arc::new(Image::from_bytes(ImageFormat::Png, bytes)))
 }
 
@@ -193,7 +193,7 @@ pub struct Project {
     /// shows again.
     last: Option<u64>,
     /// The icon the human gave it, which the rail draws in place of a
-    /// folder (see [`coxd::project_icon`]).
+    /// folder (see [`coxd::project::project_icon`]).
     icon: Option<Arc<Image>>,
     /// Whether its folder is not there, as when the human moved it.
     missing: bool,

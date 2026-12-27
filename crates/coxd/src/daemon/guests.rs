@@ -42,9 +42,9 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use super::{Daemon, NAME_LENGTH, OpenedBy, Reopens, State};
 use crate::agent::setup::{Policy, Setup, StageUse};
-use crate::socket::Listener;
-use crate::storage;
-use crate::worktrees;
+use crate::host::socket::Listener;
+use crate::host::storage;
+use crate::project::worktrees;
 
 /// The socket homes reach coxd on, in the folder of the window's.
 pub const SOCKET: &str = "peer.sock";

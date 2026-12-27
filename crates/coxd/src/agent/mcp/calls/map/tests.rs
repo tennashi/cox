@@ -17,7 +17,7 @@ use serde_json::json;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 
 use super::*;
-use crate::ael::tests::library::Kitted;
+use crate::map::ael::tests::library::Kitted;
 
 /// The index rust-analyzer wrote of `src/lib.rs` of the crate `shop`, and
 /// that file.
@@ -191,7 +191,7 @@ fn told_as(map: Generated, others: &[&str]) -> Told {
         0,
         Named {
             name: "shop".to_owned(),
-            file: crate::ael::AEL.to_owned(),
+            file: crate::map::ael::AEL.to_owned(),
             files_from: String::new(),
             says: "The shop".to_owned(),
         },
@@ -201,7 +201,7 @@ fn told_as(map: Generated, others: &[&str]) -> Told {
         root: PathBuf::from(ROOT),
         maps,
         name: Some("shop".to_owned()),
-        file: Some(Path::new(ROOT).join(crate::ael::AEL)),
+        file: Some(Path::new(ROOT).join(crate::map::ael::AEL)),
         state: State::Ready,
         whole: true,
         problems: Vec::new(),
@@ -1081,12 +1081,12 @@ fn the_format_of_a_c4_map_names_the_package_cox_by_the_versions_a_draft_writes()
         .trim_matches('"');
     // The package's own version is the one a map with a library needs,
     // which the format names beside the role.
-    assert_eq!(version, crate::ael::draft::PACKAGE_WITH_LIBRARIES);
+    assert_eq!(version, crate::map::ael::draft::PACKAGE_WITH_LIBRARIES);
     assert!(
         C4_FORMAT.contains(&format!("the package `cox` of `kcl-cox-v{version}`")),
         "what a library needs"
     );
-    let version = crate::ael::draft::PACKAGE;
+    let version = crate::map::ael::draft::PACKAGE;
     let depends = format!(
         "cox = {{ git = \"https://github.com/tennashi/cox\", tag = \"kcl-cox-v{version}\", \
          version = \"{version}\" }}"
@@ -1112,7 +1112,7 @@ fn the_map_prompt_is_the_humans_once_they_keep_one_with_the_format_still_after_i
     )
     .unwrap();
 
-    let placed = crate::named::Project::of(Path::new(ROOT)).ael_told();
+    let placed = crate::contracts::named::Project::of(Path::new(ROOT)).ael_told();
     assert_eq!(
         make_map_says(Some(workflow.path()), &arguments),
         format!(
@@ -1183,7 +1183,7 @@ fn a_map_prompt_the_human_keeps_still_ends_with_where_the_project_keeps_the_spec
 /// it opens under each of the two.
 fn kitted(parts: bool) -> Told {
     let bundle = Kitted::new(parts).bundle();
-    let mut map = crate::ael::map::generated(&bundle, &[], &crate::ael::Shown::default());
+    let mut map = crate::map::ael::map::generated(&bundle, &[], &crate::map::ael::Shown::default());
     if !parts {
         let types = Level {
             area: None,

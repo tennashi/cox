@@ -16,7 +16,7 @@
 
 use cox_core::store::{Habit, Wrote};
 use coxd::daemon::wire::{HabitEdit, ToDaemon};
-use coxd::theme::{BORDER, DIM, FAINT, FOREGROUND, HOVER, INPUT_RADIUS, TEXT_SM, TEXT_XS};
+use coxd::reading::theme::{BORDER, DIM, FAINT, FOREGROUND, HOVER, INPUT_RADIUS, TEXT_SM, TEXT_XS};
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable as _, MouseButton, ScrollHandle, SharedString,
     Subscription, Window, div, prelude::*, px, rgb,

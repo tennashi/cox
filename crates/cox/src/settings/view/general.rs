@@ -2,9 +2,9 @@
 //! the Cox chat is woken on the chats that end or ask, as
 //! `settings.json` keeps it under `standing` (see
 //! [`coxd::settings::Standing`]), and, under TELEMETRY & LOGS, where
-//! Cox's telemetry is sent and how often (see [`coxd::telemetry`]), what
-//! the file of a run keeps (see [`coxd::logs`]), and the registry Cox
-//! lists the agents of (see [`coxd::agents`]).
+//! Cox's telemetry is sent and how often (see [`coxd::host::telemetry`]), what
+//! the file of a run keeps (see [`coxd::host::logs`]), and the registry Cox
+//! lists the agents of (see [`coxd::programs::agents`]).
 //!
 //! A switch keeps its choice as it is clicked. What is typed is kept on
 //! Enter or as the keyboard leaves it, and, emptied, taken out of the
@@ -21,7 +21,7 @@ use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::ui::switch::switch;
 use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
-use coxd::theme::{ASKING, FAILED};
+use coxd::reading::theme::{ASKING, FAILED};
 
 /// What a row says once what it holds changed, which Cox reads as it
 /// starts.
@@ -73,9 +73,9 @@ impl Field {
     fn placeholder(self) -> String {
         match self {
             Self::Endpoint => "http://127.0.0.1:4318".to_owned(),
-            Self::Interval => format!("{}s", coxd::telemetry::INTERVAL.as_secs()),
+            Self::Interval => format!("{}s", coxd::host::telemetry::INTERVAL.as_secs()),
             Self::Log => "info".to_owned(),
-            Self::Registry => coxd::agents::REGISTRY.to_owned(),
+            Self::Registry => coxd::programs::agents::REGISTRY.to_owned(),
         }
     }
 
@@ -83,10 +83,10 @@ impl Field {
     /// if it is one of an object's.
     const fn at(self) -> (&'static str, Option<&'static str>) {
         match self {
-            Self::Endpoint => (coxd::telemetry::SETTING, Some("endpoint")),
-            Self::Interval => (coxd::telemetry::SETTING, Some("interval")),
-            Self::Log => (coxd::logs::SETTING, None),
-            Self::Registry => (coxd::agents::REGISTRY_SETTING, None),
+            Self::Endpoint => (coxd::host::telemetry::SETTING, Some("endpoint")),
+            Self::Interval => (coxd::host::telemetry::SETTING, Some("interval")),
+            Self::Log => (coxd::host::logs::SETTING, None),
+            Self::Registry => (coxd::programs::agents::REGISTRY_SETTING, None),
         }
     }
 
@@ -138,7 +138,7 @@ impl Field {
                 .filter(|seconds| *seconds > 0)
                 .map(Value::from)
                 .ok_or_else(|| "Write it in seconds, as 30s.".to_owned()),
-            Self::Log => coxd::logs::asks(text)
+            Self::Log => coxd::host::logs::asks(text)
                 .map(|()| Value::String(text.to_owned()))
                 .map_err(|why| format!("Write it as info,cox=debug: {why}.")),
         }

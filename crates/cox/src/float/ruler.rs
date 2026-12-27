@@ -45,7 +45,7 @@
 use cox_core::entry::WokenBy;
 use cox_core::store::{BookedWake, ChatId};
 use coxd::daemon::wire::{Busy, Came, Pulse, ToDaemon, Worked};
-use coxd::theme::{
+use coxd::reading::theme::{
     ACCENT, ASKING, BORDER, BORDER_STRONG, DIM, DISABLED, FAINT, FOREGROUND, HOVER, OVERLAY, PANE,
     RAISED, SELECTED, SURFACE, TEXT_SM, TEXT_XS, UI_FONT,
 };

@@ -23,7 +23,7 @@
 
 use cox_core::entry::Stands;
 use coxd::daemon::wire::Queued;
-use coxd::theme::{ACCENT, ASKING, DIM, FAINT, FOREGROUND, HOVER};
+use coxd::reading::theme::{ACCENT, ASKING, DIM, FAINT, FOREGROUND, HOVER};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable as _, MouseButton, ScrollHandle,
     Subscription, Window, div, prelude::*, px, rgb,

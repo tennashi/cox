@@ -8,7 +8,7 @@ use super::Code;
 use crate::ui::selected::Selected as _;
 use crate::ui::translation::Written;
 use crate::vim::hints::Hinted as _;
-use coxd::theme::{FOREGROUND, RAISED};
+use coxd::reading::theme::{FOREGROUND, RAISED};
 
 pub(super) const MENU: u32 = RAISED;
 

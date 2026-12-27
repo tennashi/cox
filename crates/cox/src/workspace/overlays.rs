@@ -18,7 +18,7 @@ use crate::vim::hints::{self, Part};
 use cox_core::store::{ChatId, ProjectId};
 use coxd::daemon::Link;
 use coxd::daemon::wire::ToDaemon;
-use coxd::theme::GAP;
+use coxd::reading::theme::GAP;
 
 /// The card of a project open over the window: one at a time.
 enum OpenCard {
@@ -140,7 +140,7 @@ impl Overlays {
             workspace
                 .overlays
                 .link
-                .send(ToDaemon::Mcp(coxd::mcp::Ask::Look));
+                .send(ToDaemon::Mcp(coxd::programs::mcp::Ask::Look));
             view
         };
         window.focus(&view.focus_handle(cx));

@@ -8,7 +8,7 @@
 //! global, which the stages find them in.
 //!
 //! Which program runs a server is the human's to choose, of those on this
-//! machine and the one Cox gets (see [`binary`] and [`coxd::binaries`]):
+//! machine and the one Cox gets (see [`binary`] and [`coxd::programs::binaries`]):
 //! with no choice, what Cox gets, where it gets one, or else the program
 //! on `PATH`.
 
@@ -24,10 +24,10 @@ use std::rc::Rc;
 use cox_editor::lsp::{self, Client, Error, Server, Status, languages};
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 
-use coxd::agents::download;
-use coxd::binaries::{self, Binary, Choice, Kind, Managed, Prefers, Runs};
+use coxd::host::storage::Kept;
+use coxd::programs::agents::download;
+use coxd::programs::binaries::{self, Binary, Choice, Kind, Managed, Prefers, Runs};
 use coxd::settings::DIRECTORIES;
-use coxd::storage::Kept;
 
 /// What starts a server in a project's folder, and answers it once it is
 /// ready.
@@ -81,7 +81,7 @@ impl Servers {
     /// project's directories gets one of its own.
     pub fn of(&self, cwd: &Path, path: &Path, cx: &mut App) -> Option<Entity<LanguageServer>> {
         let language = languages::id_of(path)?;
-        let user = coxd::storage::path(Kept::Servers);
+        let user = coxd::host::storage::path(Kept::Servers);
         let (known, left_out) = lsp::Servers::of_project(user.as_deref(), cwd);
         for why in left_out {
             tracing::warn!("{why}");

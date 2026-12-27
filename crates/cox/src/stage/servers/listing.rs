@@ -162,7 +162,7 @@ impl Listing {
 
     fn keep_in(&self, file: &Path) -> anyhow::Result<()> {
         let whole = serde_json::json!({ "servers": self.servers });
-        coxd::storage::write_json(file, &whole)
+        coxd::host::storage::write_json(file, &whole)
             .with_context(|| format!("writing {}", file.display()))
     }
 }
@@ -173,7 +173,7 @@ impl Listing {
 ///
 /// When Cox has no place for it.
 pub fn file() -> anyhow::Result<PathBuf> {
-    coxd::storage::path(coxd::storage::Kept::Servers)
+    coxd::host::storage::path(coxd::host::storage::Kept::Servers)
         .context("there is no place to keep the language servers")
 }
 

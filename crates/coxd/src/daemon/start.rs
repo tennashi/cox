@@ -43,7 +43,7 @@ use jiff::tz::TimeZone;
 
 use super::resume::{Left, Resumed, coxd_went};
 use super::{Daemon, Report, Slot, State, Whose, stock};
-use crate::chat::conversation::Entry;
+use crate::chats::chat::conversation::Entry;
 
 /// How long before the last coxd went a chat last moved, at most, to be
 /// told as one that stopped with it: one that rested for longer ran

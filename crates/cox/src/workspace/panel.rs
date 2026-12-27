@@ -3,7 +3,7 @@
 
 use crate::ui::depth;
 use crate::ui::depth::Stand as _;
-use coxd::theme::OVERLAY;
+use coxd::reading::theme::OVERLAY;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, FontWeight,
     MouseButton, MouseDownEvent, Pixels, Point, Stateful, Subscription, Window, anchored, deferred,
@@ -22,12 +22,12 @@ use crate::vim::hints::{self, Hinted as _, Part};
 use crate::vim::picker::Picker;
 use crate::widths::{self, Boundary};
 use cox_core::store::ChatId;
-use coxd::chat::conversation::State;
+use coxd::chats::chat::conversation::State;
+use coxd::chats::needs::Needs;
 use coxd::daemon::Link;
 use coxd::daemon::wire::Background;
 use coxd::daemon::wire::ToDaemon;
-use coxd::needs::Needs;
-use coxd::theme::{
+use coxd::reading::theme::{
     ACCENT, ASKING, BORDER, BORDER_STRONG, CODE_FONT, DIM, DISABLED, FAINT, FOREGROUND, GAP,
     GROUND, HOVER, LINK, RAISED, SELECTED, chat_color,
 };
@@ -87,7 +87,9 @@ impl Panel {
             link,
             shows: Shows::Chat,
             archived_open: false,
-            folds: Folds::read(coxd::storage::path(coxd::storage::Kept::ListFolds)),
+            folds: Folds::read(coxd::host::storage::path(
+                coxd::host::storage::Kept::ListFolds,
+            )),
             menu: None,
             renaming: None,
             picker: Picker::new(cx),
@@ -1029,7 +1031,7 @@ impl Panel {
 
     /// Shows the chat at `index`, and asks its agent, in the human's
     /// place, to keep what the chat learned in the human's wiki, as their
-    /// workflow says to (see [`coxd::workflow::WIKI_SAVE`]).
+    /// workflow says to (see [`coxd::chats::workflow::WIKI_SAVE`]).
     fn save_to_wiki(
         workspace: &mut Workspace,
         index: usize,

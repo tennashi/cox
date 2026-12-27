@@ -22,7 +22,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use coxd::telemetry::{Gauge, Histogram, Telemetry};
+use coxd::host::telemetry::{Gauge, Histogram, Telemetry};
 
 /// How long the window's thread is busy before it counts as stuck.
 pub const STUCK_AFTER: Duration = Duration::from_secs(3);
@@ -247,7 +247,7 @@ fn prune(directory: &Path, keep: usize) -> std::io::Result<()> {
 #[must_use]
 pub fn told() -> String {
     let stuck = STUCK_AFTER.as_secs();
-    let kept = coxd::logs::directory().map_or_default(kept);
+    let kept = coxd::host::logs::directory().map_or_default(kept);
     if kept.is_empty() {
         return format!(
             "No samples of the window's thread stuck for {stuck} s or more are kept.\n"
@@ -286,7 +286,7 @@ pub fn block_when_asked(cx: &mut gpui::App) {
 mod tests {
     use std::sync::mpsc;
 
-    use coxd::telemetry::testing::Collector;
+    use coxd::host::telemetry::testing::Collector;
     use coxd::testing::TempDir;
 
     use super::*;

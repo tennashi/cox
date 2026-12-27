@@ -23,7 +23,7 @@ use cox::workspace::Workspace;
 use cox_acp::McpServer;
 use cox_core::diff::Line;
 use coxd::agent::setup::{Policy, Setup};
-use coxd::chat::conversation::{Content, Entry, State, ToolCallResult};
+use coxd::chats::chat::conversation::{Content, Entry, State, ToolCallResult};
 use fake_agent::{Event, FakeAgent, LogsIn};
 use fake_daemon::{FakeStages, Fakes, Kept, Opened, open_window, settle, settle_until, shown_view};
 use gpui::{
@@ -573,7 +573,7 @@ fn unread(cx: &mut VisualTestContext, view: &Entity<ChatView>) -> Vec<String> {
 async fn wait_until(
     cx: &mut VisualTestContext,
     view: &Entity<ChatView>,
-    until: impl Fn(&coxd::chat::conversation::Conversation) -> bool,
+    until: impl Fn(&coxd::chats::chat::conversation::Conversation) -> bool,
 ) {
     let (_waiting, timeout) = given_up();
     tokio::select! {
@@ -1189,7 +1189,7 @@ async fn a_call_of_a_tool_mcp_json_allows_is_allowed_and_another_asks_the_human(
     } });
     std::fs::write(scratch::data().join("mcp.json"), listed.to_string()).unwrap();
     let fakes = Fakes {
-        mcp: Some(coxd::mcp::Mcp::start(std::ffi::OsString::new()).unwrap()),
+        mcp: Some(coxd::programs::mcp::Mcp::start(std::ffi::OsString::new()).unwrap()),
         instructions: false,
         terminal: false,
         ..Fakes::default()

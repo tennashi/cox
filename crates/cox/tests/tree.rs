@@ -418,7 +418,7 @@ fn shows_a_worktree_of_a_directory_as_the_human_chooses_it(cx: &mut TestAppConte
         tree.read_with(cx, |tree, _| tree
             .checkouts()
             .iter()
-            .map(coxd::repositories::Checkout::label)
+            .map(coxd::project::repositories::Checkout::label)
             .collect::<Vec<_>>()),
         ["main", "search"]
     );

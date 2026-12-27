@@ -1,5 +1,5 @@
 //! The worktrees Cox makes for the chats agents open to work in one of
-//! their own (see [`crate::worktrees`]). Git writes a whole checkout for
+//! their own (see [`crate::project::worktrees`]). Git writes a whole checkout for
 //! one, which takes minutes for a big repository, and may hang, so each is
 //! made on a thread of its own, while the daemon goes on with the other
 //! chats, the phones and the window. The chat waits for its worktree
@@ -13,8 +13,8 @@ use super::stock::Asked;
 use super::{Daemon, Internal};
 use crate::agent::mcp::OpenedChat;
 use crate::agent::setup::{Setup, Withheld};
-use crate::agents::Known;
-use crate::worktrees;
+use crate::programs::agents::Known;
+use crate::project::worktrees;
 
 /// A subagent's chat that waits for the worktree it is to work in, which
 /// Cox makes.

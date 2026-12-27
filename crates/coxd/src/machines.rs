@@ -42,8 +42,8 @@ use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::{Notify, oneshot, watch};
 
+use crate::host::telemetry::{Counter, Telemetry};
 use crate::settings::Machine;
-use crate::telemetry::{Counter, Telemetry};
 
 /// How long the coxd of a machine has to greet, from the dial on.
 const GREETING_WAIT: Duration = Duration::from_secs(30);

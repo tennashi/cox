@@ -3,7 +3,7 @@
 //! agent go on ([`GO_ON`]), and notes in the chat that it did
 //! ([`RESUMED`]), so that work handed to Cox goes on across a crash, a
 //! restart or an update, with no one there to press Resume. Unlike the
-//! Activity page's Resume ([`crate::activity::RESUME`]), which the human
+//! Activity page's Resume ([`crate::chats::activity::RESUME`]), which the human
 //! presses having looked, the line tells the agent that Cox, not the
 //! human, stopped it, as its tool call, cut, reads to it as one the human
 //! rejected, and to look how things stand before it does anything again,
@@ -23,8 +23,8 @@
 use cox_core::store::{COXD_WENT, ChatId, Ended, TurnEnd};
 
 use super::{Daemon, Reopens};
-use crate::chat::conversation::Entry;
-use crate::telemetry::Counter;
+use crate::chats::chat::conversation::Entry;
+use crate::host::telemetry::Counter;
 
 /// What Cox notes in a chat it resumed.
 pub const RESUMED: &str = "Resumed by Cox: Cox stopped while the turn ran.";
@@ -158,8 +158,8 @@ impl Daemon {
 #[cfg(test)]
 mod tests {
     use super::{GO_ON, Left, left};
-    use crate::activity::RESUME;
-    use crate::chat::conversation::Entry;
+    use crate::chats::activity::RESUME;
+    use crate::chats::chat::conversation::Entry;
 
     fn human(text: &str) -> Entry {
         Entry::Human(text.to_owned())

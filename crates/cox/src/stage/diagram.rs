@@ -24,7 +24,7 @@ use crate::stage::heading::{INSET, body, heading, note};
 use crate::stage::tab::Shows;
 use crate::ui::diagram;
 use crate::vim::hints::Hinted as _;
-use coxd::theme::{BUTTON, BUTTON_HOVER, DIM, FAILED, FOREGROUND, RAISED, SURFACE};
+use coxd::reading::theme::{BUTTON, BUTTON_HOVER, DIM, FAILED, FOREGROUND, RAISED, SURFACE};
 
 pub(crate) const KEY_CONTEXT: &str = "Diagram";
 

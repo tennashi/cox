@@ -13,7 +13,7 @@ use cox_core::store::{Newer, Store};
 
 use super::launcher::Launcher;
 use super::process::Chats;
-use crate::agents::Agents;
+use crate::programs::agents::Agents;
 
 /// Runs coxd until it is stopped, keeping what lasts in `data` when
 /// given: the chats, kept where this Cox keeps
@@ -21,27 +21,29 @@ use crate::agents::Agents;
 /// say, following them as they change.
 pub fn run(data: Option<&Path>) -> ExitCode {
     // First, while coxd has no other thread.
-    let environment = crate::login::take_in_for_coxd();
+    let environment = crate::host::login::take_in_for_coxd();
     if let Some(data) = data {
-        crate::storage::keep_in(data);
+        crate::host::storage::keep_in(data);
     }
-    crate::storage::close_to_others();
-    crate::logs::init(crate::storage::path(crate::storage::Kept::Logs).as_deref());
+    crate::host::storage::close_to_others();
+    crate::host::logs::init(
+        crate::host::storage::path(crate::host::storage::Kept::Logs).as_deref(),
+    );
     // After `data` is taken from the folder coxd was started in.
-    crate::process::run_in_root();
-    crate::scratch::sweep();
-    crate::media::sweep();
+    crate::programs::process::run_in_root();
+    crate::host::scratch::sweep();
+    crate::kept::media::sweep();
     match environment {
-        crate::login::Taken::NotNeeded => {}
-        crate::login::Taken::From(shell, count) => tracing::info!(
+        crate::host::login::Taken::NotNeeded => {}
+        crate::host::login::Taken::From(shell, count) => tracing::info!(
             "took in {count} variables of the environment of {}",
             shell.display()
         ),
-        crate::login::Taken::Failed(why) => {
+        crate::host::login::Taken::Failed(why) => {
             tracing::error!("the agents get launchd's environment, not the login shell's: {why}");
         }
     }
-    let Some(socket) = crate::storage::path(crate::storage::Kept::Daemon) else {
+    let Some(socket) = crate::host::storage::path(crate::host::storage::Kept::Daemon) else {
         eprintln!("cox: there is no place for coxd's socket");
         return ExitCode::from(1);
     };
@@ -59,16 +61,16 @@ pub fn run(data: Option<&Path>) -> ExitCode {
             })
             .ok(),
         dial: None,
-        mcp: crate::mcp::Mcp::start(path.clone())
+        mcp: crate::programs::mcp::Mcp::start(path.clone())
             .inspect_err(|error| {
                 tracing::error!("the agents get no MCP servers of mcp.json: {error:#}");
             })
             .ok(),
         path,
     };
-    let telemetry = crate::telemetry::Telemetry::read();
+    let telemetry = crate::host::telemetry::Telemetry::read();
     let started = std::time::Instant::now();
-    let chats = crate::storage::path(crate::storage::Kept::Chats);
+    let chats = crate::host::storage::path(crate::host::storage::Kept::Chats);
     let measured = telemetry.clone();
     let ran = crate::daemon::process::run(
         &socket,
@@ -77,15 +79,15 @@ pub fn run(data: Option<&Path>) -> ExitCode {
         move || Rc::new(launcher),
         &telemetry,
         // As what asks the tailnet, which the runtime would wait for.
-        crate::process::stop_all,
+        crate::programs::process::stop_all,
     );
     // As the indexers of the maps, which would run on for minutes.
-    crate::process::stop_all();
-    telemetry.seconds(crate::telemetry::Histogram::RunDuration, started, &[]);
-    telemetry.take_in(&crate::telemetry::aside::ASIDE);
+    crate::programs::process::stop_all();
+    telemetry.seconds(crate::host::telemetry::Histogram::RunDuration, started, &[]);
+    telemetry.take_in(&crate::host::telemetry::aside::ASIDE);
     telemetry.stop();
-    crate::telemetry::logs::LINES.stop();
-    crate::scratch::take_away();
+    crate::host::telemetry::logs::LINES.stop();
+    crate::host::scratch::take_away();
     match ran {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -103,14 +105,17 @@ const FOLLOW_EVERY: Duration = Duration::from_secs(1);
 /// own, as the window does for itself (see `cox::settings::window::follow`):
 /// a chat opened from then on talks to the agents they list and name.
 fn follow_agents(agents: Agents) {
-    let files: Vec<PathBuf> = [crate::storage::Kept::Settings, crate::storage::Kept::Agents]
-        .into_iter()
-        .filter_map(crate::storage::path)
-        .collect();
+    let files: Vec<PathBuf> = [
+        crate::host::storage::Kept::Settings,
+        crate::host::storage::Kept::Agents,
+    ]
+    .into_iter()
+    .filter_map(crate::host::storage::path)
+    .collect();
     let stamps = move || {
         files
             .iter()
-            .map(|file| crate::storage::Stamp::of(file).ok())
+            .map(|file| crate::host::storage::Stamp::of(file).ok())
             .collect::<Vec<_>>()
     };
     let spawned = std::thread::Builder::new()
@@ -142,7 +147,7 @@ fn follow_agents(agents: Agents) {
 /// what the human can do. Or when no store can be made at all.
 fn open_store(
     path: Option<&Path>,
-    telemetry: &crate::telemetry::Telemetry,
+    telemetry: &crate::host::telemetry::Telemetry,
 ) -> anyhow::Result<Chats> {
     let opened = path
         .ok_or_else(|| anyhow::anyhow!("there is no place to keep the chats"))
@@ -150,7 +155,7 @@ fn open_store(
     match opened {
         Ok(store) => Ok(Chats::kept(store)),
         Err(error) => {
-            telemetry.count(crate::telemetry::Counter::StoreFailures, &["open"]);
+            telemetry.count(crate::host::telemetry::Counter::StoreFailures, &["open"]);
             unopened(&error, path)
         }
     }
@@ -173,7 +178,7 @@ fn unopened(error: &anyhow::Error, path: Option<&Path>) -> anyhow::Result<Chats>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::telemetry::testing::{Collector, Held, labels};
+    use crate::host::telemetry::testing::{Collector, Held, labels};
 
     #[test]
     fn a_store_that_cannot_be_opened_is_told_and_lasts_for_the_run() {

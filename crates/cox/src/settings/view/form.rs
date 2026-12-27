@@ -9,7 +9,7 @@ use gpui::{Div, ElementId, Entity, SharedString, Stateful, div, prelude::*, px, 
 use crate::ui::button::INPUT_HEIGHT;
 use crate::ui::depth::Stand as _;
 use crate::ui::input::LineInput;
-use coxd::theme::{
+use coxd::reading::theme::{
     ACCENT, ACCENT_TINT, ACCENT_TINT_EDGE, ASKING, ASKING_EDGE, ASKING_GROUND, BORDER, DIM,
     DISABLED, FAILED, FAILED_GROUND, FAINT, FOREGROUND, INPUT_RADIUS, PANE,
 };

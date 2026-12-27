@@ -20,10 +20,10 @@ use cox_core::tabs::KeptTabs;
 use coxd::agent::Start;
 use coxd::agent::mcp::{ChatRequest, Ended, Ran, ToolRequest};
 use coxd::agent::setup::{Seat, Setup};
-use coxd::agents::{Agents as Choices, Known, Program};
-use coxd::chat::judge::Starts;
+use coxd::chats::chat::judge::Starts;
 use coxd::daemon::{Running, Spawned, Spawns};
-use coxd::mcp::Allows;
+use coxd::programs::agents::{Agents as Choices, Known, Program};
+use coxd::programs::mcp::Allows;
 use coxd::settings::Subagents;
 use gpui::{
     App, AppContext as _, Context, Entity, Focusable, IntoElement, ParentElement as _, Render,
@@ -119,7 +119,7 @@ pub struct Fakes {
     /// The MCP servers of `mcp.json`, which say which of their tools a
     /// chat's agent calls without asking, and which the settings screen asks of
     /// through the daemon, when a test starts them.
-    pub mcp: Option<coxd::mcp::Mcp>,
+    pub mcp: Option<coxd::programs::mcp::Mcp>,
 }
 
 impl Default for Fakes {
@@ -155,7 +155,7 @@ impl Spawns for FakeSpawns {
         self.0.subagents
     }
 
-    fn mcp(&self) -> Option<coxd::mcp::Mcp> {
+    fn mcp(&self) -> Option<coxd::programs::mcp::Mcp> {
         self.0.mcp.clone()
     }
 

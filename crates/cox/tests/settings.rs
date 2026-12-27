@@ -22,8 +22,8 @@ use std::path::{Path, PathBuf};
 use cox::settings::view::SettingsView;
 use cox::settings::window::AppAgents;
 use cox::workspace::Workspace;
-use coxd::agents::{Agents as Choices, Known, Program};
-use coxd::paths::shortened;
+use coxd::host::paths::shortened;
+use coxd::programs::agents::{Agents as Choices, Known, Program};
 use fake_daemon::{FakeStages, Fakes, Kept, settled};
 use gpui::{
     Entity, Modifiers, ScrollDelta, ScrollWheelEvent, TestAppContext, TouchPhase,
@@ -197,7 +197,7 @@ fn the_general_pane_keeps_the_raw_folder_and_the_waking_of_the_cox_chat(cx: &mut
         kept(),
         json!({
             "vim": false,
-            "raw": coxd::paths::shortened(&raw),
+            "raw": coxd::host::paths::shortened(&raw),
             "standing": {"chats": false},
         })
     );
@@ -208,7 +208,7 @@ fn the_general_pane_keeps_the_raw_folder_and_the_waking_of_the_cox_chat(cx: &mut
     close_settings(cx, &workspace);
     let settings = open_settings(cx, &workspace);
     let said = described(cx, &settings);
-    let shown = format!("Raw input holding {:?}", coxd::paths::shortened(&raw));
+    let shown = format!("Raw input holding {:?}", coxd::host::paths::shortened(&raw));
     assert!(said.contains(&shown), "{said:?}");
     assert!(said.contains(&"Wake Cox chat off".to_owned()), "{said:?}");
 
@@ -722,11 +722,12 @@ fn the_servers_pane_lists_what_cox_got_beside_the_paths_and_runs_the_one_chosen(
         let server = all.all().iter().find(|server| server.name == "shls");
         server.unwrap().clone()
     };
-    let got = coxd::storage::path(coxd::storage::Kept::ServerDownloads)
+    let got = coxd::host::storage::path(coxd::host::storage::Kept::ServerDownloads)
         .unwrap()
         .join("shls/v1.0.0");
     let shls = server();
-    let Some(Got::Go { program, .. }) = shls.got_on(&coxd::agents::download::platform()) else {
+    let Some(Got::Go { program, .. }) = shls.got_on(&coxd::programs::agents::download::platform())
+    else {
         panic!("Cox gets shls with Go");
     };
     self::program(&got.join(&program), "1.0.0");
@@ -891,7 +892,7 @@ fn machine(bin: &Path, on_path: &[&str], variables: &[(&str, &Path)]) {
         .iter()
         .map(|(name, value)| ((*name).to_owned(), value.into()))
         .collect();
-    coxd::tools::look_on_this_thread(Some(coxd::tools::Around {
+    coxd::programs::tools::look_on_this_thread(Some(coxd::programs::tools::Around {
         path: Some(path),
         home: Some(own.join("home")),
         root: own.join("root"),
@@ -901,7 +902,7 @@ fn machine(bin: &Path, on_path: &[&str], variables: &[(&str, &Path)]) {
 
 /// The `quint` that runs, as what tries a model would start it.
 fn quint_that_runs() -> Option<PathBuf> {
-    let binary = coxd::tools::Tool::Quint.here();
+    let binary = coxd::programs::tools::Tool::Quint.here();
     binary.running().map(|runs| runs.path.clone())
 }
 

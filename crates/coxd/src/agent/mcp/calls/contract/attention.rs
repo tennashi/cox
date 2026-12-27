@@ -5,8 +5,8 @@
 use std::fmt::Write as _;
 
 use super::{TOLD, verdict_word};
-use crate::contract::{Attention, Contract, Needs, Patterned};
-use crate::pattern::{Model, OfCode, OfScenario, Proven, Status};
+use crate::contracts::contract::{Attention, Contract, Needs, Patterned};
+use crate::contracts::pattern::{Model, OfCode, OfScenario, Proven, Status};
 
 /// What the page says first.
 pub(super) fn attention(contract: &Contract) -> String {

@@ -1,5 +1,5 @@
 //! The tool `draft_map`, which drafts the C4 map of a repository from
-//! what its files say (see [`crate::ael::draft`]), and the prompt of
+//! what its files say (see [`crate::map::ael::draft`]), and the prompt of
 //! the same name that has an agent use it; with the same from a shell,
 //! for the example program `draft_map`.
 
@@ -9,9 +9,9 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::{TO_SETTLE, drift, unused};
-use crate::ael::Workspace;
-use crate::named::Project;
-use crate::workflow;
+use crate::chats::workflow;
+use crate::contracts::named::Project;
+use crate::map::ael::Workspace;
 
 /// The tool that drafts the map of a repository, and the prompt of the
 /// same name that has the agent use it.
@@ -119,15 +119,16 @@ fn checked(of: &Workspace) -> String {
     let read = of.read();
     match &read.bundle {
         Ok(bundle) => {
-            let files = crate::ael::map::files_of(of.code());
-            let map = crate::ael::map::generated(bundle, &files, &crate::ael::Shown::default());
-            let found = drift(&map, crate::ael::AEL, &BTreeSet::new());
+            let files = crate::map::ael::map::files_of(of.code());
+            let map =
+                crate::map::ael::map::generated(bundle, &files, &crate::map::ael::Shown::default());
+            let found = drift(&map, crate::map::ael::AEL, &BTreeSet::new());
             format!("{found}{}", unused(&bundle.problems))
         }
         Err(problems) => format!(
             "\nThe specification Cox wrote, {}, does not read, which is a fault of \
              draft_map and none of the meaning; tell the human:\n{}",
-            crate::ael::AEL,
+            crate::map::ael::AEL,
             problems.join("\n")
         ),
     }
@@ -140,7 +141,7 @@ fn checked(of: &Workspace) -> String {
 /// specification is (see [`Project::ael_told`]), which is not the
 /// checkout of a chat whose project keeps it.
 fn drafted(root: &Path, meaning: Option<&Value>, defaults: bool) -> Result<String, String> {
-    use crate::ael::draft;
+    use crate::map::ael::draft;
     let project = Project::of(root);
     let of = project.own_ael();
     let told = || {
@@ -202,9 +203,9 @@ pub fn draft_map_in_shell(arguments: &[String]) -> Result<String, String> {
     };
     match arguments[..] {
         ["facts", root] => drafted(&whole(root)?, None, false),
-        ["facts", root, "--json"] => serde_json::to_string_pretty(&crate::ael::draft::measured(
-            &Project::of(&whole(root)?).own_ael(),
-        ))
+        ["facts", root, "--json"] => serde_json::to_string_pretty(
+            &crate::map::ael::draft::measured(&Project::of(&whole(root)?).own_ael()),
+        )
         .map_err(|error| error.to_string()),
         ["write", root, meaning] | ["write", root, meaning, "--defaults"] => {
             let text = std::fs::read_to_string(meaning)

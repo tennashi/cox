@@ -11,7 +11,7 @@ use gpui::{
 };
 
 use cox_browser::pointer::{AgentPointer, Look, Rect, Spot};
-use coxd::theme::{ACCENT, GROUND};
+use coxd::reading::theme::{ACCENT, GROUND};
 
 /// How `pointer` looks now, with what renders `T` again when that
 /// changes on its own: the paint asks for the next frame while it moves,

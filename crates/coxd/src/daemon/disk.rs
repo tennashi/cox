@@ -15,9 +15,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use super::Daemon;
-use crate::storage::{self, Kept};
-use crate::telemetry::{Gauge, Histogram, Telemetry};
-use crate::worktrees::WORKTREES;
+use crate::host::storage::{self, Kept};
+use crate::host::telemetry::{Gauge, Histogram, Telemetry};
+use crate::project::worktrees::WORKTREES;
 
 /// How long after coxd starts it first measures, once what it does as it
 /// starts is done.
@@ -148,7 +148,7 @@ impl Daemon {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::telemetry::testing::{Collector, Held};
+    use crate::host::telemetry::testing::{Collector, Held};
     use crate::testing::TempDir;
 
     #[test]

@@ -15,10 +15,10 @@ use cox_core::store::ResolvedBy;
 
 use super::Daemon;
 use crate::agent::mcp::Within;
-use crate::chat::handover::{Brief, Handover};
+use crate::chats::chat::handover::{Brief, Handover};
+use crate::host::telemetry::instruments::PROJECT;
+use crate::host::telemetry::{Counter, Gauge, Histogram, Telemetry};
 use crate::machines::{Down, Reached};
-use crate::telemetry::instruments::PROJECT;
-use crate::telemetry::{Counter, Gauge, Histogram, Telemetry};
 
 /// How many of something there are, by the values of a gauge's labels.
 type Counts = BTreeMap<Vec<String>, u32>;
@@ -343,7 +343,7 @@ impl Daemon {
                 .iter()
                 .position(|known| known.id == project && !known.deleted)
                 .map_or_else(
-                    || crate::telemetry::instruments::OTHER.to_owned(),
+                    || crate::host::telemetry::instruments::OTHER.to_owned(),
                     |project| self.project_told(project),
                 );
             *pulls

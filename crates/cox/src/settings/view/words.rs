@@ -20,7 +20,7 @@ use crate::ui::Copy;
 use crate::ui::text::{Reading, Writer};
 use crate::ui::translation::Translate;
 use crate::ui::translation::Written;
-use coxd::theme::{CODE_FONT, FAINT, FOREGROUND};
+use coxd::reading::theme::{CODE_FONT, FAINT, FOREGROUND};
 
 /// The words of the whole screen, which the screen and each of its
 /// sections share.

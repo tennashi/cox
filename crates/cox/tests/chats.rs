@@ -29,15 +29,15 @@ use cox_core::store::Store;
 use coxd::agent::instructions::Instructions;
 use coxd::agent::mcp::{ChatRequest, Waited};
 use coxd::agent::setup::{Policy, Setup};
-use coxd::agents::Agents as Choices;
-use coxd::chat::conversation::{
+use coxd::chats::chat::conversation::{
     Check, CheckState, Conversation, Entry, QUIET, State, WENT_ON, Wake, WokenBy,
 };
-use coxd::chat::waits::Wait;
-use coxd::needs::Needs;
+use coxd::chats::chat::waits::Wait;
+use coxd::chats::needs::Needs;
+use coxd::chats::workflow;
+use coxd::programs::agents::Agents as Choices;
+use coxd::programs::terminal::{Program, Running};
 use coxd::settings::Subagents;
-use coxd::terminal::{Program, Running};
-use coxd::workflow;
 use fake_agent::{
     BACKGROUND_FINISHED, BACKGROUND_STARTED, Event, FakeAgent, LogsIn, Resumes, TITLE,
 };
@@ -756,7 +756,7 @@ fn the_settings_name_the_search_engine(cx: &mut TestAppContext) {
 async fn the_settings_unpair_every_phone(cx: &mut TestAppContext) {
     let home = scratch::folder("unpair-home");
     let (_agents, workspace, cx) = open_window(cx, home.clone());
-    let file = coxd::storage::path(coxd::storage::Kept::PhoneToken).unwrap();
+    let file = coxd::host::storage::path(coxd::host::storage::Kept::PhoneToken).unwrap();
     let before = coxd::daemon::phone::token().unwrap();
     // The page's own buttons show only once the page is on.
     coxd::settings::keep(
@@ -2702,7 +2702,7 @@ async fn an_agent_proposes_an_icon_which_the_project_has_once_the_human_sets_it(
     show_the_kept_chat(cx);
     say(cx, &workspace, "hello").await;
     let id = store.projects().unwrap()[0].id;
-    let icon = coxd::project_icon::path(id).unwrap();
+    let icon = coxd::project::project_icon::path(id).unwrap();
     let _ = std::fs::remove_file(&icon);
     // Two icons, of two colors, as an agent's tool keeps them.
     let picture = |color: &str| {
@@ -2714,7 +2714,7 @@ async fn an_agent_proposes_an_icon_which_the_project_has_once_the_human_sets_it(
             ),
         )
         .unwrap();
-        coxd::project_icon::propose(&svg).unwrap()
+        coxd::project::project_icon::propose(&svg).unwrap()
     };
     let propose = |file: String| {
         let (answer, now) = tokio::sync::oneshot::channel();
@@ -2754,7 +2754,7 @@ async fn an_agent_proposes_an_icon_which_the_project_has_once_the_human_sets_it(
     click(cx, Box::leak(format!("set-icon-{card}").into_boxed_str()));
     settled(cx, &workspace);
     assert_eq!(proposed(cx)[0].1, Some(Answer::Set));
-    let (kept, _) = coxd::media::kept(&teal).unwrap();
+    let (kept, _) = coxd::kept::media::kept(&teal).unwrap();
     assert_eq!(std::fs::read(&icon).unwrap(), std::fs::read(kept).unwrap());
     // The next proposal hears the project has one; one dismissed leaves
     // it be.
@@ -2768,7 +2768,7 @@ async fn an_agent_proposes_an_icon_which_the_project_has_once_the_human_sets_it(
     );
     settled(cx, &workspace);
     assert_eq!(proposed(cx)[1].1, Some(Answer::Dismissed));
-    let (kept, _) = coxd::media::kept(&teal).unwrap();
+    let (kept, _) = coxd::kept::media::kept(&teal).unwrap();
     assert_eq!(std::fs::read(&icon).unwrap(), std::fs::read(kept).unwrap());
     let _ = std::fs::remove_file(&icon);
 }
@@ -4307,16 +4307,16 @@ async fn a_trigger_of_the_project_runs_only_once_the_human_turns_it_on(cx: &mut 
 /// is now, as the human does on the Triggers tab.
 fn turn_on(folder: &Path, file: &Path) {
     scratch::data();
-    let trigger = coxd::trigger::Trigger::read(file, coxd::trigger::Scope::Project)
+    let trigger = coxd::chats::trigger::Trigger::read(file, coxd::chats::trigger::Scope::Project)
         .unwrap()
         .unwrap();
-    coxd::trigger::Change::Switch {
+    coxd::chats::trigger::Change::Switch {
         folder: folder.to_owned(),
         file: file.to_owned(),
         on: true,
         sum: Some(trigger.sum),
     }
-    .make(coxd::storage::path(coxd::storage::Kept::Triggers).as_deref())
+    .make(coxd::host::storage::path(coxd::host::storage::Kept::Triggers).as_deref())
     .unwrap();
 }
 
@@ -5921,7 +5921,7 @@ async fn a_chat_in_a_worktree_is_on_its_project_s_stage_whether_the_worktree_is_
             model: None,
             within: Box::new(coxd::agent::mcp::Within::Here {
                 project: None,
-                worktree: Some(coxd::worktrees::Asked {
+                worktree: Some(coxd::project::worktrees::Asked {
                     directory: "app".to_owned(),
                     branch: Some("look".to_owned()),
                     from: None,

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use gpui::{App, Global, SharedString};
 
-use coxd::repositories::{self, Checkout};
+use coxd::project::repositories::{self, Checkout};
 
 /// A checkout of one of a project's directories: its own, or a worktree
 /// of it.

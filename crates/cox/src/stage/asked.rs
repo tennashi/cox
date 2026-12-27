@@ -21,7 +21,7 @@ use crate::stage::document::Document;
 use crate::stage::tab::{Tab, TabContent};
 use crate::stage::terminal::Terminal;
 use coxd::agent::mcp::{ASKED, Ran, ToolRequest};
-use coxd::terminal::{Program, Running};
+use coxd::programs::terminal::{Program, Running};
 
 impl Stage {
     /// Carries out what the relay of the chat `chat` tells the stage for

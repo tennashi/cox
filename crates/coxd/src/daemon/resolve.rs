@@ -22,7 +22,7 @@ use cox_core::store::{ChatId, Resolved, ResolvedBy};
 
 use super::{Daemon, NO_STAGE, Slot, State, at_work, working};
 use crate::agent::mcp::{PageSaid, ToolRequest};
-use crate::chat::conversation::Conversation;
+use crate::chats::chat::conversation::Conversation;
 
 /// How a chat's turn bears on whether it is done, as its conversation
 /// stands now.
@@ -171,7 +171,7 @@ impl Daemon {
 
     /// Shows the human `page` on the stage of the chat `key`, as its
     /// agent asked, a file at the address Cox hosts it at (see
-    /// [`crate::hosting`]), and keeps that the chat shows it, so that it
+    /// [`crate::host::hosting`]), and keeps that the chat shows it, so that it
     /// stays for them (see [`Shows`]). Answers the address shown.
     ///
     /// # Errors

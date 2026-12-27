@@ -1,5 +1,5 @@
 //! The conversation as messages, as the standing thread's float draws
-//! it: the rows [`coxd::chat::bubbles`] reads its entries as, the human's
+//! it: the rows [`coxd::chats::chat::bubbles`] reads its entries as, the human's
 //! lines in bubbles at the right, what Cox shows at the left under a row
 //! of words for the work behind it, and Cox's notes between them. The
 //! work itself, what the chats Cox opened reported among it, is drawn
@@ -11,9 +11,9 @@ use std::ops::Range;
 
 use gpui::{AnyElement, ClickEvent, Context, Window, div, prelude::*, px, relative, rgb, rgba};
 
-use coxd::chat::bubbles::{self, Row};
-use coxd::chat::conversation::{self, Entry, State};
-use coxd::theme::{
+use coxd::chats::chat::bubbles::{self, Row};
+use coxd::chats::chat::conversation::{self, Entry, State};
+use coxd::reading::theme::{
     ACCENT, ACCENT_GROUND, ACCENT_TINT_EDGE, BORDER, DIM, FAINT, FOREGROUND, LINK, RAISED, SURFACE,
 };
 

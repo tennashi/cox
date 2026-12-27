@@ -41,11 +41,11 @@ use cox_core::settings::{Choice, Setting};
 
 use crate::agent::instructions::Instructions;
 use crate::agent::setup::{Asked, Decision, McpTool, Policy, Setup};
-use crate::agents::{Known, Program, download};
-use crate::chat::mention;
-use crate::mcp::Allows;
-use crate::process::close_on_exec;
-use crate::storage::{self, Kept};
+use crate::chats::chat::mention;
+use crate::host::storage::{self, Kept};
+use crate::programs::agents::{Known, Program, download};
+use crate::programs::mcp::Allows;
+use crate::programs::process::close_on_exec;
 
 /// What the agent side tells the window.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -462,7 +462,7 @@ const NO_AGENT: &str = "Cox was opened without an agent command, and settings.js
 /// `tools`, those of `mcp.json`'s among them called without asking as
 /// `allows` says, its session asked for with `meta` if given, as `start`
 /// says: a chat's agent, or one with no chat, such as the agent of a trigger, or
-/// the agent that translates the wiki (see [`crate::translate`]).
+/// the agent that translates the wiki (see [`crate::reading::translate`]).
 pub(crate) fn spawn_known(
     known: Known,
     cwd: PathBuf,
@@ -496,7 +496,7 @@ pub(crate) fn spawn_known(
                 let installed = download::installed(Kept::Downloads, &id, &download, &|note| {
                     told(format!("{name}: {note}"));
                 })?;
-                crate::agents::located(&command, &installed)
+                crate::programs::agents::located(&command, &installed)
             }
             Program::Named | Program::Installed(_) => command,
         };
@@ -512,7 +512,7 @@ fn handed_blocks(attachment: Attachment) -> impl Iterator<Item = Block> {
     let picture = attachment
         .picture
         .as_ref()
-        .and_then(crate::media::block_of)
+        .and_then(crate::kept::media::block_of)
         .map(|(path, mime)| Block::Picture { path, mime });
     let quote = (!attachment.text.trim().is_empty()).then_some(Block::Quote {
         uri: attachment.uri,
@@ -1562,7 +1562,7 @@ fn handed(attachment: &Attachment) -> impl Iterator<Item = String> {
     let picture = attachment
         .picture
         .as_ref()
-        .and_then(crate::media::block_of)
+        .and_then(crate::kept::media::block_of)
         .map(|(path, _)| {
             format!(
                 "[the human handed you a picture, kept at {}]",
@@ -1831,7 +1831,7 @@ mod tests {
                 image::ImageFormat::Jpeg,
             )
             .unwrap();
-        let picture = crate::media::keep_picture(&jpeg).unwrap();
+        let picture = crate::kept::media::keep_picture(&jpeg).unwrap();
         let copy = storage::path(Kept::Media).unwrap().join(picture.name());
         let prompt = Prompt {
             text: "look".to_owned(),
@@ -1869,7 +1869,7 @@ mod tests {
         image::RgbImage::new(8, 8)
             .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
             .unwrap();
-        let picture = crate::media::keep_picture(&png).unwrap();
+        let picture = crate::kept::media::keep_picture(&png).unwrap();
         let copy = storage::path(Kept::Media).unwrap().join(picture.name());
         let attached = vec![Attachment::picture("shot.png".to_owned(), picture)];
         let prompt = Prompt {

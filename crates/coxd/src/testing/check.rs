@@ -6,38 +6,38 @@ use std::path::Path;
 use std::process::Output;
 
 use super::TempDir;
-use crate::check::cli::Program;
+use crate::contracts::check::cli::Program;
 
 /// A contract of a pattern, and the order contract with the lens of its
 /// runs, two runs Quint wrote, and two histories, not yet taken in.
 const FILES: &[(&str, &str)] = &[
     (
         "contracts/place-order/contract.json",
-        include_str!("../pattern/fixtures/place-order.json"),
+        include_str!("../contracts/pattern/fixtures/place-order.json"),
     ),
     (
         "contracts/order/contract.json",
-        include_str!("../contract/fixtures/order.json"),
+        include_str!("../contracts/contract/fixtures/order.json"),
     ),
     (
         "contracts/order/runs/order.lens.json",
-        include_str!("../trace/fixtures/order.lens.json"),
+        include_str!("../contracts/trace/fixtures/order.lens.json"),
     ),
     (
         "contracts/order/runs/order-retry.itf.json",
-        include_str!("../trace/fixtures/order-retry.itf.json"),
+        include_str!("../contracts/trace/fixtures/order-retry.itf.json"),
     ),
     (
         "contracts/order/runs/order-held.itf.json",
-        include_str!("../trace/fixtures/order-held.itf.json"),
+        include_str!("../contracts/trace/fixtures/order-held.itf.json"),
     ),
     (
         "target/histories/lost-answer.jsonl",
-        include_str!("../trace/fixtures/lost-answer.jsonl"),
+        include_str!("../contracts/trace/fixtures/lost-answer.jsonl"),
     ),
     (
         "target/histories/late-retry.jsonl",
-        include_str!("../trace/fixtures/late-retry.jsonl"),
+        include_str!("../contracts/trace/fixtures/late-retry.jsonl"),
     ),
 ];
 

@@ -58,13 +58,16 @@ fn help_prints_the_usage_and_succeeds() {
 #[test]
 fn check_checks_as_the_check_does_and_so_as_cox_check() {
     let home = folder("check");
-    coxd::testing::check::agrees(coxd::check::cli::Program::COX, |project, args| {
-        cox(&home, &["--check"])
-            .args(args)
-            .current_dir(project)
-            .output()
-            .unwrap()
-    });
+    coxd::testing::check::agrees(
+        coxd::contracts::check::cli::Program::COX,
+        |project, args| {
+            cox(&home, &["--check"])
+                .args(args)
+                .current_dir(project)
+                .output()
+                .unwrap()
+        },
+    );
 }
 
 #[test]
@@ -518,9 +521,9 @@ fn the_registry_a_daemon_fetched_lists_its_agents_on_the_runs_after() {
     let data = folder.join("data");
     set(&data, r#"{"phone": false}"#);
     let _daemon = Daemon::start(&folder, &data, &registry());
-    coxd::storage::keep_on_this_thread(Some(data));
+    coxd::host::storage::keep_on_this_thread(Some(data));
     waits::until("a run after lists the registry's agent", || {
-        coxd::agents::Agents::read(Vec::new(), None)
+        coxd::programs::agents::Agents::read(Vec::new(), None)
             .all()
             .iter()
             .any(|agent| agent.id == "registry:parrot" && agent.name == "Parrot" && agent.listed)

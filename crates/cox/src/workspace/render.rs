@@ -14,7 +14,7 @@ use crate::settings::view::OpenSettings;
 use crate::stage::{NewPage, NewTerminal, OpenFile, Stage};
 use crate::vim::hints;
 use crate::widths::{self, Room};
-use coxd::theme::{
+use coxd::reading::theme::{
     ASKING, ASKING_EDGE, ASKING_GROUND, FOREGROUND, GAP, GROUND, TEXT_BODY, UI_FONT,
 };
 

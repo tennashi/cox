@@ -11,7 +11,7 @@ use std::path::PathBuf;
 
 use coxd::daemon::wire::Draft;
 use coxd::placement::Placement;
-use coxd::theme::{BORDER, FAILED, FAINT, FOREGROUND, INPUT_RADIUS, OVERLAY};
+use coxd::reading::theme::{BORDER, FAILED, FAINT, FOREGROUND, INPUT_RADIUS, OVERLAY};
 use gpui::{
     App, Context, Entity, EventEmitter, FocusHandle, Focusable, MouseButton, ScrollHandle,
     Subscription, Window, div, prelude::*, px, rgb,

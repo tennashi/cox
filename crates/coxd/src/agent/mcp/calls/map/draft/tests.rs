@@ -87,7 +87,7 @@ fn the_draft_prompt_is_the_humans_once_they_keep_one() {
     assert_eq!(text, "Draft the system for buyers.");
     assert_eq!(
         placed,
-        crate::named::Project::of(Path::new(NOWHERE)).ael_told()
+        crate::contracts::named::Project::of(Path::new(NOWHERE)).ael_told()
     );
     assert!(placed.contains("`/work/shop/`"), "{placed}");
 
@@ -165,7 +165,7 @@ async fn draft_map_refuses_a_specification_somebody_wrote_or_git_tracks_and_a_fo
         "{refused}"
     );
     std::fs::remove_dir_all(folder.path().join(".ael")).unwrap();
-    crate::ael::draft::drafted(&Workspace::beside(folder.path()), &json!({}), true).unwrap();
+    crate::map::ael::draft::drafted(&Workspace::beside(folder.path()), &json!({}), true).unwrap();
     assert!(system.is_file());
     let told = draft_map(&json!({}), folder.path()).await.unwrap();
     assert!(told.contains("- `cmd/server`"), "a draft is no refusal");
@@ -188,7 +188,7 @@ async fn draft_map_refuses_a_specification_somebody_wrote_or_git_tracks_and_a_fo
 fn draft_map_writes_where_the_project_keeps_the_specification_and_nothing_in_a_checkout() {
     use crate::testing::{run_git, untouched};
     let kept = crate::testing::TempDir::new();
-    crate::ael::tests::programs(kept.path());
+    crate::map::ael::tests::programs(kept.path());
     let project = crate::testing::TempDir::new();
     let root = project.path();
     crate::placement::Placement::Project.keep(root).unwrap();
@@ -262,5 +262,5 @@ fn draft_map_writes_where_the_project_keeps_the_specification_and_nothing_in_a_c
         refused.contains(&format!("is in `{}`", spec.display())),
         "{refused}"
     );
-    crate::ael::tools::on_this_thread(None);
+    crate::map::ael::tools::on_this_thread(None);
 }

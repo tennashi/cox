@@ -13,7 +13,7 @@ use cox::stage::changes::{Changes, Chosen, CompareWith, Pick, ShowTurn};
 use cox::stage::tab::Shows as _;
 use cox_git::changes::{Diff, Since};
 use cox_git::commits::{self, Turn};
-use coxd::repositories::Repository;
+use coxd::project::repositories::Repository;
 use git::git;
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 
@@ -219,7 +219,7 @@ fn shows_what_changed_in_each_repository_among_a_projects_directories(cx: &mut T
     // The first that changed anything is shown, with each to choose.
     assert_eq!(shown(&changes, cx), [("app/a.txt".to_owned(), 1, 0)]);
     assert_eq!(
-        coxd::repositories::count(&project, &[], &[], &project, &|_| None),
+        coxd::project::repositories::count(&project, &[], &[], &project, &|_| None),
         Ok(1)
     );
     assert!(cx.debug_bounds("changed-repository-0").is_some());
@@ -236,7 +236,7 @@ fn shows_what_changed_in_each_repository_among_a_projects_directories(cx: &mut T
     cx.run_until_parked();
     assert_eq!(shown(&changes, cx), [("app/a.txt".to_owned(), 1, 0)]);
     assert_eq!(
-        coxd::repositories::count(&project, &[], &[], &project, &|_| None),
+        coxd::project::repositories::count(&project, &[], &[], &project, &|_| None),
         Ok(2)
     );
     click("changed-repository-1", cx);
@@ -359,7 +359,7 @@ fn lists_the_commits_and_shows_what_one_changed_and_the_turn_it_was_made_in(
 fn a_folder_with_no_repository_counts_none() {
     let folder = scratch::folder("changes-none");
     std::fs::create_dir_all(folder.join("directories/notes")).unwrap();
-    assert!(coxd::repositories::count(&folder, &[], &[], &folder, &|_| None).is_err());
+    assert!(coxd::project::repositories::count(&folder, &[], &[], &folder, &|_| None).is_err());
 }
 
 #[gpui::test]
@@ -469,7 +469,7 @@ fn checkouts(changes: &Entity<Changes>, cx: &mut VisualTestContext) -> Vec<Strin
             shown
                 .checkouts
                 .iter()
-                .map(coxd::repositories::Checkout::label)
+                .map(coxd::project::repositories::Checkout::label)
                 .collect()
         })
     })
@@ -568,8 +568,8 @@ fn compares_a_repository_with_the_branch_the_human_chooses(cx: &mut TestAppConte
 
     // The repository is a project's folder, whose store this thread has.
     let data = scratch::made("changes-compare-data");
-    coxd::storage::keep_on_this_thread(Some(data));
-    let path = coxd::storage::path(coxd::storage::Kept::Chats).unwrap();
+    coxd::host::storage::keep_on_this_thread(Some(data));
+    let path = coxd::host::storage::path(coxd::host::storage::Kept::Chats).unwrap();
     let store = cox_core::store::Store::open(&path).unwrap();
     let project = store.project(&folder, "compare").unwrap();
 
@@ -642,7 +642,7 @@ fn compares_a_repository_with_the_branch_the_human_chooses(cx: &mut TestAppConte
     assert!(matches!(base(&changes, cx), (_, None)));
     // The repository's own settings are left be.
     assert!(!git(&folder, &["config", "--list", "--local"]).contains("cox."));
-    coxd::storage::keep_on_this_thread(None);
+    coxd::host::storage::keep_on_this_thread(None);
 }
 
 #[gpui::test]
@@ -657,8 +657,8 @@ fn shows_what_a_branch_no_checkout_has_committed(cx: &mut TestAppContext) {
     git(&app, &["checkout", "--quiet", "main"]);
     // The project's `app` is compared with `main`, as the human chose.
     let data = scratch::made("changes-branches-data");
-    coxd::storage::keep_on_this_thread(Some(data));
-    let path = coxd::storage::path(coxd::storage::Kept::Chats).unwrap();
+    coxd::host::storage::keep_on_this_thread(Some(data));
+    let path = coxd::host::storage::path(coxd::host::storage::Kept::Chats).unwrap();
     let store = cox_core::store::Store::open(&path).unwrap();
     let id = store.project(&project, "branches").unwrap();
     store.keep_base(id, "app", Some("main")).unwrap();
@@ -709,5 +709,5 @@ fn shows_what_a_branch_no_checkout_has_committed(cx: &mut TestAppContext) {
         changes.read_with(cx, |changes, _| changes.branches().len()),
         0
     );
-    coxd::storage::keep_on_this_thread(None);
+    coxd::host::storage::keep_on_this_thread(None);
 }

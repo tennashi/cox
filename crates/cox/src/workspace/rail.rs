@@ -3,7 +3,7 @@
 //! what waits for the human.
 
 use crate::ui::depth::{self};
-use coxd::theme::{CONTROL, PANE};
+use coxd::reading::theme::{CONTROL, PANE};
 use gpui::rgba;
 use gpui::{
     Context, Div, FontWeight, MouseButton, MouseDownEvent, PathPromptOptions, Pixels, Point,
@@ -24,10 +24,10 @@ use crate::vim::hints::Hinted as _;
 use crate::vim::hints::{self, Part};
 use crate::vim::picker::Picker;
 use cox_core::store::ProjectId;
-use coxd::needs::Needs;
-use coxd::paths::shortened;
-use coxd::theme;
-use coxd::theme::{
+use coxd::chats::needs::Needs;
+use coxd::host::paths::shortened;
+use coxd::reading::theme;
+use coxd::reading::theme::{
     ACCENT, ACCENT_GROUND, ASKING, BORDER_STRONG, FAINT, FOREGROUND, GROUND, HOVER, LINK, SELECTED,
 };
 use std::collections::{HashMap, HashSet};
@@ -616,7 +616,7 @@ impl Rail {
     }
 
     /// Asks the human for a picture, and makes it the icon of the project
-    /// at `index` (see [`coxd::project_icon`]).
+    /// at `index` (see [`coxd::project::project_icon`]).
     pub(super) fn choose_icon(
         workspace: &mut Workspace,
         index: usize,
@@ -649,7 +649,7 @@ impl Rail {
                 _ => return,
             };
             let set = cx
-                .background_spawn(async move { coxd::project_icon::set(id, &from) })
+                .background_spawn(async move { coxd::project::project_icon::set(id, &from) })
                 .await;
             if let Err(error) = set {
                 tracing::error!("the project's icon was not set: {error:#}");
@@ -662,7 +662,7 @@ impl Rail {
 
     /// Has the agent a new chat talks to read the project at `index` and
     /// draw it an icon, in the background, its square marked meanwhile
-    /// (see [`coxd::project_icon::generate`]).
+    /// (see [`coxd::project::project_icon::generate`]).
     pub(super) fn generate_icon(
         workspace: &mut Workspace,
         index: usize,
@@ -689,7 +689,9 @@ impl Rail {
         std::thread::Builder::new()
             .name("project-icon".to_owned())
             .spawn(move || {
-                let _ = drawn.send(coxd::project_icon::generate(&agents, id, &name, &folder));
+                let _ = drawn.send(coxd::project::project_icon::generate(
+                    &agents, id, &name, &folder,
+                ));
             })
             .expect("a thread starts");
         cx.spawn(async move |this, cx| {
@@ -725,7 +727,7 @@ impl Rail {
         else {
             return;
         };
-        if let Err(error) = coxd::project_icon::remove(id) {
+        if let Err(error) = coxd::project::project_icon::remove(id) {
             tracing::error!("the project's icon was not removed: {error:#}");
         }
         Self::read_icon(workspace, id, cx);

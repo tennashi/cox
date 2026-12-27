@@ -57,8 +57,8 @@ pub fn data() -> PathBuf {
     DATA.with_borrow_mut(|data| {
         data.get_or_insert_with(|| {
             let data = made("data");
-            crate::storage::keep_on_this_thread(Some(data.clone()));
-            crate::trash::keep_on_this_thread(Some(data.join("Trash")));
+            crate::host::storage::keep_on_this_thread(Some(data.clone()));
+            crate::host::trash::keep_on_this_thread(Some(data.join("Trash")));
             data
         })
         .clone()

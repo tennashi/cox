@@ -1,5 +1,5 @@
 //! What Cox takes away once the chat it was made for is done. The
-//! worktrees Cox made for its chats (see [`crate::worktrees`]) go once
+//! worktrees Cox made for its chats (see [`crate::project::worktrees`]) go once
 //! each holds nothing that is not elsewhere; and a chat that worked in
 //! one, sent a line again, has it made again before its agent starts. Cox
 //! looks as a chat is marked done, and now and then, as a pull request
@@ -10,7 +10,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use super::{Daemon, Internal};
-use crate::worktrees::{self, Busy, Removed};
+use crate::project::worktrees::{self, Busy, Removed};
 
 /// How long after Cox last looked which worktrees it may take away it
 /// looks again by itself.

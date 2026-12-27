@@ -25,8 +25,8 @@ use crate::stage::tab::{Kind, ShowsFile, Tab, TabContent};
 use crate::stage::tree::{self, Chosen, Unchosen};
 use crate::ui::LinkClicked;
 use crate::ui::markdown::FileLink;
-use coxd::home::{expanded_in, home};
-pub use coxd::repositories::read_on_branch;
+use coxd::host::home::{expanded_in, home};
+pub use coxd::project::repositories::read_on_branch;
 
 impl EventEmitter<ShowTurn> for Stage {}
 impl EventEmitter<CompareWith> for Stage {}
@@ -283,7 +283,7 @@ impl Stage {
         tree::fold(false, cx);
         let works = self.folder_for_new().to_owned();
         if works != self.cwd
-            && let Some((project, directory)) = coxd::worktrees::project_of(&works)
+            && let Some((project, directory)) = coxd::project::worktrees::project_of(&works)
             && project == self.cwd
         {
             let directory = directory.to_owned();
@@ -403,7 +403,7 @@ impl Stage {
     }
 
     /// Shows what changed in the files of the repositories of `folder`, an
-    /// absolute path (see [`coxd::repositories::of`]): on its tab, or a
+    /// absolute path (see [`coxd::project::repositories::of`]): on its tab, or a
     /// new one, with the keyboard in it; or, for a worktree of one of the
     /// project's directories, on the project's view of what changed, in
     /// that checkout, when it is asked for in the human's sight (see
@@ -454,7 +454,7 @@ impl Stage {
     }
 
     /// Shows what the commit `id` changed, of the repository `name` of
-    /// `folder` (see [`coxd::repositories::of`]), where what changed in
+    /// `folder` (see [`coxd::project::repositories::of`]), where what changed in
     /// `folder` shows (see [`Self::show_changes`]).
     pub fn show_commit(
         &mut self,
@@ -482,8 +482,8 @@ impl Stage {
     pub(super) fn push_changes(
         &mut self,
         folder: PathBuf,
-        checkouts: Vec<coxd::repositories::Chosen>,
-        branches: Vec<coxd::repositories::ChosenBranch>,
+        checkouts: Vec<coxd::project::repositories::Chosen>,
+        branches: Vec<coxd::project::repositories::ChosenBranch>,
         show: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -713,7 +713,7 @@ impl Stage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let logs = coxd::logs::directory().map(Path::to_owned);
+        let logs = coxd::host::logs::directory().map(Path::to_owned);
         let shown = cx.new(|cx| Flow::new(self.cwd.clone(), logs, call, cx));
         let changes = cx.observe(&shown, |stage, _, cx| stage.changed(cx));
         let opens = cx.subscribe_in(
@@ -755,7 +755,7 @@ impl ChangesAt {
     /// what they look at, and gets a tab of its own, as any other folder
     /// does.
     fn of(folder: PathBuf, stage: &Path, in_sight: bool) -> Self {
-        match coxd::worktrees::project_of(&folder) {
+        match coxd::project::worktrees::project_of(&folder) {
             Some((project, directory)) if in_sight && project == stage => Self::Checkout {
                 directory: directory.to_owned(),
                 folder,

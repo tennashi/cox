@@ -56,7 +56,7 @@ mod translation;
 mod words;
 
 use crate::ui::depth::Stand as _;
-use coxd::theme::OVERLAY;
+use coxd::reading::theme::OVERLAY;
 use std::path::PathBuf;
 
 use gpui::{
@@ -89,9 +89,9 @@ use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::ui::{Copy, card};
 use crate::vim::Move;
 use crate::vim::hints::Hinted as _;
-use coxd::home::home;
-use coxd::paths::shortened;
-use coxd::theme::{
+use coxd::host::home::home;
+use coxd::host::paths::shortened;
+use coxd::reading::theme::{
     ACCENT, ACCENT_GROUND, BORDER, BUTTON, BUTTON_HOVER, DIM, DISABLED, FAILED, FAINT, FOREGROUND,
     HOVER, SELECTED,
 };
@@ -418,7 +418,7 @@ impl SettingsView {
     }
 
     /// Takes in how every MCP server stands, as coxd tells it.
-    pub fn mcp_stands(&mut self, stands: Vec<coxd::mcp::Row>, cx: &mut Context<Self>) {
+    pub fn mcp_stands(&mut self, stands: Vec<coxd::programs::mcp::Row>, cx: &mut Context<Self>) {
         self.mcp.update(cx, |mcp, cx| mcp.stand(stands, cx));
     }
 

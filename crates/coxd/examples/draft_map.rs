@@ -14,7 +14,7 @@
 
 fn main() -> std::process::ExitCode {
     if let Some(data) = std::env::var_os("COX_DATA") {
-        coxd::storage::keep_in(std::path::Path::new(&data));
+        coxd::host::storage::keep_in(std::path::Path::new(&data));
     }
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match coxd::draft_map(&arguments) {

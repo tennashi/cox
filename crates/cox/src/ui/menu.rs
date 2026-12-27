@@ -4,10 +4,10 @@
 //! that do the same at a row's right.
 
 use crate::ui::depth::Stand as _;
-use coxd::theme::OVERLAY;
+use coxd::reading::theme::OVERLAY;
 use gpui::{Div, ElementId, Stateful, div, prelude::*, px, rgb};
 
-use coxd::theme::{BORDER, FAINT, FOREGROUND, RAISED, SELECTED};
+use coxd::reading::theme::{BORDER, FAINT, FOREGROUND, RAISED, SELECTED};
 
 /// How round a menu is, and a row of it.
 const RADIUS: f32 = 14.;

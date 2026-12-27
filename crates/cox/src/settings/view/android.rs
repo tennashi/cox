@@ -33,9 +33,9 @@ use super::words::{Part, Words};
 use crate::stage::sdk;
 use crate::ui::button::Kind;
 use crate::vim::hints::Hinted as _;
-use coxd::paths::shortened;
+use coxd::host::paths::shortened;
+use coxd::reading::theme::{ASKING, BORDER, CODE, DIM, FAILED, FAINT, FOREGROUND, PANE};
 use coxd::settings::{ANDROID, Android};
-use coxd::theme::{ASKING, BORDER, CODE, DIM, FAILED, FAINT, FOREGROUND, PANE};
 
 /// A folder the pane chooses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -9,7 +9,7 @@
 //! pasteboard of its own, so that the human's clipboard stays theirs.
 //!
 //! The agent asks on a Unix socket, `run/inspect.sock` where this Cox keeps
-//! what lasts (see [`coxd::storage`]), which a Cox started with
+//! what lasts (see [`coxd::host::storage`]), which a Cox started with
 //! `--inspectable` opens as its window does, and speaks MCP on, as the
 //! server of each chat's tools does (see [`coxd::agent::mcp`]). So `cox
 //! --mcp <socket>` reaches it as an MCP server too, for an agent set up
@@ -156,7 +156,7 @@ pub fn start(
     cef: cox_browser::Cef,
     cx: &mut App,
 ) {
-    let Some(socket) = coxd::storage::path(coxd::storage::Kept::Inspect) else {
+    let Some(socket) = coxd::host::storage::path(coxd::host::storage::Kept::Inspect) else {
         tracing::error!("Cox cannot be asked how it stands: it has no place for the socket");
         return;
     };
@@ -997,7 +997,7 @@ fn drag_tool() -> Value {
 /// Where the socket is, where this Cox keeps what lasts.
 #[must_use]
 pub fn socket() -> Option<PathBuf> {
-    coxd::storage::path(coxd::storage::Kept::Inspect)
+    coxd::host::storage::path(coxd::host::storage::Kept::Inspect)
 }
 
 #[cfg(test)]

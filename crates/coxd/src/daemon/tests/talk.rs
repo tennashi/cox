@@ -461,7 +461,7 @@ fn what_the_thread_read_with_held_reports_is_not_told_again() {
 
 #[test]
 fn a_chat_held_again_once_its_report_was_told_is_named_again_with_the_human_s_next_line() {
-    use crate::github::CheckState;
+    use crate::project::github::CheckState;
 
     on_daemon(async {
         let home = TempDir::new();

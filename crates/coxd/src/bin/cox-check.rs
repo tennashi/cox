@@ -5,7 +5,7 @@
 
 use std::process::ExitCode;
 
-use coxd::check::cli::Program;
+use coxd::contracts::check::cli::Program;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();

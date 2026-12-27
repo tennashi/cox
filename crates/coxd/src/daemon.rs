@@ -77,21 +77,21 @@ use crate::agent::mcp::{
 };
 use crate::agent::setup::{Policy, Seat, Setup, StageUse, Withheld, keeps_in_wiki};
 use crate::agent::{Agent, AgentEvent, Start};
-use crate::agents::{Agents, Known, REGISTRY_GROUP};
-use crate::chat::conversation::{Content, Conversation, Entry, Gathered, Patch, State};
-use crate::chat::handover::{Line, Role, Top};
-use crate::chat::judge::{Heard, Starts};
-use crate::chat::spent::Spent;
-use crate::hosting::Hosting;
+use crate::chats::chat::conversation::{Content, Conversation, Entry, Gathered, Patch, State};
+use crate::chats::chat::handover::{Line, Role, Top};
+use crate::chats::chat::judge::{Heard, Starts};
+use crate::chats::chat::spent::Spent;
+use crate::chats::trigger::By;
+use crate::chats::workflow;
+use crate::host::hosting::Hosting;
+use crate::host::storage;
+use crate::host::telemetry::instruments::OTHER as OTHER_PROJECT;
+use crate::host::telemetry::traces::Ids;
+use crate::host::telemetry::{Counter, Gauge, Histogram, Telemetry};
+use crate::programs::agents::{Agents, Known, REGISTRY_GROUP};
+use crate::programs::terminal::run_unseen;
+use crate::project::worktrees;
 use crate::settings::Subagents;
-use crate::storage;
-use crate::telemetry::instruments::OTHER as OTHER_PROJECT;
-use crate::telemetry::traces::Ids;
-use crate::telemetry::{Counter, Gauge, Histogram, Telemetry};
-use crate::terminal::run_unseen;
-use crate::trigger::By;
-use crate::workflow;
-use crate::worktrees;
 use chat::{Again, Chat, Sent, Task, spawn};
 use making::{Child, Making, Worktree};
 use phone::chosen::{Choosing, Unchosen};
@@ -170,7 +170,7 @@ pub trait Spawns {
     /// The MCP servers the human lists in `mcp.json`, which the settings
     /// screen asks of through the daemon, if this starts the agents with
     /// any.
-    fn mcp(&self) -> Option<crate::mcp::Mcp> {
+    fn mcp(&self) -> Option<crate::programs::mcp::Mcp> {
         None
     }
 }
@@ -377,9 +377,12 @@ pub enum Internal {
     /// each of them that is at work, or asks the human something, does
     /// now and asks, by its key, told on `answer`, for the phone's
     /// Activity, which is told what goes on from them as the window's is
-    /// (see [`crate::activity`]).
+    /// (see [`crate::chats::activity`]).
     Activity {
-        answer: oneshot::Sender<(crate::activity::Told, Vec<(u64, crate::commands::Now)>)>,
+        answer: oneshot::Sender<(
+            crate::chats::activity::Told,
+            Vec<(u64, crate::chats::commands::Now)>,
+        )>,
     },
     /// What the tool call, or the permission request, at `at` in the
     /// conversation of the chat `key` shows, for the phone, which is told
@@ -451,26 +454,29 @@ pub enum Internal {
     /// The daemon is to stop, with its chats' agents.
     Quit,
     /// It is time to look which of the triggers on a schedule are due,
-    /// and run them (see [`crate::schedule`]).
+    /// and run them (see [`crate::chats::schedule`]).
     Schedules,
     /// It is time to look which pull requests of the chats are due to be
     /// read (see [`pulls`]).
     Pulls,
     /// `gh` read how `pull` stands, as `read` says.
     Pulled {
-        pull: crate::github::Pull,
-        read: Result<crate::github::Status, crate::github::Problem>,
+        pull: crate::project::github::Pull,
+        read: Result<crate::project::github::Status, crate::project::github::Problem>,
     },
     /// `gh` listed the human's open pull requests of each repository of
     /// `project`, as `read` says (see [`pulls`]).
     Listed {
         project: ProjectId,
-        read: Vec<(String, Result<Vec<pulls::Found>, crate::github::Problem>)>,
+        read: Vec<(
+            String,
+            Result<Vec<pulls::Found>, crate::project::github::Problem>,
+        )>,
     },
     /// Cox took away the worktrees `removed`, of chats that were done
     /// (see [`tidy`]).
     Tidied {
-        removed: Vec<crate::worktrees::Removed>,
+        removed: Vec<crate::project::worktrees::Removed>,
     },
     /// The folder `id`, which a chat waits for to open, is made, where
     /// `made` says, or is not, with why (see [`making`]).
@@ -482,8 +488,10 @@ pub enum Internal {
     /// standing thread to be woken on it (see [`standing::Gathered`]).
     ChatsGathered,
     /// How the MCP servers of `mcp.json` stand now, for the window to be
-    /// told (see [`crate::mcp`]).
-    Mcp { rows: Vec<crate::mcp::Row> },
+    /// told (see [`crate::programs::mcp`]).
+    Mcp {
+        rows: Vec<crate::programs::mcp::Row>,
+    },
 }
 
 /// Names each event the main loop hears, for telemetry, in one place:
@@ -493,7 +501,7 @@ macro_rules! named {
     ($($event:ident $({ $($fields:tt)* })? => $name:literal,)*) => {
         impl Internal {
             /// What telemetry names it, a value of
-            /// [`crate::telemetry::instruments::EVENT`].
+            /// [`crate::host::telemetry::instruments::EVENT`].
             const fn name(&self) -> &'static str {
                 match self {
                     $(Self::$event $({ $($fields)* })? => $name,)*
@@ -1037,9 +1045,9 @@ pub struct Daemon {
     /// When coxd measures what Cox keeps on disk, for the telemetry.
     disk: disk::Measuring,
     /// What keeps the Mac from idle sleep while a chat is at work (see
-    /// [`crate::awake`]): nothing, unless coxd runs as a process of its
+    /// [`crate::host::awake`]): nothing, unless coxd runs as a process of its
     /// own.
-    awake: crate::awake::Awake,
+    awake: crate::host::awake::Awake,
     /// What the window was last told of the projects and chats.
     listed: Option<Listing>,
     /// The commands the window runs, by their numbers, with where their
@@ -1077,8 +1085,8 @@ pub struct Daemon {
     /// Whether the daemon is to stop.
     done: bool,
     /// When each of the human's schedules last ran (see
-    /// [`crate::schedule`]), read as the daemon first looks.
-    ran: Option<crate::schedule::Ran>,
+    /// [`crate::chats::schedule`]), read as the daemon first looks.
+    ran: Option<crate::chats::schedule::Ran>,
     /// The chat of the last run of each schedule, by the path of its
     /// file.
     scheduled: HashMap<String, u64>,
@@ -1178,12 +1186,12 @@ pub fn start(
     let (to, from_window) = unbounded_channel();
     let (stop, stopped) = oneshot::channel();
     let data = storage::kept_on_this_thread();
-    let trash = crate::trash::kept_on_this_thread();
+    let trash = crate::host::trash::kept_on_this_thread();
     let thread = std::thread::Builder::new()
         .name("daemon".to_owned())
         .spawn(move || {
             storage::keep_on_this_thread(data);
-            crate::trash::keep_on_this_thread(trash);
+            crate::host::trash::keep_on_this_thread(trash);
             let runtime = match tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
@@ -1218,7 +1226,7 @@ pub fn start(
 /// stand each time `rows` says they changed, for the window to be told,
 /// until either is gone.
 async fn tell_mcp(
-    mut rows: tokio::sync::watch::Receiver<Vec<crate::mcp::Row>>,
+    mut rows: tokio::sync::watch::Receiver<Vec<crate::programs::mcp::Row>>,
     internal: UnboundedSender<Internal>,
 ) {
     while rows.changed().await.is_ok() {
@@ -1293,7 +1301,7 @@ impl Daemon {
             turns_told: BTreeMap::new(),
             stock: stock::Stock::default(),
             disk: disk::Measuring::default(),
-            awake: crate::awake::Awake::off(),
+            awake: crate::host::awake::Awake::off(),
             listed: None,
             running: HashMap::new(),
             seeing: HashMap::new(),
@@ -2924,8 +2932,8 @@ impl Daemon {
         if index == 0 {
             return instructions;
         }
-        let wiki = project.folder.join(crate::wiki::PROJECT_WIKI);
-        let pages = crate::wiki::read(&wiki, crate::wiki::INDEX).ok();
+        let wiki = project.folder.join(crate::kept::wiki::PROJECT_WIKI);
+        let pages = crate::kept::wiki::read(&wiki, crate::kept::wiki::INDEX).ok();
         instructions
             .about(&project.name, project.about.as_deref())
             .wiki(&wiki, pages.as_deref())
@@ -3632,14 +3640,14 @@ impl Daemon {
                 let told = self
                     .listed
                     .as_ref()
-                    .map_or_default(crate::activity::Told::of);
+                    .map_or_default(crate::chats::activity::Told::of);
                 let now = told
                     .chats
                     .iter()
                     .filter(|chat| chat.working || chat.asking)
                     .filter_map(|chat| {
                         let entries = self.chat(chat.key)?.conversation().entries();
-                        let does = crate::commands::Chat::of(chat.key, entries).now();
+                        let does = crate::chats::commands::Chat::of(chat.key, entries).now();
                         Some((chat.key, does))
                     })
                     .collect();
@@ -3688,7 +3696,7 @@ impl Daemon {
                         .unwrap_or_default()
                         .owned(|chat| Some(chat.number())),
                     folder,
-                    logs: crate::storage::path(crate::storage::Kept::Logs),
+                    logs: crate::host::storage::path(crate::host::storage::Kept::Logs),
                 });
                 answer.send(staged).ok();
             }
@@ -3747,7 +3755,8 @@ impl Daemon {
                 // thread to be free.
                 self.wake_on_chats(Instant::now(), &now);
                 self.take_stock(Instant::now());
-                self.telemetry.take_in(&crate::telemetry::aside::ASIDE);
+                self.telemetry
+                    .take_in(&crate::host::telemetry::aside::ASIDE);
                 self.measure_disk(Instant::now());
             }
             Internal::ChatsGathered => self.wake_on_chats(Instant::now(), &jiff::Zoned::now()),
@@ -3770,7 +3779,7 @@ impl Daemon {
     /// each run, in the project of the folder it works in, or of Cox's
     /// own, on the trigger's text, sent in the human's place, its agent
     /// going on unasked with what the trigger allows (see
-    /// [`crate::schedule`]). One of the human's that says `by: standing`
+    /// [`crate::chats::schedule`]). One of the human's that says `by: standing`
     /// wakes the standing thread instead (see [`Self::wake_standing`]).
     fn run_schedules(&mut self, workflow: &Path, now: &jiff::Zoned) {
         // The first is Cox's own, in the home.
@@ -3782,17 +3791,17 @@ impl Daemon {
             .map(|project| project.folder.clone())
             .collect();
         let arranged = storage::path(storage::Kept::Triggers);
-        let scheduled = crate::trigger::scheduled(workflow, &home, &projects, arranged.as_deref());
+        let scheduled =
+            crate::chats::trigger::scheduled(workflow, &home, &projects, arranged.as_deref());
         if scheduled.is_empty() {
             if let Some(standing) = &mut self.standing {
                 standing.plan(None, Vec::new());
             }
             return;
         }
-        let mut ran = self
-            .ran
-            .take()
-            .unwrap_or_else(|| crate::schedule::Ran::read(storage::path(storage::Kept::Schedules)));
+        let mut ran = self.ran.take().unwrap_or_else(|| {
+            crate::chats::schedule::Ran::read(storage::path(storage::Kept::Schedules))
+        });
         let mut wakes = Vec::new();
         let mut waking = Vec::new();
         for (trigger, works) in scheduled {
@@ -3850,12 +3859,12 @@ impl Daemon {
             let store = Rc::clone(&self.store);
             if let Some(slot) = self.slot_mut(key) {
                 slot.name_as(
-                    &crate::schedule::chat_name(&trigger.name, now),
+                    &crate::chats::schedule::chat_name(&trigger.name, now),
                     Named::Human,
                     &store,
                 );
             }
-            let line = crate::schedule::line(&trigger.text, &trigger.name, now, last);
+            let line = crate::chats::schedule::line(&trigger.text, &trigger.name, now, last);
             if let Some(chat) = self.chat(key) {
                 chat.told(&line);
             }
@@ -3877,9 +3886,9 @@ impl Daemon {
     /// while the machine slept does.
     fn wake_standing(
         &mut self,
-        trigger: &crate::trigger::Trigger,
-        cron: &crate::schedule::Cron,
-        ran: &mut crate::schedule::Ran,
+        trigger: &crate::chats::trigger::Trigger,
+        cron: &crate::chats::schedule::Cron,
+        ran: &mut crate::chats::schedule::Ran,
         now: &jiff::Zoned,
     ) {
         let id = trigger.file.display().to_string();
@@ -4579,7 +4588,7 @@ impl Daemon {
             ChatRequest::WikiWritten { page } => {
                 if let Some(chat) = self.chat(key) {
                     chat.fire(
-                        &crate::trigger::On::WikiWritten {
+                        &crate::chats::trigger::On::WikiWritten {
                             pages: Some(vec![page.clone()]),
                         },
                         format!("The chat's agent wrote the page {page} of the wiki."),
@@ -5612,7 +5621,7 @@ impl Daemon {
         }
         if self.telemetry.traces() && turns != self.turns_told {
             self.turns_told.clone_from(&turns);
-            crate::telemetry::logs::LINES.within(turns);
+            crate::host::telemetry::logs::LINES.within(turns);
         }
         let known = || self.projects.iter().filter(|project| !project.deleted);
         // A gauge tells its last value for a project that went away until
@@ -5719,7 +5728,7 @@ impl Daemon {
                     archived: project.archived,
                     deleted: project.deleted,
                     about: project.about.clone(),
-                    ael: crate::ael::placement::Placement::of(&project.folder),
+                    ael: crate::map::ael::placement::Placement::of(&project.folder),
                     last: project.last.filter(|&key| self.slot(key).is_some()),
                 })
                 .collect(),

@@ -10,7 +10,7 @@ use std::rc::Rc;
 use super::{Workspace, handing};
 use crate::chat::region::{self, CancelRegion};
 use crate::chat::view::{ChatView, LayRegion};
-use coxd::theme::{ACCENT, BORDER_STRONG, FAINT, RAISED};
+use coxd::reading::theme::{ACCENT, BORDER_STRONG, FAINT, RAISED};
 
 /// The sheet over the window the human drags a region on: where the drag
 /// started, if it has, where the mouse is, and the chat the region is

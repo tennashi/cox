@@ -1,7 +1,7 @@
 //! What goes on in a folder, as the stage's Activity page shows it, at
 //! `cox://api/activity` (see [`crate::stage::plugins`]), put together by
 //! coxd's own code, which tells the same to the human's phone (see
-//! [`coxd::activity`]).
+//! [`coxd::chats::activity`]).
 //!
 //! The window tells this module how its chats stand as they change (see
 //! [`tell`]), since the stage's pages are served apart from it; the bar
@@ -14,7 +14,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-pub use coxd::activity::{Chat, Of, OfCommand, Open, Pull, Say, Told, dismiss};
+pub use coxd::chats::activity::{Chat, Of, OfCommand, Open, Pull, Say, Told, dismiss};
 use serde_json::Value;
 
 use crate::stage::commands;
@@ -54,7 +54,7 @@ pub fn home() -> Option<PathBuf> {
 /// `root` tells of, for the bar.
 #[must_use]
 pub fn waiting(root: &Path) -> usize {
-    coxd::activity::waiting(&now(), root)
+    coxd::chats::activity::waiting(&now(), root)
 }
 
 /// What goes on in the project of the folder `root`, as its stage's page
@@ -62,25 +62,25 @@ pub fn waiting(root: &Path) -> usize {
 /// ask, as the window told of their conversations.
 #[must_use]
 pub fn told(root: &Path) -> Value {
-    coxd::activity::told(&now(), root, &commands::now)
+    coxd::chats::activity::told(&now(), root, &commands::now)
 }
 
 /// The thread of the step `open` names, as JSON.
 #[must_use]
 pub fn thread(open: &Open) -> Value {
-    coxd::activity::thread(&now(), open)
+    coxd::chats::activity::thread(&now(), open)
 }
 
 /// The story of the chat `of` names, as JSON.
 #[must_use]
 pub fn timeline(of: &Of) -> Value {
-    coxd::activity::timeline(&now(), of)
+    coxd::chats::activity::timeline(&now(), of)
 }
 
 /// The command `of` names, as JSON, laid out to read.
 #[must_use]
 pub fn command(of: &OfCommand) -> Value {
-    coxd::activity::command(&now(), of)
+    coxd::chats::activity::command(&now(), of)
 }
 
 /// Where the lines the page has a chat sent go, to the window that
@@ -109,11 +109,11 @@ fn send(say: Option<Say>) {
 
 /// Has the window send the line `asked` on its step, as the JSON the page
 /// sent says, if the chat takes a line now and its plan has the step (see
-/// [`coxd::activity::say`]); and answers the step's thread to show, if
+/// [`coxd::chats::activity::say`]); and answers the step's thread to show, if
 /// the page named one.
 #[must_use]
 pub fn say(asked: &str) -> Option<Open> {
-    let (say, open) = coxd::activity::say(&now(), asked)?;
+    let (say, open) = coxd::chats::activity::say(&now(), asked)?;
     send(say);
     Some(open)
 }
@@ -121,18 +121,18 @@ pub fn say(asked: &str) -> Option<Open> {
 /// Has the window send the chat that opened the pull request `asked`
 /// names, as the JSON the page sent says, a line that asks it to fix its
 /// CI, as the human would, unless it is refused (see
-/// [`coxd::activity::fix`]).
+/// [`coxd::chats::activity::fix`]).
 pub fn fix(asked: &str) {
     if let Ok(asked) = serde_json::from_str(asked) {
-        send(coxd::activity::fix(&now(), &asked));
+        send(coxd::chats::activity::fix(&now(), &asked));
     }
 }
 
 /// Has the window send the chat `asked` names, as the JSON the page sent
 /// says, the line that has it go on from where its turn was cut off, as
-/// the human would, unless it is refused (see [`coxd::activity::resume`]).
+/// the human would, unless it is refused (see [`coxd::chats::activity::resume`]).
 pub fn resume(asked: &str) {
     if let Ok(asked) = serde_json::from_str(asked) {
-        send(coxd::activity::resume(&now(), &asked));
+        send(coxd::chats::activity::resume(&now(), &asked));
     }
 }

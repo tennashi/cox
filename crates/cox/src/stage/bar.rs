@@ -8,7 +8,7 @@
 //! files that did, while the stage is open.
 
 use crate::ui::depth::Stand as _;
-use coxd::theme::OVERLAY;
+use coxd::reading::theme::OVERLAY;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -27,8 +27,10 @@ use crate::ui::input::{LineInput, Submitted};
 use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
 use crate::vim::keymap::Follow;
-use coxd::terminal::Program;
-use coxd::theme::{ACCENT, ASKING, DIM, FAINT, FOREGROUND, HOVER, RAISED, SELECTED, SURFACE};
+use coxd::programs::terminal::Program;
+use coxd::reading::theme::{
+    ACCENT, ASKING, DIM, FAINT, FOREGROUND, HOVER, RAISED, SELECTED, SURFACE,
+};
 
 /// How tall a view's button is, and the +, and how round each is.
 const VIEW_HEIGHT: f32 = 28.;
@@ -105,7 +107,7 @@ struct Own {
 const OWN: [Own; 1] = [Own {
     name: "map",
     icon: Icon::Map,
-    any: |folder| !coxd::map::list(folder).is_empty() || coxd::contract::any(folder),
+    any: |folder| !coxd::map::list(folder).is_empty() || coxd::contracts::contract::any(folder),
 }];
 
 /// The pages of [`OWN`] the project in `folder` has files of.
@@ -129,8 +131,8 @@ fn shown_of(owned: &[&'static str], views: &[View]) -> Vec<&'static str> {
 /// its tab of what changed (see [`Stage::seen_on_changes`]).
 #[derive(Default)]
 struct Seen {
-    checkouts: Vec<coxd::repositories::Chosen>,
-    branches: Vec<coxd::repositories::ChosenBranch>,
+    checkouts: Vec<coxd::project::repositories::Chosen>,
+    branches: Vec<coxd::project::repositories::ChosenBranch>,
     /// The branch each repository is compared with, by its name, if the
     /// human chose one.
     compared: Vec<(Option<String>, Option<String>)>,
@@ -605,9 +607,9 @@ impl Stage {
 /// [`crate::checkouts`]), and counts the chats of the folder that wait
 /// for the human, now and then, while the stage is open, for the bar to show "Changes" only in a Git repository, or a
 /// project with one among its directories (see
-/// [`coxd::repositories::of`]), with the count of the files of all of
+/// [`coxd::project::repositories::of`]), with the count of the files of all of
 /// them, each in the checkout its tab of what changed shows (see
-/// [`coxd::repositories::count`]), "Map" only
+/// [`coxd::project::repositories::count`]), "Map" only
 /// for a project with one, and the count on "Activity".
 pub(super) fn count_changes(cx: &mut Context<Stage>) -> Task<()> {
     cx.spawn(async move |this, cx| {
@@ -636,7 +638,7 @@ pub(super) fn count_changes(cx: &mut Context<Stage>) -> Task<()> {
                                 .find(|(named, _)| named.as_deref() == name)?;
                             base.clone()
                         };
-                        let changed = coxd::repositories::count(
+                        let changed = coxd::project::repositories::count(
                             &cwd,
                             &seen.checkouts,
                             &seen.branches,

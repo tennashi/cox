@@ -32,7 +32,7 @@ use super::tree::{FileAt, Unchosen};
 use super::windows::Windows;
 use crate::ui::LinkClicked;
 use cox_browser::TargetId;
-use coxd::terminal::Program;
+use coxd::programs::terminal::Program;
 
 /// What a tab shows, whichever kind it is.
 pub trait Shows: Render + Focusable + 'static {

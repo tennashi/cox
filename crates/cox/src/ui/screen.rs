@@ -53,7 +53,7 @@ pub fn capture(bounds: Bounds<Pixels>, _scale: f32) -> Result<Vec<u8>, String> {
         f32::from(bounds.size.width),
         f32::from(bounds.size.height)
     );
-    let file = coxd::scratch::folder()
+    let file = coxd::host::scratch::folder()
         .map_err(|error| format!("cannot make the folder of this run: {error}"))?
         .join("screenshot.png");
     let ran = std::process::Command::new("screencapture")
@@ -289,7 +289,7 @@ pub fn window_number(window: &Window) -> Option<isize> {
 /// When the window cannot be captured.
 #[cfg(target_os = "macos")]
 pub fn capture_window(number: isize) -> Result<Vec<u8>, String> {
-    let file = coxd::scratch::folder()
+    let file = coxd::host::scratch::folder()
         .map_err(|error| format!("cannot make the folder of this run: {error}"))?
         .join("window.png");
     let ran = std::process::Command::new("screencapture")

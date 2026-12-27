@@ -1,4 +1,4 @@
-//! `check_contract`: the agent's way to [`crate::check`], which the
+//! `check_contract`: the agent's way to [`crate::contracts::check`], which the
 //! command line reaches as `cox --check`. It writes files of the
 //! project, and answers what the command line prints. What was checked is
 //! shown on the stage: one trace at the step of its verdict, where the
@@ -12,7 +12,9 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use super::ask;
 use crate::agent::mcp::ToolRequest;
-use crate::check::{Answer, Baseline, Given, MutationAsked, Outcome, Refused, TraceAsked};
+use crate::contracts::check::{
+    Answer, Baseline, Given, MutationAsked, Outcome, Refused, TraceAsked,
+};
 
 pub(super) const CHECK_CONTRACT: &str = "check_contract";
 /// The key of a mutation's result that lists what failed without the
@@ -257,7 +259,7 @@ fn mutation(contract: String, said: &Value) -> Result<MutationAsked, String> {
 /// want of one that fits.
 fn refused(why: &Refused) -> String {
     if why.of_binding() {
-        format!("{why}\n\n{}", crate::trace::BINDING)
+        format!("{why}\n\n{}", crate::contracts::trace::BINDING)
     } else {
         why.to_string()
     }
@@ -295,7 +297,7 @@ fn done(folder: &Path, asked: Asked) -> Result<(String, Shows), Refused> {
         step,
     };
     Ok(match asked {
-        Asked::Check(asked) => match crate::check::asked(folder, &asked)? {
+        Asked::Check(asked) => match crate::contracts::check::asked(folder, &asked)? {
             Answer::Run(run) => {
                 let shown = "the trace, with the check under its banner".to_owned();
                 (
@@ -313,16 +315,19 @@ fn done(folder: &Path, asked: Asked) -> Result<(String, Shows), Refused> {
             }
         },
         Asked::Model(contract) => {
-            let modelled = crate::check::model(folder, &contract)?;
+            let modelled = crate::contracts::check::model(folder, &contract)?;
             let breaks = modelled.shows();
             let shows = breaks.map(|trace| (show_trace(trace, None), format!("the trace {trace}")));
             (modelled.to_string(), shows)
         }
         Asked::TestHelper(contract, file) => {
-            let wrote = crate::check::test_helper(folder, &contract, &file)?;
+            let wrote = crate::contracts::check::test_helper(folder, &contract, &file)?;
             (format!("{wrote}\n"), None)
         }
-        Asked::Mutation(asked) => (crate::check::mutation(folder, &asked)?.to_string(), None),
+        Asked::Mutation(asked) => (
+            crate::contracts::check::mutation(folder, &asked)?.to_string(),
+            None,
+        ),
     })
 }
 

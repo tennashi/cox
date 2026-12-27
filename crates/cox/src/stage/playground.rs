@@ -31,9 +31,9 @@ use crate::stage::terminal::{Exited, Terminal};
 use crate::ui::button::{Kind, button};
 use crate::ui::input::LineInput;
 use crate::ui::snippet::{HANDED_LINES, Lang, Snippet};
-use coxd::storage::Kept;
-use coxd::terminal::{Program, Running};
-use coxd::theme::{BORDER, CODE_FONT, DIM};
+use coxd::host::storage::Kept;
+use coxd::programs::terminal::{Program, Running};
+use coxd::reading::theme::{BORDER, CODE_FONT, DIM};
 
 pub(crate) const KEY_CONTEXT: &str = "Playground";
 
@@ -93,7 +93,7 @@ impl Playground {
             editor.set_text_at(&snippet.source, 0, cx);
             editor
         });
-        let playgrounds = coxd::storage::path(Kept::Playgrounds)
+        let playgrounds = coxd::host::storage::path(Kept::Playgrounds)
             .unwrap_or_else(|| std::env::temp_dir().join("cox-playgrounds"));
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         Self {

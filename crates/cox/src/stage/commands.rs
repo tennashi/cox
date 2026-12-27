@@ -1,7 +1,7 @@
 //! What the agents of the chats run, as the window's pages read it: what
 //! each chat's agent does now, as the Activity page tells it on the
 //! chat's line (see [`now`]), read as coxd reads it for the phone's (see
-//! [`coxd::commands`]).
+//! [`coxd::chats::commands`]).
 //!
 //! The window tells this module of a chat's conversation as it changes
 //! (see [`tell`]), since the stage's pages are served apart from it.
@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-pub use coxd::commands::{Chat, Now, called};
+pub use coxd::chats::commands::{Chat, Now, called};
 
 /// What the window told, by chat.
 static TOLD: Mutex<BTreeMap<u64, Chat>> = Mutex::new(BTreeMap::new());

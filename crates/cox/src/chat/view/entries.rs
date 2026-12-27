@@ -14,7 +14,7 @@
 //! under them, until the human opens the whole of it.
 
 use crate::ui::depth::{self, Stand as _};
-use coxd::theme::{CONTROL, PRIMARY_EDGE};
+use coxd::reading::theme::{CONTROL, PRIMARY_EDGE};
 use gpui::rgba;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -30,11 +30,11 @@ use crate::ui::ellipsis::ellipsis;
 use crate::ui::markdown;
 use crate::ui::text::Writer;
 use crate::vim::hints::Hinted as _;
-use coxd::chat::conversation::{
+use coxd::chats::chat::conversation::{
     self, Answer, Attachment, Check, CheckState, Content, Entry, LoginOption, Picked, Proposal,
     Proposed, Question, QuestionAnswer, Report, Stands, State, Step, StepState, ToolCallResult,
 };
-use coxd::theme::{
+use coxd::reading::theme::{
     ACCENT, ACCENT_GROUND, ADDED_GROUND, ASKING, ASKING_BUTTON, ASKING_EDGE, ASKING_GROUND, BORDER,
     BORDER_STRONG, BUTTON, BUTTON_HOVER, CODE_FONT, DIM, DISABLED, FAILED, FAILED_GROUND,
     FAILED_MARK, FAINT, FOREGROUND, GROUND, HOVER, LINK, OFFERING_BUTTON, OFFERING_EDGE,
@@ -1824,7 +1824,7 @@ const ANSWERED_ICON: f32 = 16.;
 /// The icon kept as `file`, as the rail draws a project's, rounded,
 /// `size` points square.
 fn icon_of(file: &str, size: f32) -> Option<AnyElement> {
-    let (path, _) = coxd::media::kept(file)?;
+    let (path, _) = coxd::kept::media::kept(file)?;
     Some(
         gpui::img(path)
             .size(px(size))
@@ -2240,7 +2240,7 @@ fn render_media(
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
     let link = format!("cox://api/media/{file}");
-    let shown = match (kind, coxd::media::kept(file)) {
+    let shown = match (kind, coxd::kept::media::kept(file)) {
         (MediaKind::Image, Some((path, _))) => div()
             .max_w_full()
             .child(
@@ -2603,7 +2603,7 @@ fn render_thumbnail(
     cx: &mut Context<ChatView>,
 ) -> AnyElement {
     let link = format!("cox://api/media/{file}");
-    let shown = match (kind, coxd::media::kept(file)) {
+    let shown = match (kind, coxd::kept::media::kept(file)) {
         (MediaKind::Image, Some((path, _))) => gpui::img(path)
             .size(px(THUMBNAIL))
             .object_fit(gpui::ObjectFit::Cover)
@@ -3065,7 +3065,7 @@ pub(super) fn handed_shown(
     let kept = attachment
         .picture
         .as_ref()
-        .and_then(|picture| Some((picture, coxd::media::block_of(picture)?.0)));
+        .and_then(|picture| Some((picture, coxd::kept::media::block_of(picture)?.0)));
     let Some((picture, path)) = kept else {
         return attachment_chip(id, attachment);
     };

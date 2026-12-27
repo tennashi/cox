@@ -3,23 +3,23 @@
 //! of the one chosen there (see [`registry`](super::registry)).
 //!
 //! Whether Cox offers an agent is its switch, which `settings.json`
-//! keeps (see [`coxd::agents::set_agent_off`]); the agent a new chat
+//! keeps (see [`coxd::programs::agents::set_agent_off`]); the agent a new chat
 //! talks to stays on. Under it, `Set default` names the agent a new chat
 //! talks to when the command line names none, and `Pin` the one the
 //! chats of subagents talk to, which is the agent of the chat that runs
 //! them until one is pinned; both turn the agent on.
 //!
 //! `BINARY` lists the programs of the agent on this machine (see
-//! [`coxd::agents::Agents::binary`]), and a click on one has it run from
-//! then on (see [`coxd::binaries::choose`]).
+//! [`coxd::programs::agents::Agents::binary`]), and a click on one has it run from
+//! then on (see [`coxd::programs::binaries::choose`]).
 //!
 //! `Override` holds what the human writes of an agent by hand: for one of
 //! theirs, its name and its command on one line, as a shell takes it (see
-//! [`coxd::agents::line`]), which Enter keeps, as the keyboard leaving
+//! [`coxd::programs::agents::line`]), which Enter keeps, as the keyboard leaving
 //! them does; for one of the registry, a command to run in its place,
 //! which lists it in `agents.json` under the registry's name. "Test"
 //! starts the agent and asks it to open a session (see
-//! [`coxd::agents::check`]), and "Remove" takes one of the human's out of
+//! [`coxd::programs::agents::check`]), and "Remove" takes one of the human's out of
 //! `agents.json`. `Custom…` adds one of their own.
 //!
 //! The files stay what Cox goes by: what the section keeps it writes to
@@ -40,12 +40,12 @@ use crate::settings::window::AppAgents;
 use crate::ui::button::Kind;
 use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::vim::hints::Hinted as _;
-use coxd::agents::check::{self, Checked};
-use coxd::agents::line;
-use coxd::agents::listing::{Listed, Listing};
-use coxd::agents::{Agents, Known};
-use coxd::binaries::{self, Binary, Choice};
-use coxd::theme::{ACCENT, ASKING, DIM, DISABLED, FAILED, FAINT};
+use coxd::programs::agents::check::{self, Checked};
+use coxd::programs::agents::line;
+use coxd::programs::agents::listing::{Listed, Listing};
+use coxd::programs::agents::{Agents, Known};
+use coxd::programs::binaries::{self, Binary, Choice};
+use coxd::reading::theme::{ACCENT, ASKING, DIM, DISABLED, FAILED, FAINT};
 
 /// What the chats of subagents talk to while the settings name no agent
 /// for them.
@@ -177,7 +177,7 @@ impl AgentsSection {
     pub fn reread(&mut self, cx: &mut Context<Self>) {
         self.default = coxd::settings::agent();
         self.for_subagents = coxd::settings::subagent_agent();
-        self.off = coxd::agents::agents_off();
+        self.off = coxd::programs::agents::agents_off();
         match Listing::read() {
             Ok(listing) => {
                 self.unreadable = None;
@@ -290,7 +290,7 @@ impl AgentsSection {
     /// what it sets of the environment, which may be a secret.
     fn sub(&self, known: &Known) -> String {
         if known.listed {
-            return coxd::agents::REGISTRY_GROUP.to_owned();
+            return coxd::programs::agents::REGISTRY_GROUP.to_owned();
         }
         let written = self.written(&known.id).map(|listed| &listed.command);
         let command: Vec<String> = written
@@ -447,8 +447,8 @@ impl AgentsSection {
         }
         let moved = (|| {
             if self.off.contains(was) {
-                coxd::agents::set_agent_off(was, false)?;
-                coxd::agents::set_agent_off(name, true)?;
+                coxd::programs::agents::set_agent_off(was, false)?;
+                coxd::programs::agents::set_agent_off(name, true)?;
             }
             if let Some(choice) = binaries::chosen(binaries::Kind::Agent, was) {
                 binaries::choose(binaries::Kind::Agent, name, Some(&choice))?;
@@ -460,7 +460,7 @@ impl AgentsSection {
             tracing::error!("what the settings say of {was} is not said of {name}: {error:#}");
             self.failed = Some(format!("Cox cannot keep it: {error:#}"));
         }
-        self.off = coxd::agents::agents_off();
+        self.off = coxd::programs::agents::agents_off();
     }
 
     /// Names `name` in `settings.json` as the agent a new chat talks to
@@ -497,12 +497,12 @@ impl AgentsSection {
     /// Turns the agent kept as `key` on, or off, keeping it, and whether
     /// it is kept.
     fn turn(&mut self, key: &str, on: bool) -> bool {
-        let turned = coxd::agents::set_agent_off(key, !on);
+        let turned = coxd::programs::agents::set_agent_off(key, !on);
         self.failed = turned.as_ref().err().map(|error| {
             tracing::error!("whether the agent {key} is on is not kept: {error:#}");
             format!("Cox cannot keep it: {error:#}")
         });
-        self.off = coxd::agents::agents_off();
+        self.off = coxd::programs::agents::agents_off();
         turned.is_ok()
     }
 
@@ -577,7 +577,7 @@ impl AgentsSection {
             Ok(listing) if !known.listed => listing.with_env(&known.id, command),
             _ => command,
         };
-        let cwd = match coxd::scratch::folder().map(|folder| folder.join("agent-test")) {
+        let cwd = match coxd::host::scratch::folder().map(|folder| folder.join("agent-test")) {
             Ok(cwd) => cwd,
             Err(error) => return self.tell(error.to_string(), FAILED, cx),
         };

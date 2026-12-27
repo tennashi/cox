@@ -19,9 +19,9 @@ use crate::chat::view::ChatView;
 use crate::ui::ellipsis::ellipsis;
 use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
-use coxd::chat::conversation::State;
-use coxd::needs::{Needs, Stands, ci_failed};
-use coxd::theme::{ASKING, BUTTON, BUTTON_HOVER, DIM, FAINT, FOREGROUND, GAP};
+use coxd::chats::chat::conversation::State;
+use coxd::chats::needs::{Needs, Stands, ci_failed};
+use coxd::reading::theme::{ASKING, BUTTON, BUTTON_HOVER, DIM, FAINT, FOREGROUND, GAP};
 
 actions!(
     waits,
@@ -64,7 +64,7 @@ impl Chat {
     /// Why its last turn was cut off, as the Activity says it, if it was.
     fn cut_off_says(&self) -> Option<String> {
         let end = self.cut_off.as_ref()?;
-        let says = coxd::activity::cut_off_says(end.how, end.why.as_deref());
+        let says = coxd::chats::activity::cut_off_says(end.how, end.why.as_deref());
         Some(format!("Cut off: {says}"))
     }
 

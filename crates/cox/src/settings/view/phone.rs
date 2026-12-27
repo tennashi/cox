@@ -34,7 +34,7 @@ use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::ui::switch::switch;
 use crate::vim::hints::Hinted as _;
 use coxd::daemon::phone::{PORT, Pairing, Said, keep_how, keep_on, paired, pairing, said};
-use coxd::theme::{ASKING, BORDER, CODE, FAILED, FAINT, PANE};
+use coxd::reading::theme::{ASKING, BORDER, CODE, FAILED, FAINT, PANE};
 
 /// How wide the code is drawn, its quiet edge too.
 const CODE_SIZE: f32 = 184.;
@@ -524,10 +524,10 @@ impl PhoneSection {
     /// What is under Override: whether the tailnet hands the page out,
     /// and the port it is served on.
     fn render_override(&self, words: &mut Part, window: &Window, cx: &mut Context<Self>) -> Div {
-        let tailscale = self
-            .said
-            .as_ref()
-            .map_or_else(|_| coxd::storage::installed(), |said| said.config.tailscale);
+        let tailscale = self.said.as_ref().map_or_else(
+            |_| coxd::host::storage::installed(),
+            |said| said.config.tailscale,
+        );
         let focused = self.port.focus_handle(cx).is_focused(window);
         form::rows()
             .child(form::row(

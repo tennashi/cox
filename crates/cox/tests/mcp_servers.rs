@@ -17,8 +17,8 @@ use std::path::PathBuf;
 
 use cox::settings::view::SettingsView;
 use cox::workspace::Workspace;
-use coxd::mcp::Mcp;
-use coxd::paths::shortened;
+use coxd::host::paths::shortened;
+use coxd::programs::mcp::Mcp;
 use coxd::testing::mcp::{Like, Provider, Registers};
 use fake_daemon::{FakeStages, Fakes, Kept, settle_until, settled};
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
@@ -68,7 +68,7 @@ fn machine() -> PathBuf {
     let own = scratch::made("mcp-machine");
     let home = own.join("home");
     std::fs::create_dir_all(home.join("bin")).unwrap();
-    coxd::tools::look_on_this_thread(Some(coxd::tools::Around {
+    coxd::programs::tools::look_on_this_thread(Some(coxd::programs::tools::Around {
         path: Some(home.join("bin").into_os_string()),
         home: Some(home.clone()),
         root: own.join("root"),
@@ -554,7 +554,7 @@ async fn a_server_is_connected_as_a_client_cox_registers_itself_as(cx: &mut Test
 
     // What is no address a provider redirects to is said, and not sent.
     let wrong = "https://example.com/back?nothing=here";
-    let why = coxd::mcp::reads_as_redirected(wrong).unwrap_err();
+    let why = coxd::programs::mcp::reads_as_redirected(wrong).unwrap_err();
     fill(cx, &workspace, "mcp-pasted", wrong);
     let told = said(cx, &settings).pop().unwrap();
     assert_eq!(told, format!("MCP server told: {why}"));
@@ -619,7 +619,7 @@ fn editing_mcp_json_shows_in_the_open_settings(cx: &mut TestAppContext) {
     let window = cx
         .update(|window, _| window.window_handle().downcast::<Workspace>())
         .expect("the window shows a workspace");
-    let agents = coxd::agents::Agents::new(Vec::new(), Vec::new(), Vec::new());
+    let agents = coxd::programs::agents::Agents::new(Vec::new(), Vec::new(), Vec::new());
     cx.update(|_, cx| cox::settings::window::follow(window, agents, cx));
     cx.run_until_parked();
 

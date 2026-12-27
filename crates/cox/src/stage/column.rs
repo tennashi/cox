@@ -33,7 +33,7 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::tip;
 use crate::vim::hints::{self, Hinted as _};
 use crate::widths;
-use coxd::theme::{
+use coxd::reading::theme::{
     BORDER, BUTTON_HOVER, CODE_FONT, DIM, FAINT, FOREGROUND, HOVER, SELECTED, chat_color,
 };
 

@@ -13,7 +13,7 @@ use super::words::Words;
 use crate::login_item::{self, State};
 use crate::ui::switch::switch;
 use crate::vim::hints::Hinted as _;
-use coxd::theme::{ASKING, FAILED, FAINT};
+use coxd::reading::theme::{ASKING, FAILED, FAINT};
 
 /// Whether coxd starts at login, to change.
 pub struct LoginSection {

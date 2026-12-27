@@ -10,7 +10,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::agents::check;
+use crate::programs::agents::check;
 
 /// What names the folders whose configs mise trusts, with `:` between
 /// them.
@@ -42,7 +42,7 @@ fn found(program: &str, path: Option<&OsStr>) -> Option<PathBuf> {
 /// Whether `mise` trusts the config of `checkout`, as it says itself,
 /// with `home` for the `~` it writes.
 fn trusts(mise: &Path, checkout: &Path, home: Option<&Path>) -> bool {
-    let shown = crate::process::output(
+    let shown = crate::programs::process::output(
         Command::new(mise)
             .args(["trust", "--show"])
             .current_dir(checkout)

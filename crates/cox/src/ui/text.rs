@@ -35,7 +35,7 @@ use crate::ui::snippet::Snippet;
 use crate::vim::hints::Hinted as _;
 use crate::vim::keymap::Selects;
 use crate::vim::search::{self, Direction};
-use coxd::theme::{
+use coxd::reading::theme::{
     ACCENT, BORDER, BORDER_STRONG, BUTTON, BUTTON_HOVER, CODE, CODE_FONT, DIM, FAILED, LINK,
     RAISED, SELECTION,
 };

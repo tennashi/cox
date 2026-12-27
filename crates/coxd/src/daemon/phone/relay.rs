@@ -1,6 +1,6 @@
 //! The relay: how the phone reaches what is served on the Mac's own
 //! address, as the web app the human works on, `http://localhost:5173`,
-//! or a page Cox hosts (see [`crate::hosting`]), open on a stage, each
+//! or a page Cox hosts (see [`crate::host::hosting`]), open on a stage, each
 //! at the same port of the Mac's name in the tailnet,
 //! `https://<name>:5173`.
 //!

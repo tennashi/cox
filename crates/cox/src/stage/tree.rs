@@ -20,7 +20,7 @@
 //! at once, for as long as Cox runs.
 //!
 //! A project's folder is not where its files are: they are in its
-//! directories, each a repository (see [`coxd::repositories`]). The tree
+//! directories, each a repository (see [`coxd::project::repositories`]). The tree
 //! of such a folder shows one of them at a time, in one of its checkouts,
 //! which the human chooses above it, as the tab of what changed chooses
 //! (see [`crate::stage::chooser`]): the directories by their names, and,
@@ -29,7 +29,7 @@
 //! its branch, then its branches no checkout has. The files of such a
 //! branch are not on disk: the tree lists them from Git, read-only, as
 //! they are at the commit the branch is at, and lists them again as the
-//! branch moves (see [`coxd::tree`]). A file chosen there opens on a tab of
+//! branch moves (see [`coxd::project::tree`]). A file chosen there opens on a tab of
 //! code of its own, which says the branch (see [`FileAt`]). As the
 //! branch is gone, or a checkout has it, the tree shows that checkout,
 //! or else the directory's own. At first the tree shows the first directory,
@@ -53,8 +53,8 @@ use std::time::Duration;
 use cox_core::tabs::{KeptTab, OnBranch};
 use cox_editor::files::Listed;
 use cox_git::changes::How;
-use coxd::repositories::{self, Checkout};
-use coxd::tree::{self as root, Choice, Directory, canonical, directories_of, root_at};
+use coxd::project::repositories::{self, Checkout};
+use coxd::project::tree::{self as root, Choice, Directory, canonical, directories_of, root_at};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight,
     Global, ScrollHandle, Stateful, Task, Window, div, prelude::*, px, rgb,
@@ -69,11 +69,11 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
 use crate::vim::{Close, Move, Open};
-use coxd::theme::{
+pub use coxd::project::tree::Root;
+use coxd::reading::theme::{
     ACCENT, ACCENT_GROUND, BORDER, BUTTON_HOVER, DIM, DISABLED, FAILED, FAINT, FOREGROUND, HOVER,
     SURFACE, chat_color,
 };
-pub use coxd::tree::Root;
 
 pub(crate) const KEY_CONTEXT: &str = "Tree";
 
@@ -1202,7 +1202,7 @@ fn look_at(root: Root, at: Option<&str>, folders: Vec<PathBuf>) -> Looked {
         })
         .collect();
     let hows = match &root {
-        Root::Folder(folder) => coxd::repositories::hows(folder),
+        Root::Folder(folder) => coxd::project::repositories::hows(folder),
         Root::Branch(_) => HashMap::new(),
     };
     Looked {

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use cox_core::list::List;
 use cox_core::store::{ProjectId, ResolvedBy};
-use coxd::chat::conversation::State;
+use coxd::chats::chat::conversation::State;
 use coxd::daemon::wire::{ChatRow, ProjectPull, ProjectRow};
 use coxd::placement::Placement;
 use gpui::{App, Entity, Image};
@@ -144,7 +144,7 @@ impl Roster {
 
 impl Roster {
     /// Counts on the app's icon the chats that need the human (see
-    /// [`coxd::needs`]), and tells the stages' pages how the chats stand
+    /// [`coxd::chats::needs`]), and tells the stages' pages how the chats stand
     /// (see [`crate::stage::activity`]).
     pub(super) fn badge(&mut self, cx: &App) {
         crate::stage::activity::tell(crate::stage::activity::Told {
@@ -305,14 +305,14 @@ impl Roster {
     /// Where `chat` works, as its view shows it: the folder of its
     /// worktree, or another it was set up to work in, or the folder of its project it keeps to, or its
     /// project's; and its project's while Cox has taken away the worktree
-    /// it works in (see [`coxd::worktrees::taken_away`]).
+    /// it works in (see [`coxd::project::worktrees::taken_away`]).
     pub(super) fn cwd_of(&self, chat: &Chat) -> PathBuf {
         let project = &self.projects[chat.project].folder;
         chat.setup
             .as_ref()
             .and_then(|setup| setup.folder.clone())
             .or_else(|| chat.folder.clone())
-            .filter(|cwd| !coxd::worktrees::taken_away(cwd))
+            .filter(|cwd| !coxd::project::worktrees::taken_away(cwd))
             .unwrap_or_else(|| project.clone())
     }
 

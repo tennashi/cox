@@ -1,6 +1,6 @@
 //! The tabs of the Mac's stages that the human has passed on to their
 //! phone: a page served on the Mac's own address, as a web app being made
-//! is, or one Cox hosts (see [`crate::hosting`]), which the stage shows
+//! is, or one Cox hosts (see [`crate::host::hosting`]), which the stage shows
 //! the phone as a picture alone until the human turns its tab on, in the
 //! phone's list of the stage's tabs, to touch it there. The human's
 //! paired phone alone reaches it, through the relay.

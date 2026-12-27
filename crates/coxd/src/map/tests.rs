@@ -2,7 +2,7 @@
 //! counts its runs, writes the index rust-analyzer wrote of a small crate
 //! `shop` (see `cox_editor::scip`), and waits or fails as the test says.
 //! The map is the one the shop's `.ael/` declares (see
-//! [`crate::ael::tests::Shop`]), whose component `orders` owns the
+//! [`crate::map::ael::tests::Shop`]), whose component `orders` owns the
 //! crate's code.
 
 use std::path::{Path, PathBuf};
@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use super::cache::Key;
 use super::indexers::{Indexer, Program};
 use super::*;
-use crate::ael::tests::{Shop, inspected_with};
+use crate::map::ael::tests::{Shop, inspected_with};
 use crate::testing::{TempDir, run_git, waits};
 
 /// The shop's map, as its project names it.
@@ -799,8 +799,8 @@ fn what_changed_in_a_library_falls_on_it_and_once_on_each_box_around_each_that_h
         "apps/core/src/slips/queue.ts",
     ]
     .map(str::to_owned);
-    let bundle = crate::ael::tests::library::Kitted::new(true).bundle();
-    let map = crate::ael::map::generated(&bundle, &files, &crate::ael::Shown::default());
+    let bundle = crate::map::ael::tests::library::Kitted::new(true).bundle();
+    let map = crate::map::ael::map::generated(&bundle, &files, &crate::map::ael::Shown::default());
     let lines = BTreeMap::from([(files[0].clone(), (3, 1)), (files[1].clone(), (1, 0))]);
     let changed = changed(&map, &lines);
     let on: Vec<&str> = changed.keys().map(String::as_str).collect();
@@ -818,10 +818,10 @@ fn what_changed_in_a_library_falls_on_it_and_once_on_each_box_around_each_that_h
 #[test]
 fn a_line_the_specification_says_anew_is_another_map_to_draw() {
     let bundle = |inspected: &str| {
-        crate::ael::read::Bundle::of(inspected, r#"{ "diagnostics": [] }"#, None).unwrap()
+        crate::map::ael::read::Bundle::of(inspected, r#"{ "diagnostics": [] }"#, None).unwrap()
     };
     let before = bundle(&inspected_with(|_, _| {}));
-    let lines = crate::ael::structure::declared(&before);
+    let lines = crate::map::ael::structure::declared(&before);
     let ids = || before.components.keys().map(String::as_str);
     let apart = |from: &str, to: &str| {
         let siblings = before.components[from].parent == before.components[to].parent;
@@ -842,7 +842,7 @@ fn a_line_the_specification_says_anew_is_another_map_to_draw() {
         }
     }));
     // The same map, as of a `uses` that goes by a boundary drawn already.
-    let map = crate::ael::map::generated(&before, &[], &crate::ael::Shown::default());
+    let map = crate::map::ael::map::generated(&before, &[], &crate::map::ael::Shown::default());
     assert_ne!(
         declared_sum(&before, &map, &[]),
         declared_sum(&after, &map, &[])

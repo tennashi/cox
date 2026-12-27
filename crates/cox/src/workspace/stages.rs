@@ -22,7 +22,7 @@ use crate::stage::owners::ShowChat;
 use crate::ui::{card, keys_edge};
 use crate::vim::Region;
 use coxd::agent::mcp::ToolRequest;
-use coxd::chat::conversation::State;
+use coxd::chats::chat::conversation::State;
 use coxd::daemon::Link;
 use coxd::daemon::wire::{FromDaemon, ProjectRow, StageAsk, ToDaemon, Unlooked};
 

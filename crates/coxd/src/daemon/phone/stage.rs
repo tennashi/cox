@@ -50,9 +50,9 @@ use super::{
 };
 use crate::daemon::wire::{Looked, Unlooked, View};
 use crate::daemon::{Glance, Internal};
-use crate::logs::flow;
-use crate::repositories::{MOST_OF_A_FILE, read_on_branch};
-use crate::tree::{self, Choice};
+use crate::host::logs::flow;
+use crate::project::repositories::{MOST_OF_A_FILE, read_on_branch};
+use crate::project::tree::{self, Choice};
 
 /// The most of a file's text the phone is told, in bytes, whatever its
 /// lines: a file of one long line is cut too.
@@ -680,7 +680,7 @@ mod tests {
     use super::super::tests::{ask, served, served_relaying};
     use super::*;
     use crate::daemon::{Internal, WhoseFolder};
-    use crate::telemetry::Telemetry;
+    use crate::host::telemetry::Telemetry;
     use crate::testing::TempDir;
 
     const COOKIE: &str = "Cookie: cox_phone=secret\r\n";

@@ -22,7 +22,7 @@
 //! keeping of the human's habits holds to as well (see
 //! [`super::habits`]).
 //!
-//! [`Conversation::ask`]: crate::chat::conversation::Conversation::ask
+//! [`Conversation::ask`]: crate::chats::chat::conversation::Conversation::ask
 
 use std::fmt::Write as _;
 

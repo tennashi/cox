@@ -13,13 +13,13 @@ use crate::chat::view::ChatView;
 use crate::float::queue::Answered;
 use crate::ui::translation::Shown;
 use crate::workspace::{Chat, Gives, Workspace};
-use coxd::chat::bubbles::Row;
-use coxd::chat::conversation::{
+use coxd::chats::chat::bubbles::Row;
+use coxd::chats::chat::conversation::{
     Answer, Attachment, Check, CheckState, Content, Entry, Proposal, Proposed, State, Step,
     StepState, ToolCallResult,
 };
+use coxd::chats::needs::Needs;
 use coxd::daemon::wire::Pill;
-use coxd::needs::Needs;
 
 /// The most of a reply, a thought or a note the state tells; the rest is
 /// counted.
@@ -43,10 +43,10 @@ pub fn describe(
         std::process::id(),
         std::env::current_dir().map_or_else(|_| "?".to_owned(), |cwd| cwd.display().to_string())
     );
-    if let Some(data) = coxd::storage::root() {
+    if let Some(data) = coxd::host::storage::root() {
         let _ = writeln!(told, "It keeps what lasts in {}", data.display());
     }
-    match coxd::logs::file() {
+    match coxd::host::logs::file() {
         Some(file) => {
             let _ = writeln!(told, "This run is kept in {}", file.display());
         }
@@ -649,7 +649,7 @@ fn tell(told: &mut String, chat: &Chat, workspace: &Workspace, cx: &App) {
 
 /// The lines the human sent that the agent of `conversation` was not
 /// given yet, if any waits.
-fn unread(told: &mut String, conversation: &coxd::chat::conversation::Conversation) {
+fn unread(told: &mut String, conversation: &coxd::chats::chat::conversation::Conversation) {
     let unread = conversation.unread();
     if unread.is_empty() {
         return;
@@ -804,7 +804,7 @@ fn describe_attached(attached: &[Attachment]) -> String {
                     ", a picture {width}×{height} {}",
                     picture.format().mime()
                 );
-                let bytes = coxd::media::block_of(picture)
+                let bytes = coxd::kept::media::block_of(picture)
                     .and_then(|(path, _)| std::fs::metadata(path).ok())
                     .map(|copy| copy.len());
                 if let Some(bytes) = bytes {

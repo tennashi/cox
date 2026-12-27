@@ -18,9 +18,9 @@ use std::time::Instant;
 
 use cox_editor::lsp::servers::{Server, Servers};
 
-use crate::agents::check;
-use crate::agents::download;
-use crate::storage::Kept;
+use crate::host::storage::Kept;
+use crate::programs::agents::check;
+use crate::programs::agents::download;
 
 /// An indexer, and what says its language is in a repository.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -471,7 +471,7 @@ pub fn find(
             version: version.clone(),
         }),
         Program::Server(name) => {
-            let user = crate::storage::path(Kept::Servers);
+            let user = crate::host::storage::path(Kept::Servers);
             let (servers, _) = Servers::of_project(user.as_deref(), root);
             let server = servers
                 .all()
@@ -557,14 +557,14 @@ fn version_of(program: &PathBuf) -> String {
 
 /// The first line `program` says to `--version`, or `unknown`.
 fn asked_version(program: &PathBuf) -> String {
-    let said = crate::process::run_with_deadline(
+    let said = crate::programs::process::run_with_deadline(
         std::process::Command::new(program).arg("--version"),
         None,
         std::time::Duration::from_secs(10),
         |_| {},
     );
     said.ok()
-        .filter(crate::process::Output::success)
+        .filter(crate::programs::process::Output::success)
         .and_then(|said| {
             String::from_utf8_lossy(&said.stdout)
                 .lines()

@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use coxd::telemetry::{Histogram, Telemetry};
+use coxd::host::telemetry::{Histogram, Telemetry};
 use gpui::App;
 
 /// How often the window's thread is looked at.
@@ -67,7 +67,8 @@ pub struct Busy {
 /// thread of its own watches for the thread stuck.
 pub fn watch(cx: &mut App) {
     let telemetry = crate::telemetry::window();
-    if let (Some(directory), Some(run)) = (coxd::logs::directory(), coxd::logs::file()) {
+    if let (Some(directory), Some(run)) = (coxd::host::logs::directory(), coxd::host::logs::file())
+    {
         crate::hang::watch(directory, run, telemetry.clone());
     }
     #[cfg(debug_assertions)]
@@ -154,7 +155,7 @@ pub fn seen(over: Duration) -> Vec<Busy> {
 
 #[cfg(test)]
 mod tests {
-    use coxd::telemetry::testing::Collector;
+    use coxd::host::telemetry::testing::Collector;
 
     use super::*;
     use crate::telemetry::testing::sent;

@@ -23,8 +23,8 @@ use cox::stage::tree::{Chosen, Tree};
 use cox::vim::Mode;
 use cox::vim::keymap::Follow;
 use cox::workspace::Workspace;
-use coxd::chat::conversation::{Entry, State};
-use coxd::terminal::{Program, Running};
+use coxd::chats::chat::conversation::{Entry, State};
+use coxd::programs::terminal::{Program, Running};
 use gpui::{
     Entity, EntityInputHandler as _, Focusable as _, ScrollDelta, ScrollWheelEvent, TestAppContext,
     TouchPhase, VisualTestContext, px,
@@ -1066,7 +1066,7 @@ fn switch_on_the_settings(cx: &mut VisualTestContext, workspace: &Entity<Workspa
 }
 
 fn kept_vim() -> Option<serde_json::Value> {
-    let file = coxd::storage::path(coxd::storage::Kept::Settings).unwrap();
+    let file = coxd::host::storage::path(coxd::host::storage::Kept::Settings).unwrap();
     let text = std::fs::read_to_string(file).unwrap_or_default();
     serde_json::from_str::<serde_json::Value>(&text)
         .ok()

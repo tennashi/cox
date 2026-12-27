@@ -275,7 +275,7 @@ impl Wikis {
     fn open(name: &str) -> Self {
         let data = scratch::data();
         // A page is read by the `cox` built, as the tools' server runs it.
-        coxd::raw::page::read_with(PathBuf::from(env!("CARGO_BIN_EXE_cox")));
+        coxd::kept::raw::page::read_with(PathBuf::from(env!("CARGO_BIN_EXE_cox")));
         let home = std::fs::canonicalize(&data).unwrap().join("home");
         std::fs::write(
             data.join("settings.json"),

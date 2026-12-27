@@ -40,7 +40,7 @@
 //!
 //! A call of a tool of a server of `mcp.json` the policy says nothing
 //! of: the agent's side then allows it when the server's `allow` there
-//! has a pattern for the tool's name (see [`crate::mcp::Allows`]), so a
+//! has a pattern for the tool's name (see [`crate::programs::mcp::Allows`]), so a
 //! pattern in `reject` wins over that too.
 
 use std::path::{Component, Path, PathBuf};
@@ -95,7 +95,7 @@ pub struct Setup {
     pub policy: Policy,
     /// The folder the agent works in, in place of the project's, when the
     /// chat works in one of its own, as a worktree Cox made for it (see
-    /// [`crate::worktrees`]).
+    /// [`crate::project::worktrees`]).
     pub folder: Option<PathBuf>,
 }
 
@@ -425,7 +425,7 @@ fn kinded(pattern: &str) -> Option<(ToolKind, &str)> {
 
 /// The flags that make a command run another program or write a file, as
 /// far as Cox knows, by the words the command starts with, for the
-/// commands a judge's agent may run (see [`crate::chat::judge::ALLOWED`]).
+/// commands a judge's agent may run (see [`crate::chats::chat::judge::ALLOWED`]).
 const RUNS_OR_WRITES: &[(&[&str], &[&str])] = &[
     (
         &["find"],

@@ -22,7 +22,7 @@ use crate::stage::look::{Tellings, Tells};
 use crate::stage::tab::Shows;
 use crate::ui::button::{Kind, button};
 use crate::vim::hints::Hinted as _;
-use coxd::theme::{ASKING, DIM, FAILED, FAINT, FOREGROUND};
+use coxd::reading::theme::{ASKING, DIM, FAILED, FAINT, FOREGROUND};
 
 pub(crate) const KEY_CONTEXT: &str = "Windows";
 
