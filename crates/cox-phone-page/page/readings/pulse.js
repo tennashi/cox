@@ -9,6 +9,37 @@
 // thread wakes on a chat's report a moment after the chat stopped.
 const WAKE_AFTER = 120e3;
 
+// How many `chats` a wake tells of, in words.
+function chatsCounted(chats) {
+  return `${chats} ${chats === 1 ? "chat" : "chats"}`;
+}
+
+// What a wake on `by` goes by, as `WokenBy` of
+// crates/cox-core/src/entry.rs tells it: its `lane` on the ruler, what
+// its rows say first, its `source`, then its `name`, and the chats it
+// tells of, as it names them. A start has no lane of its own: it tells
+// of the chats.
+function wokenBy(by) {
+  if (by && by.booked) return { lane: "Booked", source: "Booked", name: by.booked.why, named: [] };
+  if (by && by.chats) return { lane: "Chats", source: "Chats", name: chatsCounted(by.chats.chats), named: by.chats.named || [] };
+  if (by && by.start) return { lane: "Chats", source: "Start", name: chatsCounted(by.start.chats || 0), named: by.start.named || [] };
+  return { lane: "Schedule", source: "Schedule", name: by && by.schedule ? by.schedule.name : "", named: [] };
+}
+
+// What the mark of a wake on `by` says on the ruler, where its lane says
+// what woke it: its name, and of a start, that it is one.
+function markName(by) {
+  const { lane, source, name } = wokenBy(by);
+  return lane === source ? name : `${source} · ${name}`;
+}
+
+// Whether a wake on `by` that came to `came` tells of a chat that asks
+// the human: one on more chats than ended a turn, unless it found
+// nothing.
+function wakeAsks(by, came) {
+  return Boolean(by && by.chats) && came !== "quiet" && by.chats.chats > by.chats.ended;
+}
+
 // How thick the band is where `chats` work at once: 1, 2, or 3 for three
 // and more.
 function levelOf(chats) {
@@ -156,4 +187,4 @@ function keepFolded(storage, folded) {
   }
 }
 
-export { bandOf, stretchOf, partsOf, chatsIn, wakesIn, partWokeIn, foldedIn, keepFolded };
+export { bandOf, stretchOf, partsOf, chatsIn, wakesIn, partWokeIn, foldedIn, keepFolded, wokenBy, markName, wakeAsks };

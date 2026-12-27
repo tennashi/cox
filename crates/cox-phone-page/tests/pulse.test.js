@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { bandOf, stretchOf, partsOf, chatsIn, wakesIn, partWokeIn, foldedIn, keepFolded } from "../page/readings/pulse.js";
+import { bandOf, stretchOf, partsOf, chatsIn, wakesIn, partWokeIn, foldedIn, keepFolded, wokenBy, markName, wakeAsks } from "../page/readings/pulse.js";
 
 const MINUTE = 60e3;
 // The ruler shows six hours, now at three quarters of them.
@@ -252,4 +252,28 @@ test("a page that may keep nothing shows the ruler open, and folds it for this l
   };
   assert.equal(foldedIn(refuses), false);
   assert.doesNotThrow(() => keepFolded(refuses, true));
+});
+
+test("a wake goes by what woke it: its lane, what its rows say first, and its name", () => {
+  assert.deepEqual(wokenBy({ schedule: { name: "watch" } }), { lane: "Schedule", source: "Schedule", name: "watch", named: [] });
+  assert.deepEqual(wokenBy({ booked: { why: "Look at CI." } }), { lane: "Booked", source: "Booked", name: "Look at CI.", named: [] });
+  assert.deepEqual(wokenBy({ chats: { chats: 1, ended: 1, named: ["Cart (shop)"] } }), { lane: "Chats", source: "Chats", name: "1 chat", named: ["Cart (shop)"] });
+  // One kept before wakes named their chats.
+  assert.deepEqual(wokenBy({ chats: { chats: 2, ended: 0 } }).named, []);
+});
+
+test("a wake on a start of Cox is on the lane of the chats, and says it is one", () => {
+  const start = { start: { chats: 2, named: ["Cart (shop)", "Notes"] } };
+  assert.deepEqual(wokenBy(start), { lane: "Chats", source: "Start", name: "2 chats", named: ["Cart (shop)", "Notes"] });
+  assert.equal(markName(start), "Start · 2 chats");
+  assert.equal(markName({ chats: { chats: 2, ended: 1 } }), "2 chats");
+  assert.deepEqual(wokenBy({ start: {} }), { lane: "Chats", source: "Start", name: "0 chats", named: [] });
+});
+
+test("a wake asks when it tells of more chats than ended a turn, and found something", () => {
+  assert.equal(wakeAsks({ chats: { chats: 2, ended: 1 } }, "found"), true);
+  assert.equal(wakeAsks({ chats: { chats: 2, ended: 2 } }, "found"), false);
+  assert.equal(wakeAsks({ chats: { chats: 2, ended: 1 } }, "quiet"), false);
+  assert.equal(wakeAsks({ start: { chats: 2 } }, "found"), false);
+  assert.equal(wakeAsks({ schedule: { name: "watch" } }, "works"), false);
 });

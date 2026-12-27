@@ -11825,3 +11825,408 @@ fn the_telemetry_is_told_what_came_of_the_chats_cut_off_as_coxd_went() {
         );
     });
 }
+
+/// Has coxd start again on what `store` keeps, as the coxd that serves
+/// the human's Cox does: the chats the last went under go on, then the
+/// standing thread is woken on the start, at 09:00 of the first of
+/// December 2026 (see [`Daemon::wake_on_start`]).
+async fn woken_on_start(
+    home: &Path,
+    agents: &Rc<PlayedAgents>,
+    store: &Rc<Store>,
+) -> (Daemon, UnboundedReceiver<Internal>) {
+    let (mut daemon, mut heard) = played_daemon_of(home, agents, store);
+    daemon.tells_start();
+    daemon.resume_cut_off();
+    pump(&mut daemon, &mut heard).await;
+    daemon.wake_on_start(Instant::now(), &at("09:00"));
+    pump(&mut daemon, &mut heard).await;
+    (daemon, heard)
+}
+
+/// Opens a chat whose agent opens the session `session` and ends its
+/// first turn, having sent `plan`, if any; answers what the chat is
+/// kept as.
+async fn rested(
+    daemon: &mut Daemon,
+    heard: &mut UnboundedReceiver<Internal>,
+    agents: &PlayedAgents,
+    session: &str,
+    plan: Option<Vec<cox_core::entry::Step>>,
+) -> ChatId {
+    daemon.act(ToDaemon::NewChat { folder: None });
+    pump(daemon, heard).await;
+    let key = daemon.chats.last().unwrap().key;
+    submit(daemon, key);
+    pump(daemon, heard).await;
+    let opened = AgentEvent::Opened {
+        id: session.to_owned(),
+        how: crate::agent::Opened::New,
+        steers: false,
+    };
+    tells(
+        agents.0.borrow().last().unwrap(),
+        [opened]
+            .into_iter()
+            .chain(plan.map(AgentEvent::Plan))
+            .chain([AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn)]),
+    );
+    pump(daemon, heard).await;
+    daemon.slot(key).unwrap().kept.unwrap()
+}
+
+/// The row a wake on a start tells the chat kept as `kept` by: how it
+/// names it, in no project.
+fn start_row(daemon: &Daemon, kept: ChatId) -> String {
+    let name = &daemon.slot(keyed(daemon, kept.number())).unwrap().name;
+    format!("- \"{name}\" (chat {}), in no project", kept.number())
+}
+
+#[test]
+fn the_standing_thread_is_woken_as_coxd_starts_on_the_chats_that_stopped_with_the_last() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let store = Rc::new(Store::in_memory().unwrap());
+        store.make_standing("Cox").unwrap();
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+        let (went, _) = half_way(&mut daemon, &mut heard, &agents, "went").await;
+        let (limited, agent) = half_way(&mut daemon, &mut heard, &agents, "limited").await;
+        tells(
+            &agents.0.borrow()[agent],
+            [AgentEvent::TurnLimited("You've hit your limit".to_owned())],
+        );
+        let step = |text: &str, state| cox_core::entry::Step {
+            text: text.to_owned(),
+            state,
+            since: None,
+            started: None,
+            id: None,
+        };
+        let half_done = vec![
+            step("Build", cox_core::entry::StepState::Completed),
+            step("Ship", cox_core::entry::StepState::Pending),
+        ];
+        let planned = rested(&mut daemon, &mut heard, &agents, "planned", Some(half_done)).await;
+        let done = rested(&mut daemon, &mut heard, &agents, "done", None).await;
+        let done_key = keyed(&daemon, done.number());
+        daemon.act(ToDaemon::Resolve {
+            key: done_key,
+            resolved: true,
+        });
+        pump(&mut daemon, &mut heard).await;
+        let started = agents.0.borrow().len();
+        drop(daemon);
+
+        let (mut daemon, mut heard) = woken_on_start(&home, &agents, &store).await;
+        assert_eq!(
+            agents.0.borrow().len(),
+            started + 2,
+            "the chat cut off goes on, and the thread's agent starts"
+        );
+        let woken = wakes(&mut daemon);
+        assert_eq!(woken.len(), 1);
+        let (when, line) = &woken[0];
+        assert_eq!(when, "09:00");
+        assert!(
+            line.starts_with(
+                "Woken as Cox started again, at 2026-12-01 09:00.\n\nCox wakes you on this \
+                 by itself, each time it starts again: "
+            ),
+            "{line}"
+        );
+        let rows: Vec<&str> = line.lines().filter(|row| row.starts_with("- \"")).collect();
+        let (went_on, cut, rests) = (
+            format!("{}: at work.", start_row(&daemon, went)),
+            format!(
+                "{}: its turn was cut off before Cox stopped: its agent's account reached a \
+                 usage limit",
+                start_row(&daemon, limited)
+            ),
+            format!(
+                "{}: its turn had ended; whatever it had left running behind its turn went \
+                 with Cox. Of the 2 steps of its plan, 1 are done. It last moved at ",
+                start_row(&daemon, planned)
+            ),
+        );
+        assert_eq!(rows.len(), 3, "the chat marked done is not told: {line}");
+        assert_eq!(rows[0], went_on, "what Cox had go on is told first");
+        assert!(rows[1].starts_with(&cut), "{}", rows[1]);
+        assert!(rows[2].starts_with(&rests), "{}", rows[2]);
+        assert!(
+            line.find("Leave these be:").unwrap() < line.find(&went_on).unwrap()
+                && line.find(&went_on).unwrap() < line.find("Chats that stopped").unwrap(),
+            "{line}"
+        );
+        assert!(
+            line.contains("The human's projects, as they stand now"),
+            "{line}"
+        );
+        let name = |kept: ChatId| {
+            daemon
+                .slot(keyed(&daemon, kept.number()))
+                .unwrap()
+                .name
+                .clone()
+        };
+        let named = vec![name(limited), name(planned)];
+        assert_eq!(
+            woken_by(&mut daemon),
+            [cox_core::entry::WokenBy::Start { chats: 2, named }]
+        );
+
+        // One that got nothing going, and has nothing for the human,
+        // ends quietly: nothing is counted on the thread's pill.
+        assert!(line.contains("NOTHING TO TELL"), "{line}");
+        thread_ends(&agents, "Both are finished.\nNOTHING TO TELL");
+        pump(&mut daemon, &mut heard).await;
+        assert_eq!(pill(&daemon), wire::Pill::Sleeps { next: None });
+        assert_eq!(daemon.store.standing_unseen().unwrap(), Unseen::default());
+
+        // It goes once for a start.
+        daemon.wake_on_start(Instant::now(), &at("09:01"));
+        pump(&mut daemon, &mut heard).await;
+        assert_eq!(wakes(&mut daemon).len(), 1);
+    });
+}
+
+#[test]
+fn no_start_wakes_a_thread_that_is_not_there_nor_one_the_human_turned_it_off_for() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let store = Rc::new(Store::in_memory().unwrap());
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+        rested(&mut daemon, &mut heard, &agents, "rested", None).await;
+        drop(daemon);
+
+        // No thread is made for it.
+        let (daemon, _) = woken_on_start(&home, &agents, &store).await;
+        assert!(daemon.standing.is_none());
+        assert!(daemon.starting.is_none(), "nor is it tried again");
+        assert_eq!(agents.0.borrow().len(), 1);
+        drop(daemon);
+
+        store.make_standing("Cox").unwrap();
+        settings_say(&home, &serde_json::json!({"standing": {"start": false}}));
+        let (mut daemon, _) = woken_on_start(&home, &agents, &store).await;
+        assert_eq!(wakes(&mut daemon), []);
+        assert!(daemon.starting.is_none());
+        drop(daemon);
+
+        // Nor in a daemon that does not say it tells its start, as one
+        // a test of the window runs.
+        settings_say(&home, &serde_json::json!({}));
+        let (mut daemon, mut heard) = resumed_again(&home, &agents, &store).await;
+        daemon.wake_on_start(Instant::now(), &at("09:00"));
+        pump(&mut daemon, &mut heard).await;
+        assert_eq!(wakes(&mut daemon), []);
+        assert_eq!(agents.0.borrow().len(), 1, "no agent started");
+    });
+}
+
+#[test]
+fn a_start_with_nothing_stopped_wakes_the_thread_to_say_so() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let store = Rc::new(Store::in_memory().unwrap());
+        store.make_standing("Cox").unwrap();
+        let agents = Rc::new(PlayedAgents::default());
+
+        let (mut daemon, _) = woken_on_start(&home, &agents, &store).await;
+        let woken = wakes(&mut daemon);
+        assert_eq!(woken.len(), 1);
+        assert!(
+            woken[0]
+                .1
+                .contains("No other chat of the human's stopped with the last Cox"),
+            "{}",
+            woken[0].1
+        );
+        assert_eq!(
+            woken_by(&mut daemon),
+            [cox_core::entry::WokenBy::Start {
+                chats: 0,
+                named: Vec::new(),
+            }]
+        );
+    });
+}
+
+#[test]
+fn a_thread_that_goes_on_with_its_own_turn_is_woken_on_the_start_once_that_ended() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let store = Rc::new(Store::in_memory().unwrap());
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+        let thread = daemon.standing_made().unwrap();
+        for said in [
+            Some(AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn)),
+            None,
+        ] {
+            submit(&mut daemon, thread);
+            pump(&mut daemon, &mut heard).await;
+            let opened = AgentEvent::Opened {
+                id: "thread-1".to_owned(),
+                how: crate::agent::Opened::New,
+                steers: false,
+            };
+            tells(&agents.0.borrow()[0], [opened].into_iter().chain(said));
+            pump(&mut daemon, &mut heard).await;
+        }
+        drop(daemon);
+
+        let (mut daemon, mut heard) = woken_on_start(&home, &agents, &store).await;
+        assert_eq!(prompts_of(&agents, 1), [resume::GO_ON], "it goes on first");
+        assert_eq!(
+            wakes(&mut daemon),
+            [],
+            "the wake does not cut into its turn"
+        );
+        assert!(daemon.starting.is_some(), "and is due still");
+
+        thread_ends(&agents, "All of it.");
+        pump(&mut daemon, &mut heard).await;
+        daemon.wake_on_start(Instant::now() + standing::SETTLES, &at("09:05"));
+        pump(&mut daemon, &mut heard).await;
+        let woken = wakes(&mut daemon);
+        assert_eq!(woken.len(), 1);
+        assert_eq!(woken[0].0, "09:05");
+    });
+}
+
+#[test]
+fn a_wake_on_a_start_that_coxd_went_under_is_sent_anew_once() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let store = Rc::new(Store::in_memory().unwrap());
+        store.make_standing("Cox").unwrap();
+        let agents = Rc::new(PlayedAgents::default());
+        let asides = |daemon: &mut Daemon| {
+            let key = daemon.standing.as_ref().unwrap().key();
+            let entries = daemon.chat(key).unwrap().conversation().entries().to_vec();
+            entries
+                .iter()
+                .filter(|entry| **entry == Entry::Aside(start::WOKEN_AGAIN.to_owned()))
+                .count()
+        };
+
+        let (mut daemon, mut heard) = woken_on_start(&home, &agents, &store).await;
+        thread_ends(&agents, "NOTHING TO TELL");
+        pump(&mut daemon, &mut heard).await;
+        drop(daemon);
+        let (mut daemon, _) = woken_on_start(&home, &agents, &store).await;
+        assert_eq!(wakes(&mut daemon).len(), 2);
+        assert_eq!(asides(&mut daemon), 0);
+        drop(daemon);
+
+        // Cox went under the wake's turn: it is not gone on with, as a
+        // chat's turn is, and goes anew, as things stand now.
+        let (mut daemon, _) = woken_on_start(&home, &agents, &store).await;
+        assert_eq!(wakes(&mut daemon).len(), 3);
+        assert_eq!(asides(&mut daemon), 1);
+        assert_eq!(agents.0.borrow().len(), 3);
+        assert!(
+            prompts_of(&agents, 2)
+                .iter()
+                .all(|prompt| prompt.starts_with("Woken as Cox started again")),
+            "{:?}",
+            prompts_of(&agents, 2)
+        );
+        drop(daemon);
+
+        // Under that one too: a turn that takes Cox down with it is not
+        // sent over and over.
+        for _ in 0..2 {
+            let (mut daemon, _) = woken_on_start(&home, &agents, &store).await;
+            assert_eq!(wakes(&mut daemon).len(), 3);
+            assert!(daemon.starting.is_none());
+            assert_eq!(agents.0.borrow().len(), 3, "no agent started");
+        }
+    });
+}
+
+#[test]
+fn a_subagent_that_ran_on_behind_its_report_is_told_on_a_start_as_one_that_did() {
+    on_daemon(async {
+        let mut opener = Opener::new(&["Look"]).await;
+        opener.daemon.standing_made().unwrap();
+        tells(
+            &opener.agent(Some(0)),
+            [
+                AgentEvent::Opened {
+                    id: "look-1".to_owned(),
+                    how: crate::agent::Opened::New,
+                    steers: false,
+                },
+                AgentEvent::ReplyText("Watching CI.".to_owned()),
+                AgentEvent::Task(cox_acp::Task {
+                    id: "ci".to_owned(),
+                    running: true,
+                    started: true,
+                    ..cox_acp::Task::default()
+                }),
+                AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+            ],
+        );
+        opener.pump().await;
+        assert_eq!(opener.prompts().len(), 1, "its report is told");
+        tells(
+            &opener.agent(None),
+            [
+                AgentEvent::Opened {
+                    id: "opener-1".to_owned(),
+                    how: crate::agent::Opened::New,
+                    steers: false,
+                },
+                AgentEvent::TurnEnded(cox_acp::StopReason::EndTurn),
+            ],
+        );
+        opener.pump().await;
+        let (look, top) = (
+            opener.number(opener.subagents[0]),
+            opener.number(opener.key),
+        );
+        assert_eq!(resolved(&opener.daemon, opener.subagents[0]), None);
+        let Opener {
+            daemon,
+            agents,
+            home,
+            ..
+        } = opener;
+        let store = Rc::clone(&daemon.store);
+        drop(daemon);
+
+        let (mut daemon, _) = woken_on_start(&home, &agents, &store).await;
+        let woken = wakes(&mut daemon);
+        assert_eq!(woken.len(), 1);
+        let opened_from = daemon.slot(keyed(&daemon, top)).unwrap().name.clone();
+        let row = format!(
+            "- \"Look\" (chat {look}), in no project, opened from \"{opened_from}\" (chat \
+             {top}): its turn had ended and the chat that opened it had heard its report, yet \
+             Cox had not marked it done: something of it ran still behind its turn, and went \
+             with Cox, which marked the chat done as it started; a line reopens it. It last \
+             moved at "
+        );
+        let rows: Vec<&str> = woken[0]
+            .1
+            .lines()
+            .filter(|row| row.starts_with("- \""))
+            .collect();
+        assert_eq!(rows.len(), 2, "{}", woken[0].1);
+        assert!(rows[0].starts_with(&row), "{}", rows[0]);
+        assert!(
+            rows[1].starts_with(&format!(
+                "- \"{opened_from}\" (chat {top}), in no project: its turn had ended;"
+            )),
+            "{}",
+            rows[1]
+        );
+    });
+}

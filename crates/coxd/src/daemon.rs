@@ -48,6 +48,7 @@ mod resolve;
 mod resume;
 mod serving;
 mod standing;
+mod start;
 mod stock;
 mod tidy;
 pub mod wire;
@@ -977,6 +978,10 @@ pub struct Daemon {
     /// of, until it is woken on all of it (see
     /// [`Self::note_for_standing`]).
     gathered: standing::Gathered,
+    /// What the standing thread is yet to be told of this start of coxd,
+    /// in a coxd that wakes it on its start, until the wake went (see
+    /// [`start`]).
+    starting: Option<start::Starting>,
     last_key: u64,
     /// Whether `--home` gave the home for this run, so that the settings
     /// do not move it.
@@ -1252,6 +1257,7 @@ impl Daemon {
             standing: None,
             glances: standing::Glances::default(),
             gathered: standing::Gathered::default(),
+            starting: None,
             last_key: 0,
             home_given,
             shown: None,
@@ -1597,6 +1603,10 @@ impl Daemon {
         // The chats whose turn the last coxd went under go on, and the
         // reports left pending as it went are told first.
         self.resume_cut_off();
+        self.settle();
+        // Then the standing thread is told what stopped, once it shows
+        // which chats went on, and whether the thread itself did.
+        self.wake_on_start(Instant::now(), &jiff::Zoned::now());
         self.settle();
         loop {
             tokio::select! {
@@ -3698,6 +3708,9 @@ impl Daemon {
             Internal::Glanced { folder, glance } => self.glances.keep(folder, glance),
             Internal::Schedules => {
                 let now = jiff::Zoned::now();
+                // The wake on this start, which was due first, while it
+                // is yet to go.
+                self.wake_on_start(Instant::now(), &now);
                 self.run_schedules(&crate::settings::workflow(), &now);
                 // After the human's schedules: one of theirs due this
                 // minute goes first, and a booked wake once it is free.

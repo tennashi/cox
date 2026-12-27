@@ -140,6 +140,7 @@ pub(super) enum Wakes {
     Schedule,
     Booked,
     Chats,
+    Start,
 }
 
 impl Wakes {
@@ -148,6 +149,7 @@ impl Wakes {
             Self::Schedule => "schedule",
             Self::Booked => "booked",
             Self::Chats => "chats",
+            Self::Start => "start",
         }
     }
 }

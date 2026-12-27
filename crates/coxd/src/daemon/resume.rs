@@ -16,6 +16,9 @@
 //! itself the line Cox sent to resume it, so that a turn that takes coxd
 //! down with it is not resumed over and over. A subagent goes on as the
 //! subagent it is: its report reaches its opener as its turn ends.
+//!
+//! What came of each such chat ([`Resumed`]) is what the standing thread
+//! is told as coxd starts, so that it leaves those that went on be.
 
 use cox_core::store::{COXD_WENT, ChatId, Ended, TurnEnd};
 
@@ -40,6 +43,30 @@ pub(super) enum Left {
     Asks,
     /// Its turn was the line Cox sent to resume it, cut off again.
     Again,
+}
+
+/// What came of a chat whose turn coxd went under, as coxd started
+/// again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Resumed {
+    /// Cox had it go on.
+    WentOn,
+    /// Cox would have had it go on, and its agent took no line.
+    NotSent,
+    /// It is left as it stopped.
+    Left(Left),
+}
+
+impl Resumed {
+    /// What the telemetry names it.
+    const fn word(self) -> &'static str {
+        match self {
+            Self::WentOn => "went_on",
+            Self::NotSent => "not_sent",
+            Self::Left(Left::Asks) => "asks",
+            Self::Left(Left::Again) => "again",
+        }
+    }
 }
 
 /// Whether a turn that ended as `end` is one coxd went under.
@@ -74,8 +101,9 @@ pub(super) fn left(entries: &[Entry]) -> Option<Left> {
 
 impl Daemon {
     /// Has each chat whose turn coxd went under, as the last coxd
-    /// stopped, go on, unless it is left for the human (see [`left`]):
-    /// those put away, or marked done, wait too.
+    /// stopped, go on, unless it is left as it stopped (see [`left`]):
+    /// those put away, or marked done, are left too. What came of each
+    /// is kept for the wake on this start, when one is to go.
     pub(super) fn resume_cut_off(&mut self) {
         // Before coxd first settles, which tells the telemetry the
         // projects' names.
@@ -97,26 +125,22 @@ impl Daemon {
             let Some(chat) = self.chat(key) else {
                 continue;
             };
-            if let Some(left) = left(chat.conversation().entries()) {
-                tracing::info!(
-                    chat = number,
-                    ?left,
-                    "a chat cut off as coxd went waits for the human"
-                );
-                let outcome = match left {
-                    Left::Asks => "asks",
-                    Left::Again => "again",
-                };
-                self.count_cut_off(key, outcome);
-                continue;
-            }
-            chat.note(RESUMED.to_owned());
-            if self.go_on(key, GO_ON, Reopens::Resumed) {
-                tracing::info!(chat = number, "a chat cut off as coxd went goes on");
-                self.count_cut_off(key, "went_on");
+            let came = if let Some(left) = left(chat.conversation().entries()) {
+                tracing::info!(chat = number, ?left, "a chat cut off as coxd went is left");
+                Resumed::Left(left)
             } else {
-                tracing::warn!(chat = number, "a chat cut off as coxd went does not go on");
-                self.count_cut_off(key, "not_sent");
+                chat.note(RESUMED.to_owned());
+                if self.go_on(key, GO_ON, Reopens::Resumed) {
+                    tracing::info!(chat = number, "a chat cut off as coxd went goes on");
+                    Resumed::WentOn
+                } else {
+                    tracing::warn!(chat = number, "a chat cut off as coxd went does not go on");
+                    Resumed::NotSent
+                }
+            };
+            self.count_cut_off(key, came.word());
+            if let Some(starting) = &mut self.starting {
+                starting.resumed(key, came);
             }
         }
     }

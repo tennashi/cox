@@ -6,8 +6,9 @@ import { drawNow } from "../kit/redraw.js";
 import { chat, drawnPlaces, setDrawnPlaces } from "../kit/state.js";
 import { askedAt, entryNode, place, work } from "../parts/entries.js";
 import { detailsOf, entriesOf, kindOf, summaryOf, timedOf } from "../readings/bubbles.js";
+import { wokenBy } from "../readings/pulse.js";
 import { clock } from "../readings/words.js";
-import { pulse, shownQuiet, wokenBy } from "../regions/pulse.js";
+import { pulse, shownQuiet } from "../regions/pulse.js";
 import { detailed, earlier, openDetails, threadRows } from "../viewers/details.js";
 
 // The place of what asks the human, kept as long as the agent asks the
@@ -33,9 +34,10 @@ function speakerOf(kind) {
 
 // The row of the wake `value`, at `at`: when it woke, and what woke it,
 // a schedule by its name, a wake it booked by what for, or what happened
-// in the chats by how many chats, as a rule across the conversation.
+// in the chats, or a start of Cox, by how many chats, as a rule across
+// the conversation.
 function wakeRow(at, value) {
-  const [source, name] = wokenBy(value.by);
+  const { source, name } = wokenBy(value.by);
   return el("div", { class: "wake", "data-wake": at },
     el("span", { class: "time" }, clock(value.at)),
     el("span", { class: "source" }, source),
@@ -49,10 +51,10 @@ function wakeRow(at, value) {
 // away again.
 function quietRun(ats, run) {
   const [first, last] = [run[0], run[run.length - 1]];
-  const [source, name] = wokenBy(first.by);
-  const alike = (wake) => wokenBy(wake.by)[0] === source;
+  const { source, name } = wokenBy(first.by);
+  const alike = (wake) => wokenBy(wake.by).source === source;
   // Wakes that differ in what woke them say neither.
-  const same = run.every((wake) => alike(wake) && wokenBy(wake.by)[1] === name);
+  const same = run.every((wake) => alike(wake) && wokenBy(wake.by).name === name);
   const hide = () => {
     for (const at of ats) shownQuiet.delete(at);
     drawNow();
@@ -66,12 +68,11 @@ function quietRun(ats, run) {
       el("span", { class: "came" }, "Nothing found"),
       el("span", { class: "pulse-chip" }, "Hide")),
     el("div", { class: "run-list" }, run.map((wake) => {
-      const [by, named] = wokenBy(wake.by);
-      const chats = wake.by && wake.by.chats && wake.by.chats.named;
+      const woke = wokenBy(wake.by);
       return el("div", {},
         el("span", { class: "time" }, clock(wake.at)),
-        el("span", { class: "source" }, by),
-        el("span", { class: "name" }, chats && chats.length ? `${named} · ${chats.join(", ")}` : named));
+        el("span", { class: "source" }, woke.source),
+        el("span", { class: "name" }, woke.named.length ? `${woke.name} · ${woke.named.join(", ")}` : woke.name));
     })));
 }
 

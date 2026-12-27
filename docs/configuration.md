@@ -173,6 +173,7 @@ Every key is optional. Paths may be absolute or start with `~`.
 | `subagents` | Where a chat's agent runs the subagents it hands work to. `"chats"` runs each in a chat of its own, under the chat that runs it, which you see and can step into: Cox starts Claude Code's sessions with its own `Agent` and `Task` tools turned off, so that it, and a skill that spawns subagents, uses Cox's `agent` tool in their place, with the same arguments. Its `agent` says so first, and Claude Code loads it always, rather than only once the agent searches for it, as it does Cox's other tools, so that an agent that reaches for `Agent` or `Task` finds it. Other agents read no such option and keep their own. `"agent"` leaves the subagents to the agent, out of sight. A chat keeps what the setting said when its session started, so a change applies to chats started after it, and to a chat whose agent starts a new session, as when you switch its agent. | `"agent"` |
 | `subagent_agent` | The agent the chat of a subagent talks to, when a chat's agent runs one with Cox's `agent` tool: one of your agents or of the ACP Registry, by its name, whatever the case, as the settings screen lists it under "Subagents talk to". The agent that runs the subagent can name another, as the `agent` argument of the tool. One Cox does not know is left out, and Cox's log says so. On another machine, the chat talks to it if that machine's Cox knows it too. | The agent of the chat that runs the subagent |
 | `standing.chats` | `false` stops the standing thread from being woken on the chats that end a turn or ask you something. A change applies at once, without a restart. See [As chats end or ask](#as-chats-end-or-ask). | `true` |
+| `standing.start` | `false` stops the standing thread from being woken as Cox starts again, on the chats that stopped with the last Cox. See [As Cox starts](#as-cox-starts). | `true` |
 | `machines` | The other machines whose Cox may run chats for this one. See [Other machines](#other-machines). | none |
 | `binaries.tools` | Which one of a tool Cox runs, each by the tool's name: `ael`, `kcl`, `quint`, `apalache.jar` or `java`. See [The tools Cox runs](#the-tools-cox-runs). | none: the first found of each |
 | `android.sdk` | The Android SDK whose `emulator/emulator` and `platform-tools/adb` Cox runs. The **Android** pane of the settings card lists the SDKs it finds, and writes the one you click or choose. A change applies to the next device started, without a restart. `ANDROID_HOME` and `ANDROID_SDK_ROOT` win over it, and an SDK that lacks one of the two programs leaves that one to the next SDK in that order. | where Android Studio puts it: `~/Library/Android/sdk` on macOS, `~/Android/Sdk` on Linux |
@@ -583,7 +584,7 @@ them as the service `cox-window`. `coxd` records every other.
 | `cox.trigger.fires` | counter | {fire} | `project`, `on`, `by`, `scope` | How often a trigger started to run on what happened in a chat. `on` is what it runs on, as its file says: `turn.end`, `wiki.written`, `chat.open`, `plan.changed`, `permission.asked`. `by` is `shell`, `this` or `new`. `scope` is `project` for a project's own, or `global` for one of yours. |
 | `cox.trigger.run.duration` | histogram | s | `by`, `result` | How long a trigger's run took. `result` is `passed`, `failed`, as when it found something, or `broken`, when it could not run. Its count is how many runs ended. |
 | `cox.schedule.runs` | counter | {run} | `project`, `result` | How often a schedule that opens a chat was due. `result` is `ran`, or `waited`, when the chat of its last run was at work still: counted once for as long as it waits. |
-| `cox.standing.wakes` | counter | {wake} | `by`, `result` | How often a wake of the standing thread was due. `by` is `schedule`, `booked`, for a wake it booked, or `chats`, for what happened in the chats. `result` is `woke`, `waited`, when the thread was at work or asking you, or `failed`, when its agent took no line: each counted once for as long as it lasts. |
+| `cox.standing.wakes` | counter | {wake} | `by`, `result` | How often a wake of the standing thread was due. `by` is `schedule`, `booked`, for a wake it booked, `chats`, for what happened in the chats, or `start`, for a start of `coxd`. `result` is `woke`, `waited`, when the thread was at work or asking you, or `failed`, when its agent took no line: each counted once for as long as it lasts. |
 | `cox.standing.turns` | counter | {turn} | `came` | How many turns of the standing thread ended. `came` is `quiet`, for a wake that found nothing, `found`, for a wake that found something, or `reported`, for any other turn. |
 | `cox.standing.wakes.booked` | gauge | {wake} | none | How many wakes the standing thread booked that have not gone. |
 | `cox.ci.ends` | counter | {run} | `project`, `outcome`, `told` | How often the CI of a pull request Cox reads ended. `outcome` is `passed`, `failed`, or `ended` when no check passed or failed. `told` is `no` for a pull request no chat opened, so that no chat was told. |
@@ -1446,6 +1447,44 @@ To turn it off, say so in [`settings.json`](#settingsjson):
   `Chats · 2 chats`.
 - No trigger asks for it: one that says `by: standing` on `turn.end` or
   `permission.asked` is refused.
+
+##### As Cox starts
+
+The standing thread is woken by itself each time `coxd` starts again:
+after an update, a restart or a crash, and as you log in. What ran as
+the last `coxd` stopped went with it, so the thread looks over the chats
+that stopped, and sends a line to those whose work is not finished.
+
+To turn it off, say so in [`settings.json`](#settingsjson):
+
+```json
+{"standing": {"start": false}}
+```
+
+- Only a thread that is there is woken: none is made for it.
+- `coxd` itself has the chats whose turn it went under go on. The wake
+  names them, for the thread to leave them be.
+- The wake then tells the chats that stopped, of those not marked done
+  that do not work now: each by its title and its project, with how it
+  stopped, how far its plan went, and when it last moved.
+  - One whose turn was cut off and that `coxd` did not have go on.
+  - A subagent that ran something behind its turn after its report was
+    heard. `coxd` marks it done as it starts, and a line reopens it.
+  - One whose turn had ended. `coxd` does not keep what a chat left
+    running in the background, so the thread reads the chat to tell
+    whether work of it went.
+- A chat that rested for more than a day before the last `coxd` stopped
+  is left out, as is one that took a turn since `coxd` started. At most
+  20 are told, the last that moved first.
+- The thread sends a line with `agent_continue` to each chat that has
+  work left, and tells you which. When it sent none and nothing needs
+  you, the wake ends quietly, as a schedule's does.
+- While the thread is at work, or asks you something, the wake waits,
+  and goes once the thread is free, as the chats stand then.
+- When `coxd` stops again while the wake's turn runs, the next start
+  sends the wake anew, once.
+- The wake's row says `Start` and how many chats it tells of, as
+  `Start · 2 chats`. On the ruler its mark is on the lane of the chats.
 
 ##### The wakes on a ruler
 

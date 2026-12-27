@@ -25,7 +25,8 @@
 //! the other machines whose Cox may run chats for
 //! this one, as `{"machines": [{"name": "sub", "ssh": "mac-mini"}]}`
 //! (see [`Machine`]), and whether the standing thread is told of the
-//! chats that end or ask, as `{"standing": {"chats": false}}` (see
+//! chats that end or ask, as `{"standing": {"chats": false}}`, and
+//! woken as Cox starts again, as `{"standing": {"start": false}}` (see
 //! [`Standing`]), and what the file of a run keeps of what Cox says, as
 //! `{"log": "info,cox=debug"}` (see [`crate::logs`]), and the registry
 //! Cox lists the agents of, as `{"registry":
@@ -92,18 +93,25 @@ pub struct Saved {
 }
 
 /// What the standing thread does by itself, as `settings.json` says:
-/// `{"standing": {"chats": false}}`.
+/// `{"standing": {"chats": false, "start": false}}`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Standing {
     /// Whether it is woken on the chats that end a turn or ask the human
     /// something (see `crate::daemon::standing`). On unless the human
     /// turns it off.
     pub chats: bool,
+    /// Whether it is woken as Cox starts again, on the chats that
+    /// stopped with the last Cox (see `crate::daemon::start`). On unless
+    /// the human turns it off.
+    pub start: bool,
 }
 
 impl Default for Standing {
     fn default() -> Self {
-        Self { chats: true }
+        Self {
+            chats: true,
+            start: true,
+        }
     }
 }
 
@@ -111,18 +119,21 @@ impl Standing {
     /// What `value` says, as `settings.json` holds it: what is wrong with
     /// it is said, and stays as it is by default.
     fn of(value: &Value) -> Self {
-        let chats = match value.get("chats") {
+        let on = |key: &str| match value.get(key) {
             None | Some(Value::Null) => true,
-            Some(Value::Bool(chats)) => *chats,
+            Some(Value::Bool(on)) => *on,
             Some(_) => {
-                tracing::error!("\"standing.chats\" is neither true nor false");
+                tracing::error!("\"standing.{key}\" is neither true nor false");
                 true
             }
         };
         if !value.is_object() {
             tracing::error!("\"standing\" is not as {{\"chats\": false}}");
         }
-        Self { chats }
+        Self {
+            chats: on("chats"),
+            start: on("start"),
+        }
     }
 }
 
