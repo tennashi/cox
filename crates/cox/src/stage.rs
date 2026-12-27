@@ -78,8 +78,8 @@
 //!   lists those windows, for the human to show one.
 //! - [`plugins`] are pages that draw what Cox knows, as a tab would, which
 //!   the stage serves its pages itself at `cox:` addresses: [`map`] asks
-//!   coxd for a map of the project, drawn from its vocabulary and the
-//!   index of its code, for the human to see where things are.
+//!   coxd for a map of the project, drawn from what its `.ael/` declares
+//!   and the index of its code, for the human to see where things are.
 
 mod acting;
 pub mod activity;

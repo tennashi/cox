@@ -40,7 +40,7 @@ fn bundle_with(change: impl FnOnce(&mut Value)) -> Bundle {
 
 /// What `ael inspect` answered of the shop, with each of its components
 /// changed by `change`, which is given its id and what is said of it.
-fn inspected_with(change: impl Fn(&str, &mut Value)) -> String {
+pub(crate) fn inspected_with(change: impl Fn(&str, &mut Value)) -> String {
     let mut inspected: Value = serde_json::from_str(INSPECTED).unwrap();
     for found in inspected["matches"].as_array_mut().unwrap() {
         let key = found["entity"]["key"].clone();
@@ -158,7 +158,7 @@ pub(crate) struct Shop {
 }
 
 impl Shop {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::kept(Placement::Repository)
     }
 
@@ -204,24 +204,30 @@ impl Shop {
         self.folder.path()
     }
 
+    /// The project's folder, for a test that keeps files of its own in
+    /// it.
+    pub(crate) fn into_folder(self) -> TempDir {
+        self.folder
+    }
+
     pub(crate) fn repository(&self) -> PathBuf {
         self.root().join("directories/shop")
     }
 
     /// The specification of the shop, as the project finds it.
-    pub(super) fn ael(&self) -> Workspace {
+    pub(crate) fn ael(&self) -> Workspace {
         let project = crate::named::Project::of(self.root());
         let of_shop = |place: &&crate::named::Kept| place.repository.as_deref() == Some("shop");
         project.places.iter().find(of_shop).unwrap().ael.clone()
     }
 
     /// What a program answers from now on.
-    fn answers(&self, file: &str, text: &str) {
+    pub(crate) fn answers(&self, file: &str, text: &str) {
         std::fs::write(self.root().join("bin").join(file), text).unwrap();
     }
 
     /// Writes `file` of the specification's folder.
-    fn specify(&self, file: &str, text: &str) {
+    pub(crate) fn specify(&self, file: &str, text: &str) {
         let file = self.ael().spec().join(file);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, text).unwrap();
@@ -247,7 +253,7 @@ impl Shop {
         of_ael.collect()
     }
 
-    pub(super) fn write(&self, file: &str, text: &str) {
+    pub(crate) fn write(&self, file: &str, text: &str) {
         let file = self.repository().join(file);
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, text).unwrap();
@@ -261,7 +267,7 @@ impl Shop {
 
     pub(super) fn maps(&self) -> crate::map::Maps {
         let kept = self.root().join("kept");
-        crate::map::Maps::new(kept.join("cache"), kept.join("writers"), None, Vec::new())
+        crate::map::Maps::new(kept.join("cache"), None, Vec::new())
     }
 }
 
@@ -1103,15 +1109,12 @@ fn a_program_that_answers_nothing_is_the_reason_nothing_is_read() {
 }
 
 #[test]
-fn the_map_of_an_ael_repository_is_told_beside_the_projects_own_before_any_index() {
+fn the_map_of_an_ael_repository_is_told_before_any_index() {
     let shop = Shop::new();
-    std::fs::create_dir_all(shop.root().join("maps")).unwrap();
-    let own = r#"{ "nodes": { "app": { "name": "App" } }, "top": { "center": "app" } }"#;
-    std::fs::write(shop.root().join("maps/use.json"), own).unwrap();
     let names: Vec<String> = (crate::map::list(shop.root()).into_iter())
         .map(|named| named.name)
         .collect();
-    assert_eq!(names, ["use", "shop/ael"]);
+    assert_eq!(names, ["shop/ael"]);
     shop.write(
         "apps/core/src/orders/rules.ts",
         "export const changed = 1;\n\n",
@@ -1138,10 +1141,9 @@ fn the_map_of_an_ael_repository_is_told_beside_the_projects_own_before_any_index
         assert_eq!(told.changed[node].files, 1, "{node}: {:?}", told.changed);
     }
     assert!(!told.changed.contains_key("slips"));
-    // The project's own map is told as before.
-    let own = maps.told(shop.root(), None, false);
-    assert_eq!(own.name.as_deref(), Some("use"));
-    assert_eq!(own.map.as_ref().unwrap().top.center, "app");
+    // It is the project's first.
+    let first = maps.told(shop.root(), None, false);
+    assert_eq!(first.name.as_deref(), Some("shop/ael"));
     // A chat that works in the repository names its map without it.
     let near = maps.told(&shop.repository(), Some("ael"), false);
     assert_eq!(near.file, Some(shop.repository().join(".ael")));
@@ -1169,7 +1171,7 @@ fn a_contract_of_an_ael_repository_is_listed_told_and_bound_as_any_other() {
         panic!("told again");
     };
 
-    let told = crate::contract::told(root, "shop/order", None).told;
+    let told = crate::contract::told(root, "shop/order", None);
     let crate::contract::Told::Drawn {
         file,
         contract,
@@ -1195,8 +1197,7 @@ fn a_contract_of_an_ael_repository_is_listed_told_and_bound_as_any_other() {
         .collect();
     assert_eq!(properties, ["no_duplicate_order", "slip_printed_once"]);
     assert_eq!(model["properties"][0]["val"], "noDuplicateOrderHolds");
-    let crate::contract::Told::Same { .. } =
-        crate::contract::told(root, "shop/order", Some(tag)).told
+    let crate::contract::Told::Same { .. } = crate::contract::told(root, "shop/order", Some(tag))
     else {
         panic!("told again");
     };
@@ -1263,8 +1264,6 @@ fn what_a_contract_points_at_is_named_as_the_ael_map_names_it() {
     );
     assert!(atlas.has_place("device"));
     assert!(atlas.link(&Ref::Node("oven".to_owned())).missing);
-    // It has no vocabulary whose text the writers of its states are kept by.
-    assert_eq!(atlas.map(), None);
 }
 
 #[test]
@@ -1297,7 +1296,7 @@ fn a_chat_in_a_worktree_is_told_what_its_worktree_says() {
 }
 
 #[test]
-fn a_repository_without_ael_has_its_contracts_and_maps_as_before() {
+fn a_repository_without_ael_declares_no_map_and_keeps_its_contracts_in_contracts() {
     let folder = TempDir::new();
     let project = crate::named::Project::of(folder.path());
     assert_eq!(crate::contract::names(&project), [] as [&str; 0]);
@@ -1441,8 +1440,7 @@ fn the_pages_are_told_again_once_the_ael_folder_changed() {
     let crate::contract::Contracts::Listed(listing) = crate::contract::listed(root, None) else {
         panic!("not listed");
     };
-    let crate::contract::Told::Drawn { tag, .. } =
-        crate::contract::told(root, "shop/order", None).told
+    let crate::contract::Told::Drawn { tag, .. } = crate::contract::told(root, "shop/order", None)
     else {
         panic!("not drawn");
     };
@@ -1459,7 +1457,7 @@ fn the_pages_are_told_again_once_the_ael_folder_changed() {
         panic!("{:?}", again.contracts[0].glance);
     };
     assert_eq!(title, "An order is printed once");
-    let told = crate::contract::told(root, "shop/order", Some(&tag)).told;
+    let told = crate::contract::told(root, "shop/order", Some(&tag));
     assert!(
         matches!(told, crate::contract::Told::Drawn { .. }),
         "{told:?}"
@@ -1504,7 +1502,7 @@ fn evidence_of_a_declared_contract_stands_while_its_code_does() {
     run_git(&shop.repository(), &["add", "-A"]).unwrap();
     run_git(&shop.repository(), &["commit", "-qm", "evidence"]).unwrap();
     let fresh = || {
-        let told = crate::contract::told(shop.root(), "shop/order", None).told;
+        let told = crate::contract::told(shop.root(), "shop/order", None);
         let crate::contract::Told::Drawn { contract, .. } = told else {
             panic!("not drawn");
         };
@@ -1703,7 +1701,7 @@ fn the_name_the_code_gives_a_pair_and_what_the_model_assumes_are_told_of_the_mod
     let mut collected: Value = serde_json::from_str(COLLECTED).unwrap();
     change(&mut collected["cox_bundle"]);
     shop.answers("collected.json", &collected.to_string());
-    let told = crate::contract::told(shop.root(), "shop/order", None).told;
+    let told = crate::contract::told(shop.root(), "shop/order", None);
     assert!(
         matches!(told, crate::contract::Told::Drawn { .. }),
         "{told:?}"

@@ -30,7 +30,7 @@ fn before() -> Project {
 }
 
 fn problems(project: &Project, name: &str) -> Vec<String> {
-    match told_in(&project.0, name, None, None).told {
+    match told(&project.0, name, None) {
         Told::Invalid { problems, .. } => problems,
         other => panic!("{name} reads: {other:?}"),
     }

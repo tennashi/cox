@@ -422,17 +422,13 @@ fn what_the_window_and_coxd_say_reads_back_as_it_was() {
 }
 
 #[test]
-fn a_window_is_told_the_map_it_asks_for() {
+fn a_window_that_asks_for_a_map_is_told_how_the_project_s_stands() {
     let folder = folder("map");
     let socket = folder.join("run").join("coxd.sock");
     let home = folder.join("home");
     let project = folder.join("project");
-    std::fs::create_dir_all(project.join("maps")).unwrap();
-    std::fs::write(
-        project.join("maps/shop.json"),
-        r#"{ "says": "The shop", "nodes": { "shop": { "name": "Shop" } }, "top": { "center": "shop" } }"#,
-    )
-    .unwrap();
+    // No repository of it declares a map, so coxd runs no program.
+    std::fs::create_dir_all(&project).unwrap();
     let coxd = {
         let (socket, home) = (socket.clone(), home.clone());
         std::thread::spawn(move || {
@@ -453,7 +449,7 @@ fn a_window_is_told_the_map_it_asks_for() {
     let mut window = reach(&socket, &home, &gone).expect("the window is welcome");
     let _ = window.link.to.send(ToDaemon::Map {
         id: 7,
-        folder: project,
+        folder: project.clone(),
         name: None,
         again: false,
         part: coxd::map::Part::default(),
@@ -466,12 +462,9 @@ fn a_window_is_told_the_map_it_asks_for() {
         }
     };
     let told: serde_json::Value = serde_json::from_str(&told).unwrap();
-    assert_eq!(told["name"], "shop");
-    assert_eq!(told["maps"][0]["says"], "The shop");
-    // The folder is no repository, so nothing of its code is indexed.
-    assert_eq!(told["state"], "incomplete");
-    assert_eq!(told["indexes"][0]["state"], "uncommitted");
-    assert_eq!(told["map"]["top"]["center"], "shop");
+    assert_eq!(told["root"], project.display().to_string());
+    assert_eq!(told["state"], "none");
+    assert_eq!(told["maps"], serde_json::json!([]));
 
     std::fs::remove_file(&socket).unwrap();
     coxd.join().unwrap().unwrap();

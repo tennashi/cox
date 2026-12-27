@@ -214,8 +214,8 @@ pub struct Node {
     /// claim it is in, or is.
     #[serde(default)]
     pub claims: Vec<String>,
-    /// The files it owns, from the folder the map's [`super::MAPS_FOLDER`]
-    /// is in, the project's or a repository's, or folders of them: for
+    /// The files it owns, from the folder the map's files are from (see
+    /// [`super::Named::files_from`]), or folders of them: for
     /// code whose smallest module holds several files, as a package of
     /// Go does, and for what no index reads, as scripts. A file belongs
     /// to the box with the longest of these it is or is in, before any
@@ -1269,16 +1269,6 @@ mod tests {
             let error = Vocabulary::parse(&text).unwrap_err().to_string();
             assert!(error.contains(said), "{error}");
         }
-    }
-
-    #[test]
-    fn coxs_own_map_reads() {
-        // Cox's map of itself, which its agents keep as they move its
-        // code: one map, told from whoever sets Cox working.
-        let vocabulary = Vocabulary::parse(include_str!("../../../../maps/cox.json"))
-            .unwrap_or_else(|error| panic!("maps/cox.json does not read: {error}"));
-        assert_eq!(vocabulary.top.center, "cox");
-        assert_eq!(vocabulary.top.drivers, ["human", "debugger", "dev"]);
     }
 
     #[test]

@@ -71,7 +71,6 @@ fn word(kind: Needs) -> &'static str {
         Needs::Met => "No rule decides it",
         Needs::Unverified => "Not verified",
         Needs::Stale => "Out of date",
-        Needs::Drift => "Map drift",
         Needs::Inconclusive => "Could not tell",
         Needs::Survived => "Tests let it pass",
         Needs::NoWayOut => "No way out",

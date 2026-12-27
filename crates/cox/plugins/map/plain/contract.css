@@ -25,8 +25,7 @@
   }
   .v-non_conformant .g,
   .r-survived .g,
-  .x-none .g,
-  .drifted .g {
+  .x-none .g {
     color: var(--failed);
   }
   .v-inconclusive .g,
@@ -59,7 +58,6 @@
   .n-mismatch .g,
   .n-met .g,
   .n-stale .g,
-  .n-drift .g,
   .n-inconclusive .g {
     color: var(--unknown);
   }
@@ -984,7 +982,7 @@
     color: var(--foreground);
   }
 
-  /* Rows of a part: ways out, invariants, mutations, the map's states. */
+  /* Rows of a part: ways out, invariants, mutations. */
   .rows,
   .unks {
     max-width: 1080px;
@@ -1016,10 +1014,6 @@
     font-weight: 600;
     overflow-wrap: anywhere;
   }
-  .rowi .id.drifted {
-    display: inline-flex;
-    gap: 6px;
-  }
   .rowi .says {
     min-width: 0;
   }
@@ -1035,9 +1029,6 @@
     display: inline-flex;
     flex-wrap: wrap;
     gap: 0 8px;
-  }
-  .rowi .under.drifted {
-    color: var(--dim);
   }
   .rowi.held {
     grid-template-columns: minmax(0, 1fr) auto;
@@ -1063,35 +1054,9 @@
     font-family: var(--sans);
     color: var(--unknown);
   }
-  .states .rowi,
-  .drifts .rowi {
-    grid-template-columns: var(--situation) minmax(0, 1fr);
-    cursor: default;
-  }
-  .states .rowi:hover,
-  .drifts .rowi:hover {
-    background: none;
-  }
   .rows + .rows,
   .rows + .quiet {
     margin-top: 8px;
-  }
-  .writers {
-    display: grid;
-    gap: 2px;
-    font-size: 12px;
-  }
-  .writers li {
-    display: grid;
-    grid-template-columns: 12px 96px 72px minmax(0, 1fr);
-    align-items: baseline;
-    gap: 8px;
-  }
-  .writers .g {
-    color: var(--failed);
-  }
-  .writers .unlisted .quiet {
-    color: var(--foreground);
   }
 
   /* An unknown situation, what it comes to, and what each way out does
@@ -1313,12 +1278,6 @@
     justify-content: space-between;
     gap: 2px 12px;
   }
-  .refs li.drifted {
-    flex-wrap: nowrap;
-    justify-content: flex-start;
-    gap: 6px;
-    color: var(--foreground);
-  }
   .on-events .c-impossible,
   .on-events .c-undecided {
     color: var(--faint);
@@ -1452,9 +1411,7 @@
     }
     .rowi,
     .rowi.held,
-    .paths .rowi,
-    .states .rowi,
-    .drifts .rowi {
+    .paths .rowi {
       grid-template-columns: minmax(0, 1fr);
     }
     .rowi > .mks {
@@ -1470,12 +1427,6 @@
       grid-template-columns: minmax(0, 1fr);
       gap: 0;
       padding: 2px 0;
-    }
-    .writers li {
-      grid-template-columns: 12px minmax(0, 1fr) auto;
-    }
-    .writers .codes {
-      grid-column: 2 / -1;
     }
   }
 }

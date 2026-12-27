@@ -2,21 +2,20 @@
 // around them the nodes of the levels above it that their lines reach,
 // those the open box's lines do not tie to faded. Opening a box grows it
 // into the edge of the level inside it, and then the level's boxes come
-// out of it; going up plays that back. A level a person placed has its
-// boxes where the map's vocabulary put them; the level inside a box that
-// owns code, its types, laid out by the generator, grows out of where the
-// box sits in the level above.
+// out of it; going up plays that back. A level of boxes has them where
+// the map places them; the level inside a box that owns code, its types,
+// laid out by the generator, grows out of where the box sits in the level
+// above.
 //
-// The lines between boxes whose code meets are as thick as it meets
-// often; a box's two heaviest are always drawn, the rest, weak, only
-// while one of its ends is chosen or pointed at from a list.
+// A weak line is drawn only while one of its ends is chosen or pointed
+// at from a list.
 //
 // A map that says where its boxes run draws each box's edge in the
 // colour of its place, one of a few the page has, given to the places in
 // the order of their ids, and a small ring on each line whose ends are in
 // different places. A line that says what it does once its `to` end has
-// taken what it carries, a commit or what cannot be taken back, says so
-// in a mark at that end.
+// taken what it carries, what cannot be taken back, says so in a mark at
+// that end.
 //
 // A map whose top names drivers, the people and systems that start the
 // project working, is drawn for one of them at a time: its slice, what
@@ -58,7 +57,7 @@ const GX = 360;
 const OUT = 150;
 // How faint what the open box's lines do not reach is drawn.
 const FAR = 0.42;
-const SIDE = { left: "l", right: "r", top: "t", bottom: "b" };
+const SIDE = { left: "l", right: "r" };
 // The area a function chosen is laid out in: how far its columns and the
 // cards of one stand apart, the room over a column for what it is, the
 // gap between the rows it wraps into, the space around it inside its
@@ -105,11 +104,7 @@ export const view = {
   /// How many contracts each node, or what is in it, has a part in, as
   /// `total`, and how many of those are `broken`.
   contracts: {},
-  /// Drift drawn as lines, between two nodes each, while the drift is
-  /// shown, and the one pointed at, as "a|b".
-  ghost: [],
-  ghostOn: null,
-  /// How many items of drift each node has, open.
+  /// How many items of drift each node has.
   drift: {},
   /// What changed in the code of each node.
   changed: {},
@@ -136,8 +131,6 @@ let starters = [];
 let levels = {};
 let parents = {};
 let states = {};
-let weights = {};
-let heaviest = 10;
 // The map's places, by id, in the order that gives each its colour; the
 // place each node is in, as it was asked; and what the lines that say
 // what they do say, by their ends, as "from>to".
@@ -149,7 +142,6 @@ let effects = {};
 const PLACES = 8;
 // What an effect's mark says as it is pointed at.
 const EFFECT = {
-  commit: "A commit point: from here on the change is kept, whatever fails after",
   irreversible: "Done outside the project, and cannot be taken back",
 };
 
@@ -168,13 +160,10 @@ export function setMap(map, changed, who = null) {
   marks = { idle, ends: new Set(slice?.ends ?? []), driver: slice?.driver ?? null };
   const cardless = shownIn(map);
   map = { ...map, top: drawn.top, levels: drawn.levels };
-  const wire = (line) => [
-    line.from,
-    line.to,
-    line.both ? 1 : 0,
-    line.sides ? line.sides.map((side) => SIDE[side]) : undefined,
-    line.weak ? 1 : 0,
-  ];
+  // A line as the engine reads it: its ends, whether it is drawn both
+  // ways, the sides it leaves and meets them at, which only an
+  // arrangement says, and whether it is weak.
+  const wire = (line) => [line.from, line.to, line.both ? 1 : 0, undefined, line.weak ? 1 : 0];
   top = { center: map.top.center, left: map.top.left, rows: map.top.rows ?? {}, right: map.top.right, wires: map.top.lines.map(wire) };
   levels = {};
   parents = {};
@@ -200,8 +189,6 @@ export function setMap(map, changed, who = null) {
   effects = {};
   for (const line of [map.top.lines, ...Object.values(map.levels).map((level) => level.lines)].flat())
     if (line.effect) effects[`${line.from}>${line.to}`] = line.effect;
-  weights = Object.fromEntries(map.edges.map((edge) => [pairKey(edge.a, edge.b), edge.count]));
-  heaviest = Math.max(10, ...map.edges.map((edge) => edge.count));
   view.changed = changed ?? {};
 }
 
@@ -403,14 +390,7 @@ export function geo(f) {
   );
   for (const [id, side, along] of d.outer) {
     const [w, h] = size(id);
-    r[id] =
-      side === "l"
-        ? R(bx - OUT - w - (out.has(id) ? APART + PW : 0), along, w, h)
-        : side === "r"
-          ? R(bx + bw + OUT, along, w, h)
-          : side === "t"
-            ? R(along, by - OUT * 0.6 - h, w, h)
-            : R(along, by + bh + OUT * 0.6, w, h);
+    r[id] = side === "l" ? R(bx - OUT - w - (out.has(id) ? APART + PW : 0), along, w, h) : R(bx + bw + OUT, along, w, h);
   }
   for (const [id, x, y] of d.parts) r[id] = R(x, y, ...size(id));
   r[f] = box;
@@ -423,7 +403,7 @@ export function geo(f) {
     frames,
     d.parts.map((p) => p[0]),
     d.outer.map((o) => o[0]),
-    new Map(d.outer.filter(([, side]) => side === "l" || side === "r").map(([id, side]) => [id, side === "r" ? 1 : out.has(id) ? -2 : -1])),
+    new Map(d.outer.map(([id, side]) => [id, side === "r" ? 1 : out.has(id) ? -2 : -1])),
   );
 }
 
@@ -728,14 +708,6 @@ function card(id, r, op = 1, appearing = 0) {
   const on = id === view.sel || lit.has(id);
   const { round, face, inset } = shape(p.kind, h);
   const tf = `translate(${r.x + w / 2},${r.y + h / 2}) scale(${sc}) translate(${-w / 2},${-h / 2})`;
-  const stack = p.many
-    ? [8, 4]
-        .map(
-          (d) =>
-            `<rect x="${d}" y="${-d}" width="${w}" height="${h}" rx="${round}" fill="var(--surface)" stroke="${inn ? "color-mix(in srgb, var(--accent) 30%, transparent)" : "var(--border)"}"/>`,
-        )
-        .join("")
-    : "";
   const open =
     canOpen(id) && !anim
       ? `<g class="open" data-open="${esc(id)}" transform="translate(${w - 26},6)"><title>Open</title><rect width="20" height="20" rx="5" fill="transparent"/><g transform="translate(3,3) scale(.6)" fill="none" stroke="var(--dim)" stroke-width="2" stroke-linecap="round">${ICON.drill}</g></g>`
@@ -746,7 +718,7 @@ function card(id, r, op = 1, appearing = 0) {
   const end = ended
     ? `<title>${p.kind === "type" ? "Another driver starts here: what happens from it is theirs" : "What this driver sets working ends here"}</title>`
     : "";
-  return `<g class="obj${inn ? " in" : ""}${p.kind === "person" ? " person" : ""}${marks.idle && top.left.includes(id) ? " pick" : ""}" data-id="${esc(id)}" ${pressable(p.name, id === view.sel)} opacity="${op}" transform="${tf}">${stack}<rect class="body" width="${w}" height="${h}" rx="${round}" fill="var(--raised)" stroke="${on ? "var(--accent)" : (tint(id) ?? (inn ? "color-mix(in srgb, var(--accent) 45%, transparent)" : "var(--border-strong)"))}" stroke-width="${on ? 1.8 : tint(id) ? 1.5 : 1}"${ended ? ' stroke-dasharray="5 4"' : ""}>${end}</rect>
+  return `<g class="obj${inn ? " in" : ""}${p.kind === "person" ? " person" : ""}${marks.idle && top.left.includes(id) ? " pick" : ""}" data-id="${esc(id)}" ${pressable(p.name, id === view.sel)} opacity="${op}" transform="${tf}"><rect class="body" width="${w}" height="${h}" rx="${round}" fill="var(--raised)" stroke="${on ? "var(--accent)" : (tint(id) ?? (inn ? "color-mix(in srgb, var(--accent) 45%, transparent)" : "var(--border-strong)"))}" stroke-width="${on ? 1.8 : tint(id) ? 1.5 : 1}"${ended ? ' stroke-dasharray="5 4"' : ""}>${end}</rect>
   <rect class="face" x="11" y="${(h - 36) / 2}" width="36" height="36" rx="${face}" fill="${inn ? "var(--accent-ground)" : "var(--button)"}"/>
   <g transform="translate(17,${(h - 36) / 2 + 6})" fill="none" stroke="${inn ? "var(--accent)" : "var(--dim)"}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${ICON[iconOf(id)] ?? ICON.box}</g>
   ${text}${open}${anim ? "" : changedTab(id, inset) + contractTab(id, w - inset / 2)}${driftBadge(id, w - inset / 4, inset / 4)}</g>`;
@@ -1260,15 +1232,12 @@ export function draw() {
   const wire = (d, x, y, back, op = 1, ends = null) => {
     const lit = isLit(x, y);
     const key = pairKey(x, y);
-    const n = weights[key];
-    const width = n ? (0.8 + (1.8 * Math.log10(n)) / Math.log10(heaviest)).toFixed(2) : 1.4;
     const live = traced?.line === key;
-    const faint = n && n < 10 && !lit && !live ? 0.35 : 1;
     const head = live ? "ht" : lit ? "hl" : "h";
     o.push(
-      `<path class="${lit ? "lit" : ""}${live ? ` traced t-${traced.tone}` : ""}" d="${d}" fill="none" stroke="var(--focused-edge)" stroke-width="${width}" opacity="${op * wireDim(x, y) * faint}" marker-end="url(#${head})" ${back ? `marker-start="url(#${head})"` : ""}/>`,
+      `<path class="${lit ? "lit" : ""}${live ? ` traced t-${traced.tone}` : ""}" d="${d}" fill="none" stroke="var(--focused-edge)" stroke-width="1.4" opacity="${op * wireDim(x, y)}" marker-end="url(#${head})" ${back ? `marker-start="url(#${head})"` : ""}/>`,
     );
-    if (ends && !anim) said.push(lineMarks(x, y, ends[0], ends[1], op * wireDim(x, y) * faint));
+    if (ends && !anim) said.push(lineMarks(x, y, ends[0], ends[1], op * wireDim(x, y)));
     if (!view.parts || anim) return;
     const ended = `data-from="${esc(x)}" data-to="${esc(y)}"`;
     const chosen = view.at?.kind === "line" && pairKey(view.at.from, view.at.to) === key;
@@ -1322,15 +1291,6 @@ export function draw() {
       const on = act.to.writes[i].every((id) => !pointed || hotCards.has(id));
       o.push(`<path class="writes" d="${path(P.a, P.b)}" opacity="${on ? 0.9 : 0.3}" marker-end="url(#hl)"/>`);
     });
-  if (!between)
-    for (const [x, y] of view.ghost) {
-      if (!g[x] || !g[y] || x === y) continue;
-      const A = anchors([[x, y]], rect)[0];
-      const hot = view.ghostOn === `${x}|${y}`;
-      o.push(
-        `<path d="${path(A.a, A.b)}" fill="none" stroke="var(--drift)" stroke-width="${hot ? 2.4 : 1.4}" stroke-dasharray="5 5" opacity="${view.ghostOn && !hot ? 0.25 : 0.85}"/>`,
-      );
-    }
   o.push(...said);
   for (const id in gA.r) {
     if (id === a || id === b) continue;

@@ -121,7 +121,7 @@ fn checked(of: &Workspace) -> String {
         Ok(bundle) => {
             let files = crate::ael::map::files_of(of.code());
             let map = crate::ael::map::generated(bundle, &files, &crate::ael::Shown::default());
-            let found = drift(&map, true, crate::ael::AEL, &BTreeSet::new());
+            let found = drift(&map, crate::ael::AEL, &BTreeSet::new());
             format!("{found}{}", unused(&bundle.problems))
         }
         Err(problems) => format!(

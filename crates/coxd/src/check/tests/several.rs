@@ -732,7 +732,7 @@ fn a_history_bound_to_contracts_of_two_repositories_says_no_commit_of_its_own() 
 /// How many records of `contract` the Contracts page counts, and how many
 /// of them it tells stale, or of freshness unknown.
 fn standing_of(project: &Project, contract: &str) -> (usize, usize, usize) {
-    let told = crate::contract::told_in(&project.0, contract, None, None).told;
+    let told = crate::contract::told(&project.0, contract, None);
     let crate::contract::Told::Drawn { contract, .. } = told else {
         panic!("the contract is not drawn: {told:?}");
     };

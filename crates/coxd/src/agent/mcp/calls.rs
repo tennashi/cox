@@ -1276,7 +1276,7 @@ pub(super) async fn call(
         map::SHOW_MAP => map::show_map(arguments, cwd, requests, chats).await,
         map::draft::DRAFT_MAP => map::draft::draft_map(arguments, cwd).await,
         trace::SHOW_TRACE => trace::show_trace(arguments, cwd, requests).await,
-        contract::SHOW_CONTRACT => contract::show_contract(arguments, cwd, requests, chats).await,
+        contract::SHOW_CONTRACT => contract::show_contract(arguments, cwd, requests).await,
         check::CHECK_CONTRACT => check::check_contract(arguments, cwd, requests).await,
         RUN_COMMAND => run_command(arguments, cwd, requests).await,
         subagent::AGENT => {

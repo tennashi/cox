@@ -24,10 +24,11 @@ things change often.
   Chromium's sandbox; on Linux they do not. The stage also holds terminals,
   code with syntax colors and language-server support, a file tree, the
   project's changes, an Android emulator, and windows of other Mac apps.
-- **A map of the project.** You and the agents name the project's parts
-  and the code each owns; Cox reads the rest from an index of the code,
-  down to each type's fields and functions and where each is used, and
-  shows where the names and the code disagree, to talk through.
+- **A map of the project.** You and the agents write a specification of
+  each repository, its components and the code each owns; Cox draws it
+  as a C4 map and reads the rest from an index of the code, down to each
+  type's fields and functions and where each is used, and shows what the
+  check of the specification finds wrong, to talk through.
 - **Triggers and schedules.** Run checks or agents when a turn ends and
   on other events, or open a chat on a schedule.
 - **A wiki.** Agents keep what they learn in Markdown pages (an Obsidian

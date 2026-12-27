@@ -174,16 +174,12 @@ fn the_phone_is_told_how_the_chats_stand_with_no_window() {
     assert!(now.is_empty(), "{now:?}");
 }
 
-/// A folder with a map of its own, `maps/<name>.json`.
-fn folder_with_map(name: &str) -> TempDir {
-    let folder = TempDir::new();
-    std::fs::create_dir_all(folder.join("maps")).unwrap();
-    std::fs::write(
-        folder.join(format!("maps/{name}.json")),
-        r#"{ "nodes": { "shop": { "name": "Shop" } }, "top": { "center": "shop" } }"#,
-    )
-    .unwrap();
-    folder
+/// A project's folder whose repository `shop` declares a map, read
+/// already: whatever thread draws it runs no program.
+fn folder_with_map() -> TempDir {
+    let shop = crate::ael::tests::Shop::new();
+    shop.ael().read();
+    shop.into_folder()
 }
 
 /// What `daemon` tells the phone of the map `name` of `of`.
@@ -211,7 +207,6 @@ fn daemon_with_maps(store: &Rc<Store>, home: &TempDir) -> Daemon {
     let (mut daemon, _) = daemon_of(store, home);
     daemon.maps = Some(crate::map::Maps::new(
         home.join("indexes"),
-        home.join("state-writers"),
         Some(home.join("scratch")),
         Vec::new(),
     ));
@@ -220,7 +215,7 @@ fn daemon_with_maps(store: &Rc<Store>, home: &TempDir) -> Daemon {
 
 #[test]
 fn the_phone_is_told_the_map_of_the_project_the_chat_works_in() {
-    let folder = folder_with_map("shop");
+    let folder = folder_with_map();
     let (store, chat) = one_chat(&folder);
     let home = TempDir::new();
     let mut daemon = daemon_with_maps(&store, &home);
@@ -228,7 +223,7 @@ fn the_phone_is_told_the_map_of_the_project_the_chat_works_in() {
 
     let told = map_told(&mut daemon, WhoseFolder::Chat(key), None).unwrap();
     assert_eq!(told["root"], folder.display().to_string());
-    assert_eq!(told["name"], "shop");
+    assert_eq!(told["name"], "shop/ael");
     assert_eq!(told["map"]["top"]["center"], "shop");
     let other = map_told(&mut daemon, WhoseFolder::Chat(key), Some("other")).unwrap();
     assert_eq!(other["state"], "none");
@@ -241,8 +236,8 @@ fn the_phone_is_told_the_map_of_the_project_the_chat_works_in() {
 
 #[test]
 fn the_phone_is_told_the_map_of_a_project_from_its_own_folder_not_its_chat_s_worktree() {
-    let folder = folder_with_map("shop");
-    let worktree = folder_with_map("old");
+    let folder = folder_with_map();
+    let worktree = folder_with_map();
     let (store, chat) = one_chat(&folder);
     let project = kept_chat(&store, chat).project.unwrap();
     let home = TempDir::new();
@@ -255,10 +250,10 @@ fn the_phone_is_told_the_map_of_a_project_from_its_own_folder_not_its_chat_s_wor
 
     let of_chat = map_told(&mut daemon, WhoseFolder::Chat(key), None).unwrap();
     assert_eq!(of_chat["root"], worktree.display().to_string());
-    assert_eq!(of_chat["name"], "old");
+    assert_eq!(of_chat["name"], "shop/ael");
     let of_project = map_told(&mut daemon, WhoseFolder::Project(project), None).unwrap();
     assert_eq!(of_project["root"], folder.display().to_string());
-    assert_eq!(of_project["name"], "shop");
+    assert_eq!(of_project["name"], "shop/ael");
 
     let other = TempDir::new();
     let gone = store.project(&other, "Other").unwrap();

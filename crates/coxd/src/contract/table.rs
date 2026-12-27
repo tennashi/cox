@@ -272,26 +272,6 @@ impl Table {
         self.written.get(self.id(item)).map(String::as_str)
     }
 
-    /// What `item` points at, or the contract itself for `None`.
-    pub fn see_of(&self, item: Option<Item>) -> &[Ref] {
-        match item {
-            None => &self.see,
-            Some(Item::Rule(rule)) => &self.rules[rule.0].see,
-            Some(Item::Invariant(at)) => &self.invariants[at].see,
-            Some(Item::Path(at)) => &self.recovery[at].see,
-            Some(Item::Mutation(_)) => &[],
-        }
-    }
-
-    /// The ids of the Map's states `item` names, or the contract itself
-    /// for `None`.
-    pub fn states_named(&self, item: Option<Item>) -> impl Iterator<Item = &str> {
-        self.see_of(item).iter().filter_map(|see| match see {
-            Ref::State(id) => Some(id.as_str()),
-            _ => None,
-        })
-    }
-
     /// The paths `item` watches beside the contract's own.
     pub fn paths_of(&self, item: Item) -> Vec<&str> {
         match item {

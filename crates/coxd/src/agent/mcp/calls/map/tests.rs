@@ -60,7 +60,7 @@ fn told_of(vocabulary: &str, others: &[&str]) -> Told {
         .iter()
         .map(|name| Named {
             name: (*name).to_owned(),
-            file: format!("maps/{name}.json"),
+            file: format!("directories/{name}/.ael"),
             files_from: String::new(),
             says: format!("The {name}"),
         })
@@ -69,7 +69,7 @@ fn told_of(vocabulary: &str, others: &[&str]) -> Told {
         0,
         Named {
             name: "shop".to_owned(),
-            file: "maps/shop.json".to_owned(),
+            file: crate::ael::AEL.to_owned(),
             files_from: String::new(),
             says: "The shop".to_owned(),
         },
@@ -79,7 +79,7 @@ fn told_of(vocabulary: &str, others: &[&str]) -> Told {
         root: PathBuf::from(ROOT),
         maps,
         name: Some("shop".to_owned()),
-        file: Some(Path::new(ROOT).join("maps/shop.json")),
+        file: Some(Path::new(ROOT).join(crate::ael::AEL)),
         state: State::Ready,
         whole: true,
         problems: Vec::new(),
@@ -158,9 +158,8 @@ async fn shows_the_map_at_its_top_and_tells_what_is_there_and_its_drift() {
          `buyer` Buyer\n\
          `shop` Shop; opens\n\
          Lines, with how often the code of their ends meets: `buyer` ↔ `shop`\n\
-         Drift, where the vocabulary, maps/shop.json, and the code disagree, 1: talk each \
-         through with the human, then fix the vocabulary, change the code, or agree to leave \
-         it, as {\"id\", \"why\"} in the vocabulary's `agreed`.\n\
+         What `ael check` found of the specification, .ael, 1: talk each through with the \
+         human, then fix the specification or change the code.\n\
          - `claim-gone:shop/gone`: Gone claims shop/gone, which the code no longer has"
     );
 }
@@ -364,7 +363,7 @@ async fn a_map_the_project_has_not_is_an_error_naming_those_it_has() {
 }
 
 #[tokio::test]
-async fn tells_how_to_write_a_vocabulary_when_the_project_has_none() {
+async fn tells_how_to_draft_a_map_when_the_project_has_none() {
     let mut told = told(&[]);
     told.maps.clear();
     told.name = None;
@@ -378,12 +377,15 @@ async fn tells_how_to_write_a_vocabulary_when_the_project_has_none() {
         answered.starts_with("The project has no map yet"),
         "{answered}"
     );
-    assert!(answered.contains(MAP_FORMAT), "{answered}");
+    assert!(
+        answered.contains("Draft one with the tool `draft_map`"),
+        "{answered}"
+    );
     assert_eq!(opened_at(&asked), Some((None, Vec::new())));
 }
 
 #[tokio::test]
-async fn a_vocabulary_that_does_not_read_is_told_with_its_problems() {
+async fn a_specification_that_does_not_read_is_told_with_its_problems() {
     let mut told = told(&[]);
     told.map = None;
     told.state = State::Invalid;
@@ -393,9 +395,9 @@ async fn a_vocabulary_that_does_not_read_is_told_with_its_problems() {
     let answered = answered.unwrap();
     assert!(
         answered.starts_with(
-            "The map of the project is on the stage, but its vocabulary, maps/shop.json, does \
-             not read, as the Map tab says too:\nnodes.cart: unknown field `claim`\nFix it, \
-             and show it again. "
+            "The map of the project is on the stage, but the specification it is drawn from, \
+             .ael, does not read, as the Map tab says too:\nnodes.cart: unknown field \
+             `claim`\nFix it, and show it again. "
         ),
         "{answered}"
     );
@@ -406,7 +408,6 @@ async fn a_vocabulary_that_does_not_read_is_told_with_its_problems() {
 async fn how_the_indexes_stand_is_told_until_they_are_ready() {
     let mut told = told(&[]);
     told.state = State::Indexing;
-    told.whole = false;
     told.indexes[0].state = IndexState::Indexing { since: 0 };
     told.indexes[0].drawn = Some("fedcba9876543210".to_owned());
     told.indexes.push(Indexed {
@@ -431,18 +432,15 @@ async fn how_the_indexes_stand_is_told_until_they_are_ready() {
             "\nThe Rust code at 0123456 is being indexed by rust-analyzer: the map is drawn \
              from fedcba9 meanwhile.\n\
              The Go code of directories/web is not in the map: go is not on Cox's PATH: \
-             install Go: https://go.dev/doc/install\n\
-             The drift is told once all the code is indexed.\n"
+             install Go: https://go.dev/doc/install\n"
         ),
         "{answered}"
     );
-    assert!(!answered.contains("Drift,"), "{answered}");
 }
 
 #[tokio::test]
 async fn what_the_check_found_of_a_declared_map_is_told_whatever_its_indexes() {
     let mut told = told(&[]);
-    told.file = Some(Path::new(ROOT).join(".ael"));
     told.state = State::Indexing;
     told.indexes[0].state = IndexState::Indexing { since: 0 };
     told.indexes[0].drawn = None;
@@ -459,7 +457,6 @@ async fn what_the_check_found_of_a_declared_map_is_told_whatever_its_indexes() {
         ),
         "{answered}"
     );
-    assert!(!answered.contains("The drift is told once"), "{answered}");
     assert!(
         answered.contains("\nWhat `ael check` found of the specification, .ael, 1:"),
         "{answered}"
@@ -478,35 +475,6 @@ async fn a_declared_map_the_check_found_nothing_of_says_so_whatever_its_indexes(
         answered.contains("\n`ael check` found nothing wrong with the specification, .ael."),
         "{answered}"
     );
-    // A vocabulary's map says nothing of its drift until its code is
-    // indexed: what is not indexed yet may disagree.
-    let mut of_words = declared(told(&[]), Vec::new());
-    of_words.file = Some(Path::new(ROOT).join("maps/shop.json"));
-    let (answered, _) = shown(json!({}), of_words.clone()).await;
-    assert!(answered.unwrap().contains("\nNo drift: "));
-    of_words.state = State::Indexing;
-    of_words.whole = false;
-    of_words.indexes[0].state = IndexState::Indexing { since: 0 };
-    let (answered, _) = shown(json!({}), of_words).await;
-    assert!(!answered.unwrap().contains("No drift"));
-}
-
-#[tokio::test]
-async fn agreed_drift_is_told_with_why() {
-    let mut told = told(&[]);
-    if let Some(map) = told.map.as_mut().map(std::sync::Arc::make_mut) {
-        map.drift[0].agreed = Some("Kept for the next release.".to_owned());
-    }
-    let (answered, _) = shown(json!({}), told).await;
-
-    let answered = answered.unwrap();
-    assert!(
-        answered.ends_with(
-            "\nAgreed to leave as it is, 1:\n- `claim-gone:shop/gone`: Kept for the next release."
-        ),
-        "{answered}"
-    );
-    assert!(!answered.contains("Drift,"), "{answered}");
 }
 
 #[tokio::test]
@@ -747,18 +715,17 @@ async fn tells_the_places_the_lines_with_an_effect_and_who_writes_each_state() {
              - `buyer` → `cart`, inside `shop`: commit\n\
              States, what the boxes share and change, each with every box whose code writes \
              it: a place outside the state's own code that writes a field of its types, or \
-             calls a function that changes it. A writer the vocabulary's `states` does not \
-             list is drift.\n\
+             calls a function that changes it.\n\
              - `items` Items, kept in `cart` Cart: 1 type, changed by 1 function; writers \
              listed: `cart`\n  \
              - no code outside its own writes it\n\
-             Drift, "
+             What `ael check` found"
         ),
         "{answered}"
     );
 
     // Writers are told box by box: how much each writes, whether the
-    // vocabulary lists it, and, of a map with drivers, who reaches it.
+    // specification lists it, and, of a map with drivers, who reaches it.
     let mut told = driven();
     let writer = |node: &str, owner: Option<&str>, listed: bool, drivers: &[&str]| Writer {
         node: node.to_owned(),
@@ -787,12 +754,11 @@ async fn tells_the_places_the_lines_with_an_effect_and_who_writes_each_state() {
     map.states.push(state);
     told.map = Some(map.into());
     told.state = State::Incomplete;
-    told.whole = false;
     let (answered, _) = shown(json!({}), told).await;
     let answered = answered.unwrap();
     assert!(
         answered.contains(
-            "list is drift. Not all the code is indexed yet, so writers may be missing.\n\
+            "calls a function that changes it.\n\
              - `items` Items, kept in `cart` Cart (uses Cart/add): 1 type, changed by 1 \
              function; writers listed: `cart`; drivers listed: `buyer`\n  \
              - `cart` Cart: 2 places in 2 nodes, listed, but for `cart`; reached by `buyer`, \
@@ -814,7 +780,6 @@ async fn tells_the_places_the_lines_with_an_effect_and_who_writes_each_state() {
 /// `told` as the map an AEL repository declares, of which `ael check`
 /// found `found`.
 fn declared(mut told: Told, found: Vec<Drift>) -> Told {
-    told.file = Some(Path::new(ROOT).join(crate::ael::AEL));
     let mut map = (**told.map.as_ref().unwrap()).clone();
     map.drift = found;
     told.map = Some(std::sync::Arc::new(map));
@@ -926,7 +891,6 @@ fn the_map_prompt_is_filled_with_its_argument_or_its_default() {
         "{placed}"
     );
     assert!(placed.contains("`git status`"), "{placed}");
-    assert!(!given.contains(MAP_FORMAT), "a vocabulary's format");
 
     let defaulted = make_map_says(None, &json!({}));
     assert!(

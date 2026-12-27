@@ -3,6 +3,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::*;
+use crate::ael::tests::Shop;
 use crate::testing::TempDir;
 
 mod check;
@@ -14,20 +15,28 @@ const LEASE: &str = include_str!("fixtures/lease-takeover.json");
 const ITF: &str = include_str!("fixtures/order.itf.json");
 const LENS: &str = include_str!("fixtures/order.lens.json");
 
-/// A map the order traces point at: two places, a level of two boxes, a
-/// system beside it and a state.
-const MAP: &str = r#"{
-  "places": { "browser": { "name": "Browser" }, "server": { "name": "Server" } },
-  "nodes": {
-    "shop": { "name": "Shop" },
-    "web": { "name": "Web page", "place": "browser" },
-    "orders": { "name": "Orders service", "place": "server" },
-    "db": { "name": "Database", "kind": "outside" }
-  },
-  "top": { "center": "shop", "right": ["db"] },
-  "levels": { "shop": { "box": [0, 0, 600, 300], "parts": { "web": [40, 40], "orders": [300, 40] } } },
-  "states": { "orders": { "name": "Orders table", "in": "orders" } }
-}"#;
+/// The order trace as it points at the map the repository `shop` of
+/// [`Shop`] declares: its page is the handy on the store's device, its
+/// API the orders in the kitchen, and what it keeps the accepted orders.
+fn of_the_shop() -> String {
+    edited(ORDER, |trace| {
+        trace["map"] = json!("shop/ael");
+        trace["actors"][0]["place"] = json!("device");
+        trace["actors"][0]["see"] = json!([{ "node": "handy" }]);
+        trace["actors"][1]["place"] = json!("kitchen");
+        for fact in trace["facts"].as_array_mut().unwrap() {
+            fact["state"] = json!("orders::accepted");
+        }
+        for step in trace["steps"].as_array_mut().unwrap() {
+            let Some(see) = step.get_mut("see").and_then(Value::as_array_mut) else {
+                continue;
+            };
+            for one in see.iter_mut().filter(|one| one.get("line").is_some()) {
+                *one = json!({ "line": ["handy", "shop"] });
+            }
+        }
+    })
+}
 
 /// A project in a folder of the test's own.
 struct Project(TempDir);
@@ -39,6 +48,16 @@ impl Project {
 
     fn with(files: &[(&str, &str)]) -> Self {
         let project = Self::new();
+        for (file, text) in files {
+            project.write(file, text);
+        }
+        project
+    }
+
+    /// A project whose repository `shop` declares the map of [`Shop`],
+    /// with `files` in the project's folder.
+    fn mapped(files: &[(&str, &str)]) -> Self {
+        let project = Self(Shop::new().into_folder());
         for (file, text) in files {
             project.write(file, text);
         }
@@ -962,10 +981,9 @@ fn a_trace_the_project_has_none_of_is_told_with_those_it_has() {
 
 #[test]
 fn a_page_that_has_a_trace_is_told_it_again_only_once_it_changed() {
-    let project = Project::with(&[
+    let project = Project::mapped(&[
         ("traces/order.itf.json", ITF),
         ("traces/order.lens.json", LENS),
-        ("maps/use.json", MAP),
     ]);
     let Told::Drawn { tag, .. } = told(&project.0, "order", None) else {
         panic!("order is not drawn");
@@ -978,14 +996,14 @@ fn a_page_that_has_a_trace_is_told_it_again_only_once_it_changed() {
         Told::Drawn { tag, .. } => tag,
         other => panic!("order is not drawn again: {other:?}"),
     };
-    // Its lens changed, then the map it points at.
+    // Its lens changed, then the specification of a map of the project.
     project.write(
         "traces/order.lens.json",
         &edited(LENS, |lens| lens["title"] = json!("Another title")),
     );
     let relensed = drawn_again(&tag);
     assert_ne!(relensed, tag);
-    project.write("maps/use.json", &MAP.replace("Web page", "Page"));
+    project.write("directories/shop/.ael/more.k", "");
     assert_ne!(drawn_again(&relensed), relensed);
     // A trace that does not read has a tag too, for the page to wait on.
     project.write("traces/order.itf.json", "{");
@@ -1000,10 +1018,7 @@ fn a_page_that_has_a_trace_is_told_it_again_only_once_it_changed() {
 
 #[test]
 fn what_a_trace_points_at_on_the_map_is_named_as_the_map_names_it() {
-    let project = Project::with(&[
-        ("traces/order-commit-lost.json", ORDER),
-        ("maps/use.json", MAP),
-    ]);
+    let project = Project::mapped(&[("traces/order-commit-lost.json", &of_the_shop())]);
     let trace = project.drawn("order-commit-lost");
     let link = |text: &str, href: &str| Link {
         text: text.to_owned(),
@@ -1011,17 +1026,17 @@ fn what_a_trace_points_at_on_the_map_is_named_as_the_map_names_it() {
         missing: false,
     };
     let client = &trace.bands[1];
-    assert_eq!(client.see, [link("Web page", "cox://map/#use:shop/web")]);
+    assert_eq!(client.see, [link("Handy", "cox://map/#shop%2Fael:handy")]);
     assert_eq!(
         client.place,
         Some(Place {
-            id: "browser".to_owned(),
-            name: "Browser".to_owned(),
+            id: "device".to_owned(),
+            name: "Store device".to_owned(),
             colour: 0,
             on_map: true,
         })
     );
-    assert_eq!(trace.bands[2].place.as_ref().unwrap().colour, 1);
+    assert_eq!(trace.bands[2].place.as_ref().unwrap().colour, 2);
     let code = format!(
         "cox://open{}/src/orders/service.ts#L88",
         project.0.display()
@@ -1029,7 +1044,7 @@ fn what_a_trace_points_at_on_the_map_is_named_as_the_map_names_it() {
     assert_eq!(
         trace.steps[3].see,
         [
-            link("Orders service → Database", "cox://map/#use:shop/orders"),
+            link("Handy → Shop", "cox://map/#shop%2Fael:handy"),
             link("src/orders/service.ts:88", &code),
         ]
     );
@@ -1037,10 +1052,10 @@ fn what_a_trace_points_at_on_the_map_is_named_as_the_map_names_it() {
 
 #[test]
 fn a_state_or_a_place_of_the_map_is_named_with_no_link_since_the_map_opens_at_nodes() {
-    let pointing = edited(ORDER, |trace| {
-        trace["steps"][0]["see"] = json!([{ "place": "server" }, { "place": "moon" }]);
+    let pointing = edited(&of_the_shop(), |trace| {
+        trace["steps"][0]["see"] = json!([{ "place": "kitchen" }, { "place": "moon" }]);
     });
-    let project = Project::with(&[("traces/order.json", &pointing), ("maps/use.json", MAP)]);
+    let project = Project::mapped(&[("traces/order.json", &pointing)]);
     let trace = project.drawn("order");
     let named = |text: &str, missing: bool| Link {
         text: text.to_owned(),
@@ -1048,10 +1063,13 @@ fn a_state_or_a_place_of_the_map_is_named_with_no_link_since_the_map_opens_at_no
         missing,
     };
     // The fact's `state`.
-    assert_eq!(trace.bands[0].rows[0].see, [named("Orders table", false)]);
+    assert_eq!(
+        trace.bands[0].rows[0].see,
+        [named("Accepted orders", false)]
+    );
     assert_eq!(
         trace.steps[1].see,
-        [named("Server", false), named("moon", true)]
+        [named("Kitchen", false), named("moon", true)]
     );
     // Every link to the Map the page is told names a node to open.
     let told = serde_json::to_string(&told(&project.0, "order", None)).unwrap();
@@ -1065,23 +1083,21 @@ fn a_state_or_a_place_of_the_map_is_named_with_no_link_since_the_map_opens_at_no
     assert_eq!(
         to_the_map,
         [
-            "cox://map/#use:shop/orders",
-            "cox://map/#use:shop/orders",
-            "cox://map/#use:shop/web",
+            "cox://map/#shop%2Fael:handy",
+            "cox://map/#shop%2Fael:handy",
+            "cox://map/#shop%2Fael:shop/core/orders",
         ]
     );
 }
 
 #[test]
 fn what_a_trace_points_at_that_the_map_lacks_is_drawn_as_its_text() {
-    let lacking = MAP
-        .replace(r#""web": { "name": "Web page", "place": "browser" },"#, "")
-        .replace(r#""web": [40, 40], "#, "")
-        .replace(r#""browser": { "name": "Browser" }, "#, "");
-    let with_map = Project::with(&[
-        ("traces/order-commit-lost.json", ORDER),
-        ("maps/use.json", &lacking),
-    ]);
+    // The map of the shop has no node `web` and no place `browser`.
+    let lacking = edited(&of_the_shop(), |trace| {
+        let page: Value = serde_json::from_str(ORDER).unwrap();
+        trace["actors"][0] = page["actors"][0].clone();
+    });
+    let with_map = Project::mapped(&[("traces/order-commit-lost.json", &lacking)]);
     let without = Project::with(&[("traces/order-commit-lost.json", ORDER)]);
     let text = |text: &str| Link {
         text: text.to_owned(),
@@ -1098,7 +1114,7 @@ fn what_a_trace_points_at_that_the_map_lacks_is_drawn_as_its_text() {
         // A place the map has none of has a colour after the map's.
         assert_eq!(
             (browser.colour, server.colour),
-            if mapped { (1, 0) } else { (0, 1) }
+            if mapped { (4, 2) } else { (0, 1) }
         );
         assert_eq!(trace.bands[0].rows[0].see[0].missing, !mapped);
         // The code is no part of the map.
@@ -1256,7 +1272,6 @@ fn dump_what_the_page_is_told_of_the_fixtures() {
         ("traces/order.itf.json", ITF),
         ("traces/order.lens.json", LENS),
         ("traces/broken.json", &broken),
-        ("maps/use.json", MAP),
     ]);
     let alone = Project::with(&[("traces/order-alone.itf.json", ITF)]);
     write(&into, "listing.json", &project.listing());

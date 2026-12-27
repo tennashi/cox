@@ -1,5 +1,5 @@
-// The icons a map's boxes are drawn with, by the name its vocabulary
-// gives them: the insides of a 24 by 24 SVG, drawn in strokes.
+// The icons a map's boxes are drawn with, by the name the map gives
+// each: the insides of a 24 by 24 SVG, drawn in strokes.
 
 export const ICON = {
   person:

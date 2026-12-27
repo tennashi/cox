@@ -1473,35 +1473,19 @@ impl Page {
     /// [`Self::whose`]), as JSON, as the window's Map page is told them (see [`crate::contract::listed`]); or the one the
     /// path names after `api/contract/`, with its evidence (see
     /// [`crate::contract::told`]), without either when the query's
-    /// `seen=<tag>` is the tag still. A contract that wants a map drawn
-    /// has coxd draw it, and is answered at once, without it.
+    /// `seen=<tag>` is the tag still.
     async fn contract(&self, request: &Request<Incoming>) -> Response<Body> {
-        let (asked_for, of, folder) = match self.named(request, CONTRACT_API).await {
+        let (asked_for, _, folder) = match self.named(request, CONTRACT_API).await {
             Ok(named) => named,
             Err((status, why)) => return answer(status, TEXT, why),
         };
         let seen = text_asked(request, "seen");
-        let internal = self.internal.clone();
         told_as_json(move || match asked_for {
             Asked::Listed => {
                 serde_json::to_string(&crate::contract::listed(&folder, seen.as_deref()))
             }
             Asked::Named(name) => {
                 let told = crate::contract::told(&folder, &name, seen.as_deref());
-                if let Some(map) = &told.map_wanted
-                    && crate::contract::map_due(&folder, map)
-                {
-                    // Dropped: the page asks again, and is told from what
-                    // the drawing kept.
-                    let (answer, _) = tokio::sync::oneshot::channel();
-                    let _ = internal.send(Internal::Map {
-                        of,
-                        name: Some(map.clone()),
-                        again: false,
-                        part: crate::map::Part::Nothing,
-                        answer,
-                    });
-                }
                 serde_json::to_string(&told)
             }
         })
@@ -5487,68 +5471,6 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(30), test)
             .await
             .expect("the page answers in time");
-    }
-
-    #[tokio::test(flavor = "current_thread")]
-    async fn has_the_map_a_contract_waits_for_drawn_once_and_answers_without_it() {
-        let data = TempDir::new();
-        storage::keep_on_this_thread(Some(data.to_path_buf()));
-        let project = TempDir::new();
-        let shop = project.join("directories/shop");
-        for (file, text) in [
-            (
-                "maps/use.json",
-                r#"{ "nodes": { "shop": { "name": "Shop" }, "orders": { "name": "Orders" } },
-                     "top": { "center": "shop" },
-                     "levels": { "shop": { "box": [0, 0, 600, 300], "parts": { "orders": [40, 40] } } },
-                     "states": { "orders": { "name": "Orders table", "in": "orders" } } }"#,
-            ),
-            (
-                "directories/shop/contracts/order/contract.json",
-                include_str!("../contract/fixtures/order.json"),
-            ),
-        ] {
-            let file = project.join(file);
-            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-            std::fs::write(file, text).unwrap();
-        }
-        crate::testing::run_git(&shop, &["init", "--quiet"]).unwrap();
-        crate::testing::run_git(&shop, &["add", "--all"]).unwrap();
-        crate::testing::run_git(&shop, &["commit", "--quiet", "-m", "c"]).unwrap();
-        let local = tokio::task::LocalSet::new();
-        let test = local.run_until(async {
-            let (port, mut heard) = served(Telemetry::off()).await;
-            let mut told =
-                async |path: &str| told_of_the_chat(port, &mut heard, &project, path).await;
-
-            let drawn = told("/map/api/contract/shop%2Forder?kept=12").await;
-            assert_eq!(drawn["state"], "drawn");
-            assert_eq!(drawn["contract"]["map"]["is"], "wanted");
-            assert_eq!(drawn.get("map_wanted"), None, "the page is not told it");
-
-            // Asked of coxd's main loop for nothing but the drawing, and
-            // once, however often the page asks.
-            let Ok(Internal::Map {
-                of: WhoseFolder::Chat(7),
-                name,
-                again: false,
-                part: crate::map::Part::Nothing,
-                ..
-            }) = heard.try_recv()
-            else {
-                panic!("the map is not asked for");
-            };
-            assert_eq!(name.as_deref(), Some("use"));
-            let mut told =
-                async |path: &str| told_of_the_chat(port, &mut heard, &project, path).await;
-            let again = told("/map/api/contract/shop%2Forder?kept=12").await;
-            assert_eq!(again["contract"]["map"]["is"], "wanted");
-            assert!(heard.try_recv().is_err(), "the map is asked for once");
-        });
-        tokio::time::timeout(Duration::from_secs(30), test)
-            .await
-            .expect("the page answers in time");
-        storage::keep_on_this_thread(None);
     }
 
     #[tokio::test(flavor = "current_thread")]

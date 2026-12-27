@@ -1,10 +1,10 @@
 //! `show_map`: shows the human a map of the project on the stage, opens
 //! it where the agent talks of, and tells the agent what is there, how
-//! the indexes of the code stand, and the drift, where the map's
-//! vocabulary and the code disagree, for the agent to talk it through
-//! with the human (see [`crate::map`]). Where the vocabulary says them,
-//! it also tells the places the boxes run in, the lines with an effect,
-//! and each state the boxes share with who writes it.
+//! the indexes of the code stand, and what `ael check` found of the
+//! map's specification, for the agent to talk it through with the human
+//! (see [`crate::map`]). It also tells the places the boxes run in, the
+//! lines with an effect, and each state the boxes share with who writes
+//! it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -26,108 +26,6 @@ use crate::map::{Changed, IndexState, Indexed, State, Told};
 use crate::workflow;
 
 pub(super) const SHOW_MAP: &str = "show_map";
-
-/// How a map's vocabulary is written, as the agent is told it when it is
-/// to write one: the form the Map page draws, not what to put in it,
-/// which is the project's to decide.
-pub(super) const MAP_FORMAT: &str = "\
-A project's map is a file in `maps` in the project's folder, named after the map, as \
-`maps/map.json` for the map `map`; or in `maps` in the folder of one of the project's \
-repositories, to keep it with the repository's code, as `directories/app/maps/map.json` for \
-the map `app/map`, whose `files` are from the repository's folder. A chat working in a checkout \
-of the repository has it as `map`; one in a worktree Cox made of it is shown the map as the \
-project's own checkout has it, and its code there, not the worktree's. A project may keep several. The file is the map's \
-vocabulary: what the code cannot say. Cox reads the rest from an index of the code of each \
-commit, which it makes itself, and marks drift where the two disagree. The map is told from \
-whoever starts the project working, its drivers, which its top names: it is shown for one \
-driver at a time, what that driver sets working. The vocabulary is a JSON object:\n\
-- `says`: one line on what the map shows, as against the project's other maps.\n\
-- `nodes`: the boxes, and the people and systems around them, by id, each `{\"name\", \"icon\", \
-\"kind\", \"place\", \"code\", \"many\", \"claims\", \"files\", \"open\", \"lines\"}`. `kind` is `part`, \
-the default, or `outside`. `icon` is one of person, phone, agent, folder, globe, android, apps, \
-run, download, gear, box, window, layers, cycle, plug, store, braces, terminal, branch, net, \
-search, doc, server, clock, chat, check, socket. `code` is what it is to the code, drawn under \
-its name: its first claim unless given. `many: true` says there are several of it, as one per \
-chat. `claims` are the modules it owns, as the index names them: the package, then the \
-namespaces, joined by `/`, as `app/server` or `httpx._client`; a module belongs to the box with \
-the longest claim it is in. `files` are the files or folders it owns, from the folder that \
-holds the map's `maps`, the project's or its repository's: for code whose smallest module \
-holds several files, as a package of Go does, where they win over `claims`; and for what no \
-index reads, as scripts, workflows or what sets up where the code runs. A claim of a file \
-is drift only when the commit has no such file or folder. `open: false` keeps a \
-box that owns code closed. `lines: \"hand\"` takes its lines from the vocabulary rather than \
-from the code.\n\
-- `top`: `{\"center\", \"drivers\", \"left\", \"right\", \"lines\"}`: the node of the \
-project in the middle, which opens on the level inside it; the drivers, `outside` nodes that \
-start the project working, as a person by what they use it for, a system that calls it, or a \
-clock that sets it off; the other nodes around it, in a column on its left, under the \
-drivers, and on its right, from the top; and the lines between them. What a driver sets \
-working is what Cox reaches from it: along the lines you write, each from its `from`, through \
-the people and systems on the way, into a box, to the parts the level inside draws the line on \
-to, or else to all of the box; then, from the types the lines come in at, along the code, the \
-way it calls and names; and along a line you wrote from a box that owns code once the code \
-has come into the box. A line from a box that opens on boxes is followed from the part the \
-level inside draws it on from, or else only where a driver comes in at all of the box: so \
-draw each line on, level by level, from the part that starts it. Where it comes to a type another driver's lines come in at, it shows the type and goes \
-no further: from there on is the other's. A map with no `drivers` is shown whole.\n\
-- `levels`: the levels a person places, by the node each opens, in the coordinates of the \
-picture, `y` down: `{\"box\": [x, y, width, height], \"outer\": {id: [side, along]}, \"at\": \
-{id: [x, y]}, \"frames\": {id: [x, y, width, height]}, \"parts\": {id: [x, y]}, \"lines\"}`. \
-`box` is where the node opened sits; `outer` places the top's nodes around a level the top \
-opens on, by the side of `box` (`left`, `right`, `top` or `bottom`) and how far along it; `at` \
-places the nodes of the levels above around a level further down, those the code's lines go \
-on to: leave it out, and Cox places around `box` every box above that the code of the parts \
-meets, as it does any end of the level's lines placed nowhere in it; `frames` are the edges of \
-the nodes above that it is inside of; `parts` are the boxes inside it, each 216 by 56. Inside a \
-box that owns code, Cox lays out its types. A box with too many types to read on one level \
-owns no code itself, and opens on a level of boxes that own it; drawn closed, it stands for \
-them, its lines for theirs.\n\
-- A line is `{\"from\", \"to\", \"both\", \"sides\", \"stops\", \"effect\"}`: `from` is the end that \
-starts it, as the one that asks, and what a driver sets working follows it from there only; \
-`both: true` draws it both ways, as a request and its answer; `sides` the sides of `from` and \
-of `to` it leaves and meets, unless the nearest; `stops: true` ends what a driver sets working \
-at `to`, which is shown and not gone into, as the app a build task starts. Write only the lines no code backs, as between processes, or to the \
-people and systems around: those between boxes that own code, or hold boxes that do, come from \
-the code, and writing one is a mistake the map reports. A box opened keeps the lines it has \
-closed: in the level inside it, draw one on from the same node to the part it reaches, or it \
-goes to the box's edge. Or write the end at a box as a rule, `{\"box\", \"implements\"}` or \
-`{\"box\", \"uses\"}`, as `{\"from\": \"client\", \"to\": {\"box\": \"server\", \
-\"implements\": \"RequestHandler\"}}`, and the line goes on, inside the box, to the types that \
-implement the trait or interface, or subclass the class, or whose code names the type or \
-function: the boxes that hold them, then the types. Write the name as declared, not as \
-imported under another, with as much of its module before it as tells it from others, as \
-`tui/Renderer` or `hono-base.ts/Hono`; rust-analyzer's `impl` blocks name a trait by its last \
-part alone. It sees only indexed code, not what a build or a macro leaves out, and reaches \
-types only, not free functions. A rule that picks nothing is drift.\n\
-- `places`, if the project runs in more than one: where its boxes run, by id, each \
-`{\"name\"}`: a process, a device or a service, which fails as one. A node's `place` names the \
-one it is in; a box with none is in that of the nearest box it is inside of. The page draws \
-each place in a colour, and marks a line whose ends are in two places: what it carries can be \
-lost, come twice, or come late.\n\
-- A line's `effect` says what is done once its `to` has taken what it carries: `commit`, from \
-where on a change is kept whatever fails after, as a transaction's commit; or `irreversible`, \
-an effect outside the project that cannot be taken back, as a message sent. End such a line \
-with a rule that names the call, and it goes on to the types that make it.\n\
-- `states`, if several boxes change the same thing: what they share, by id, each `{\"name\", \
-\"in\", \"changes\", \"writers\", \"drivers\"}`. `in` is where it is kept, written as a line's \
-end is: a box, for every type of it and of the boxes inside it, and their functions of no \
-type; or a rule, `{\"box\", \"uses\"}` or `{\"box\", \"implements\"}`, for the types it picks. \
-`changes` are the names that change it where its code writes no field of its types, written as \
-a rule's names are, a library's among them, as `Connection/execute`: a function of its code \
-that names one changes it, as does one that writes a field of its types, or calls one that \
-changes it. `writers` are who may write it, ends too: a box, for all the code of it and the \
-boxes inside it, or a rule, for the types it picks. `drivers` are the drivers that may set a \
-write working: any, when left out. Cox finds every place outside the state's code, and \
-outside tests, that writes a field of its types or calls a function that changes it, and \
-tells who writes it, node by node. A writer `writers` does not list is drift, \
-`unlisted-write:<state>|<box>`; so is a driver `drivers` does not list that reaches a writer, \
-`unlisted-driver:<state>|<driver>`; and what the state names that the code no longer has, \
-`state-stale:<state>|…`. A call through a trait or an interface is not followed to what \
-implements it, and whether a field is written is told from the text after it where the index \
-does not say, so read the places it tells before you trust or dismiss one.\n\
-- `agreed`: the drift talked through and left as it is, each `{\"id\", \"why\"}`, by the id \
-the map gives it.\n\
-Change the vocabulary as you move the code it claims.";
 
 /// How the files of a C4 map are written, as the agent is told it when
 /// it is to make one: `.ael/`, which `ael` reads, and `.cox/`, which
@@ -209,9 +107,8 @@ pub(super) fn ael_told(cwd: &Path) -> String {
 const SITES: usize = 3;
 
 /// How many items of drift the agent is told of, at most, those on what
-/// the map shows first, and how many agreed ones: the Map tab lists all.
+/// the map shows first: the Map tab lists all.
 const DRIFT_TOLD: usize = 15;
-const AGREED_TOLD: usize = 10;
 
 /// How many of a type's fields, and of its functions, the agent is told
 /// of, at most; and of a function's callers, and of what it calls.
@@ -228,33 +125,30 @@ pub(super) fn tool() -> Value {
             the conversation: its parts as boxes, from the few things it is among at the top, \
             through what is inside each, down to the types of the code each box owns, with \
             their fields and functions, where each is used and what each calls, and what \
-            changed since the last commit on the boxes it falls in. A person keeps the map's \
-            vocabulary, the boxes, where they sit and the code each owns, in `maps` in the \
-            project's folder, or in that of one of its repositories; Cox reads the rest from \
-            an index of the code of each commit, and marks drift where the vocabulary and the \
-            code disagree. Use it to show the human where what you talk of is in the project, \
-            before you talk it through or show the diff: open it at the box or the type you \
-            talk of. Answers what the map shows there, how the indexes of the code stand, and \
-            the drift, each by its id, to talk through with the human: to fix the vocabulary, \
-            change the code, or agree to leave it. Where the vocabulary says them, it also \
-            answers the places the boxes run in, as processes and devices, the lines that \
-            commit a change or cannot be taken back, and each state the boxes share, with \
-            every box whose code writes it, whether the vocabulary lists that writer, and \
-            the drivers that reach it. A map whose top names drivers, who \
-            starts the project working, is shown for one of them at a time, what that \
-            driver sets working: name it as `driver`. Write a vocabulary when the project has \
-            none, or when the human wants another viewpoint of it, deciding with the human \
-            what it is to show; shown with none, or with one that does not read, the tool says \
-            how it is written.",
+            changed since the last commit on the boxes it falls in. The map is the C4 map a \
+            repository of the project declares: its components, interfaces and states in \
+            `.ael/`, and what each is in C4's words in `.cox/` beside it; Cox reads the types \
+            from an index of the code of each commit. Use it to show the human where what you \
+            talk of is in the project, before you talk it through or show the diff: open it \
+            at the box or the type you talk of. Answers what the map shows there, how the \
+            indexes of the code stand, and what `ael check` found of the specification, each \
+            by its id, to talk through with the human: to fix the specification or change \
+            the code. It also answers the places the boxes run in, as processes and devices, \
+            the lines that cannot be taken back, and each state the boxes share, with every \
+            box that writes it and the drivers that reach it. A map whose top names drivers, \
+            who starts the project working, is shown for one of them at a time, what that \
+            driver sets working: name it as `driver`. When the project has no map, draft one \
+            with the tool `draft_map`, which the human can start with the prompt of that \
+            name, or write its specification with the human by the prompt `make_map`; shown \
+            with none, or with one that does not read, the tool says how.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "map": {
                     "type": "string",
-                    "description": "Which map to open, by its name, its vocabulary's file \
-                        in `maps` without `.json`, after its repository's name and `/` when a \
-                        repository of the project keeps it, as `app/use`; the project's first \
-                        when not given.",
+                    "description": "Which map to open, by its name: `ael`, after its \
+                        repository's name and `/` when a repository of the project declares \
+                        it, as `app/ael`; the project's first when not given.",
                 },
                 "driver": {
                     "type": "string",
@@ -284,7 +178,7 @@ pub(super) fn tool() -> Value {
 
 /// Asks coxd for the map of the project `arguments` name, or its first,
 /// asks the chat's stage to show it where they say, and answers what is
-/// there; or, when the project has no map, how to write one.
+/// there; or, when the project has no map, how to make one.
 pub(super) async fn show_map(
     arguments: &Value,
     cwd: &Path,
@@ -472,11 +366,13 @@ fn told_at(
         return Ok((
             Vec::new(),
             format!(
-                "The project has no map yet: the Map tab on the stage says so. Write one, and \
-                 show it again. What the boxes are, and what goes in each, is for you and the \
-                 human to decide for this project, as its COX.md may say: the map says what \
-                 the parts of the project mean, for a reader who does not know it, not what \
-                 its files are. {MAP_FORMAT}"
+                "The project has no map yet: the Map tab on the stage says so. A map is what \
+                 a repository of the project declares in `.ael/` and `.cox/`. Draft one with \
+                 the tool `draft_map`, which reads what the repository's files say is there \
+                 and writes both itself, and show it again; the human can start that with the \
+                 prompt `draft_map`, or have you write the specification with them by the \
+                 prompt `make_map`. {}",
+                ael_told(cwd)
             ),
         ));
     };
@@ -485,12 +381,11 @@ fn told_at(
     } else {
         "The map of the project".to_owned()
     };
-    let declared = file.ends_with(crate::ael::AEL);
     let file = file.strip_prefix(&told.root).unwrap_or(file).display();
     let Some(map) = told.map.as_ref().filter(|_| told.state != State::Invalid) else {
         return Ok((
             Vec::new(),
-            unread(&which, &file.to_string(), declared, &told.problems, cwd),
+            unread(&which, &file.to_string(), &told.problems, cwd),
         ));
     };
     let viewed = viewed(map, driver, at)?;
@@ -527,13 +422,9 @@ fn told_at(
         "{}{}{}",
         places_told(map),
         effects_told(map),
-        states_told(map, told)
+        states_told(map)
     );
-    let _ = write!(
-        text,
-        "{}",
-        drift(map, told.whole, &file.to_string(), &shown)
-    );
+    let _ = write!(text, "{}", drift(map, &file.to_string(), &shown));
     let _ = write!(text, "{}", unused(&told.problems));
     let at: Vec<String> = viewed
         .and_then(|(_, driver)| driver)
@@ -727,7 +618,7 @@ fn where_(map: &Generated, at: &[String]) -> String {
 }
 
 /// How the indexes the map is drawn from stand, a line for each that
-/// is not ready, and whether the drift waits for them.
+/// is not ready.
 fn indexes(told: &Told) -> String {
     let mut text = String::new();
     for indexed in &told.indexes {
@@ -735,9 +626,6 @@ fn indexes(told: &Told) -> String {
             continue;
         };
         let _ = write!(text, "\n{line}");
-    }
-    if !told.whole {
-        text.push_str("\nThe drift is told once all the code is indexed.");
     }
     text
 }
@@ -1129,22 +1017,18 @@ fn effects_told(map: &Generated) -> String {
 }
 
 /// The states of `map`, what its boxes share, as the agent is told
-/// them: each with where it is kept, who its vocabulary lists to write
-/// it, and every box whose code does, with whether it is listed and the
+/// them: each with where it is kept, who its specification lists to
+/// write it, and every box that does, with whether it is listed and the
 /// drivers that reach it.
-fn states_told(map: &Generated, told: &Told) -> String {
+fn states_told(map: &Generated) -> String {
     if map.states.is_empty() {
         return String::new();
     }
     let mut text = String::from(
         "\nStates, what the boxes share and change, each with every box whose code writes \
          it: a place outside the state's own code that writes a field of its types, or calls \
-         a function that changes it. A writer the vocabulary's `states` does not list is \
-         drift.",
+         a function that changes it.",
     );
-    if !told.whole {
-        text.push_str(" Not all the code is indexed yet, so writers may be missing.");
-    }
     for state in &map.states {
         let _ = write!(
             text,
@@ -1396,19 +1280,13 @@ fn callers(uses: &[Use]) -> String {
 }
 
 /// What an agent of a chat in `cwd` is told of the map `which` names,
-/// whose file `file` does not read for `problems`: `declared` of one an
-/// AEL repository declares.
-fn unread(which: &str, file: &str, declared: bool, problems: &[String], cwd: &Path) -> String {
-    let (what, format) = if declared {
-        let format = format!("{DECLARED} {}", ael_told(cwd));
-        ("the specification it is drawn from", format)
-    } else {
-        ("its vocabulary", MAP_FORMAT.to_owned())
-    };
+/// whose specification `file` does not read for `problems`.
+fn unread(which: &str, file: &str, problems: &[String], cwd: &Path) -> String {
     format!(
-        "{which} is on the stage, but {what}, {file}, does not read, as the Map tab says too:\n\
-         {}\nFix it, and show it again. {format}",
-        problems.join("\n")
+        "{which} is on the stage, but the specification it is drawn from, {file}, does not \
+         read, as the Map tab says too:\n{}\nFix it, and show it again. {DECLARED} {}",
+        problems.join("\n"),
+        ael_told(cwd)
     )
 }
 
@@ -1430,87 +1308,53 @@ fn unused(problems: &[String]) -> String {
     text
 }
 
-/// What an agent is told of a map an AEL repository declares, in place
-/// of the vocabulary's format.
+/// What an agent is told a map is drawn from.
 const DECLARED: &str = "The map is drawn from the repository's AEL specification: its \
      components, interfaces and states, as `ael` reads them, and beside them the `cox.C4Role` \
      and `cox.BoundaryProfile` objects in `.cox/`, a KCL package beside `.ael/` whose schemas \
      are those of the package `cox` it depends on (`kcl/cox` of github.com/tennashi/cox). A \
      repository without `.cox/kcl.mod` has them in `.ael/cox/`, by the schemas in \
-     `.ael/ext/cox.k`. It has no vocabulary to write.";
+     `.ael/ext/cox.k`.";
 
-/// The drift of `map`, where its vocabulary, `file`, and the code
-/// disagree, as the agent is told it to talk through with the human: that
-/// on the nodes `shown` first, as many as [`DRIFT_TOLD`].
-fn drift(map: &Generated, whole: bool, file: &str, shown: &BTreeSet<&str>) -> String {
-    let (agreed, mut open): (Vec<_>, Vec<_>) =
-        map.drift.iter().partition(|drift| drift.agreed.is_some());
+/// What `ael check` found of `file`, the specification of `map`, as the
+/// agent is told it to talk through with the human: that on the nodes
+/// `shown` first, as many as [`DRIFT_TOLD`].
+fn drift(map: &Generated, file: &str, shown: &BTreeSet<&str>) -> String {
+    let mut open: Vec<_> = map.drift.iter().collect();
     open.sort_by_key(|drift| !drift.nodes.iter().any(|node| shown.contains(node.as_str())));
-    if open.is_empty() && agreed.is_empty() {
-        return if !whole {
-            String::new()
-        } else if file.ends_with(crate::ael::AEL) {
-            format!("\n`ael check` found nothing wrong with the specification, {file}.")
-        } else {
-            "\nNo drift: the vocabulary and the code agree.".to_owned()
-        };
+    if open.is_empty() {
+        return format!("\n`ael check` found nothing wrong with the specification, {file}.");
     }
-    let mut text = String::new();
-    if !open.is_empty() {
-        if file.ends_with(crate::ael::AEL) {
-            let _ = write!(
-                text,
-                "\nWhat `ael check` found of the specification, {file}, {}: talk each through \
-                 with the human, then fix the specification or change the code.",
-                open.len()
-            );
-        } else {
-            let _ = write!(
-                text,
-                "\nDrift, where the vocabulary, {file}, and the code disagree, {}: talk each \
-                 through with the human, then fix the vocabulary, change the code, or agree to \
-                 leave it, as {{\"id\", \"why\"}} in the vocabulary's `agreed`.",
-                open.len()
-            );
-        }
-        for drift in open.iter().take(DRIFT_TOLD) {
-            let _ = write!(text, "\n- `{}`: {}", drift.id, drift.text);
-            let sites: Vec<String> = drift
-                .at
-                .iter()
-                .take(SITES)
-                .map(|site| {
-                    if site.within.is_empty() {
-                        format!("{}:{}", site.file, site.line)
-                    } else {
-                        format!("{}:{} in {}", site.file, site.line, site.within)
-                    }
-                })
-                .collect();
-            if !sites.is_empty() {
-                let _ = write!(text, "; at {}", sites.join(", "));
-            }
-        }
-        if open.len() > DRIFT_TOLD {
-            let _ = write!(
-                text,
-                "\n- and {} more, which the Map tab's Drift lists, as the next show_map at \
-                 the boxes they are on tells",
-                open.len() - DRIFT_TOLD
-            );
+    let mut text = format!(
+        "\nWhat `ael check` found of the specification, {file}, {}: talk each through \
+         with the human, then fix the specification or change the code.",
+        open.len()
+    );
+    for drift in open.iter().take(DRIFT_TOLD) {
+        let _ = write!(text, "\n- `{}`: {}", drift.id, drift.text);
+        let sites: Vec<String> = drift
+            .at
+            .iter()
+            .take(SITES)
+            .map(|site| {
+                if site.within.is_empty() {
+                    format!("{}:{}", site.file, site.line)
+                } else {
+                    format!("{}:{} in {}", site.file, site.line, site.within)
+                }
+            })
+            .collect();
+        if !sites.is_empty() {
+            let _ = write!(text, "; at {}", sites.join(", "));
         }
     }
-    if !agreed.is_empty() {
-        let _ = write!(text, "\nAgreed to leave as it is, {}:", agreed.len());
-        for drift in agreed.iter().take(AGREED_TOLD) {
-            let _ = write!(
-                text,
-                "\n- `{}`: {}",
-                drift.id,
-                drift.agreed.as_deref().unwrap_or_default()
-            );
-        }
-        and_more(&mut text, agreed.len(), AGREED_TOLD, "agreement");
+    if open.len() > DRIFT_TOLD {
+        let _ = write!(
+            text,
+            "\n- and {} more, which the Map tab's Drift lists, as the next show_map at \
+             the boxes they are on tells",
+            open.len() - DRIFT_TOLD
+        );
     }
     text
 }

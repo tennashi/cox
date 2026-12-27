@@ -5,6 +5,7 @@
 use serde_json::{Value, json};
 
 use super::*;
+use crate::ael::tests::Shop;
 use crate::check::model::model_by;
 
 const PLACE_ORDER: &str = include_str!("../../pattern/fixtures/place-order.json");
@@ -29,13 +30,6 @@ export interface Draft {
 }
 ";
 
-const MAP: &str = r#"{
-  "nodes": { "shop": { "name": "Shop" }, "orders": { "name": "Orders service" } },
-  "top": { "center": "shop" },
-  "levels": { "shop": { "box": [0, 0, 600, 300], "parts": { "orders": [300, 40] } } },
-  "states": { "orders": { "name": "Orders table", "in": "orders" } }
-}"#;
-
 const HISTORIES: &str =
     "--history target/histories/lost-answer.jsonl target/histories/late-retry.jsonl";
 
@@ -50,7 +44,7 @@ fn model() -> Value {
         "pairs": [{
             "id": "orders",
             "symbols": ["orders"],
-            "see": [{ "node": "orders" }, { "state": "orders" }],
+            "see": [{ "node": "orders" }, { "state": "orders::accepted" }],
             "links": [{
                 "says": "Its key",
                 "quint": [{ "in": "Order", "has": "key: int" }],
@@ -61,16 +55,20 @@ fn model() -> Value {
 }
 
 /// The order contract with a model of its own, as `edit` leaves it, the
-/// model's file, the code and the Map that it names.
+/// model's file and the code, in a project whose repository `shop`
+/// declares the map that it names.
 fn project(edit: impl FnOnce(&mut Value)) -> Project {
     let mut contract: Value = serde_json::from_str(CONTRACT).unwrap();
+    contract["map"] = json!("shop/ael");
     contract["model"] = model();
     edit(&mut contract["model"]);
-    let project = Project::order();
+    let shop = Shop::new();
+    // Read before the check, which then finds it read and runs nothing.
+    shop.ael().read();
+    let project = Project::order_in(shop.into_folder());
     project.write("contracts/order/contract.json", &contract.to_string());
     project.write("contracts/order/order.qnt", SPEC);
     project.write("src/orders/service.ts", CODE);
-    project.write("maps/use.json", MAP);
     project
 }
 

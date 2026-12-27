@@ -1,18 +1,10 @@
-//! The maps of a project as generated from its code (see
-//! [`cox_editor::map::generate`]): for a map's vocabulary, a file of the
-//! project's `maps`, or of one of its repositories' (see [`list`]),
-//! coxd indexes the code of each language of each of the project's
-//! repositories, as the commit each has checked out has it, keeps each
-//! index by that commit, and draws the map from the vocabulary and the
-//! indexes whenever a page asks, as the Map page of the window's stage
-//! does, telling how each index stands. The vocabulary is read as it is
-//! in the working tree, saved or not committed yet, so that the map
-//! follows it as it is written.
-//!
-//! The map an AEL repository declares (see [`Declared`]) has no
-//! vocabulary: it is told as its `.ael/` says, at once, and coxd indexes
-//! the repository's code the same way, for the types of the code its
-//! components own, which are on the map once the index is made.
+//! The maps of a project: each is what an AEL repository of it declares
+//! (see [`Declared`]), told as its `.ael/` says, at once. coxd indexes
+//! the code of each language of the repository, as the commit it has
+//! checked out has it, keeps each index by that commit, and puts the
+//! types of the code the map's components own on the map from the indexes
+//! (see [`crate::ael::types`]) whenever a page asks, as the Map page of
+//! the window's stage does, telling how each index stands.
 //!
 //! An index is made once a page asks for a map whose code has no index
 //! yet, as when the repository's head moved to a commit not indexed yet,
@@ -32,24 +24,20 @@
 //!   and how each is got.
 //! - [`index`] makes one index, of one commit.
 //! - [`cache`] keeps the indexes.
-//! - [`writers`] keeps who writes each state of a map drawn, for what
-//!   reads that without asking for a drawing.
 
 pub mod cache;
 pub mod index;
 pub mod indexers;
 mod jobs;
 mod mise;
-pub mod writers;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use cox_editor::map::Named;
 use cox_editor::map::generated::Generated;
-use cox_editor::map::vocabulary::Vocabulary;
-use cox_editor::map::{self as maps, Named};
 use cox_editor::scip::Index;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
@@ -192,9 +180,6 @@ pub enum Part {
     /// The detail of the type of this id (see
     /// [`cox_editor::map::generated::Detail`]).
     Type(String),
-    /// Nothing of it: the map is to be drawn, which keeps who writes its
-    /// states (see [`writers`]), for one who reads that and not the map.
-    Nothing,
 }
 
 impl Default for Part {
@@ -216,23 +201,20 @@ pub struct Told {
     /// The map's name, unless the project has no map of the name asked,
     /// or none at all.
     pub name: Option<String>,
-    /// Its vocabulary's file, or the `.ael/` that declares it.
+    /// The `.ael/` that declares it.
     pub file: Option<PathBuf>,
     pub state: State,
     /// Whether the map's drift, and who writes each of its states, are
-    /// all there: of a vocabulary's map, once it is drawn from the
-    /// indexes of all the code checked out; of a declared map, whose
-    /// `.ael/` says both, whatever its indexes.
+    /// all there: its `.ael/` says both, whatever its indexes.
     pub whole: bool,
-    /// Why there is no map: each problem of its vocabulary, with where it
-    /// is, or that the project has no map of the name asked.
+    /// Why there is no map: each problem of its `.ael/`, or that the
+    /// project has no map of the name asked. Of a map that is there, what
+    /// its `.ael/` could not tell, and why it has no types.
     pub problems: Vec<String>,
     /// The index of each language of each of the project's repositories.
     pub indexes: Vec<Indexed>,
-    /// The map, from its vocabulary and the indexes there are, with no
-    /// drift unless every language's code is in it; none when the
-    /// vocabulary does not read. A declared map is what its `.ael/`
-    /// says, its drift too, with the types the indexes there are have.
+    /// The map: what its `.ael/` says, its drift too, with the types the
+    /// indexes there are have; none when its `.ael/` does not read.
     /// Its JSON goes last, after its tag (see [`Told::json`]).
     #[serde(skip)]
     pub map: Option<Arc<Generated>>,
@@ -262,7 +244,7 @@ pub struct Changed {
 pub enum State {
     /// The project has no map, or none of the name asked.
     None,
-    /// Its vocabulary does not read.
+    /// Its `.ael/` does not read.
     Invalid,
     /// An index of the code checked out is being made: meanwhile, the
     /// map is drawn from an earlier commit's index, where there is one.
@@ -333,8 +315,6 @@ pub struct Maps(Arc<Inner>);
 
 struct Inner {
     cache: Cache,
-    /// Where who writes each map's states is kept (see [`writers`]).
-    writers: PathBuf,
     /// Where an index is made, in a folder of its own: in this run's own
     /// folder, made the first time an index is (see [`crate::scratch`]),
     /// unless given.
@@ -358,7 +338,7 @@ struct Inner {
 struct Drawn {
     map: Arc<Generated>,
     tag: String,
-    /// Why a declared map has no types, when it could be given none.
+    /// Why the map has no types, when it could be given none.
     problem: Option<String>,
 }
 
@@ -374,72 +354,26 @@ fn tag_of(map: &Generated) -> String {
     sum[..16].to_owned()
 }
 
-/// What a map is drawn from: what it is of, and the folder the files
-/// its boxes own are from (see [`Named::files_from`]); and the indexes
-/// kept, each with the folder its paths are from, from the project's, as
-/// `directories/cox/`, or empty.
+/// What a map is drawn from: the sum of the map its `.ael/` tells and of
+/// its repository's files (see [`declared_sum`]), and the folder the
+/// files its boxes own are from (see [`Named::files_from`]); and the
+/// indexes kept, each with the folder its paths are from, from the
+/// project's, as `directories/cox/`, or empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Drawing {
-    of: Of,
+    sum: String,
     files_from: String,
     indexes: Vec<(String, Key)>,
 }
 
-/// What a map is of, beside the indexes: what a drawing is kept by.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum Of {
-    /// A vocabulary, by its text: with the code of each repository, and
-    /// the folder its paths are from, whose files a claim may be of
-    /// though no index reads them; and whether some code is not in the
-    /// indexes, which leaves out the drift.
-    Vocabulary {
-        text: String,
-        codes: Vec<(String, Code)>,
-        partly: bool,
-    },
-    /// What an AEL repository declares, by the sum of the map its
-    /// `.ael/` tells and of its files (see [`declared_sum`]).
-    Declared { sum: String },
-}
-
-/// What a map is generated from, beside the indexes.
+/// The map an AEL repository's `.ael/` tells, what it tells it of, and
+/// the repository's files, each by its path from its folder: what a map
+/// is generated from, beside the indexes.
 #[derive(Clone, Copy)]
-enum Source<'s> {
-    /// A vocabulary, with its text, and what [`Of::Vocabulary`] keeps.
-    Vocabulary {
-        text: &'s str,
-        vocabulary: &'s Vocabulary,
-        codes: &'s [(String, Code)],
-        partly: bool,
-    },
-    /// The map an AEL repository's `.ael/` tells, what it tells it of,
-    /// and the repository's files, each by its path from its folder.
-    Declared {
-        bundle: &'s crate::ael::read::Bundle,
-        map: &'s Generated,
-        files: &'s [String],
-    },
-}
-
-impl Source<'_> {
-    /// What a map generated from it is kept by.
-    fn of(self) -> Of {
-        match self {
-            Self::Vocabulary {
-                text,
-                codes,
-                partly,
-                ..
-            } => Of::Vocabulary {
-                text: text.to_owned(),
-                codes: codes.to_vec(),
-                partly,
-            },
-            Self::Declared { map, files, .. } => Of::Declared {
-                sum: declared_sum(map, files),
-            },
-        }
-    }
+struct Source<'s> {
+    bundle: &'s crate::ael::read::Bundle,
+    map: &'s Generated,
+    files: &'s [String],
 }
 
 /// The sum of `map`, the map an AEL repository's `.ael/` tells, of who
@@ -456,9 +390,9 @@ fn declared_sum(map: &Generated, files: &[String]) -> String {
 }
 
 impl Maps {
-    /// The maps of this Cox: their indexes, and who writes their states,
-    /// kept where Cox keeps what can be made again, the indexes made in
-    /// its run's own folder, by the indexers Cox knows.
+    /// The maps of this Cox: their indexes kept where Cox keeps what can
+    /// be made again, and made in its run's own folder, by the indexers
+    /// Cox knows.
     ///
     /// # Errors
     ///
@@ -466,24 +400,15 @@ impl Maps {
     pub fn of_this_cox() -> anyhow::Result<Self> {
         let cache = crate::storage::path(crate::storage::Kept::Indexes)
             .ok_or_else(|| anyhow::anyhow!("Cox has nowhere to keep the indexes"))?;
-        let writers = writers::folder()
-            .ok_or_else(|| anyhow::anyhow!("Cox has nowhere to keep the maps' writers"))?;
-        Ok(Self::new(cache, writers, None, indexers::known()))
+        Ok(Self::new(cache, None, indexers::known()))
     }
 
-    /// The maps whose indexes are kept in `cache`, and who writes their
-    /// states in `writers`, the indexes made in `scratch`, or in this
-    /// run's own folder, by `indexers`.
+    /// The maps whose indexes are kept in `cache`, and made in `scratch`,
+    /// or in this run's own folder, by `indexers`.
     #[must_use]
-    pub fn new(
-        cache: PathBuf,
-        writers: PathBuf,
-        scratch: Option<PathBuf>,
-        indexers: Vec<Indexer>,
-    ) -> Self {
+    pub fn new(cache: PathBuf, scratch: Option<PathBuf>, indexers: Vec<Indexer>) -> Self {
         Self(Arc::new(Inner {
             cache: Cache::new(cache),
-            writers,
             scratch,
             indexers,
             data: crate::storage::kept_on_this_thread(),
@@ -496,17 +421,13 @@ impl Maps {
     /// The map of the project in `folder` named `name`, or its first
     /// unless named, as it can be drawn now, starting to make each index
     /// of the code checked out that is not made yet, and again one that
-    /// failed, when `again`. The project's maps are those of [`list`]: of
-    /// a worktree Cox makes, there or taken away, those of its project
-    /// (see [`crate::named::project_of`]).
+    /// failed, when `again`. The project's maps are those of [`list`].
     #[must_use]
     pub fn told(&self, folder: &Path, name: Option<&str>, again: bool) -> Told {
         crate::storage::keep_on_this_thread(self.0.data.clone());
         let (root, directory) = crate::named::project_of(folder);
-        let repositories = crate::repositories::of(root);
         let declared = declared(folder);
-        let mut maps = listed(root, &repositories);
-        maps.extend(declared.iter().map(|declared| declared.named.clone()));
+        let maps: Vec<Named> = (declared.iter().map(|declared| declared.named.clone())).collect();
         let named = match name {
             None => maps.first().cloned(),
             Some(name) => maps
@@ -535,53 +456,17 @@ impl Maps {
             tag: None,
             changed: BTreeMap::new(),
         };
-        let Some(named) = named else {
+        let declared = named
+            .as_ref()
+            .and_then(|named| declared.iter().find(|declared| declared.named == *named));
+        let Some(declared) = declared else {
             if let Some(name) = name {
                 told.problems
                     .push(format!("the project has no map `{name}`"));
             }
             return told;
         };
-        if let Some(declared) = declared.iter().find(|declared| declared.named == named) {
-            return self.told_declared(told, declared, again);
-        }
-        let read = std::fs::read_to_string(root.join(&named.file))
-            .map_err(|error| vec![format!("{}: {error}", named.file)])
-            .and_then(|text| match Vocabulary::parse(&text) {
-                Ok(vocabulary) => Ok((text, vocabulary)),
-                Err(error) => Err(error.problems),
-            });
-        let (text, vocabulary) = match read {
-            Ok(read) => read,
-            Err(problems) => {
-                told.state = State::Invalid;
-                told.problems = problems;
-                return told;
-            }
-        };
-        let mut indexes = Vec::new();
-        let mut codes = Vec::new();
-        for (_, folder) in &repositories {
-            let code = self.index_all(root, folder, again, &mut told.indexes, &mut indexes);
-            codes.extend(code);
-        }
-        let vocabulary_sum = writers::sum(&text);
-        let source = Source::Vocabulary {
-            text: &text,
-            vocabulary: &vocabulary,
-            codes: &codes,
-            partly: told.indexes.iter().any(|indexed| indexed.drawn.is_none()),
-        };
-        let (drawn, lost) = self.draw(source, named.files_from, indexes);
-        told.lost(&lost);
-        told.state = State::of(&told.indexes);
-        told.whole = told.state == State::Ready;
-        let checkouts = repositories.iter().map(|(_, folder)| folder.as_path());
-        told.changed = changed(&drawn.map, &changed_files(root, checkouts));
-        told.map = Some(drawn.map);
-        told.tag = Some(drawn.tag);
-        writers::keep(&self.0.writers, &told, &vocabulary_sum);
-        told
+        self.told_declared(told, declared, again)
     }
 
     /// `told` with the map `declared` is, of what its `.ael/` says now,
@@ -614,7 +499,7 @@ impl Maps {
                 &mut indexes,
             );
         }
-        let source = Source::Declared {
+        let source = Source {
             bundle,
             map: &map,
             files: &files,
@@ -643,7 +528,7 @@ impl Maps {
         indexes: Vec<(String, Key)>,
     ) -> (Drawn, Vec<Key>) {
         let drawing = Drawing {
-            of: source.of(),
+            sum: declared_sum(source.map, source.files),
             files_from,
             indexes,
         };
@@ -663,50 +548,16 @@ impl Maps {
             }));
         }
         let index = Index { documents };
-        let (map, problem) = match source {
-            Source::Vocabulary {
-                vocabulary,
-                codes,
-                partly,
-                ..
-            } => {
-                let mut tracked = Vec::new();
-                for (prefix, code) in codes {
-                    match code.files() {
-                        Ok(files) => {
-                            tracked.extend(files.iter().map(|file| format!("{prefix}{file}")));
-                        }
-                        Err(error) => {
-                            tracing::warn!("the files of {} are not listed: {error}", code.commit);
-                        }
-                    }
-                }
-                // The text of each file is in its index.
-                let mut map = cox_editor::map::generate::generate(
-                    &index,
-                    vocabulary,
-                    &drawing.files_from,
-                    &tracked,
-                    &BTreeMap::new(),
+        let Source { bundle, map, files } = source;
+        let typed = crate::ael::types::typed(bundle, map, files, &drawing.files_from, &index);
+        let (map, problem) = match typed {
+            Ok(typed) => (typed, None),
+            Err(why) => {
+                let why = format!(
+                    "the map has no types, and no slice of what each driver sets \
+                     working, as what `.ael/` tells reads as no vocabulary: {why}"
                 );
-                if partly || !lost.is_empty() {
-                    // Drift against code that is not in the map is no drift.
-                    map.drift.clear();
-                }
-                (map, None)
-            }
-            Source::Declared { bundle, map, files } => {
-                let files_from = &drawing.files_from;
-                match crate::ael::types::typed(bundle, map, files, files_from, &index) {
-                    Ok(typed) => (typed, None),
-                    Err(why) => {
-                        let why = format!(
-                            "the map has no types, and no slice of what each driver sets \
-                             working, as what `.ael/` tells reads as no vocabulary: {why}"
-                        );
-                        (map.clone(), Some(why))
-                    }
-                }
+                (map.clone(), Some(why))
             }
         };
         let drawn = Drawn {
@@ -735,8 +586,7 @@ impl Maps {
     /// Tells into `indexes` how the index of each language of the
     /// repository checked out in `folder` stands, for the project in
     /// `root`, and adds to `drawn` those the map is drawn from, each with
-    /// the folder its paths are from. It answers the repository's code,
-    /// with the same folder, if it has a commit.
+    /// the folder its paths are from.
     fn index_all(
         &self,
         root: &Path,
@@ -744,7 +594,7 @@ impl Maps {
         again: bool,
         indexes: &mut Vec<Indexed>,
         drawn: &mut Vec<(String, Key)>,
-    ) -> Option<(String, Code)> {
+    ) {
         let directory = folder
             .strip_prefix(root)
             .map_or_default(|directory| directory.to_string_lossy().into_owned());
@@ -769,7 +619,7 @@ impl Maps {
                     state: IndexState::Uncommitted { why },
                     ..blank
                 });
-                return None;
+                return;
             }
         };
         let blank = Indexed {
@@ -783,7 +633,7 @@ impl Maps {
                     state: IndexState::Failed { reason },
                     ..blank
                 });
-                return Some((prefix, code));
+                return;
             }
         };
         if reads.is_empty() {
@@ -798,7 +648,7 @@ impl Maps {
                 state: IndexState::Unknown { known },
                 ..blank
             });
-            return Some((prefix, code));
+            return;
         }
         for reads in &reads {
             let blank = Indexed {
@@ -812,7 +662,6 @@ impl Maps {
                 drawn.push((prefix.clone(), kept));
             }
         }
-        Some((prefix, code))
     }
 
     /// What each indexer that reads `code` reads of it, as it was found
@@ -1052,21 +901,18 @@ impl Maps {
     }
 }
 
-/// The maps of the project in `folder`: those of its folder, then those
-/// its repositories keep, each named after its repository, as `cox/use`
-/// (see [`maps::list`]); of a worktree Cox makes, those of its project
-/// (see [`crate::named::project_of`]).
+/// The maps of the project in `folder`: those its AEL repositories
+/// declare (see [`declared`]).
 #[must_use]
 pub fn list(folder: &Path) -> Vec<Named> {
-    let (root, _) = crate::named::project_of(folder);
-    let mut maps = listed(root, &crate::repositories::of(root));
-    maps.extend(declared(folder).into_iter().map(|declared| declared.named));
-    maps
+    (declared(folder).into_iter())
+        .map(|declared| declared.named)
+        .collect()
 }
 
 /// A map an AEL repository declares (see [`crate::ael`]): it is drawn of
-/// what its `.ael/` says, with no vocabulary, and has the types of the
-/// code its components own from the indexes of the repository's code
+/// what its `.ael/` says, and has the types of the code its components
+/// own from the indexes of the repository's code
 /// (see [`crate::ael::types`]).
 pub(crate) struct Declared {
     /// Its file is the repository's `.ael/`.
@@ -1080,11 +926,11 @@ pub(crate) struct Declared {
 }
 
 /// The maps the AEL repositories of the project `folder` is of declare,
-/// one each, named `ael` after its repository's name. Unlike a
-/// vocabulary's, the map of a chat that works in a worktree Cox made is
-/// of the worktree in place of the checkout of its repository, as its
-/// contracts are (see [`crate::named`]): it is of what `.ael/` says
-/// there, which the chat may just have written.
+/// one each, named `ael` after its repository's name. The map of a chat
+/// that works in a worktree Cox made is of the worktree in place of the
+/// checkout of its repository, as its contracts are (see
+/// [`crate::named`]): it is of what `.ael/` says there, which the chat
+/// may just have written.
 pub(crate) fn declared(folder: &Path) -> Vec<Declared> {
     let project = crate::named::Project::of(folder);
     let declared = project.places.iter().filter_map(|place| {
@@ -1105,19 +951,6 @@ pub(crate) fn declared(folder: &Path) -> Vec<Declared> {
         })
     });
     declared.collect()
-}
-
-/// The maps of the project in `root`, whose repositories are
-/// `repositories` (see [`crate::repositories::of`]).
-fn listed(root: &Path, repositories: &[(Option<String>, PathBuf)]) -> Vec<Named> {
-    let named: Vec<(String, String)> = repositories
-        .iter()
-        .filter_map(|(name, folder)| {
-            let within = folder.strip_prefix(root).ok()?.to_str()?;
-            Some((name.clone()?, within.to_owned()))
-        })
-        .collect();
-    maps::list(root, &named)
 }
 
 /// A job that makes an index, which says how it ended as it goes, even
@@ -1257,8 +1090,7 @@ impl Told {
         }
     }
 
-    /// The `part` of it a page asks for, as JSON: nothing, as `{}`, for
-    /// one that asked only for the map to be drawn; how the map stands,
+    /// The `part` of it a page asks for, as JSON: how the map stands,
     /// then the map's tag, as `"tag"`, and its outline, as `"map"`,
     /// unless the page has the map so tagged; or the detail of a type,
     /// as `"type"` and `"to"`, after the tag of the map it is of, with no
@@ -1269,7 +1101,6 @@ impl Told {
             serde_json::json!({ "state": "invalid", "problems": [error.to_string()] }).to_string()
         };
         let seen = match part {
-            Part::Nothing => return "{}".to_owned(),
             Part::Outline { seen } => seen,
             Part::Type(id) => {
                 let detail = self.map.as_ref().and_then(|map| map.detail(id));

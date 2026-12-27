@@ -10,9 +10,9 @@
 //! What Cox knows, a plugin reads as JSON from `cox://api/<what>`:
 //!
 //! - `cox://api/map/<name>`: the map of the project named `<name>`, as
-//!   coxd draws it from its vocabulary in `maps`, the project's or one
-//!   of its repositories' (as `app/use`), and the indexes of the
-//!   project's code, which asking for it has coxd make when they are not
+//!   coxd draws it from what the `.ael/` of a repository of the project
+//!   declares (as `app/ael`), and the indexes of the repository's code,
+//!   which asking for it has coxd make when they are not
 //!   made yet, with how each stands, what changed in the code of its
 //!   boxes, and the names of the project's other maps (see
 //!   [`crate::stage::map::told`]); `cox://api/map`, its first map; and
@@ -377,7 +377,7 @@ impl Plugins {
                 let told = coxd::trace::told(&self.root, &percent_decoded(rest), seen.as_deref());
                 serde_json::to_value(told).ok()?
             }
-            "contract" => self.contract(rest, query, &|map| map::wanted(&self.root, map))?,
+            "contract" => self.contract(rest, query)?,
             "wiki" => {
                 let root = coxd::settings::wiki();
                 if rest.is_empty() {
@@ -476,23 +476,14 @@ impl Plugins {
     }
 
     /// The contracts of the project, or the one `rest` names, as the page
-    /// asks with `query`. A contract that waits for a map (see
-    /// [`coxd::contract::Answer::map_wanted`]) is told as it stands, and
-    /// `draw` is given the map for coxd to draw, at most once every
-    /// while (see [`coxd::contract::map_due`]): the page is told the
-    /// contract again once the drawing is kept.
-    fn contract(&self, rest: &str, query: &str, draw: &dyn Fn(&str)) -> Option<serde_json::Value> {
+    /// asks with `query`.
+    fn contract(&self, rest: &str, query: &str) -> Option<serde_json::Value> {
         let seen = seen(query);
         if rest.is_empty() {
             return serde_json::to_value(coxd::contract::listed(&self.root, seen.as_deref())).ok();
         }
-        let answer = coxd::contract::told(&self.root, &percent_decoded(rest), seen.as_deref());
-        if let Some(map) = &answer.map_wanted
-            && coxd::contract::map_due(&self.root, map)
-        {
-            draw(map);
-        }
-        serde_json::to_value(answer).ok()
+        let told = coxd::contract::told(&self.root, &percent_decoded(rest), seen.as_deref());
+        serde_json::to_value(told).ok()
     }
 
     /// What goes on in the folder, as `cox://api/activity` tells it, once
@@ -1175,8 +1166,6 @@ mod tests {
         assert_eq!(told["state"], "drawn");
         assert_eq!(told["file"], "contracts/my order/contract.json");
         assert_eq!(told["contract"]["summary"]["cells"]["all"], 72);
-        // What is for the caller alone is no part of what the page reads.
-        assert_eq!(told.get("map_wanted"), None);
         let tag = told["tag"].as_str().unwrap();
         let again = asked(&format!("cox://api/contract/my%20order?seen={tag}")).unwrap();
         assert_eq!(again, serde_json::json!({ "state": "same", "tag": tag }));
@@ -1189,60 +1178,11 @@ mod tests {
     }
 
     #[test]
-    fn a_contract_that_waits_for_a_map_has_it_drawn_once_and_is_told_meanwhile() {
-        let root = TempDir::new();
-        let kept = TempDir::new();
-        coxd::storage::keep_on_this_thread(Some(kept.to_path_buf()));
-        for (file, text) in [
-            (
-                "contracts/order/contract.json",
-                include_str!("../../../coxd/src/contract/fixtures/order.json"),
-            ),
-            (
-                "maps/use.json",
-                r#"{
-                  "nodes": { "shop": { "name": "Shop" }, "orders": { "name": "Orders" } },
-                  "top": { "center": "shop" },
-                  "levels": { "shop": { "box": [0, 0, 600, 300], "parts": { "orders": [40, 40] } } },
-                  "states": { "orders": { "name": "Orders table", "in": "orders" } }
-                }"#,
-            ),
-        ] {
-            std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
-            std::fs::write(root.join(file), text).unwrap();
-        }
-        let plugins = Plugins::new(root.to_path_buf());
-        let drawn = std::cell::RefCell::new(Vec::new());
-        let draw = |map: &str| drawn.borrow_mut().push(map.to_owned());
-
-        let told = plugins.contract("order", "", &draw).unwrap();
-
-        // Told at once, as it stands with no map drawn.
-        assert_eq!(told["state"], "drawn");
-        assert_eq!(told["contract"]["map"]["is"], "wanted");
-        assert_eq!(told["contract"]["map"]["drift"], serde_json::Value::Null);
-        assert_eq!(*drawn.borrow(), ["use"]);
-        // The page asks every few seconds: the map is asked for once in
-        // a while, though the contract, unchanged, still waits for it.
-        let tag = told["tag"].as_str().unwrap();
-        let again = plugins
-            .contract("order", &format!("seen={tag}"), &draw)
-            .unwrap();
-        assert_eq!(again["state"], "same");
-        assert_eq!(*drawn.borrow(), ["use"]);
-        // The list asks for no map.
-        plugins.contract("", "", &draw).unwrap();
-        assert_eq!(drawn.borrow().len(), 1);
-        coxd::storage::keep_on_this_thread(None);
-    }
-
-    #[test]
     fn a_map_is_asked_of_coxd_as_named() {
         let root = TempDir::new();
         let plugins = Plugins::new(root.to_path_buf());
         // In the window's place: answers what it was asked.
         let mut asks = map::listen();
-        let (tell, every_ask) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             while let Some(ask) = asks.blocking_recv() {
                 let told = serde_json::json!({
@@ -1251,7 +1191,6 @@ mod tests {
                     "again": ask.again,
                     "part": ask.part,
                 });
-                let _ = tell.send(told.clone());
                 let _ = ask.answer.send(told.to_string());
             }
         });
@@ -1284,14 +1223,6 @@ mod tests {
         assert_eq!(json["part"]["outline"]["seen"], "1f");
         let json = asked("cox://api/map?detail=my+shop%2FCart", Asker::Anyone).unwrap();
         assert_eq!(json["part"]["type"], "my shop/Cart");
-        // A map wanted for what coxd keeps as it draws is asked for with
-        // nothing of it answered, and not waited for.
-        while every_ask.try_recv().is_ok() {}
-        map::wanted(&root, "app/use");
-        let wanted = every_ask.recv().unwrap();
-        assert_eq!(wanted["name"], "app/use");
-        assert_eq!(wanted["again"], false);
-        assert_eq!(wanted["part"], "nothing");
     }
 
     #[test]

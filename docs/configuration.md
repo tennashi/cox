@@ -1577,7 +1577,6 @@ more, so move them up out of it.
 | `triggers/*.md` | The project's [triggers](#triggers). |
 | `wiki/` | The project's own wiki, for what holds only of it. Only its chats see it. |
 | `raw/` | The project's own sources, what its chats read (`raw_keep`), as they read it. Only its chats see them. |
-| `maps/<name>.json` | The project's maps; a repository of the project keeps its own the same way. See [Maps](#maps). |
 | `contracts/<name>/` | The project's contracts, a folder each: the contract, its runs with what their checks found, and its evidence; a repository of the project keeps its own the same way. See [Contracts](#contracts). |
 | `traces/<name>.json`, `traces/<name>.itf.json` | The traces that are no run of one contract, and `traces/<name>.lens.json`, the lenses ITF traces are drawn through; a repository of the project keeps its own the same way. See [Traces](#traces). |
 | `ael.json` | Where the project keeps the AEL of its repositories: `{"kept": "project"}`, in `ael/` here, or `{"kept": "repository"}`, in each checkout. The switch **Keep it in the repository** on the card that makes a project and on the project's card writes it. See [Maps](#maps). |
@@ -1672,43 +1671,25 @@ starts, so these hold for every project.
 
 ### Maps
 
-A map shows the project as boxes, from what it is among at the top,
-through what is inside each box, down to the types of the code each box
-owns. You and the agents keep its vocabulary in `maps/<name>.json`: the
-boxes and the people and systems around them, where each sits on the
-levels you place, the lines no code backs, and the code each box claims.
-Cox reads the rest from an index of the code: each box's types, their
-fields and functions, where each is used and what each calls, the lines
-between boxes whose code meets, and the drift, where the vocabulary and
-the code disagree, for you and the agent to talk through, then fix the
-vocabulary, change the code, or agree to leave it in the vocabulary's
-`agreed`. A box too big to read on one level of its types opens on a
-level of boxes of its own instead, which you place, and which own its
-code; drawn closed, it stands for them. Around the box of such a level
-you place, in its `at`, the boxes of the levels above it is to show, and
-the code's lines go on to those; place nothing around it, and the level
-opens where its box sits in the level above, which stays around it,
-moved aside to make room, and the code's lines go on to the boxes there.
-Where you place some, an end of a line you drew that you placed nowhere
-in the level, Cox places beside the box, on the side it lies on in the
-level above. The boxes of a level that a line joins to a driver, or to
-another of the top's `left`, Cox puts in the level's places furthest
-left, a column from the top before the next, wherever you placed them,
-unless the level places that driver on another side of its box: who
-comes in from the left reads on to the right. They are in the order
-the top names the drivers, the chosen driver's first. A card is one size, however long its name: a name of up to
-16 letters stays on one line, a longer one takes two, and what fits on
-neither is cut short. A box opened keeps the lines it
-has closed: each goes on to the parts inside that the level inside joins
-to the line's other end, or else to the box's edge, as a line from a
-person does where no code ties it to one of the box's types. What
-changed in the code shows on the boxes it falls in.
+A map shows a repository of the project as boxes, as the C4 model has
+them: the system among the people who use it and the systems around it
+at the top, the containers inside the system, the parts inside a
+container, and down to the types of the code each box owns. It is drawn
+from a specification of the repository, which you and the agents keep in
+two folders: `.ael/`, the repository's components, interfaces and
+states in AEL, which the program `ael` reads and checks against the
+code, and `.cox/`, a KCL package of what Cox adds to them, as what each
+component is in C4's words, where it runs, and what crosses each
+boundary. Cox runs `ael` and `kcl` itself each time the map is shown,
+and reads the specification as it is saved, committed or not. The
+agent's prompts `make_map` and `draft_map` have it write the
+specification with you (see [the workflow folder](#the-workflow-folder)).
+The project has the map of a repository as `<repository>/ael`, as
+`app/ael`, and a chat that works in a checkout of the repository, as a
+worktree, has it as `ael`.
 
-A repository of the project can have its map drawn from a specification
-instead, as `ael` reads one: the components in `.ael/`, and what Cox
-adds to them, as their roles, their places and the contracts, in
-`.cox/`. Each project chooses where
-that is kept, with the switch **Keep it in the repository** on the card
+Each project chooses where the specification of its repositories is
+kept, with the switch **Keep it in the repository** on the card
 that makes a project and on the project's card, which the file
 `ael.json` in the project's folder says. Off, as a new project has it,
 the project keeps it in `ael/<repository>/` in its own folder: one
@@ -1724,170 +1705,89 @@ contracts yourself. Renaming a directory on the project's card renames
 its folder in `ael/` with it. A folder that is no project of Cox's, as a
 checkout `cox --check` reads in CI, reads its own `.ael/`.
 
-A line's end at a box can instead be a rule, which picks the types
-inside the box the line goes on to as it opens, as
-`{"from": "user", "to": {"box": "window", "implements": "Render"}}`.
-`implements` picks the types that implement a trait or an interface, or
-subclass a class, as a language server finds a type's implementations;
-`uses` picks those whose declarations or functions name a type or a
-function, as it finds references. The names are your code's and your
-framework's, so the map names no type by hand that goes stale as the
-code moves, and the rule reads the same in any language: from the
-relationships and occurrences every index has, or, for Rust, from the
-trait each `impl` block names. In a level of boxes the line goes on to
-the boxes that hold the types picked; in a level of types, to the
-types, those named most drawn whole and the rest shown when one end is
-chosen. A rule that picks no type is drift. Write a name as it is
-declared, not as it is imported or exported under another, as
-`hono-base.ts/Hono` for the class `hono.ts` imports as `HonoBase`; and
-with as much of its module before it as tells it from others of its
-name, as `tui/Renderer`, whichever of `/`, `.` and `:` you part them
-with. rust-analyzer names the trait of an `impl` block by its name
-alone, so only a name's last part counts there. A rule sees only what
-was indexed: code a build leaves out, as a Go file behind a build tag
-or Rust behind a `cfg` the indexer did not set, is not there, nor are
-types a Rust macro makes, as Cox indexes Rust without its procedural
-macros. And it picks types only: a function that is no type's, as many
-a handler or middleware is, is not an end it can reach. A name's part
-that is a type of an `impl` block of Rust is written without the type's
-parameters, as `Statement/execute` for a function of
-`impl Statement<'_>`. The agent's
-`show_map` tool tells it how the vocabulary is written, opens the Map at
-a box or a type, and answers what is there, with the drift. The
-conversation keeps a row for each map the agent showed, which opens it
-there again: on the stage, or on the phone, over the chat.
 
-A map is told from whoever starts the project working: its drivers,
-which the vocabulary's `top` names in `drivers`, as the people who use
-the project, each by what they use it for, the systems that call into
-it, and the clocks and events that set it off. Opened, the Map shows the
-drivers alone; choose one, in the bar under the map's name or by its
-card, and it shows what that driver sets working, and nothing else: the
-boxes, the types inside them, and the people and systems around, placed
-anew so that no room is left for the rest. "Everything" shows all of the
-map, whoever starts it. A map with no drivers is shown whole.
+The top has the system in its middle. Left of it stand the people, and
+the systems around that start a line to it; right of it the rest. A
+level holds the components the specification says are inside the one it
+opens, placed as the lines between them flow. The level inside the
+system has all that is around the system beside it, and a level further
+down keeps around it all that the level above shows, moved aside to
+make room: the Map draws faint what the open box's lines do not reach.
+A card is one size, however long its name: a long name takes two lines,
+and what fits on neither is cut short. Under its name a card says what
+the component's `runtime` is, in a few words, or else the folder of the
+files it owns; pointing at the card tells all it owns.
 
-What a driver sets working is what is reached from it. First along the
-lines you wrote, each from its `from`, the end that starts it: through
-the people and systems on the way, and into a box, to the parts the
-level inside draws the line on to, by hand or by a rule, or else to all
-of the box. The types the lines come to are where the driver comes in.
-From there along the code, the way it goes: what a type's functions
-call and name, what its fields hold, and on through the functions that
-are no type's. And along a line you wrote from a box that owns code,
-as from one process to another, once the code has come into the box. A
-line from a box that opens on boxes is the part's that the level inside
-draws it on from; drawn on from none, it is followed only where a
-driver comes in at all of the box. So draw each line on, level by
-level, from the part that starts it. Where one
-driver's walk comes to a type another driver comes in at, it shows the
-type, with a dashed edge, and goes no further from it: what happens from
-there is the other's. So a type several drivers reach is in each one's
-slice, and one driver's slice is not all of the map only because the
-code is joined up somewhere. A type's detail names the drivers that
-reach it, as "Reached from: User, Clerk", to tell whom a change to it
-touches.
+The lines are those the specification says: one for each boundary
+`.cox/` tells, from its one end to its other, drawn both ways where the
+boundary goes both ways; one for each `uses` that no boundary between
+the same two components tells; and one from each component that
+consumes an interface no boundary is of to each that implements it. On
+each level a line is drawn between what stands there for its two ends.
 
-So write a line from the end that starts it: `both: true` only draws
-the answer's way too. And give a line `stops: true` where what a driver
-starts ends at the line's `to`, as from a build task to the app it
-starts: the `to` is shown, closed. The page's address names the driver
-first, as `#user/app/server`, and `*` there is all of the map; the
-agent's `show_map` takes the same as `driver`.
+Cox reads the rest from an index of the code: the types of the files
+each component owns, their fields and functions, where each is used and
+what each calls. A box that owns code and has no components inside it
+opens on a level of its types; there, a line between two types that only
+a function of one naming the other makes is drawn while one of them is
+chosen. The types of the files a component owns beside the components
+inside it are on the map and in no level. What changed in the code
+shows on the boxes it falls in. Until the code is indexed, the map has
+its boxes and no types.
 
-A vocabulary can say where the project's boxes run. Its `places` name
-them, as `{"phone": {"name": "Phone"}, "cloud": {"name": "Cloud"}}`: a
-place is a process, a device or a service, which fails as one. A node
-names the place it is in with `place`; a box that names none is in the
-place of the nearest box it is inside of, so naming it on the box of
-each program is enough. The Map draws each box's edge in its place's
-colour, lists the places under the map's name, and marks with a small
-ring each line whose two ends are in different places: what such a line
-carries can be lost, come twice, or come late. A map with no `places`
-is drawn as before.
+A map is told from whoever starts the system working: its drivers. A
+person who starts a line at the top is one, and so is a system around
+that starts one and that nothing but our system has a line to, as a
+clock or a build; a system people use ours through is none. Opened, the
+Map shows the drivers alone; choose one, in the bar under the map's
+name or by its card, and it shows what that driver sets working, and
+nothing else: the boxes, the types inside them, and the people and
+systems around, placed anew so that no room is left for the rest.
+"Everything" shows all of the map, whoever starts it. A map with no
+drivers is shown whole.
 
-A line can say what is done once its `to` end has taken what it
-carries, with `effect`. `"commit"` is a commit point: from there on the
-change is kept, whatever fails after, as when a transaction commits.
-`"irreversible"` is an effect outside the project that cannot be taken
-back, as a message sent or a payment made. The Map marks the line at its
-`to` end, and where the line's end is a rule, the lines the rule draws
-on to the types inside the box are marked too.
+What a driver sets working is what is reached from it: along the lines,
+each from the end that starts it, through the people and systems on the
+way and into the boxes, and from there along the code, the way it goes:
+what a type's functions call and name, and what its fields hold. A line
+drawn both ways is followed only from the end the specification says
+first to start it. A type's detail names the drivers that reach it, as
+"Reached from: User, Clerk", to tell whom a change to it touches. The
+page's address names the driver first, as `#user/app/server`, and `*`
+there is all of the map; the agent's `show_map` takes the same as
+`driver`.
 
-```json
-{ "from": { "box": "store", "uses": "Transaction/commit" }, "to": "disk", "effect": "commit" }
-```
+A role in `.cox/` can say where its component runs: `place` names the
+place by an id, and `place_name` what it is called; or `runs_on` says
+it in words, which name the place too. A place is a process, a device
+or a service, which fails as one. A component whose role says none is in
+the place of the nearest component it is inside of whose role says one.
+The Map draws each box's edge in its place's colour, lists the places
+under the map's name, and marks with a small ring each line whose two
+ends are in different places: what such a line carries can be lost, come
+twice, or come late.
 
-And a vocabulary can say what several boxes share and change, in
-`states`, for Cox to tell who writes it:
+A boundary that `.cox/` says is `irreversible` has an effect outside
+the system that cannot be taken back, as a message sent or a payment
+made. The Map marks its line at the line's `to` end.
 
-```json
-"states": {
-  "orders": {
-    "name": "Orders",
-    "in": "store",
-    "changes": ["Connection/execute"],
-    "writers": ["server", { "box": "admin", "uses": "audit" }],
-    "drivers": ["user"]
-  }
-}
-```
+The Map's States panel lists each state the specification declares,
+with the component that keeps it, the components whose operations write
+it, and the drivers whose slices show each of those. Choosing a state
+lights the box it is kept in.
 
-| Key | What it says |
-| --- | --- |
-| `name` | The state's name, as the Map shows it. |
-| `in` | Where it is kept, written as a line's end is. A box: every type of it and of the boxes inside it is the state's, and so are their functions that are no type's. Or a rule, `{"box", "uses"}` or `{"box", "implements"}`: the types it picks are the state's, and no function of no type is. Use a rule when the box also holds types that are not the state, as the records read from a store. |
-| `changes` | The names that change it where its code writes no field of its types, as a call that runs a statement. Each is written as a rule's name is, and may be a library's. Optional. |
-| `writers` | Who may write it, as ends too: a box lists all the code of it and of the boxes inside it; a rule lists the types it picks. |
-| `drivers` | The drivers that may set a write working. Left out, any may. |
+What `ael check` finds wrong with the specification is the map's drift,
+for you and the agent to talk through, then fix the specification or
+change the code. The Map counts it on the box of the component each is
+of, and lists it behind **Drift** in the bar. The agent's `show_map`
+tool opens the Map at a box or a type, and answers what is there, with
+the drift. The conversation keeps a row for each map the agent showed,
+which opens it there again: on the stage, or on the phone, over the
+chat.
 
-The state's code is the functions of its types, and those of no type
-that `in` brings. A function of that code changes the state when it
-writes a field of one of the state's types, names one of `changes`, or
-calls a function of the state's code that changes it. A write is a place
-outside the state's code, and outside tests, that writes a field of one
-of the state's types or calls a function that changes it; a call of a
-function that only reads is none. The Map's States panel lists each
-state with the nodes that write it, box by box: a type, or, for a
-function that is no type's, its box, with each place, whether `writers`
-lists it, and the drivers that reach it. Choosing a state lights the box
-it is kept in and the boxes that write it.
-
-Where a state's declaration and the code disagree, that is drift:
-
-| Drift | When |
-| --- | --- |
-| `unlisted-write:<state>\|<box>` | Code the box owns writes the state, and `writers` does not list it. One for each box, or for each module no box owns. |
-| `unlisted-driver:<state>\|<driver>` | `drivers` is given, does not list the driver, and the driver reaches a writer. |
-| `state-stale:<state>\|in` | Nothing of the code is where the state is kept. |
-| `state-stale:<state>\|changes\|<name>` | No function of the state's code names the name. |
-| `state-stale:<state>\|writers\|<end>` | A writer's rule picks no type. |
-
-What Cox finds is what the index shows, so it has limits. A call through
-a trait or an interface names the trait's function, not what implements
-it, so a write made that way is not found. Where the indexer does not
-mark writes, whether a reference writes a field is told from the text
-after it, as `=` or `.push(`: a method of another name that changes the
-field is missed, and `.replace(` on a string is taken for a write. A
-variant of an enum is no field to write. Code a build leaves out or a
-macro makes is not indexed. rust-analyzer does not tell the functions of
-an `impl` block of a type with parameters, as `impl<T> List<T>`, as the
-type's: they count as functions of no type of the type's box. So read
-the places a drift names before you list a writer or change the code.
-
-The project's own maps are in `maps` in its folder. To keep a map with
-the code it shows, versioned in the same commits, put it in `maps` in
-the folder of one of the project's repositories: the project has it as
-`<repository>/<name>`, as `app/use` for
-`directories/app/maps/use.json`, after the project's own, and a chat that
-works in a checkout of the repository, as a worktree, has it as `use`.
-The `files` a map claims are from the folder its `maps` is in, as
-`src/lib.rs` for `directories/app/src/lib.rs`; the modules it claims are
-named as the index names them, wherever the map is. Cox reads a map's
-vocabulary as the checkout has it, saved but not committed too.
-
-`coxd` indexes the commit each of the project's repositories has checked
-out, not what is not committed, by the files at the repository's top:
+For a repository whose components own files, `coxd` indexes the commit
+the repository has checked out, not what is not committed, by the files
+at the repository's top:
 
 | Language | When the top has | Indexer |
 | --- | --- | --- |
@@ -1911,9 +1811,9 @@ its top, as JavaScript. Code in a folder the top does not name so is not
 indexed.
 
 An index takes from seconds to minutes, as rust-analyzer does on a large
-project; meanwhile the Map draws from the last commit's index, if there
-is one, and says what it waits for, or what an indexer needs that is not
-there. Cox keeps the indexes of the commits it drew last in
+project; meanwhile the Map draws the types from the last commit's
+index, if there is one, and says what it waits for, or what an indexer
+needs that is not there. Cox keeps the indexes of the commits it drew last in
 `cache/indexes` in its [data folder](#the-data-folder). rust-analyzer
 runs the build scripts and builds the procedural macros of the code it
 reads, the first time as long as a build: Cox keeps what it builds in
@@ -2015,7 +1915,7 @@ what each step changed:
 | --- | --- |
 | `title`, `about` | What the trace is, and where it is from: `source` is `model_check`, `fault_injection`, `test`, `history` or `hand`; `cause`, `commit`, `tool` and `made`, a date, are texts. `history` is the file a history was taken in from, or a list of them: `cox --check` writes it. |
 | `actors` | The lanes, in order. `place` is where an actor runs, a place of the map or any name. |
-| `facts` | What the trace is about. Each has a truth, and each actor a belief of it. `effect` is `commit` or `irreversible`, the Map's words for a line. |
+| `facts` | What the trace is about. Each has a truth, and each actor a belief of it. `effect` is `commit` or `irreversible`. |
 | `start` | The truth and the beliefs before the first step: `truth` is `{fact: value}`, `believes` is `{actor: {fact: belief}}`. |
 | `steps` | What happened, in order. The start is step 0, the first of `steps` step 1, so a trace of 9 steps is drawn as 10 columns, steps 0 to 9: the page's list counts the steps after the start. `id` names a step, for `verdict.at` and `show_trace`. |
 | `time` | `{"unit": ...}`, the unit of the trace's times: `ms` unless given, or `s`, `us`, `ns` or `tick`. |
@@ -2816,11 +2716,8 @@ itself a Git checkout. It is unknown too when `directories/<repository>`
 is there and is no Git repository, as in a copy made to try a mutation:
 the contract is read and checked all the same. When there is no such
 directory, the contract does not read, as its name may be misspelt. A
-record's target watches the contract's `paths`, its own `paths`, the
-file a mutation breaks, and the files that write each state of the Map
-that the contract or the target names with `{"state": id}` in `see`.
-Cox keeps who writes each state when it draws the map, so a contract
-with no `paths` still goes stale when a writer of its state changes.
+record's target watches the contract's `paths`, its own `paths`, and
+the file a mutation breaks.
 
 #### The paths of a contract
 
@@ -2854,9 +2751,9 @@ starts with `directories/<repository>/`:
 ```
 
 The page and `show_contract` tell paths the same way: what is watched,
-what each rule, invariant, way out and mutation watches, the files that
-made a record stale, and where a drifting writer is are each written as
-the contract would write them. A path that is not in the repository the
+what each rule, invariant, way out and mutation watches, and the files
+that made a record stale are each written as the contract would write
+them. A path that is not in the repository the
 contract is measured in is not watched, and is listed as outside it. A
 path that was written from the repository's top by mistake, as
 `src/orders/` in the contract above, is not read either: Cox lists
@@ -2884,17 +2781,8 @@ ignores, as the folder of a build, is not looked at. A file that is
 committed though a `.gitignore` names it is looked at only when `paths`
 names the file itself.
 
-Drift is where the code and the Map's vocabulary disagree about a state
-the contract names: a part of the code writes the state, and the map
-does not list it as a writer. The page shows each such writer with its
-places in the code. A writer that the map records as agreed on is shown
-as agreed, and is not counted as drift. Drift needs the map drawn of
-the code as it is. The page never
-waits for that. It says that the map is wanted, has coxd draw it, and
-shows the drift when it asks again. It says so too when the map was
-drawn of another commit, when the code is still indexed, and when the
-map has none of the states named. A contract reads in a project with no
-map: `see` is then drawn as its text.
+A contract reads in a project with no map: `see` is then drawn as its
+text.
 
 #### What the Contracts page says
 
@@ -2913,18 +2801,17 @@ Under it is a list of what to look at, in this order:
 | No rule decides it | A checked trace met an undecided cell. An undecided cell that no trace met is not in the list: the table's heading counts it. |
 | Not verified | Items with no record and mutations that were not run. For a pattern the scenarios that no run of the code shows, those run in one of their two ways alone, and those the model was not run for. Also the properties that Quint was not asked about in the contract's [own model](#the-quint-model-of-a-contract). |
 | Out of date | Records that are stale, with the files that changed. For a pattern also a model's run of an earlier contract, and code that no longer has what the contract says it rests on. Also a model of its own that changed since Quint ran it, and a text that `model` names and that is gone. |
-| Map drift | A writer of the contract's data that the map does not list. |
 | Could not tell | Records that say `inconclusive`. |
 | Tests let it pass | A mutation that survived. |
 | No way out | A situation whose outcome the asker cannot tell, with no way out, or with none within a deadline. |
-| Not known | What Cox cannot tell: evidence that does not read, records of nothing in the contract, freshness that is unknown, a path written wrong, a file that a contract of a pattern rests on and whose changes are not seen, and a map that is not drawn or not whole. |
+| Not known | What Cox cannot tell: evidence that does not read, records of nothing in the contract, freshness that is unknown, a path written wrong, and a file that a contract of a pattern rests on and whose changes are not seen. |
 
 Next is what the contract protects and how each case came out: the
 invariants, the decision table and the ways out. "How this is
 formalised" is folded under that. It says what the states, the views,
 the events and the rules are and how each is told from a run. "Backing
-and watch" is next, with the mutations, who writes the data, the files
-watched and the records. "Runs" comes last: each opens in place, as
+and watch" is next, with the mutations, the files watched and the
+records. "Runs" comes last: each opens in place, as
 [a trace](#traces). Choosing an item or a cell shows all that is told of
 it beside the page, or at its bottom on a narrow screen. Esc closes it.
 A contract of a pattern is shown by its properties instead, with its
@@ -2932,9 +2819,9 @@ runs last too: see
 [what the page shows of a pattern](#what-the-page-shows-of-a-pattern).
 
 The list of contracts says the same kinds in a few words each, from the
-contract's file, its evidence and the checks of its runs alone. It asks
-neither Git nor the map and reads no run, so what is out of date, the
-drift and what the model says are told only once a contract is opened.
+contract's file, its evidence and the checks of its runs alone. It does
+not ask Git and reads no run, so what is out of date and what the model
+says are told only once a contract is opened.
 Of a contract of a pattern it plays the rules, and tells what they
 break.
 
@@ -2946,9 +2833,7 @@ first what needs attention, in the page's order and sentences, then for
 a contract of a pattern each property and scenario with what the rules,
 the model and the code came to, the counts of the matrix, the evidence by record, the targets
 that are unverified by id, the freshness and its reasons, the unknown
-situations and their ways out, the drift, and what is at `at`. When the
-map is wanted, the tool waits for the drawing once, for at most 20 seconds, and says so if the drift is still not
-known. For a contract that does not read, it answers the problems and
+situations and their ways out, and what is at `at`. For a contract that does not read, it answers the problems and
 how a contract is written, so an agent drafts a contract by showing it
 and reading the answer. The conversation keeps a row for each contract
 the agent showed, which opens it there again: on the stage, or on the

@@ -1,13 +1,12 @@
-// The states: what several boxes share and change, as the map's
-// vocabulary declares each, and who writes it, as the code as indexed
-// shows. The list is behind the button in the bar. A state opens on where
-// it is kept, who its vocabulary lists as its writers, and every node
-// that writes it, box by box: a type, or a box's functions that are no
-// type's, with whether it is listed, the drivers that reach it, and the
-// places in the code. A writer the vocabulary does not list is marked,
-// and counted on the button. A state opened lights the box it is kept in
-// and the boxes that write it; a writer pointed at lights its own, and
-// pressed, the page goes to it.
+// The states: what several boxes share and change, as the specification
+// the map is drawn from declares each, and who writes it. The list is
+// behind the button in the bar. A state opens on where it is kept, who
+// is listed as its writers, and every node that writes it, box by box: a
+// type, or a box's functions that are no type's, with whether it is
+// listed, the drivers that reach it, and the places in the code. A
+// writer that is not listed is marked, and counted on the button. A
+// state opened lights the box it is kept in and the boxes that write it;
+// a writer pointed at lights its own, and pressed, the page goes to it.
 
 import { canOpen, center, draw, esc, fitAbove, fitAll, goTo, node, parentOf, placed, render, view } from "./canvas.js";
 import { showType } from "./detail.js";
@@ -34,17 +33,15 @@ const unlisted = (state) => state.writers.filter((writer) => !writer.listed);
 const strangers = (state, writer) => (state.drivers ? writer.drivers.filter((driver) => !state.drivers.includes(driver)) : []);
 const wrong = (state) => unlisted(state).length + state.writers.filter((writer) => strangers(state, writer).length).length;
 
-/// Reads the states of `map`, from its vocabulary in `file`, with whether
-/// they are told at all: not while some of the code is not indexed. The
-/// files of the project in `root` open on the stage when `link` says
-/// they can.
-export function setStates(map, file, told, root, link) {
+/// Reads the states of `map`, whose specification is in `file`. The files
+/// of the project in `root` open on the stage when `link` says they can.
+export function setStates(map, file, root, link) {
   states = map.states ?? [];
   types = map.types;
   opens = link ? (path, line) => `cox://open${root}/${path}#L${line}` : null;
   if (!states.some((state) => state.id === chosen)) chosen = null;
   const off = states.reduce((sum, state) => sum + wrong(state), 0);
-  button.hidden = !told || !states.length;
+  button.hidden = !states.length;
   button.textContent = off ? `States ${states.length} · ${off} not listed` : `States ${states.length}`;
   button.classList.toggle("off", off > 0);
   button.title = off ? "What the boxes share, and writes of it that its writers do not list" : "What the boxes share, and who writes it";
@@ -67,7 +64,7 @@ function place(file, line) {
   return opens ? `<a href="${esc(opens(file, line))}" title="${esc(file)}">${text}</a>` : `<span title="${esc(file)}">${text}</span>`;
 }
 
-// An end as the vocabulary writes it: a box, or what a rule picks in it.
+// An end as it is declared: a box, or what a rule picks in it.
 const end = (at) => `${esc(node(at.node).name)}${at.rule ? ` <span class="k">(${esc(at.rule)})</span>` : ""}`;
 
 // What a writer is called: its type; its box's functions that are no
@@ -122,7 +119,7 @@ function stateHTML(state) {
 function list() {
   const off = states.reduce((sum, state) => sum + wrong(state), 0);
   st.innerHTML =
-    `<div class="hd2"><b>States ${states.length}</b><div>What several boxes share and change, as the vocabulary, ${esc(st.dataset.file ?? "")}, declares it, and every place in the code as indexed that writes it.${off ? ` <span class="bad">${off} not listed</span>: list the writer, or change the code.` : ""}</div></div>` +
+    `<div class="hd2"><b>States ${states.length}</b><div>What several boxes share and change, as the specification, ${esc(st.dataset.file ?? "")}, declares it, and who writes it.${off ? ` <span class="bad">${off} not listed</span>: list the writer, or change the code.` : ""}</div></div>` +
     states.map(stateHTML).join("");
 }
 

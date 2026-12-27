@@ -14,7 +14,6 @@ const NEEDS = {
   met: { tone: "ok", glyph: "✓", word: "成立" },
   unverified: { tone: "none", glyph: "○", word: "未確認" },
   stale: { tone: "part", glyph: "↻", word: "再実行が必要" },
-  drift: { tone: "part", glyph: "△", word: "変更あり" },
   inconclusive: { tone: "part", glyph: "?", word: "判定できず" },
   survived: { tone: "bad", glyph: "✕", word: "未検知" },
   no_way_out: { tone: "bad", glyph: "✕", word: "回復手段なし" },

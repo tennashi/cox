@@ -7,8 +7,8 @@
 //! components own on it from the indexes of that code (see [`types`]),
 //! and reads each `QuintContract` there as a contract (see [`contract`]).
 //!
-//! A repository without `.ael/kcl.mod` is none of this: its maps are the
-//! files of `maps/`, and its contracts the folders of `contracts/`.
+//! A repository without `.ael/kcl.mod` is none of this: it declares no
+//! map, and its contracts are the folders of `contracts/`.
 
 pub(crate) mod contract;
 pub(crate) mod draft;

@@ -16,7 +16,7 @@ use std::collections::BTreeSet;
 use serde::Serialize;
 
 use super::drawn::{
-    Cell, Contract, Decided, EvidenceIs, Exit, Finding, MapIs, Mutation, Owed, Record, Shown,
+    Cell, Contract, Decided, EvidenceIs, Exit, Finding, Mutation, Owed, Record, Shown,
 };
 use super::fresh::{Fresh, Why};
 use super::grounds::{Rests, Watched};
@@ -112,8 +112,6 @@ pub enum Needs {
     Unverified,
     /// What was checked has changed since.
     Stale,
-    /// The code writes a state where the Map does not say so.
-    Drift,
     /// A check could not tell.
     Inconclusive,
     /// The tests pass with a guard broken.
@@ -126,13 +124,12 @@ pub enum Needs {
 }
 
 impl Needs {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 9] = [
         Self::Broken,
         Self::Mismatch,
         Self::Met,
         Self::Unverified,
         Self::Stale,
-        Self::Drift,
         Self::Inconclusive,
         Self::Survived,
         Self::NoWayOut,
@@ -178,7 +175,6 @@ pub(super) fn of(contract: &Contract, side: &dyn Fn(&str) -> Which, alone: bool)
         all.extend(moved(contract));
         all.extend(unpaired(contract));
     }
-    all.extend(drift(contract));
     all.extend(inconclusive(contract));
     all.extend(contract.mutations.iter().filter_map(survived));
     all.extend(no_way_out(contract));
@@ -1122,45 +1118,6 @@ fn moved(contract: &Contract) -> Option<Attention> {
     })
 }
 
-fn drift(contract: &Contract) -> Option<Attention> {
-    let map = contract.map.as_ref()?;
-    let all = map.drift.iter().flatten();
-    let all: Vec<_> = all.filter(|drift| drift.agreed.is_none()).collect();
-    let state = |id: &str| {
-        let state = map.states.iter().find(|state| state.id == id);
-        state.map_or_else(|| id.to_owned(), |state| state.name.clone())
-    };
-    let writes = all
-        .iter()
-        .map(|drift| format!("{} writes {}", drift.by, state(&drift.state)));
-    let written = all
-        .iter()
-        .map(|drift| format!("{} → {}", drift.by, state(&drift.state)));
-    let written = format!(
-        "Map にない書き込みが {} 件ある: {}。",
-        all.len(),
-        some_ja(written)
-    );
-    let says = match all.len() {
-        0 => return None,
-        1 => format!(
-            "{}, and the map does not list it.",
-            writes.collect::<String>()
-        ),
-        n => format!("{n} writers are not on the map: {}.", some(writes)),
-    };
-    let items: BTreeSet<&String> = all.iter().flat_map(|drift| &drift.items).collect();
-    let more: usize = all.iter().map(|drift| drift.more).sum();
-    let others = (more > 0).then(|| format!("ほかに {more} か所ある。"));
-    Some(Attention {
-        page: OnPage::of(std::iter::once(written).chain(others)),
-        detail: (more > 0).then(|| format!("It is so at {} more.", counted(more, "place"))),
-        at: items.into_iter().cloned().collect(),
-        links: all.iter().flat_map(|drift| drift.sites.clone()).collect(),
-        ..Attention::new(Needs::Drift, says)
-    })
-}
-
 fn inconclusive(contract: &Contract) -> Option<Attention> {
     let could_not = |record: &&Record<Judged>| {
         record.current && record.said == Finding::Verdict(Judged::Inconclusive)
@@ -1306,7 +1263,6 @@ fn not_told(contract: &Contract, alone: bool) -> Vec<Attention> {
         all.extend(not_dated(contract));
     }
     all.extend(misplaced(contract));
-    all.extend(map_not_told(contract).map(|(says, detail)| untold(says, detail)));
     all
 }
 
@@ -1471,43 +1427,6 @@ fn unwatched(contract: &Contract) -> Vec<Attention> {
         ),
     ];
     all.into_iter().flatten().collect()
-}
-
-/// What the Map cannot tell of who writes the states the contract names.
-fn map_not_told(contract: &Contract) -> Option<(Phrase, Option<Phrase>)> {
-    let map = contract.map.as_ref()?;
-    let name = &map.name;
-    let lacks = (!map.no_state.is_empty()).then(|| {
-        let states = || map.no_state.iter().cloned();
-        Phrase::new(
-            format!("The map {name} has no state {}.", some(states())),
-            format!("Map {name} にない状態: {}。", some_ja(states())),
-        )
-    });
-    let (en, ja) = match map.is {
-        MapIs::Wanted => (
-            "Who writes the data is not known until the map is drawn.",
-            "Map がまだないため、データの書き込み元が分からない。",
-        ),
-        MapIs::Behind => (
-            "Who writes the data is told of another commit than the one checked out.",
-            "データの書き込み元は、チェックアウト中とは別のコミットの情報。",
-        ),
-        MapIs::Partial => (
-            "Who else writes the data is not known: not all the code is on the map.",
-            "Map にないコードがあるため、ほかの書き込み元が分からない。",
-        ),
-        MapIs::NoState => (
-            "Who writes the data is not known: the map does not have it.",
-            "データが Map にないため、書き込み元が分からない。",
-        ),
-        MapIs::Current if lacks.is_some() => (
-            "Who writes some of the data is not known: the map does not have it.",
-            "一部のデータが Map にないため、書き込み元が分からない。",
-        ),
-        MapIs::Current => return None,
-    };
-    Some((Phrase::new(en, ja), lacks))
 }
 
 /// `parts`, each a clause, as one sentence.

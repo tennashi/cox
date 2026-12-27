@@ -688,7 +688,6 @@ impl Indexed {
         };
         Maps::new(
             kept.join("cache"),
-            kept.join("writers"),
             Some(kept.join("scratch")),
             vec![indexer],
         )

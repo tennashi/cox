@@ -1,16 +1,16 @@
 // A map of the project, drawn by a page of the stage: one of the
-// project's maps, as coxd draws it from the map's
-// vocabulary, a file of the project's `maps`, and the indexes of its
-// code, read as JSON from `cox://api/map/<name>` and read again every few
-// seconds, as Cox's own tabs follow what they show: what changed in the
-// code falls on its boxes as it changes, and the map is drawn anew once
-// an index of the code checked out is made.
+// project's maps, as coxd draws it from the specification a repository's
+// `.ael/` and `.cox/` declare, and the indexes of its code, read as JSON
+// from `cox://api/map/<name>` and read again every few seconds, as Cox's
+// own tabs follow what they show: what changed in the code falls on its
+// boxes as it changes, and the map is drawn anew once an index of the
+// code checked out is made.
 //
 // Where the page is open is its hash: the map's name, encoded, and `:`,
 // unless it is the project's first, then the nodes opened from the top
 // down, and last the node or the function chosen, each by its id,
-// encoded, between `/`s, as `#use:cox/coxd`, `#cox%2Fuse:cox/coxd` for a
-// repository's map, or `#cox/coxd/runner/cox%2Fdaemon%2Fchat%2FChat`.
+// encoded, between `/`s, as `#cox%2Fael:cox/coxd` for the map of the
+// repository `cox`, or `#cox/coxd/runner/cox%2Fdaemon%2Fchat%2FChat`.
 // The last alone will do: the boxes above it open for it. A box that
 // opens is opened, one that does not is chosen.
 //
@@ -466,11 +466,11 @@ function unansweredLine() {
 function why() {
   const problems = (told.problems ?? []).map((p) => `<li>${esc(p)}</li>`).join("");
   if (told.state === "invalid" && told.name)
-    return `<div class="card"><h2>The map <code>${esc(told.name)}</code> does not read</h2><p>Its vocabulary, <code>${esc(relative(told.file))}</code>, has these problems. Ask the agent to fix it, or fix it yourself: the map is drawn again as it is saved.</p><ul>${problems}</ul></div>`;
+    return `<div class="card"><h2>The map <code>${esc(told.name)}</code> does not read</h2><p>The specification it is drawn from, <code>${esc(relative(told.file))}</code>, has these problems. Ask the agent to fix it, or fix it yourself: the map is drawn again as it is saved.</p><ul>${problems}</ul></div>`;
   if (told.state === "none" && told.maps?.length)
     return `<div class="card"><h2>No such map</h2><p>The project has ${told.maps.map((m) => `<code>${esc(m.name)}</code>`).join(", ")}.</p><ul>${problems}</ul></div>`;
   if (told.state === "none")
-    return `<div class="card"><h2>The project has no map yet</h2><p>A map is a file of the project, <code>maps/&lt;name&gt;.json</code> in its folder or in one of its repositories', which names its parts and the code each owns; Cox reads the rest from the code. Ask the agent to make one with you: its <code>show_map</code> tool tells it how.</p></div>`;
+    return `<div class="card"><h2>The project has no map yet</h2><p>A map is drawn from a repository's specification: its components, in AEL, in <code>.ael/</code>, and beside it, in <code>.cox/</code>, what each component is and where it runs; Cox reads the types from the code. Ask the agent to make one with you, with its prompt <code>draft_map</code> or <code>make_map</code>.</p></div>`;
   return `<div class="card"><h2>The map could not be drawn</h2><ul>${problems}</ul></div>`;
 }
 const relative = (file) => (file && told.root && file.startsWith(`${told.root}/`) ? file.slice(told.root.length + 1) : (file ?? ""));
@@ -509,8 +509,8 @@ function shown(json) {
   // Another map's drivers are not this one's.
   drawFor(over.keepsWhole() ? EVERYTHING : was === told.name ? driver : null);
   setTypes(map, tag, detail, told.root, onStage);
-  setDrift(map, relative(told.file), told.whole);
-  setStates(map, relative(told.file), told.whole, told.root, onStage);
+  setDrift(map, relative(told.file));
+  setStates(map, relative(told.file), told.root, onStage);
   bars();
   over.onMap({ json: map, there: true, none: false });
   if (was !== told.name) {

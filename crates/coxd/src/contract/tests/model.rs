@@ -2,6 +2,7 @@
 //! its pattern's, beside the code, and what of it needs attention.
 
 use super::*;
+use crate::ael::tests::inspected_with;
 use crate::contract::{ValRan, ValSeeks, vals_of, vals_written};
 use crate::pattern::Tried;
 
@@ -60,7 +61,7 @@ fn said() -> Value {
             "properties": { "one-order": "oneOrder", "told-once": "toldOnce" },
             "pairs": [
                 { "id": "orders", "symbols": ["orders"], "code": { "name": "Order" },
-                  "see": [{ "state": "orders" }],
+                  "see": [{ "state": "orders::accepted" }],
                   "links": [
                       { "says": "Its id", "quint": [{ "in": "Order", "has": "id: int" }],
                         "code": [{ "code": "src/order.ts", "has": "id: string" }] },
@@ -83,12 +84,11 @@ fn said() -> Value {
 }
 
 fn built(contract: &Value) -> Project {
-    let project = Project::with(&[
+    let project = Project::mapped(&[
         ("contracts/orders/contract.json", &contract.to_string()),
         ("contracts/orders/orders.qnt", SPEC),
         ("src/order.ts", CODE),
         ("lib/view.ts", "export const told = () => told();\n"),
-        ("maps/shop.json", MAP),
     ]);
     project.init("");
     project.commit("");
@@ -1527,13 +1527,16 @@ fn of_example() -> Project {
     });
     let (_, spec) = MODEL_FORMAT.split_once("// place_order.qnt\n").unwrap();
     let (spec, _) = spec.split_once("\n\n").unwrap();
-    let map = r#"{ "nodes": { "shop": { "name": "Shop" } }, "top": { "center": "shop" },
-        "levels": { "shop": { "box": [0, 0, 600, 300], "parts": {} } },
-        "states": { "orders": { "name": "Orders table", "in": "shop" } } }"#;
-    let project = Project::with(&OF_EXAMPLE);
+    let shop = Shop::new();
+    // The example names the state of the orders `orders`.
+    let inspected = inspected_with(|_, _| {}).replace("orders::accepted", "orders");
+    shop.answers("inspect.json", &inspected);
+    let project = Project(shop.into_folder());
+    for (file, text) in OF_EXAMPLE {
+        project.write(file, text);
+    }
     project.write("contracts/place-order/contract.json", &contract);
     project.write("contracts/place-order/place_order.qnt", spec);
-    project.write("maps/use.json", map);
     project
 }
 

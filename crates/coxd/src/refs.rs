@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 
 use cox_core::address::percent_encoded;
 use cox_editor::map::generated::Generated;
-use cox_editor::map::vocabulary::Vocabulary;
 use serde::{Deserialize, Serialize};
 
 /// How many colours a trace has for places, as the Map page has:
@@ -59,8 +58,7 @@ pub(crate) enum Ref {
     Code(String),
 }
 
-/// What a map names, by id, whatever it is drawn of: a vocabulary's,
-/// or what an AEL repository declares.
+/// What a map names, by id.
 struct Legend {
     /// The nodes, the states and the places, each with its name.
     nodes: BTreeMap<String, String>,
@@ -71,25 +69,6 @@ struct Legend {
 }
 
 impl Legend {
-    fn of_vocabulary(vocabulary: &Vocabulary) -> Self {
-        let named = |(id, name): (&String, &String)| (id.clone(), name.clone());
-        let inside_of = vocabulary.inside_of();
-        Self {
-            nodes: (vocabulary.nodes.iter())
-                .map(|(id, node)| named((id, &node.name)))
-                .collect(),
-            states: (vocabulary.states.iter())
-                .map(|(id, state)| named((id, &state.name)))
-                .collect(),
-            places: (vocabulary.places.iter())
-                .map(|(id, place)| named((id, &place.name)))
-                .collect(),
-            inside_of: (inside_of.into_iter())
-                .map(|(part, opened)| (part.to_owned(), opened.to_owned()))
-                .collect(),
-        }
-    }
-
     fn of_generated(map: &Generated) -> Self {
         let mut inside_of = BTreeMap::new();
         for (opened, level) in &map.levels {
@@ -114,14 +93,11 @@ impl Legend {
     }
 }
 
-/// What a file's references resolve against: the vocabulary of the Map
-/// it names, if the project has it and it reads, and the folder its code
-/// paths are from.
+/// What a file's references resolve against: the Map it names, by its
+/// name, as its `.ael/` tells it, if the project has it and it reads,
+/// and the folder its code paths are from.
 pub(crate) struct Atlas {
     map: Option<(String, Legend)>,
-    /// The sum of the vocabulary's text, as who writes the map's states
-    /// is kept by (see [`crate::map::writers`]).
-    sum: Option<String>,
     root: PathBuf,
 }
 
@@ -132,40 +108,27 @@ impl Atlas {
     /// a map of its repository without the repository's name, as a chat
     /// working there does.
     pub fn of(folder: &Path, map: Option<&str>, repository: Option<&str>, root: &Path) -> Self {
-        let maps = crate::map::list(folder);
-        let (project, _) = crate::named::project_of(folder);
-        let named = match map {
-            None => maps.first(),
-            Some(map) => maps.iter().find(|named| named.name == map).or_else(|| {
-                let map = format!("{}/{map}", repository?);
-                maps.iter().find(|named| named.name == map)
-            }),
-        };
         let declared = crate::map::declared(folder);
-        let read = named.and_then(|named| {
-            if let Some(declared) = declared.iter().find(|declared| declared.named == *named) {
-                // What `.ael/` says has no vocabulary whose text the
-                // writers of its states are kept by.
-                let read = declared.ael.read();
-                let map = crate::ael::map::generated(
-                    read.bundle.as_ref().ok()?,
-                    &[],
-                    &crate::ael::Shown::default(),
-                );
-                return Some(((named.name.clone(), Legend::of_generated(&map)), None));
-            }
-            let text = std::fs::read_to_string(project.join(&named.file)).ok()?;
-            let vocabulary = Vocabulary::parse(&text).ok()?;
-            Some((
-                (named.name.clone(), Legend::of_vocabulary(&vocabulary)),
-                Some(crate::map::writers::sum(&text)),
-            ))
+        let named = match map {
+            None => declared.first(),
+            Some(map) => (declared.iter())
+                .find(|declared| declared.named.name == map)
+                .or_else(|| {
+                    let map = format!("{}/{map}", repository?);
+                    declared.iter().find(|declared| declared.named.name == map)
+                }),
+        };
+        let map = named.and_then(|declared| {
+            let read = declared.ael.read();
+            let map = crate::ael::map::generated(
+                read.bundle.as_ref().ok()?,
+                &[],
+                &crate::ael::Shown::default(),
+            );
+            Some((declared.named.name.clone(), Legend::of_generated(&map)))
         });
-        let (map, sum): (Option<_>, Option<Option<String>>) = read.unzip();
-        let sum = sum.flatten();
         Self {
             map,
-            sum,
             root: root.to_owned(),
         }
     }
@@ -175,15 +138,8 @@ impl Atlas {
     pub fn bare(root: &Path) -> Self {
         Self {
             map: None,
-            sum: None,
             root: root.to_owned(),
         }
-    }
-
-    /// The Map the references resolve against, by its name, and the sum
-    /// of its vocabulary's text, if the project has it and it reads.
-    pub fn map(&self) -> Option<(&str, &str)> {
-        Some((self.map.as_ref()?.0.as_str(), self.sum.as_deref()?))
     }
 
     /// Whether the Map has the place `id`.
