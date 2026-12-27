@@ -21,7 +21,7 @@
 //!   the window nor an agent at work on them, so that they rest.
 //! - [`profile`] is where the browser keeps logins and the like.
 //! - [`handlers`] is what CEF calls into on its threads, [`viewport`]
-//!   fits the page to the stage's size, [`events`] makes CEF's mouse
+//!   fits the page to the stage's size, [`input::events`] makes CEF's mouse
 //!   and key events of the stage's, and [`links`] tells which of a
 //!   page's navigations is a link to a file, and [`favicon`] fetches the
 //!   page's icon, which its tab shows.
@@ -33,12 +33,10 @@
 //!   app to quit through [`cox_core::quit`], as signals do.
 
 pub mod chromium_log;
-mod cursor;
-mod events;
 mod favicon;
 mod frames;
 mod handlers;
-mod keyboard;
+mod input;
 mod links;
 #[cfg(target_os = "macos")]
 pub mod macos;
@@ -47,9 +45,7 @@ pub mod profile;
 pub mod relay;
 pub mod scheme;
 pub mod selection;
-mod servers;
 mod sight;
-mod timeline;
 mod viewport;
 
 use std::os::raw::c_int;
@@ -82,14 +78,14 @@ use cef::{
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::watch;
 
-pub use crate::cursor::Cursor;
-use crate::events::{
+pub use crate::frames::timeline::{ANSWERED_WITHIN, KeptUp, STUCK_AFTER, Stuck, tell_waits};
+pub use crate::input::cursor::Cursor;
+use crate::input::events::{
     KeyKind, button_flag, button_type, event_flags, key_character, key_event, mouse_event,
 };
-pub use crate::keyboard::{Hint, How, Kind, Rect, Scroll};
+pub use crate::input::keyboard::{Hint, How, Kind, Rect, Scroll};
 use crate::profile::Profile;
 pub use crate::selection::Selection;
-pub use crate::timeline::{ANSWERED_WITHIN, KeptUp, STUCK_AFTER, Stuck, tell_waits};
 use crate::viewport::{Resizing, StageSize, Viewport};
 
 /// One picture CEF painted: the whole view, or the whole popup, in BGRA,
@@ -269,11 +265,11 @@ struct Shared {
     /// lively (see [`crate::frames`]).
     pacing: frames::Pacing,
     /// What is left of the wheel's scrolling under a pixel.
-    wheel: events::Wheel,
+    wheel: input::events::Wheel,
     /// When the wheel scrolled the page, and when CEF painted it, lately.
-    timeline: timeline::Timeline,
+    timeline: frames::timeline::Timeline,
     /// The stage's own `DevTools` calls to the page, waiting for answers.
-    calls: keyboard::Calls,
+    calls: input::keyboard::Calls,
 }
 
 impl Shared {
@@ -309,9 +305,9 @@ impl Shared {
             },
             favicons: favicon::Favicons::default(),
             pacing: frames::Pacing::default(),
-            wheel: events::Wheel::default(),
-            timeline: timeline::Timeline::default(),
-            calls: keyboard::Calls::default(),
+            wheel: input::events::Wheel::default(),
+            timeline: frames::timeline::Timeline::default(),
+            calls: input::keyboard::Calls::default(),
         }
     }
 }

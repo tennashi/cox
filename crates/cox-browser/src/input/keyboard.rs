@@ -19,11 +19,11 @@ use serde_json::{Value, json};
 
 use cef::ImplBrowserHost as _;
 
-use super::{Browser, Event, Modifiers, MouseButton, SharedRef, lock};
+use super::super::{Browser, Event, Modifiers, MouseButton, SharedRef, lock};
 
 /// What the stage's keys do in the page: `keyboard.js`, which each call
 /// runs before its own line, once per page.
-const SCRIPT: &str = include_str!("keyboard.js");
+const SCRIPT: &str = include_str!("../keyboard.js");
 
 /// The name of the world the stage's scripts run in.
 const WORLD: &str = "cox-keyboard";
@@ -130,13 +130,13 @@ type Reply = Box<dyn FnOnce(Option<Value>) + Send>;
 /// by their ids, past 0: CEF numbers a call of id 0 itself, and answers
 /// it under that number.
 #[derive(Default)]
-pub(super) struct Calls {
+pub(crate) struct Calls {
     last: i32,
     waiting: HashMap<i32, Reply>,
 }
 
 impl Calls {
-    pub(super) fn add(&mut self, reply: Reply) -> i32 {
+    pub(crate) fn add(&mut self, reply: Reply) -> i32 {
         self.last = self.last.checked_add(1).unwrap_or(1);
         self.waiting.insert(self.last, reply);
         self.last
@@ -152,14 +152,14 @@ impl Calls {
     }
 
     /// What waits for the answer to the call `id`, if anything does.
-    pub(super) fn take(&mut self, id: i32) -> Option<Reply> {
+    pub(crate) fn take(&mut self, id: i32) -> Option<Reply> {
         self.waiting.remove(&id)
     }
 }
 
 /// Calls `method` with `params` in the page, and hands its result to
 /// `reply` once it comes, on CEF's UI thread.
-pub(super) fn call(
+pub(crate) fn call(
     shared: &SharedRef,
     method: &str,
     params: &Value,
@@ -183,7 +183,7 @@ pub(super) fn call(
 
 /// Runs `line` in the stage's world of the page's main frame, after
 /// `script`, and hands what it comes to to `reply`.
-pub(super) fn evaluate(
+pub(crate) fn evaluate(
     shared: &SharedRef,
     script: &'static str,
     line: String,

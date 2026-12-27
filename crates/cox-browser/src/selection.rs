@@ -3,7 +3,7 @@
 //! page twice or more, as what is drawn and as what a screen reader is
 //! told, so the text CEF says is selected has it doubled, a token to a
 //! line. `selection.js` reads the selection from the page instead, in the
-//! stage's world of it (see [`crate::keyboard`]), as a tree in which a
+//! stage's world of it (see [`crate::input::keyboard`]), as a tree in which a
 //! formula is one [`Node::Math`] holding its TeX. This module writes the
 //! tree out as plain text ([`plain`]) and as Markdown ([`markdown`]).
 
@@ -55,7 +55,7 @@ pub(super) fn read(
     reply: impl FnOnce(Selection) + Send + 'static,
 ) {
     let line = "coxSelection.read()".to_owned();
-    crate::keyboard::evaluate(shared, SCRIPT, line, move |read| {
+    crate::input::keyboard::evaluate(shared, SCRIPT, line, move |read| {
         reply(Selection::of(raw, read));
     });
 }

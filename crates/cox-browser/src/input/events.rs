@@ -5,9 +5,9 @@
 use cef::sys::{cef_event_flags_t, cef_key_event_type_t, cef_mouse_button_type_t};
 use cef::{KeyEvent, KeyEventType, MouseButtonType, MouseEvent};
 
-use super::{Modifiers, MouseButton};
+use super::super::{Modifiers, MouseButton};
 
-pub(super) fn mouse_event(x: i32, y: i32, modifiers: u32) -> MouseEvent {
+pub(crate) fn mouse_event(x: i32, y: i32, modifiers: u32) -> MouseEvent {
     MouseEvent { x, y, modifiers }
 }
 
@@ -15,7 +15,7 @@ pub(super) fn mouse_event(x: i32, y: i32, modifiers: u32) -> MouseEvent {
 /// takes in whole pixels: a trackpad scrolls by fractions of one, which
 /// rounded on their own would move the page by none, then by two.
 #[derive(Debug, Default)]
-pub(super) struct Wheel {
+pub(crate) struct Wheel {
     rest_x: f32,
     rest_y: f32,
 }
@@ -27,7 +27,7 @@ impl Wheel {
         clippy::cast_possible_truncation,
         reason = "a wheel's scroll is far from i32's limits, and is truncated on purpose"
     )]
-    pub(super) fn scroll(&mut self, dx: f32, dy: f32) -> (i32, i32) {
+    pub(crate) fn scroll(&mut self, dx: f32, dy: f32) -> (i32, i32) {
         let x = self.rest_x + dx;
         let y = self.rest_y + dy;
         self.rest_x = x.fract();
@@ -37,7 +37,7 @@ impl Wheel {
 }
 
 /// Modifier bits CEF expects on mouse and key events.
-pub(super) fn event_flags(modifiers: Modifiers) -> u32 {
+pub(crate) fn event_flags(modifiers: Modifiers) -> u32 {
     let mut flags = 0;
     if modifiers.shift {
         flags |= cef_event_flags_t::EVENTFLAG_SHIFT_DOWN.0;
@@ -54,7 +54,7 @@ pub(super) fn event_flags(modifiers: Modifiers) -> u32 {
     flags
 }
 
-pub(super) fn button_flag(button: MouseButton) -> u32 {
+pub(crate) fn button_flag(button: MouseButton) -> u32 {
     match button {
         MouseButton::Left => cef_event_flags_t::EVENTFLAG_LEFT_MOUSE_BUTTON.0,
         MouseButton::Middle => cef_event_flags_t::EVENTFLAG_MIDDLE_MOUSE_BUTTON.0,
@@ -62,7 +62,7 @@ pub(super) fn button_flag(button: MouseButton) -> u32 {
     }
 }
 
-pub(super) fn button_type(button: MouseButton) -> MouseButtonType {
+pub(crate) fn button_type(button: MouseButton) -> MouseButtonType {
     MouseButtonType::from(match button {
         MouseButton::Left => cef_mouse_button_type_t::MBT_LEFT,
         MouseButton::Middle => cef_mouse_button_type_t::MBT_MIDDLE,
@@ -225,7 +225,7 @@ fn native_key(_key: &str) -> i32 {
 /// nothing have characters of their own (`NSUpArrowFunctionKey`, ...).
 /// Keys that type are their own character.
 #[cfg(target_os = "macos")]
-pub(super) fn key_character(key: &str) -> u16 {
+pub(crate) fn key_character(key: &str) -> u16 {
     match key {
         "enter" => 0x0D,
         "tab" => 0x09,
@@ -258,18 +258,18 @@ pub(super) fn key_character(key: &str) -> u16 {
 
 /// CEF on Linux needs no character for a key going down or up.
 #[cfg(target_os = "linux")]
-pub(super) fn key_character(_key: &str) -> u16 {
+pub(crate) fn key_character(_key: &str) -> u16 {
     0
 }
 
 #[derive(Clone, Copy)]
-pub(super) enum KeyKind {
+pub(crate) enum KeyKind {
     Down,
     Up,
     Char,
 }
 
-pub(super) fn key_event(kind: KeyKind, key: &str, modifiers: u32, character: u16) -> KeyEvent {
+pub(crate) fn key_event(kind: KeyKind, key: &str, modifiers: u32, character: u16) -> KeyEvent {
     let type_ = match kind {
         KeyKind::Down => cef_key_event_type_t::KEYEVENT_RAWKEYDOWN,
         KeyKind::Up => cef_key_event_type_t::KEYEVENT_KEYUP,

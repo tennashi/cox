@@ -248,7 +248,7 @@ wrap_dev_tools_message_observer! {
     }
 
     impl DevToolsMessageObserver {
-        /// The answer to a call of the stage's (see [`crate::keyboard`]).
+        /// The answer to a call of the stage's (see [`crate::input::keyboard`]).
         fn on_dev_tools_method_result(
             &self,
             _browser: Option<&mut cef::Browser>,
@@ -741,7 +741,7 @@ wrap_life_span_handler! {
                 drop(shared);
                 // Its stage may have said already that no one sees it.
                 crate::sight::tell(&self.shared);
-                crate::keyboard::call(
+                crate::input::keyboard::call(
                     &self.shared,
                     "Target.getTargetInfo",
                     &serde_json::json!({}),
@@ -842,7 +842,7 @@ wrap_render_handler! {
                     let now = Instant::now();
                     shared.painted_at = Some(now);
                     if let Some(waited) = shared.timeline.painted(now) {
-                        crate::timeline::waited(waited);
+                        crate::frames::timeline::waited(waited);
                     }
                     // The page changed: the window asks for its pictures
                     // at each frame for a while (see `frames`).
@@ -914,7 +914,7 @@ mod tests {
     #[test]
     fn a_page_learns_its_target_from_the_answer_under_its_call_s_id() {
         let (target, learned) = watch::channel(None);
-        let mut calls = crate::keyboard::Calls::default();
+        let mut calls = crate::input::keyboard::Calls::default();
         let shared = Arc::new(Mutex::new(Shared::new("about:blank", None)));
         let id = calls.add(Box::new(learn_target(
             Arc::new(target),
