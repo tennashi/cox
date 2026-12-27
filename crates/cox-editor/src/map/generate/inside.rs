@@ -4,10 +4,11 @@
 //! function of one names the other, as a handler names the action it is
 //! bound to, the line is drawn while one of them is chosen.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::code::SymbolId;
-use super::{Map, layout};
+use super::{Levels, Map, layout};
+use crate::map::boxes::Opened;
 use crate::map::generated::{By, Level, Line};
 use crate::scip::role;
 
@@ -32,33 +33,22 @@ impl<'c> Map<'c, '_> {
             .collect()
     }
 
-    /// The level inside each box that owns types and sits in a level of
-    /// boxes, of `levels`, where `slots` has it: its types, placed, and
-    /// the lines between them and to the boxes around. A box that shows
-    /// as many types as its level of `placed` has, all of them, has them
-    /// where that level does.
+    /// The levels inside each box that owns types, one in each level of
+    /// boxes that it sits in, of `levels`, with where it opens: its
+    /// types, placed, and the lines between them and to the boxes around
+    /// there. A box that shows as many types as its level of `placed`
+    /// has, all of them, has them where that level does.
     pub(super) fn type_levels(
         &self,
-        slots: &HashMap<&'c str, (&'c str, [i32; 2])>,
-        levels: &BTreeMap<String, Level>,
-        placed: Option<&BTreeMap<String, Level>>,
-    ) -> Vec<(&'c str, Level)> {
+        levels: &Levels,
+        placed: Option<&Levels>,
+    ) -> Vec<(Opened<'c>, Level)> {
         let owners: BTreeSet<&str> = (0..self.types.len())
             .filter(|&index| self.shows(index))
             .map(|index| self.types[index].owner)
             .collect();
         let mut out = Vec::new();
         for owner in owners {
-            let Some(&(level, me)) = slots.get(owner) else {
-                continue;
-            };
-            let level = &levels[level];
-            let around: BTreeMap<&str, [i32; 2]> = level
-                .parts
-                .iter()
-                .chain(&level.at)
-                .map(|(id, &at)| (id.as_str(), at))
-                .collect();
             let mut types: Vec<usize> = (0..self.types.len())
                 .filter(|&index| self.types[index].owner == owner && self.shows(index))
                 .collect();
@@ -69,15 +59,6 @@ impl<'c> Map<'c, '_> {
                     .cmp(self.code.documents[b.document].path)
                     .then(a.line.cmp(&b.line))
             });
-            let lines = self.type_lines(owner, &types, &around);
-            let named: BTreeSet<(String, String)> = self
-                .named_lines(&types)
-                .into_iter()
-                .filter(|(from, to)| {
-                    !lines.contains(&(from.clone(), to.clone()))
-                        && !lines.contains(&(to.clone(), from.clone()))
-                })
-                .collect();
             let cards: Vec<layout::Card> = types
                 .iter()
                 .map(|&index| layout::Card {
@@ -85,36 +66,59 @@ impl<'c> Map<'c, '_> {
                     name: &self.types[index].name,
                 })
                 .collect();
-            let as_placed = placed
-                .and_then(|placed| placed.get(owner))
-                .filter(|level| level.parts.len() == types.len())
-                .and_then(|level| Some((level.size?, level.parts.clone())));
-            let (size, parts) =
-                as_placed.unwrap_or_else(|| layout::types(&cards, &lines, &named, &around, me));
-            out.push((
-                owner,
-                Level {
+            for &within in self.sits.of(owner) {
+                let Some(level) = levels.get(within) else {
+                    continue;
+                };
+                let Some(&me) = level.parts.get(owner) else {
+                    continue;
+                };
+                let opened = self.sits.opens(owner, within);
+                let around: BTreeMap<&str, [i32; 2]> = level
+                    .parts
+                    .iter()
+                    .chain(&level.at)
+                    .map(|(id, &at)| (id.as_str(), at))
+                    .collect();
+                let lines = self.type_lines(owner, &types, &around);
+                let named: BTreeSet<(String, String)> = self
+                    .named_lines(&types)
+                    .into_iter()
+                    .filter(|(from, to)| {
+                        !lines.contains(&(from.clone(), to.clone()))
+                            && !lines.contains(&(to.clone(), from.clone()))
+                    })
+                    .collect();
+                let as_placed = placed
+                    .and_then(|placed| placed.get(opened))
+                    .filter(|level| level.parts.len() == types.len())
+                    .and_then(|level| Some((level.size?, level.parts.clone())));
+                let (size, parts) =
+                    as_placed.unwrap_or_else(|| layout::types(&cards, &lines, &named, &around, me));
+                let lines = lines
+                    .into_iter()
+                    .map(|line| (line, false))
+                    .chain(named.into_iter().map(|line| (line, true)))
+                    .map(|((from, to), weak)| Line {
+                        from,
+                        to,
+                        both: false,
+                        weak,
+                        effect: None,
+                        by: By::Code,
+                    })
+                    .collect();
+                let level = Level {
                     area: None,
                     size: Some(size),
                     outer: BTreeMap::new(),
                     at: BTreeMap::new(),
                     frames: BTreeMap::new(),
                     parts,
-                    lines: lines
-                        .into_iter()
-                        .map(|line| (line, false))
-                        .chain(named.into_iter().map(|line| (line, true)))
-                        .map(|((from, to), weak)| Line {
-                            from,
-                            to,
-                            both: false,
-                            weak,
-                            effect: None,
-                            by: By::Code,
-                        })
-                        .collect(),
-                },
-            ));
+                    lines,
+                };
+                out.push((opened, level));
+            }
         }
         out
     }

@@ -5,66 +5,72 @@
 //! sight: as one to a person or a system, which no code tells the part
 //! of.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use crate::map::boxes::Boxes;
+use super::Levels;
+use crate::map::boxes::{Boxes, Opened, Sits};
 use crate::map::generated::{Level, Line};
 
 /// Has each of `levels` keep the lines its box has where it is drawn
-/// closed, in the level it is in, or the top's `top_lines` for the top's
-/// center, that it draws on to none of its parts: drawn to the box, its
-/// edge there, when the level shows the line's other end.
-pub(super) fn keep(boxes: &Boxes, top_lines: &[Line], levels: &mut BTreeMap<String, Level>) {
-    let inside_of = boxes.inside_of();
-    let mut kept: Vec<(String, Line)> = Vec::new();
+/// closed, in the level it sits in as it opens there, which `sits`
+/// tells, or the top's `top_lines` for the top's center, that it draws
+/// on to none of its parts: drawn to the box, its edge there, when the
+/// level shows the line's other end.
+pub(super) fn keep(boxes: &Boxes, sits: &Sits<'_>, top_lines: &[Line], levels: &mut Levels) {
+    let mut kept: Vec<(String, Option<String>, Line)> = Vec::new();
     for (opened, level) in levels.iter() {
-        let above = match inside_of.get(opened.as_str()) {
-            Some(&parent) => match levels.get(parent) {
+        let within = sits.above(opened);
+        let above = match within {
+            Some(within) => match levels.get(within) {
                 Some(above) => &above.lines[..],
                 None => continue,
             },
-            None if *opened == boxes.top.center => top_lines,
+            None if opened.node == boxes.top.center => top_lines,
             None => continue,
         };
-        let Some(around) = around(boxes, &inside_of, levels, opened) else {
+        let Some(around) = around(boxes, levels, opened, within) else {
             continue;
         };
-        let reached = reached(level, opened);
+        let reached = reached(level, opened.node);
         for line in above {
-            let other = if line.to == *opened {
+            let other = if line.to == opened.node {
                 &line.from
-            } else if line.from == *opened {
+            } else if line.from == opened.node {
                 &line.to
             } else {
                 continue;
             };
-            if other != opened
+            if other != opened.node
                 && around.contains(other.as_str())
                 && !reached.contains(other.as_str())
             {
-                kept.push((opened.clone(), line.clone()));
+                let holder = opened.holder.map(str::to_owned);
+                kept.push((opened.node.to_owned(), holder, line.clone()));
             }
         }
     }
-    for (opened, line) in kept {
-        if let Some(level) = levels.get_mut(&opened) {
+    for (node, holder, line) in kept {
+        let opened = Opened {
+            node: &node,
+            holder: holder.as_deref(),
+        };
+        if let Some(level) = levels.get_mut(opened) {
             level.lines.push(line);
         }
     }
 }
 
-/// The nodes the level inside `opened`, of `levels`, shows around it,
-/// where it is inside a level, or is the top's center's; `inside_of` the
-/// node each node a level places is inside of.
+/// The nodes the level `opened`, of `levels`, shows around it, where
+/// its box sits in the level `within`, or is the top's center.
 ///
 /// A level of types grows out of the level above, which it shows all of
 /// around it, but the box opened and the one whose edge it is; a level
 /// of boxes shows what it places.
 fn around<'l>(
     boxes: &'l Boxes,
-    inside_of: &BTreeMap<&str, &str>,
-    levels: &'l BTreeMap<String, Level>,
-    opened: &str,
+    levels: &'l Levels,
+    opened: Opened<'_>,
+    within: Option<Opened<'_>>,
 ) -> Option<BTreeSet<&'l str>> {
     let level = levels.get(opened)?;
     if level.size.is_none() {
@@ -77,11 +83,11 @@ fn around<'l>(
                 .collect(),
         );
     }
-    let Some(&parent) = inside_of.get(opened) else {
-        return (opened == boxes.top.center)
+    let Some(within) = within else {
+        return (opened.node == boxes.top.center)
             .then(|| boxes.top.around().map(String::as_str).collect());
     };
-    let above = levels.get(parent)?;
+    let above = levels.get(within)?;
     Some(
         above
             .parts
@@ -89,7 +95,7 @@ fn around<'l>(
             .chain(above.at.keys())
             .chain(above.outer.keys())
             .map(String::as_str)
-            .filter(|&id| id != opened && id != parent)
+            .filter(|&id| id != opened.node && id != within.node)
             .collect(),
     )
 }

@@ -9,10 +9,10 @@
 //! side of the box that the boxes it is wired to are on; those wired to
 //! nothing after them, in name order.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
-use super::Map;
-use crate::map::boxes::{self, Boxes, Outer, Side};
+use super::{Levels, Map};
+use crate::map::boxes::{self, Boxes, Opened, Outer, Side};
 use crate::map::generated::{Level, Line};
 
 /// A card's width and its height, as the page draws them, whatever its
@@ -44,13 +44,6 @@ const APART: i32 = CARD_HEIGHT;
 /// are placed, against one drawn only while an end is chosen.
 const DRAWN: f64 = 3.0;
 
-/// The levels of boxes, as drawn, and where each box of them sits, by
-/// the level it is in.
-pub(super) struct Placed<'c> {
-    pub levels: BTreeMap<String, Level>,
-    pub slots: HashMap<&'c str, (&'c str, [i32; 2])>,
-}
-
 /// Places the levels of boxes, each with its lines. The parts a level's
 /// lines join to those on the left of the top take its places furthest
 /// left first, whether they were placed there or not: who comes in from
@@ -60,31 +53,27 @@ pub(super) struct Placed<'c> {
 /// it, moved aside for the box to grow where it sits there. Every end of
 /// a level's lines that is placed nowhere then, the map places around its
 /// box.
-pub(super) fn place<'c>(map: &Map<'c, '_>) -> Placed<'c> {
-    let boxes = map.boxes;
-    let mut levels = BTreeMap::new();
-    let mut slots = HashMap::new();
+///
+/// A box that several boxes hold, and each box inside it, has a level
+/// under each holder, placed with what is around it there.
+pub(super) fn place(map: &Map<'_, '_>) -> Levels {
+    let (boxes, sits) = (map.boxes, &map.sits);
+    let mut levels = Levels::default();
     // From the top down: where a box lies in a level above tells the
     // side it is placed on further down.
-    let mut down: Vec<(&'c String, &'c boxes::Level)> = boxes.levels.iter().collect();
-    down.sort_by_key(|(opened, _)| map.and_around(opened).len());
+    let mut down: Vec<(Opened<'_>, &boxes::Level)> = boxes.opened().collect();
+    down.sort_by_key(|&(opened, _)| sits.and_around(opened).len());
     for (opened, level) in down {
         let lines: Vec<Line> = level.lines.iter().map(super::hand_line).collect();
         let parts = on_the_left(&level.parts, &ways_in(&boxes.top, level, &lines));
-        for (part, &at) in &parts {
-            if let Some((part, _)) = boxes.nodes.get_key_value(part) {
-                slots.insert(part.as_str(), (opened.as_str(), at));
-            }
-        }
         // A level that says nothing beside its box opens where the box
         // sits in the level above, which stays around it.
-        let above = (level.outer.is_empty())
-            .then(|| map.inside_of.get(opened.as_str()))
-            .flatten()
-            .and_then(|&outer| Some((outer, levels.get(outer)?)))
-            .zip(slots.get(opened.as_str()));
-        let (at, frames) = above.map_or_default(|(above, &(_, slot))| {
-            above_moved_aside(map, above, (opened.as_str(), slot), level.area)
+        let within = sits.above(opened).filter(|_| level.outer.is_empty());
+        let above = within
+            .and_then(|within| Some((within.node, levels.get(within)?)))
+            .zip(slot(map, &levels, within, opened.node));
+        let (at, frames) = above.map_or_default(|(above, slot)| {
+            above_moved_aside(map, above, (opened.node, slot), level.area)
         });
         let mut placed = Level {
             area: Some(level.area),
@@ -95,11 +84,23 @@ pub(super) fn place<'c>(map: &Map<'c, '_>) -> Placed<'c> {
             parts,
             lines,
         };
-        let more = around(map, &slots, opened, &placed);
+        let more = around(map, &levels, opened, &placed);
         placed.at.extend(more);
-        levels.insert(opened.clone(), placed);
+        levels.insert(opened, placed);
     }
-    Placed { levels, slots }
+    levels
+}
+
+/// Where the box `node` sits in the level `within` of `levels`, if that
+/// places it.
+fn slot(
+    map: &Map<'_, '_>,
+    levels: &Levels,
+    within: Option<Opened<'_>>,
+    node: &str,
+) -> Option<[i32; 2]> {
+    let at = levels.get(within?)?.parts.get(node)?;
+    map.boxes.nodes.contains_key(node).then_some(*at)
 }
 
 /// Where the map places, around the box of the level inside `opened`,
@@ -110,15 +111,15 @@ pub(super) fn place<'c>(map: &Map<'c, '_>) -> Placed<'c> {
 /// what is inside it.
 fn around(
     map: &Map<'_, '_>,
-    slots: &HashMap<&str, (&str, [i32; 2])>,
-    opened: &str,
+    levels: &Levels,
+    opened: Opened<'_>,
     level: &Level,
 ) -> BTreeMap<String, [i32; 2]> {
     let Some(area) = level.area else {
         return BTreeMap::new();
     };
     let (parts, lines) = (&level.parts, &level.lines);
-    let above = map.and_around(opened);
+    let above = map.sits.and_around(opened);
     let [left, top, width, height] = area;
     let middle = [left + width / 2, top + height / 2];
     let placed = |id: &str| {
@@ -132,8 +133,8 @@ fn around(
     for line in lines {
         for (end, other) in [(&line.from, &line.to), (&line.to, &line.from)] {
             if placed(end)
-                || above.contains(&end.as_str())
-                || map.and_around(end).contains(&opened)
+                || above.iter().any(|above| above.node == end)
+                || map.sits.around(end).contains(opened.node)
                 || !map.boxes.nodes.contains_key(end)
             {
                 continue;
@@ -168,7 +169,7 @@ fn around(
     }
     let mut sides: BTreeMap<Side, Vec<(i32, &str)>> = BTreeMap::new();
     for (&end, to) in &ends {
-        let side = lies(map, slots, &above, end);
+        let side = lies(map, levels, &above, end);
         let across = matches!(side, Side::Left | Side::Right);
         let toward = to.iter().map(|at| at[usize::from(across)]).sum::<i32>() / int(to.len());
         sides.entry(side).or_default().push((toward, end));
@@ -270,34 +271,28 @@ fn above_moved_aside(
     (at, frames)
 }
 
-/// The side of a level's box that `node` lies on, `above` being the box
-/// and those it is inside of, from the nearest out: where `node`, or the
-/// box that stands for it, sits beside one of `above` in a level, the
-/// side it is on from that one, as `slots` place them; a node of the
-/// top, the side of the top it is on; anything else, below.
-fn lies(
-    map: &Map<'_, '_>,
-    slots: &HashMap<&str, (&str, [i32; 2])>,
-    above: &[&str],
-    node: &str,
-) -> Side {
+/// The side of a level's box that `node` lies on, `above` being the
+/// level and those its box is inside of, from the nearest out: where
+/// `node`, or a box it is inside of, sits beside the box of one of
+/// `above` in a level of `levels`, the side it is on from that one, of
+/// the nearest such level; a node of the top, the side of the top it is
+/// on; anything else, below.
+fn lies(map: &Map<'_, '_>, levels: &Levels, above: &[Opened<'_>], node: &str) -> Side {
     let top = &map.boxes.top;
-    for id in map.and_around(node) {
-        let Some(outer) = map.inside_of.get(id) else {
-            return if top.on_the_left().any(|left| left == id) {
-                Side::Left
-            } else if top.right.iter().any(|right| right == id) {
-                Side::Right
-            } else {
-                Side::Bottom
-            };
+    let around = map.sits.around(node);
+    for (from, &within) in above.iter().zip(above.iter().skip(1)) {
+        let Some(here) = slot(map, levels, Some(within), from.node) else {
+            continue;
         };
-        let from = above
-            .iter()
-            .find(|&&from| map.inside_of.get(from) == Some(outer));
-        if let Some((&(_, there), &(_, here))) =
-            from.and_then(|from| slots.get(id).zip(slots.get(from)))
-        {
+        let parts = levels.get(within).into_iter();
+        let mut beside = parts.flat_map(|level| level.parts.keys());
+        let there = beside.find_map(|id| {
+            let around = around.contains(id.as_str());
+            around
+                .then(|| slot(map, levels, Some(within), id))
+                .flatten()
+        });
+        if let Some(there) = there {
             let (dx, dy) = (there[0] - here[0], there[1] - here[1]);
             return if dx.abs() >= dy.abs() {
                 if dx < 0 { Side::Left } else { Side::Right }
@@ -308,7 +303,14 @@ fn lies(
             };
         }
     }
-    Side::Bottom
+    let of_the_top = |id: &String| around.contains(id.as_str()) && map.sits.of(id).is_empty();
+    if top.on_the_left().any(of_the_top) {
+        Side::Left
+    } else if top.right.iter().any(of_the_top) {
+        Side::Right
+    } else {
+        Side::Bottom
+    }
 }
 
 /// How big the page draws the card of the node `id`.
@@ -328,8 +330,8 @@ fn card_of(boxes: &Boxes, id: &str) -> [i32; 2] {
 /// clear of each other.
 const STEP: [i32; 2] = [320, 200];
 
-/// `level`, a level of `boxes`, with only what is `shown` of what it
-/// places, and no room left where the rest was: a level that loses none
+/// `level`, a level of `boxes`, with only what is `shown` there of what
+/// it places, and no room left where the rest was: a level that loses none
 /// of its parts keeps them where they were placed; one that loses some
 /// has those left in rows, in the order they read in, from the top left,
 /// on the level's own grid, and its box as much smaller as the rows and
@@ -338,16 +340,16 @@ const STEP: [i32; 2] = [320, 200];
 pub(super) fn closed_up(
     boxes: &Boxes,
     level: &boxes::Level,
-    shown: &BTreeSet<String>,
+    shown: &dyn Fn(&String) -> bool,
 ) -> boxes::Level {
     let mut placed = level.parts.keys().chain(level.outer.keys());
-    if placed.all(|id| shown.contains(id)) {
+    if placed.all(shown) {
         return level.clone();
     }
     let mut left: Vec<(&String, [i32; 2])> = level
         .parts
         .iter()
-        .filter(|(id, _)| shown.contains(*id))
+        .filter(|(id, _)| shown(id))
         .map(|(id, &at)| (id, at))
         .collect();
     left.sort_by_key(|&(id, [x, y])| (y, x, id));
@@ -414,7 +416,7 @@ fn beside_closed_up(
     boxes: &Boxes,
     level: &boxes::Level,
     area: [i32; 4],
-    shown: &BTreeSet<String>,
+    shown: &dyn Fn(&String) -> bool,
 ) -> BTreeMap<String, Outer> {
     let mut outer = BTreeMap::new();
     for side in [Side::Left, Side::Right, Side::Top, Side::Bottom] {
@@ -440,7 +442,7 @@ fn beside_closed_up(
         let kept: Vec<&String> = all
             .into_iter()
             .map(|(_, id)| id)
-            .filter(|id| shown.contains(*id))
+            .filter(|id| shown(id))
             .collect();
         let long = kept.last().map_or(0, |id| {
             card_of(boxes, id)[axis] + int(kept.len() - 1) * step

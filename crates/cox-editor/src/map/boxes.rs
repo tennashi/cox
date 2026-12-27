@@ -9,6 +9,13 @@
 //! of their code, not both. A line goes from the end that starts what it
 //! stands for, as from the one that asks to the one that answers; drawn
 //! both ways, it still starts nothing from its far end.
+//!
+//! A box sits in the level of the box it is inside of, and opens on one
+//! level. A box that several boxes hold, as a library each of them
+//! links, sits in the level of each, and it and every box inside it open
+//! on a level under each holder, of the same boxes, with what is around
+//! them there (see [`Boxes::shared`]): [`Opened`] is where a level opens,
+//! and [`Sits`] where each box sits.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,7 +34,10 @@ pub struct Boxes {
     /// inside it, by the box, then by the holder: the box in whose level
     /// of `levels` the box held sits, among others'. Each is the level of
     /// the same boxes, placed with what is around them under that holder.
-    /// Such a box has no level in `levels`.
+    /// Such a box has no level in `levels`, and a box inside one is a
+    /// part of these levels alone, of each holder's. A box that several
+    /// hold and that owns files has none here: it is a part of each
+    /// holder's level, and opens on its types under each.
     pub shared: BTreeMap<String, BTreeMap<String, Level>>,
 }
 
@@ -104,18 +114,180 @@ impl Top {
     }
 }
 
-impl Boxes {
-    /// The node each node a level places is inside of: the node the level
-    /// is of.
-    #[must_use]
-    pub fn inside_of(&self) -> BTreeMap<&str, &str> {
-        let mut inside_of = BTreeMap::new();
-        for (opened, level) in &self.levels {
-            for part in level.parts.keys() {
-                inside_of.insert(part.as_str(), opened.as_str());
+/// A level, by where it opens: inside `node`, and, where `node` is a box
+/// that several boxes hold or a box inside one, under `holder`, the box
+/// that holds it there. A box that sits in one level opens on one level,
+/// under no holder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct Opened<'b> {
+    pub node: &'b str,
+    pub holder: Option<&'b str>,
+}
+
+/// Levels, each with where it opens: those of `levels`, by their node,
+/// then those of `shared`, by their node and their holder.
+pub(crate) fn opened<'l, L>(
+    levels: &'l BTreeMap<String, L>,
+    shared: &'l BTreeMap<String, BTreeMap<String, L>>,
+) -> impl Iterator<Item = (Opened<'l>, &'l L)> {
+    let once = levels.iter().map(|(node, level)| {
+        let at = Opened { node, holder: None };
+        (at, level)
+    });
+    let held = shared.iter().flat_map(|(node, under)| {
+        under.iter().map(move |(holder, level)| {
+            let holder = Some(holder.as_str());
+            (Opened { node, holder }, level)
+        })
+    });
+    once.chain(held)
+}
+
+/// Where the nodes of a map sit: each in every level that places it,
+/// which are several for a box that several boxes hold, and for what is
+/// inside one, a level under each holder.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Sits<'b> {
+    /// The levels that place each node, by the node.
+    sits: BTreeMap<&'b str, Vec<Opened<'b>>>,
+    /// The boxes that several boxes hold (see [`Boxes::held`]).
+    held: BTreeSet<&'b str>,
+}
+
+impl<'b> Sits<'b> {
+    /// Where each node sits, of `placed`, each level with a node it
+    /// places, on a map whose boxes that several hold are `held`.
+    pub fn new(
+        placed: impl IntoIterator<Item = (Opened<'b>, &'b str)>,
+        held: BTreeSet<&'b str>,
+    ) -> Self {
+        let mut sits: BTreeMap<&str, Vec<Opened>> = BTreeMap::new();
+        for (within, part) in placed {
+            sits.entry(part).or_default().push(within);
+        }
+        Self { sits, held }
+    }
+
+    /// The boxes that several boxes hold.
+    pub fn held(&self) -> &BTreeSet<&'b str> {
+        &self.held
+    }
+
+    /// The levels that place `node`.
+    pub fn of(&self, node: &str) -> &[Opened<'b>] {
+        self.sits.get(node).map_or(&[], Vec::as_slice)
+    }
+
+    /// The level inside `node` as it opens where it sits in the level
+    /// `within`: under the holder `within` is under, or, for a box that
+    /// several hold, under the box `within` is inside of.
+    pub fn opens<'s>(&self, node: &'s str, within: Opened<'s>) -> Opened<'s> {
+        let holds = || self.held.contains(node).then_some(within.node);
+        let holder = within.holder.or_else(holds);
+        Opened { node, holder }
+    }
+
+    /// The level that the box of the level `at` sits in, as it opens
+    /// there.
+    pub fn above<'s>(&self, at: Opened<'s>) -> Option<Opened<'s>>
+    where
+        'b: 's,
+    {
+        let mut sits = self.of(at.node).iter().copied();
+        sits.find(|&within| self.opens(at.node, within) == at)
+    }
+
+    /// The level `at`, and the levels its box is inside of as it opens
+    /// there, from the nearest out.
+    pub fn and_around<'s>(&self, at: Opened<'s>) -> Vec<Opened<'s>>
+    where
+        'b: 's,
+    {
+        let mut chain = vec![at];
+        while let Some(outer) = chain.last().and_then(|&at| self.above(at)) {
+            if chain.contains(&outer) {
+                break;
+            }
+            chain.push(outer);
+        }
+        chain
+    }
+
+    /// `node`, and every node it is inside of, whichever holds it.
+    pub fn around<'s>(&self, node: &'s str) -> BTreeSet<&'s str>
+    where
+        'b: 's,
+    {
+        let mut around = BTreeSet::new();
+        let mut next = vec![node];
+        while let Some(node) = next.pop() {
+            if around.insert(node) {
+                next.extend(self.of(node).iter().map(|within| within.node));
             }
         }
-        inside_of
+        around
+    }
+
+    /// The level inside `node` as it opens seen from the level `from`,
+    /// or from the top: where `node` is the box of `from` or of a level
+    /// around it, that level; where one of those places it, as it opens
+    /// there; and else under no holder.
+    pub fn seen<'s>(&self, node: &'s str, from: Option<Opened<'s>>) -> Opened<'s>
+    where
+        'b: 's,
+    {
+        let above = from.map_or_else(Vec::new, |from| self.and_around(from));
+        if let Some(&at) = above.iter().find(|at| at.node == node) {
+            return at;
+        }
+        let sits = self.of(node);
+        let within = above.iter().find(|&&within| sits.contains(&within));
+        let holder = None;
+        within.map_or(Opened { node, holder }, |&within| self.opens(node, within))
+    }
+
+    /// The box that several boxes hold which the level `at` is of, or of
+    /// a box inside, and the box that holds it there.
+    pub fn held_at<'s>(&self, at: Opened<'s>) -> Option<(&'s str, &'s str)>
+    where
+        'b: 's,
+    {
+        let holder = at.holder?;
+        let above = self.and_around(at);
+        let held = above.iter().rfind(|at| at.holder.is_some())?;
+        Some((held.node, holder))
+    }
+}
+
+impl Boxes {
+    /// Every level of boxes, with where it opens.
+    pub(crate) fn opened(&self) -> impl Iterator<Item = (Opened<'_>, &Level)> {
+        opened(&self.levels, &self.shared)
+    }
+
+    /// The boxes that several boxes hold: a box that sits in a level of
+    /// `levels` and has levels of its own in `shared`, or sits in
+    /// several.
+    pub(crate) fn held(&self) -> BTreeSet<&str> {
+        let mut times: BTreeMap<&str, usize> = BTreeMap::new();
+        for part in self.levels.values().flat_map(|level| level.parts.keys()) {
+            *times.entry(part).or_default() += 1;
+        }
+        times.retain(|part, times| *times > 1 || self.shared.contains_key(*part));
+        times.into_keys().collect()
+    }
+
+    /// Where each box sits: in every level that places it.
+    pub(crate) fn sits(&self) -> Sits<'_> {
+        Sits::new(self.placed(), self.held())
+    }
+
+    /// Each level of boxes with each node it places.
+    pub(crate) fn placed(&self) -> impl Iterator<Item = (Opened<'_>, &str)> {
+        self.opened().flat_map(|(at, level)| {
+            let parts = level.parts.keys();
+            parts.map(move |part| (at, part.as_str()))
+        })
     }
 
     /// Checks that the map can be generated of these boxes.
@@ -127,7 +299,7 @@ impl Boxes {
     /// writes between the ids of two nodes; a center that is no node; a
     /// node whose id is [`super::EVERYTHING`] on a map with drivers; and
     /// a node inside itself, in its own level or through the levels of
-    /// those inside it.
+    /// those inside it, whichever box holds each.
     pub fn check(&self) -> Result<(), Vec<String>> {
         let mut problems = Vec::new();
         for id in self.nodes.keys() {
@@ -148,29 +320,39 @@ impl Boxes {
                  whoever drives"
             ));
         }
-        // The node each part is inside of, but for one its own level
+        // The nodes each part is inside of, but for one its own level
         // places, which is told here.
-        let mut inside: BTreeMap<&str, &str> = BTreeMap::new();
-        for (opened, level) in &self.levels {
+        let mut inside: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        for (at, level) in self.opened() {
+            let opened = at.node;
+            let told = at.holder.map_or_else(
+                || format!("levels.{opened}"),
+                |holder| format!("shared.{opened}.{holder}"),
+            );
             for part in level.parts.keys() {
                 if part == opened {
-                    problems.push(format!("levels.{opened}.parts: `{part}` is inside itself"));
+                    problems.push(format!("{told}.parts: `{part}` is inside itself"));
                 } else {
-                    inside.insert(part, opened);
+                    inside.entry(part).or_default().insert(opened);
                 }
             }
         }
-        for &opened in inside.values().collect::<BTreeSet<_>>() {
-            let mut at = opened;
-            for _ in 0..inside.len() {
-                match inside.get(at) {
-                    Some(&outer) if outer == opened => {
-                        problems.push(format!("levels.{opened}: `{opened}` is inside itself"));
-                        break;
-                    }
-                    Some(&outer) => at = outer,
-                    None => break,
+        let opened: BTreeSet<&str> = inside.values().flatten().copied().collect();
+        for opened in opened {
+            let mut around = BTreeSet::new();
+            let mut next: Vec<&str> = inside.get(opened).into_iter().flatten().copied().collect();
+            while let Some(node) = next.pop() {
+                if around.insert(node) {
+                    next.extend(inside.get(node).into_iter().flatten());
                 }
+            }
+            if around.contains(opened) {
+                let told = if self.levels.contains_key(opened) {
+                    "levels"
+                } else {
+                    "shared"
+                };
+                problems.push(format!("{told}.{opened}: `{opened}` is inside itself"));
             }
         }
         if problems.is_empty() {
@@ -230,7 +412,11 @@ mod tests {
     fn boxes_that_hold_together_pass_the_check() {
         let boxes = boxes();
         assert_eq!(boxes.check(), Ok(()));
-        assert_eq!(boxes.inside_of()["store"], "app");
+        let app = Opened {
+            node: "app",
+            holder: None,
+        };
+        assert_eq!(boxes.sits().of("store"), [app]);
         let around: Vec<&String> = boxes.top.around().collect();
         assert_eq!(around, ["user"]);
     }
