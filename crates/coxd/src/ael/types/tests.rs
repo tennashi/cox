@@ -11,6 +11,7 @@ use cox_editor::scip::{Document, Index, Occurrence, SymbolInformation, kind, rol
 use prost::Message as _;
 use serde_json::Value;
 
+use super::super::tests::library::Kitted;
 use super::super::tests::{Shop, bundle, program};
 use super::{claims, typed};
 use crate::ael::Shown;
@@ -914,4 +915,127 @@ fn a_repository_whose_components_own_no_file_has_no_index_made() {
     assert_eq!(told.state, State::Ready);
     assert_eq!(told.indexes, []);
     assert!(told.map.unwrap().levels.contains_key("core"));
+}
+
+/// The spool's reel, which holds a paper of the kit.
+const REEL: (&str, &str) = (
+    "apps/printer/src/spool/reel.rs",
+    "pub struct Reel {\n    paper: Paper,\n}\n",
+);
+
+/// [`index`] with [`REEL`], and with the kit's paper in the file
+/// `paper`.
+fn index_with_a_kit(paper: &'static str) -> Index {
+    let mut paper = File::new(paper, "pub struct Paper {}\n");
+    let mut reel = File::new(REEL.0, REEL.1);
+    paper.define("kit/Paper#", kind::STRUCT, 0, "Paper", (0, 0));
+    reel.define("spool/Reel#", kind::STRUCT, 0, "Reel", (0, 2));
+    reel.define("spool/Reel#paper.", kind::FIELD, 1, "paper", (1, 1));
+    reel.refer("kit/Paper#", 1, "Paper");
+    let mut index = index();
+    let documents = [paper, reel].into_iter().map(|file| Document {
+        relative_path: file.path.to_owned(),
+        occurrences: file.occurrences,
+        symbols: file.symbols,
+        text: file.text.to_owned(),
+        position_encoding: 1,
+        ..Document::default()
+    });
+    index.documents.extend(documents);
+    index
+}
+
+/// The parts of each level of `shared`, by the box, then by its holder.
+fn held(shared: &BTreeMap<String, BTreeMap<String, Level>>) -> Vec<(&str, &str, Vec<&str>)> {
+    let levels = shared.iter().flat_map(|(id, under)| {
+        under.iter().map(move |(holder, level)| {
+            let parts = level.parts.keys().map(String::as_str).collect();
+            (id.as_str(), holder.as_str(), parts)
+        })
+    });
+    levels.collect()
+}
+
+#[test]
+fn a_box_inside_a_library_opens_on_the_same_types_under_each_holder() {
+    let bundle = Kitted::new(true).bundle();
+    let paper = "packages/kit/paper/sheet.rs";
+    let mut files: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
+    files.extend([paper.to_owned(), REEL.0.to_owned()]);
+    let map = super::super::map::generated(&bundle, &files, &Shown::default());
+    let typed = typed(&bundle, &map, &files, "", &index_with_a_kit(paper)).unwrap();
+
+    // The paper is found once, and is the kit's paper's.
+    let ty = &typed.types["shop/kit/Paper"];
+    assert_eq!(ty.owner, "kit_paper");
+    assert_eq!(
+        held(&typed.shared),
+        [
+            ("kit", "core", vec!["kit_codes", "kit_paper"]),
+            ("kit", "printer_driver", vec!["kit_codes", "kit_paper"]),
+            ("kit_paper", "core", vec!["shop/kit/Paper"]),
+            ("kit_paper", "printer_driver", vec!["shop/kit/Paper"]),
+        ]
+    );
+    for id in ["kit", "kit_codes", "kit_paper"] {
+        assert!(!typed.levels.contains_key(id), "{id}");
+    }
+    // Each is wired to what is around it under its holder: the spool,
+    // of the printer's driver, has its line to the paper there alone.
+    let from_the_spool = |holder: &str| {
+        let lines = typed.shared["kit_paper"][holder].lines.iter();
+        lines.filter(|line| line.from == "spool").count()
+    };
+    assert_eq!(from_the_spool("printer_driver"), 1);
+    assert_eq!(from_the_spool("core"), 0);
+
+    // The staff's slice comes into the kit from the core and from the
+    // printer's driver, and shows it under both.
+    let staff = &typed.slices[0];
+    assert_eq!(staff.driver, "staff");
+    assert_eq!(held(&staff.shared), held(&typed.shared));
+    assert!(staff.levels["core"].parts.contains_key("kit"));
+    assert!(!staff.levels.contains_key("kit"));
+}
+
+#[test]
+fn the_types_of_a_library_fill_in_under_each_box_that_holds_it() {
+    let indexed = Indexed::new();
+    let kitted = Kitted::new(false);
+    let shop = &indexed.shop;
+    shop.answers("inspect.json", &kitted.inspected.to_string());
+    shop.answers("collected.json", &kitted.collected.to_string());
+    let paper = "packages/kit/paper.rs";
+    shop.write(paper, "pub struct Paper {}\n");
+    shop.write(REEL.0, REEL.1);
+    run_git(&shop.repository(), &["add", "-A"]).unwrap();
+    run_git(&shop.repository(), &["commit", "-qm", "the kit"]).unwrap();
+    let index = index_with_a_kit(paper).encode_to_vec();
+    std::fs::write(shop.root().join("kept/index.scip"), index).unwrap();
+
+    let told = indexed.settled();
+    assert_eq!(told.state, State::Ready, "{:?}", told.indexes);
+    assert_eq!(told.problems, [] as [&str; 0]);
+    let map = told.map.as_ref().unwrap();
+    // The kit is a part of each holder's level, and of no other: its
+    // own level is of its types, once under each.
+    for holder in ["core", "printer_driver"] {
+        assert!(map.levels[holder].parts.contains_key("kit"), "{holder}");
+    }
+    assert!(!map.levels["shop"].parts.contains_key("kit"));
+    assert!(!map.levels.contains_key("kit"));
+    assert_eq!(
+        held(&map.shared),
+        [
+            ("kit", "core", vec!["shop/kit/Paper"]),
+            ("kit", "printer_driver", vec!["shop/kit/Paper"]),
+        ]
+    );
+    assert_eq!(map.types["shop/kit/Paper"].owner, "kit");
+    let staff = &map.slices[0];
+    assert_eq!(held(&staff.shared), held(&map.shared));
+    // As the page reads it.
+    let json = serde_json::to_value(map).unwrap();
+    assert!(json["shared"]["kit"]["printer_driver"]["parts"]["shop/kit/Paper"].is_array());
+    assert!(json["slices"][0]["shared"]["kit"]["core"].is_object());
 }

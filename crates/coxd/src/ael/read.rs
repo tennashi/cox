@@ -162,6 +162,9 @@ pub(crate) enum C4Kind {
     System,
     Container,
     External,
+    /// Code that is no program of its own, which each container that
+    /// links it holds (see [`super::held`]).
+    Library,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -342,7 +345,8 @@ pub(crate) struct Bundle {
     /// component owns.
     pub ignore: Vec<String>,
     /// What is wrong with what Cox inserts: what it names that `.ael/`
-    /// has none of, and what is said twice.
+    /// has none of, what is said twice, and a library that is not drawn
+    /// as one, or nowhere.
     pub problems: Vec<String>,
 }
 
@@ -497,6 +501,8 @@ impl Bundle {
             bundle.take(found)?;
         }
         bundle.insert(inserted);
+        let of_libraries = bundle.library_problems();
+        bundle.problems.extend(of_libraries);
         Ok(bundle)
     }
 

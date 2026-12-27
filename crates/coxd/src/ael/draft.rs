@@ -13,6 +13,9 @@ pub(crate) mod told;
 mod write;
 
 #[cfg(test)]
+pub(crate) use self::write::{PACKAGE, PACKAGE_WITH_LIBRARIES};
+
+#[cfg(test)]
 mod tests;
 
 use std::path::Path;

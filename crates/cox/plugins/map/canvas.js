@@ -40,6 +40,7 @@ import { APART, apart, around, faced, leftOfTop, shape } from "./beside.js";
 import { ICON } from "./icons.js";
 import { hint, shownIn } from "./owned.js";
 import { EVERYTHING, contractBadge, driverLines, sameLine } from "./pick.js";
+import { levelsOf, sitting } from "./sits.js";
 import { narrow } from "./wide.js";
 
 // Sizes: an outside node's card, a part's or a type's card, whatever
@@ -128,8 +129,9 @@ let marks = { idle: false, ends: new Set(), driver: null };
 let top = { center: "", left: [], rows: {}, right: [], wires: [] };
 // Who starts the map working, whatever of it is drawn.
 let starters = [];
-let levels = {};
-let parents = {};
+// Where the nodes sit in what is drawn of the map, and in all of it.
+let sit = sitting({});
+let whole = sit;
 let states = {};
 // The map's places, by id, in the order that gives each its colour; the
 // place each node is in, as it was asked; and what the lines that say
@@ -159,16 +161,32 @@ export function setMap(map, changed, who = null) {
   const drawn = idle ? { top: { ...map.top, left: drivers, right: [], lines: driverLines(map.top) }, levels: {} } : (slice ?? map);
   marks = { idle, ends: new Set(slice?.ends ?? []), driver: slice?.driver ?? null };
   const cardless = shownIn(map);
-  map = { ...map, top: drawn.top, levels: drawn.levels };
-  // A line as the engine reads it: its ends, whether it is drawn both
-  // ways, the sides it leaves and meets them at, which only an
-  // arrangement says, and whether it is weak.
-  const wire = (line) => [line.from, line.to, line.both ? 1 : 0, undefined, line.weak ? 1 : 0];
+  whole = sitting(map);
+  map = { ...map, top: drawn.top, levels: drawn.levels, shared: drawn.shared };
   top = { center: map.top.center, left: map.top.left, rows: map.top.rows ?? {}, right: map.top.right, wires: map.top.lines.map(wire) };
-  levels = {};
-  parents = {};
-  for (const [id, level] of Object.entries(map.levels)) {
-    levels[id] = {
+  // A type on no card is in the level it is shown in, where that is
+  // drawn, so that the page goes there for it and keeps it chosen.
+  sit = sitting(map, cardless);
+  states = Object.fromEntries((map.states ?? []).map((state) => [state.id, state]));
+  places = map.places ?? {};
+  order = Object.keys(places).sort();
+  placeAt = new Map();
+  effects = {};
+  for (const line of [map.top.lines, ...levelsOf(map).map((level) => level.lines)].flat())
+    if (line.effect) effects[`${line.from}>${line.to}`] = line.effect;
+  view.changed = changed ?? {};
+}
+
+// A line as the engine reads it: its ends, whether it is drawn both
+// ways, the sides it leaves and meets them at, which only an
+// arrangement says, and whether it is weak.
+const wire = (line) => [line.from, line.to, line.both ? 1 : 0, undefined, line.weak ? 1 : 0];
+// The levels as the engine reads them, each by the level the map gives.
+const read = new WeakMap();
+function engine(level) {
+  if (!level) return undefined;
+  if (!read.has(level))
+    read.set(level, {
       box: level.box,
       size: level.size,
       outer: Object.entries(level.outer ?? {}).map(([node, [side, along]]) => [node, SIDE[side], along]),
@@ -176,21 +194,12 @@ export function setMap(map, changed, who = null) {
       frames: level.frames ?? {},
       parts: Object.entries(level.parts).map(([node, [x, y]]) => [node, x, y]),
       wires: level.lines.map(wire),
-    };
-    for (const part of Object.keys(level.parts)) parents[part] ??= id;
-  }
-  // A type on no card is in the level it is shown in, where that is
-  // drawn, so that the page goes there for it and keeps it chosen.
-  for (const [id, level] of Object.entries(cardless)) if (level === "root" || levels[level]) parents[id] ??= level;
-  states = Object.fromEntries((map.states ?? []).map((state) => [state.id, state]));
-  places = map.places ?? {};
-  order = Object.keys(places).sort();
-  placeAt = new Map();
-  effects = {};
-  for (const line of [map.top.lines, ...Object.values(map.levels).map((level) => level.lines)].flat())
-    if (line.effect) effects[`${line.from}>${line.to}`] = line.effect;
-  view.changed = changed ?? {};
+    });
+  return read.get(level);
 }
+// The level inside the box `f` as it is open with `stack`: a box several
+// boxes hold has one for each holder (see sits.js).
+const levelOf = (f, stack = view.stack) => engine(sit.level(f, stack));
 
 const pairKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 export const esc = (s) =>
@@ -211,12 +220,19 @@ const iconOf = (id) => node(id).icon ?? (node(id).kind === "type" ? "braces" : "
 export const nodeIds = () => Object.keys(nodes);
 /// The node of the project, in the middle of the top.
 export const center = () => top.center;
-export const canOpen = (id) => Boolean(levels[id]);
-/// The node that opens the level `id` is in, or "root" at the top.
-export const parentOf = (id) => parents[id] ?? "root";
-/// Whether what is drawn of the map places the node `id`: a slice leaves
-/// out what its driver does not set working.
-export const placed = (id) => id in parents || id === top.center || top.left.includes(id) || top.right.includes(id);
+export const canOpen = (id) => sit.canOpen(id);
+/// The node that opens the level `id` is in, or "root" at the top: of a
+/// box several boxes hold, the holder open.
+export const parentOf = (id) => sit.parent(id, view.stack);
+/// Whether what is drawn of the map places the node `id`, under the
+/// holder `by` where one is named: a slice leaves out what its driver
+/// does not set working.
+export const placed = (id, by = null) => sit.placed(id) && sit.shownUnder(id, by);
+/// The holder of the node `id` that `path` names, of those all of the
+/// map has it under; null where it names none.
+export const holderOn = (id, path) => whole.holderOn(id, path);
+/// As much of `stack` as what is drawn still opens.
+export const stillOpen = (stack) => sit.kept(stack);
 /// The drivers of the map, who start it working, whatever of it is drawn.
 export const drivers = () => starters;
 let chooseDriver = () => {};
@@ -232,20 +248,21 @@ let elsewhere = () => {};
 /// drawn does not place, before it goes: for it to draw what does.
 export const whenElsewhere = (hook) => (elsewhere = hook);
 /// The nodes to open, from the top down, to come to the level inside
-/// `f`, `f` last.
-export function chain(f) {
-  const way = [];
-  for (let at = f; at !== "root" && !way.includes(at) && way.length < 32; at = parentOf(at)) way.unshift(at);
-  return way;
-}
+/// `f`, `f` last, with `stack` open.
+export const chain = (f, stack = view.stack) => sit.chain(f, stack);
+/// Whether `id` is the node `box` or inside it: a box several boxes hold
+/// is inside each of them where none of them is open.
+export const inBox = (id, box) => sit.within(id, box, view.stack);
+/// The node `id` and every box it is inside of.
+export const insideOf = (id) => [...new Set(sit.chains(id, view.stack).flat())];
 
 /// The nodes inside `id`, if it opens, and the states of the map, each
 /// with where it is kept and what writes it.
-export const partsOf = (id) => (levels[id] ? levels[id].parts.map(([part]) => part) : []);
+export const partsOf = (id) => levelOf(id)?.parts.map(([part]) => part) ?? [];
 export const statesDrawn = () => Object.values(states);
 /// The nodes that lines lead to from `id`, and from them to it.
 export function tiesOf(id) {
-  const all = [top.wires, levels[parentOf(id)]?.wires ?? []].flat();
+  const all = [top.wires, levelOf(parentOf(id))?.wires ?? []].flat();
   return [...new Set(all.filter(([x, y]) => x === id || y === id).map(([x, y]) => (x === id ? y : x)))];
 }
 /// The state `id` of the map, and the node a target is at: a node, or
@@ -259,19 +276,18 @@ const size = (id) => (inside(id) ? [IW, IH] : [PW, PH]);
 /// which colour each has.
 export const placesDrawn = () => order.map((id, n) => ({ id, name: places[id].name, colour: n % PLACES }));
 /// The place the node `id` is in, by id: its own, or that of the nearest
-/// box it is inside of that has one; none where the map says none.
+/// box it is inside of that has one, which of a box several boxes hold is
+/// the holder open; none where the map says none.
 export function placeOf(id) {
   if (!order.length) return null;
-  if (!placeAt.has(id))
-    placeAt.set(
-      id,
-      chain(id)
-        .reverse()
-        .map((at) => nodes[at]?.place)
-        .find((place) => place in places) ?? null,
-    );
-  return placeAt.get(id);
+  const key = `${sit.holder(id, view.stack) ?? ""}>${id}`;
+  if (!placeAt.has(key)) placeAt.set(key, sit.place(id, view.stack));
+  return placeAt.get(key);
 }
+/// Whether the node `id` runs in `place` however it is come to: what
+/// several boxes hold does not where its holders run in different places
+/// and none of them is open.
+export const runsIn = (id, place) => sit.runsIn(id, place, view.stack);
 // The colour of the place the node `id` is in, if it is in one.
 function tint(id) {
   const place = placeOf(id);
@@ -285,8 +301,12 @@ const standsFor = (id, r, f) =>
   chain(id)
     .reverse()
     .find((at) => at !== f && r[at]);
+// Every card that stands for it there: of a box several boxes hold, and
+// of what is inside one, where none of the holders is open, the card of
+// each.
+const allFor = (id, r, f) => [...new Set(sit.chains(id, view.stack).map((way) => way.reverse().find((at) => at !== f && r[at])))].filter(Boolean);
 // The cards lit as the chosen one is: those of the nodes pointed at.
-const marked = (r, f) => new Set([...view.mark].map((id) => standsFor(id, r, f)).filter(Boolean));
+const marked = (r, f) => new Set([...view.mark].flatMap((id) => allFor(id, r, f)));
 
 // What stands for `target` in the level inside `f`, its cards at `r`: the
 // cards, the line between them, and what is `inside` a card, by name.
@@ -297,8 +317,8 @@ function seatIn(target, r, f) {
     return { cards: ends.filter(Boolean).slice(0, 1), line: null, ends: [] };
   }
   const id = nodeOf(target);
-  const card = id && standsFor(id, r, f);
-  return { cards: card ? [card] : [], line: null, ends: [], inside: card && card !== id ? node(id).name : null };
+  const cards = id ? allFor(id, r, f) : [];
+  return { cards, line: null, ends: [], inside: cards[0] && cards[0] !== id ? node(id).name : null };
 }
 /// Whether `target` has a card or a line of its own in the level shown,
 /// with the cards an open contract adds to it.
@@ -316,21 +336,24 @@ const showWeak = (mark) => (e) => !e[4] || [e[0], e[1]].some((n) => n === view.s
 // A level a person placed shows, of the levels above, only what it
 // places around its box, so of their lines only those between what
 // `shown` there, by id.
-function wiresOf(f, shown, mark) {
+function wiresOf(f, path, shown, mark) {
   let wires = top.wires;
-  for (const g of chain(f)) wires = wires.filter(([x, y]) => x !== g && y !== g).concat(levels[g].wires);
+  for (const g of path.slice(1)) wires = wires.filter(([x, y]) => x !== g && y !== g).concat(levelOf(g, path)?.wires ?? []);
   return wires.filter(([x, y]) => x in shown && y in shown).filter(showWeak(mark));
 }
-// A level laid out, with its lines and the cards lit in it, and the
-// nodes it places at the `edge` of its box.
-function laid(f, r, box, frames, parts, edge = [], columns = new Map()) {
+// A level laid out, with its lines and the cards lit in it, the nodes
+// it places at the `edge` of its box, and the `path` of the boxes open
+// around it.
+function laid(f, path, r, box, frames, parts, edge = [], columns = new Map()) {
   const mark = marked(r, f);
-  return { id: f, r, box, frames, mark, wires: wiresOf(f, { ...r, ...frames }, mark).map((wire) => faced(wire, (id) => columns.get(id))), parts, edge };
+  return { id: f, path, r, box, frames, mark, wires: wiresOf(f, path, { ...r, ...frames }, mark).map((wire) => faced(wire, (id) => columns.get(id))), parts, edge };
 }
 
 /// The level inside `f`, or the top for "root", laid out: where each node
 /// is, the box opened, the edges of those above it, its lines and parts.
-export function geo(f) {
+/// `path` is the boxes open down to it, "root" first: a box several boxes
+/// hold is laid out as it opens under the holder on it.
+export function geo(f, path = ["root", ...chain(f)]) {
   const r = {};
   if (f === "root") {
     const column = (list, x) => {
@@ -345,14 +368,15 @@ export function geo(f) {
     const columns = new Map([...top.left.map((id) => [id, out.has(id) ? -2 : -1]), ...top.right.map((id) => [id, 1])]);
     return { id: f, r, box: null, frames: {}, mark, wires: top.wires.filter(showWeak(mark)).map((wire) => faced(wire, (id) => columns.get(id))), parts: [] };
   }
-  const d = levels[f];
+  const d = levelOf(f, path);
   // A level gone as the map was read again draws as the top until the
   // page goes somewhere it still has.
   if (!d) return geo("root");
   if (d.size) {
     // Grows out of where the box sits in the level above, which moves
     // aside to make room.
-    const above = geo(parentOf(f));
+    const up = path.at(-2);
+    const above = geo(up, path.slice(0, -1));
     const o0 = above.r[f];
     const [W, H] = d.size;
     const gx = (W - o0.w) / 2;
@@ -366,14 +390,15 @@ export function geo(f) {
         q.h,
       );
     const grown = (q) => R(q.x - gx, q.y - gy, q.w + 2 * gx, q.h + 2 * gy);
-    for (const id in above.r) if (id !== f && !(id in above.frames) && id !== parentOf(f)) r[id] = moved(above.r[id]);
+    for (const id in above.r) if (id !== f && !(id in above.frames) && id !== up) r[id] = moved(above.r[id]);
     const frames = {};
     for (const k in above.frames) frames[k] = grown(above.frames[k]);
-    frames[parentOf(f)] = grown(above.box);
+    frames[up] = grown(above.box);
     for (const [id, x, y] of d.parts) r[id] = R(box.x + x, box.y + y, ...size(id));
     r[f] = box;
     return laid(
       f,
+      path,
       r,
       box,
       frames,
@@ -398,6 +423,7 @@ export function geo(f) {
   for (const [k, v] of Object.entries(d.frames)) frames[k] = R(...v);
   return laid(
     f,
+    path,
     r,
     box,
     frames,
@@ -571,7 +597,7 @@ function clear(box, taken) {
 }
 // What the step lit is on in the level `g`: its cards, and its line.
 function tracedIn({ nodes, line, tone }, g) {
-  return { cards: new Set(nodes.map((id) => standsFor(id, g.r, g.id)).filter(Boolean)), line: line ? seatIn({ kind: "line", ...line }, g.r, g.id).line : null, tone };
+  return { cards: new Set(nodes.flatMap((id) => allFor(id, g.r, g.id))), line: line ? seatIn({ kind: "line", ...line }, g.r, g.id).line : null, tone };
 }
 // What a line from the node `x` at `a` to the node `y` at `b` says of
 // itself, as faint as the line is: a ring in its middle where its ends
@@ -674,7 +700,7 @@ function changedTab(id, inset = 0) {
 function contractTab(id, w) {
   if (id === center()) return "";
   if (!view.pull) return contractsPick(id, (wide) => w - wide - 18, -10);
-  const n = Object.entries(view.pull.counts ?? {}).reduce((sum, [at, n]) => sum + (chain(at).includes(id) ? n : 0), 0);
+  const n = Object.entries(view.pull.counts ?? {}).reduce((sum, [at, n]) => sum + (inBox(at, id) ? n : 0), 0);
   if (!n) return "";
   const text = `前提 ${n}`;
   const wide = Math.ceil(textWidth(text) * 0.76) + 14;
@@ -919,7 +945,7 @@ function withAll(g) {
   const { x, y } = g.box ?? { x: 0, y: 0 };
   const r = { ...g.r };
   for (const id of added) r[id] = R(x, y, ...size(id));
-  return { g: { ...g, r, wires: wiresOf(g.id, { ...r, ...g.frames }, g.mark) }, added };
+  return { g: { ...g, r, wires: wiresOf(g.id, g.path ?? ["root"], { ...r, ...g.frames }, g.mark) }, added };
 }
 
 // The states the open contract touches that the map has, by id.
@@ -1130,7 +1156,7 @@ function under(g, hot, pointing) {
   for (const id of kept())
     tag(states[id].node, states[id].name, `state${on.has(id) ? " hot" : ""}`, ` data-state="${esc(id)}" ${pressable(`共有状態 ${states[id].name}`, view.at?.kind === "state" && view.at.id === id)}`);
   const names = new Map();
-  for (const seat of hot) if (seat.inside) names.set(`${seat.cards[0]}|${seat.inside}`, [seat.cards[0], seat.inside]);
+  for (const seat of hot) if (seat.inside) for (const card of seat.cards) names.set(`${card}|${seat.inside}`, [card, seat.inside]);
   for (const [card, name] of names.values()) tag(card, `└ ${name}`, "inner");
   return out.join("");
 }
@@ -1457,15 +1483,18 @@ export function close(id) {
 }
 
 /// Shows the level inside `f` at once, as a link to it does, with
-/// `chosen` chosen there.
-export function goTo(f, chosen = null) {
+/// `chosen` chosen there. A box several boxes hold, or what is inside
+/// one, is shown under the holder `named`, a path of boxes, says; else
+/// under the one open; else under its first.
+export function goTo(f, chosen = null, named = []) {
   if (anim) {
-    whenStill(() => goTo(f, chosen));
+    whenStill(() => goTo(f, chosen, named));
     return;
   }
   const asked = chosen ?? f;
-  if (asked !== "root" && !placed(asked)) elsewhere(asked);
-  view.stack = ["root", ...chain(f)];
+  const by = holderOn(asked, named);
+  if (asked !== "root" && !placed(asked, by)) elsewhere(asked, by);
+  view.stack = ["root", ...chain(f, [...view.stack, ...named])];
   view.sel = chosen;
   view.at = null;
   pair = null;

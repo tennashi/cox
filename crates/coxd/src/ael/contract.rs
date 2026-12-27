@@ -160,7 +160,7 @@ impl<'b> Writing<'b> {
                 role: match self.bundle.c4(id) {
                     C4Kind::Person => Stands::Person,
                     C4Kind::External => Stands::Outside,
-                    C4Kind::System | C4Kind::Container => Stands::System,
+                    C4Kind::System | C4Kind::Container | C4Kind::Library => Stands::System,
                 },
                 states: or_of_role(&said.states, role.map(|role| &role.states)),
                 observes: or_of_role(&said.observes, role.map(|role| &role.observes)),

@@ -50,15 +50,16 @@ import {
   esc,
   fitAll,
   goTo,
+  holderOn,
   draw,
+  stillOpen,
   node,
   nodeIds,
   onDriver,
-  parentOf,
-  placeOf,
   placed,
   placesDrawn,
   render,
+  runsIn,
   setMap,
   view,
   whenElsewhere,
@@ -70,6 +71,7 @@ import { hide as hideDrift, setDrift, show as showDrift } from "./drift.js";
 import * as over from "./over.js";
 import { keepsDrawn, sliceAt } from "./pick.js";
 import { parsed as parsedOver } from "./place.js";
+import { sitting } from "./sits.js";
 import "./split.js";
 import { hide as hideStates, setStates, show as showStates } from "./states.js";
 
@@ -110,12 +112,12 @@ let driver = null;
 
 // What each driver of the map sets working, if its top names drivers.
 const slices = () => told?.map?.slices ?? [];
-// Whether `slice` shows the node `id`.
-const shows = (slice, id) =>
-  id === slice.top.center ||
-  slice.top.left.includes(id) ||
-  slice.top.right.includes(id) ||
-  Object.values(slice.levels).some((level) => id in level.parts);
+// Whether `slice` shows the node `id`, under the holder `by` where one
+// is named.
+function shows(slice, id, by) {
+  const sit = sitting(slice);
+  return sit.placed(id) && sit.shownUnder(id, by);
+}
 
 // Reads the map for drawing as `who` has it: a driver's slice, all of it,
 // or the drivers alone.
@@ -139,21 +141,17 @@ function choose(who) {
 
 // Keeps the page where it is, as far as what is drawn still has it.
 function stay() {
-  const stack = ["root"];
-  for (const f of view.stack.slice(1)) {
-    if (!canOpen(f) || parentOf(f) !== stack.at(-1)) break;
-    stack.push(f);
-  }
-  view.stack = stack;
+  view.stack = stillOpen(view.stack);
   if (view.sel && !placed(view.sel)) view.sel = null;
 }
 
 onDriver(choose);
-// Asked to go to what is not drawn: the first slice that shows it is, or
-// else all of the map.
-function reveal(id) {
-  if (!slices().length || placed(id)) return;
-  const found = slices().find((slice) => shows(slice, id));
+// Asked to go to what is not drawn, or is not drawn under the holder
+// `by` it is asked under: the first slice that shows it so is, or else
+// all of the map.
+function reveal(id, by = null) {
+  if (!slices().length || placed(id, by)) return;
+  const found = slices().find((slice) => shows(slice, id, by));
   drawFor(found ? found.driver : EVERYTHING);
 }
 whenElsewhere(reveal);
@@ -215,7 +213,7 @@ function placesBar() {
 }
 function lightPlace(e) {
   const id = e.target.closest("[data-place]")?.dataset.place;
-  view.mark = new Set(id ? nodeIds().filter((node) => placeOf(node) === id) : []);
+  view.mark = new Set(id ? nodeIds().filter((node) => runsIn(node, id)) : []);
   draw();
 }
 placeBar.addEventListener("pointerover", lightPlace);
@@ -332,7 +330,9 @@ function answered() {
 
 // Opens the map where `at` says: the last id's way down, opening it if it
 // opens, choosing it if not, and opening the function it is, if it is one;
-// once a level opening or closing meanwhile is done.
+// once a level opening or closing meanwhile is done. What several boxes
+// hold is shown under the holder `at` names before it, or, where it names
+// none, under the one open.
 function goWhere(at) {
   whenStill(() => goWhereNow(at));
 }
@@ -355,12 +355,12 @@ function goWhereNow(at) {
     if (id) fn = last;
   }
   // What is drawn may leave it out.
-  if (id) reveal(id);
+  if (id) reveal(id, holderOn(id, at));
   if (!id) goTo("root");
-  else if (canOpen(id)) goTo(id);
+  else if (canOpen(id)) goTo(id, null, at);
   else {
-    const way = chain(id);
-    goTo(way.length > 1 ? way.at(-2) : "root", id);
+    const way = chain(id, [...view.stack, ...at]);
+    goTo(way.length > 1 ? way.at(-2) : "root", id, at);
   }
   if (fn) jump(fn);
 }

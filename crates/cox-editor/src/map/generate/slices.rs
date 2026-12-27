@@ -24,13 +24,21 @@
 //! happens from there is the other's. So a type several drivers reach is
 //! in each one's slice, and a driver's slice is not all of the map only
 //! because the code is joined up somewhere.
+//!
+//! A box that several boxes hold is one box to the walk, with one code:
+//! a type of it is reached or not, whichever holds it. What the walk
+//! keeps apart is the holders it came into the box from: along a line a
+//! holder's level draws to it, or from code that a box inside that
+//! holder owns, or that the walk came to from there. A slice shows the
+//! box under those holders alone, and only under them does the walk
+//! follow the lines that leave the box in the levels they are drawn in.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use super::code::{Role, SymbolId};
-use super::{Map, layout};
-use crate::map::boxes::{self, Boxes};
-use crate::map::generated::{By, Level, Line};
+use super::{Levels, Map, layout};
+use crate::map::boxes::{self, Boxes, Opened, Sits};
+use crate::map::generated::{By, Line};
 use crate::scip::role;
 
 /// What a driver sets working, before it is placed.
@@ -39,6 +47,10 @@ pub(super) struct Driven {
     /// Every node its slice shows: what the walk came to, the boxes
     /// those are inside of, the center and the driver.
     pub shown: BTreeSet<String>,
+    /// The holders the walk came from into each box that several boxes
+    /// hold, by the box: the slice shows the box, and what is inside it,
+    /// under those alone.
+    pub came: BTreeMap<String, BTreeSet<String>>,
     /// The nodes the walk ended at, shown and not gone into.
     pub ends: BTreeSet<String>,
 }
@@ -47,7 +59,16 @@ pub(super) struct Driven {
 struct Wire<'m> {
     from: &'m str,
     to: &'m str,
+    /// The level that draws it, if not the top.
+    within: Option<Opened<'m>>,
+    /// Where it leaves a box that several boxes hold, or a box inside
+    /// one, in a level under one of the holders, that box and the
+    /// holder: the walk follows it once it came into the box from there.
+    under: Option<Held<'m>>,
 }
+
+/// A box that several boxes hold, and one that holds it.
+type Held<'m> = (&'m str, &'m str);
 
 /// What a walk comes to: a node of the map, as a type, a box, or a
 /// person or a system around; or a function of no type of the map, which
@@ -61,38 +82,38 @@ enum At<'m> {
 /// What the walks go over: the map's levels, its lines that are not the
 /// code's, and the code between its types.
 struct Ground<'m> {
-    levels: &'m BTreeMap<String, Level>,
-    /// The node each node a level places is inside of.
-    inside: HashMap<&'m str, &'m str>,
+    levels: &'m Levels,
+    /// Where each node sits, a type too: in every level that places it.
+    sits: Sits<'m>,
     outside: BTreeSet<&'m str>,
     wires: Vec<Wire<'m>>,
     /// The wires that leave each node, by their place among `wires`: not
     /// those the level inside the node draws on from its parts.
     leaving: HashMap<&'m str, Vec<usize>>,
     /// The wires each level draws.
-    drawn: HashMap<&'m str, Vec<usize>>,
+    drawn: HashMap<Opened<'m>, Vec<usize>>,
     /// What the code of each type, and of each function of no type,
     /// calls, names and holds.
     code: HashMap<At<'m>, BTreeSet<At<'m>>>,
     /// The box that owns each function of no type, and each box's.
     owner: HashMap<SymbolId, &'m str>,
     functions: HashMap<&'m str, Vec<SymbolId>>,
+    /// The code that comes into a box that several boxes hold, from
+    /// outside it: what names something of the box, and the box.
+    into_held: Vec<(At<'m>, &'m str)>,
+    /// The code that comes to what sits in no level, which tells of
+    /// itself no holder it is under: what names it, and it.
+    to_unplaced: Vec<(At<'m>, At<'m>)>,
 }
 
 impl<'m> Ground<'m> {
-    fn new(map: &'m Map<'_, '_>, levels: &'m BTreeMap<String, Level>, top: &'m [Line]) -> Self {
-        let mut inside = HashMap::new();
-        for (opened, level) in levels {
-            for part in level.parts.keys() {
-                inside.entry(part.as_str()).or_insert(opened.as_str());
-            }
-        }
+    fn new(map: &'m Map<'_, '_>, levels: &'m Levels, top: &'m [Line]) -> Self {
         let nodes = map.boxes.nodes.iter();
         let outside = nodes.filter(|(_, node)| node.outside);
         let outside = outside.map(|(id, _)| id.as_str()).collect();
         let mut ground = Ground {
             levels,
-            inside,
+            sits: Sits::new(levels.placed(), map.sits.held().clone()),
             outside,
             wires: Vec::new(),
             leaving: HashMap::new(),
@@ -100,6 +121,8 @@ impl<'m> Ground<'m> {
             code: HashMap::new(),
             owner: HashMap::new(),
             functions: HashMap::new(),
+            into_held: Vec::new(),
+            to_unplaced: Vec::new(),
         };
         // A line with an end at the level's own box is one the box kept
         // as it opened, which the level above has.
@@ -109,41 +132,89 @@ impl<'m> Ground<'m> {
                 .chain(levels.iter().flat_map(|(opened, level)| {
                     level.lines.iter().map(move |line| (Some(opened), line))
                 }));
-        let mut level_of = Vec::new();
-        for (opened, line) in lines {
-            if line.by == By::Code || opened.is_some_and(|id| line.from == *id || line.to == *id) {
+        for (within, line) in lines {
+            let kept = |opened: Opened| line.from == opened.node || line.to == opened.node;
+            if line.by == By::Code || within.is_some_and(kept) {
                 continue;
             }
-            if let Some(opened) = opened {
-                ground
-                    .drawn
-                    .entry(opened.as_str())
-                    .or_default()
-                    .push(ground.wires.len());
+            if let Some(opened) = within {
+                let drawn = ground.drawn.entry(opened).or_default();
+                drawn.push(ground.wires.len());
             }
-            level_of.push(opened);
+            let from = ground.sits.seen(&line.from, within);
             ground.wires.push(Wire {
                 from: &line.from,
                 to: &line.to,
+                within,
+                under: ground.sits.held_at(from),
             });
         }
         for (at, wire) in ground.wires.iter().enumerate() {
-            let drawn_on = levels.get(wire.from).is_some_and(|within| {
-                level_of[at].is_none_or(|opened| opened != wire.from)
-                    && ground.drawn.get(wire.from).is_some_and(|inner| {
-                        inner.iter().any(|&other| {
-                            let other = &ground.wires[other];
-                            within.parts.contains_key(other.from)
-                                && ground.same_end(other.to, wire.to)
-                        })
+            let from = ground.sits.seen(wire.from, wire.within);
+            let drawn_on = levels.get(from).is_some_and(|inside| {
+                ground.drawn.get(&from).is_some_and(|inner| {
+                    inner.iter().any(|&other| {
+                        let other = &ground.wires[other];
+                        inside.parts.contains_key(other.from) && ground.same_end(other.to, wire.to)
                     })
+                })
             });
             if !drawn_on {
                 ground.leaving.entry(wire.from).or_default().push(at);
             }
         }
         ground.read_code(map);
+        ground.read_ways_into_held();
         ground
+    }
+
+    /// Reads, of the code, what the walk tells the holders of a box by:
+    /// each reference that comes into a box that several boxes hold from
+    /// outside it, and each to what sits in no level.
+    fn read_ways_into_held(&mut self) {
+        if self.sits.held().is_empty() {
+            return;
+        }
+        for (&from, named) in &self.code {
+            let from_held = self.node(from).and_then(|node| self.held(node));
+            for &to in named {
+                let Some(node) = self.node(to) else {
+                    continue;
+                };
+                match self.held(node) {
+                    Some(held) if from_held != Some(held) => self.into_held.push((from, held)),
+                    None if self.sits.of(node).is_empty() => self.to_unplaced.push((from, to)),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// The box that several boxes hold which `node` is, or is inside of.
+    fn held(&self, node: &'m str) -> Option<&'m str> {
+        let around = self.sits.around(node);
+        around.into_iter().find(|id| self.sits.held().contains(id))
+    }
+
+    /// `node`, and the boxes it is inside of where a walk `came`: a box
+    /// that several boxes hold, and what is inside it, under the holders
+    /// the walk came into it from.
+    fn around(&self, node: &'m str, came: &BTreeSet<Held<'m>>) -> BTreeSet<&'m str> {
+        let mut around = BTreeSet::new();
+        let mut next = vec![node];
+        while let Some(node) = next.pop() {
+            if !around.insert(node) {
+                continue;
+            }
+            for &within in self.sits.of(node) {
+                let opened = self.sits.opens(node, within);
+                let held = self.sits.held_at(opened);
+                if held.is_none_or(|held| came.contains(&held)) {
+                    next.push(within.node);
+                }
+            }
+        }
+        around
     }
 
     /// Reads the code between the types of `map`, each reference once,
@@ -214,18 +285,6 @@ impl<'m> Ground<'m> {
         }
     }
 
-    /// `id`, and the nodes it is inside of, from the nearest out.
-    fn chain(&self, id: &'m str) -> Vec<&'m str> {
-        let mut chain = vec![id];
-        while let Some(&outer) = chain.last().and_then(|at| self.inside.get(at)) {
-            if chain.contains(&outer) {
-                break;
-            }
-            chain.push(outer);
-        }
-        chain
-    }
-
     /// The node of the map `at` is, or is a function of.
     fn node(&self, at: At<'m>) -> Option<&'m str> {
         match at {
@@ -238,7 +297,7 @@ impl<'m> Ground<'m> {
     /// inside the other, as a level tells the end of a line it draws on
     /// by a box the level above shows.
     fn same_end(&self, a: &'m str, b: &'m str) -> bool {
-        self.chain(a).contains(&b) || self.chain(b).contains(&a)
+        self.sits.around(a).contains(b) || self.sits.around(b).contains(a)
     }
 
     /// What `driver` reaches: along the lines alone, or the code too,
@@ -257,7 +316,10 @@ impl<'m> Ground<'m> {
             own: own.clone(),
             reached: BTreeSet::new(),
             ends: BTreeSet::new(),
-            touched: HashSet::new(),
+            came: BTreeSet::new(),
+            under: HashMap::new(),
+            touched: BTreeSet::new(),
+            followed: HashSet::new(),
             fired: VecDeque::new(),
             named: VecDeque::new(),
         };
@@ -265,12 +327,12 @@ impl<'m> Ground<'m> {
         loop {
             if let Some(wire) = walk.fired.pop_front() {
                 let wire = &self.wires[wire];
-                walk.enter(wire.to, wire.from);
+                walk.enter(wire.to, wire.from, wire.within);
             } else if let Some(from) = walk.named.pop_front() {
                 for &to in self.code.get(&from).into_iter().flatten() {
                     walk.reach(to);
                 }
-            } else {
+            } else if !walk.come_on() {
                 break;
             }
         }
@@ -291,8 +353,15 @@ struct Walk<'g, 'm> {
     reached: BTreeSet<At<'m>>,
     /// What it came to and went no further from.
     ends: BTreeSet<At<'m>>,
-    /// The nodes whose lines it has followed.
-    touched: HashSet<&'m str>,
+    /// The boxes that several boxes hold which it came into, each with
+    /// a holder it came into it from.
+    came: BTreeSet<Held<'m>>,
+    /// The boxes it was under as its code came to each thing that sits
+    /// in no level.
+    under: HashMap<At<'m>, BTreeSet<&'m str>>,
+    /// The nodes whose lines it follows, and the wires it has.
+    touched: BTreeSet<&'m str>,
+    followed: HashSet<usize>,
     /// The wires to follow, and what to follow the code of.
     fired: VecDeque<usize>,
     named: VecDeque<At<'m>>,
@@ -319,22 +388,19 @@ impl<'m> Walk<'_, 'm> {
         let ground = self.ground;
         let nodes = match ground.node(at) {
             Some(node) if at == At::Node(node) => {
-                let owner = ground.inside.get(node).filter(|owner| {
-                    self.code
-                        && ground
-                            .levels
-                            .get(**owner)
-                            .is_some_and(|level| level.size.is_some())
+                let types = ground.sits.of(node).first().filter(|within| {
+                    let level = ground.levels.get(**within);
+                    self.code && level.is_some_and(|level| level.size.is_some())
                 });
-                std::iter::once(node).chain(owner.copied()).collect()
+                let owner = types.map(|within| within.node);
+                std::iter::once(node).chain(owner).collect()
             }
             Some(owner) if self.code => vec![owner],
             _ => Vec::new(),
         };
         for node in nodes {
             if self.touched.insert(node) {
-                self.fired
-                    .extend(self.ground.leaving.get(node).into_iter().flatten());
+                self.follow(node);
             }
         }
         if self.code {
@@ -342,53 +408,142 @@ impl<'m> Walk<'_, 'm> {
         }
     }
 
-    /// Follows a wire from `from` into `to`: to the parts the level
-    /// inside `to` draws it on to, from `from` or a box it is inside of,
-    /// or else to all of it.
-    fn enter(&mut self, to: &'m str, from: &'m str) {
+    /// Has the wires that leave `node` followed, each once: one that
+    /// leaves a box that several boxes hold in a level under a holder,
+    /// only where the walk came into the box from that holder.
+    fn follow(&mut self, node: &'m str) {
+        let ground = self.ground;
+        for &wire in ground.leaving.get(node).into_iter().flatten() {
+            let came = |held| self.came.contains(&held);
+            if ground.wires[wire].under.is_none_or(came) && self.followed.insert(wire) {
+                self.fired.push_back(wire);
+            }
+        }
+    }
+
+    /// Goes on where nothing is left to follow: tells the holders its
+    /// code came from into each box that several boxes hold, and has the
+    /// wires followed that leave such a box under a holder it has come
+    /// from since it touched them. Says whether there is more to follow.
+    fn come_on(&mut self) -> bool {
+        if self.code {
+            self.come_by_code();
+        }
+        for node in self.touched.clone() {
+            self.follow(node);
+        }
+        !self.fired.is_empty()
+    }
+
+    /// Tells, of the code it followed, the holders it came from into
+    /// each box that several boxes hold: those it was under where the
+    /// code that names something of the box is.
+    fn come_by_code(&mut self) {
+        let ground = self.ground;
+        loop {
+            let mut more = false;
+            for &(from, to) in &ground.to_unplaced {
+                if self.reached.contains(&from) {
+                    let under = self.under(from);
+                    let carried = self.under.entry(to).or_default();
+                    let before = carried.len();
+                    carried.extend(under);
+                    more |= carried.len() > before;
+                }
+            }
+            for &(from, held) in &ground.into_held {
+                if self.reached.contains(&from) {
+                    let under = self.under(from);
+                    let holds = |holder: &&str| {
+                        let mut sits = ground.sits.of(held).iter();
+                        sits.any(|within| within.holder.is_none() && within.node == *holder)
+                    };
+                    for holder in under.into_iter().filter(holds) {
+                        more |= self.came.insert((held, holder));
+                    }
+                }
+            }
+            if !more {
+                break;
+            }
+        }
+    }
+
+    /// The boxes the walk is under at `at`: those its box is inside of;
+    /// in a box that several boxes hold, the holders the walk came into
+    /// it from; and of what sits in no level, those the walk was under
+    /// where the code that led to it is.
+    fn under(&self, at: At<'m>) -> BTreeSet<&'m str> {
+        let ground = self.ground;
+        let Some(node) = ground.node(at) else {
+            return BTreeSet::new();
+        };
+        if let Some(held) = ground.held(node) {
+            let came = self.came.iter().filter(|(into, _)| *into == held);
+            came.map(|&(_, holder)| holder).collect()
+        } else if ground.sits.of(node).is_empty() {
+            self.under.get(&at).cloned().unwrap_or_default()
+        } else {
+            ground.sits.around(node)
+        }
+    }
+
+    /// Comes into the level `opened`: where that is of a box that
+    /// several boxes hold, or of a box inside one, from its holder
+    /// there.
+    fn come(&mut self, opened: Opened<'m>) {
+        if let Some(held) = self.ground.sits.held_at(opened) {
+            self.came.insert(held);
+        }
+    }
+
+    /// Follows a wire that the level `within` draws, or the top, from
+    /// `from` into `to`: to the parts the level inside `to` draws it on
+    /// to, from `from` or a box it is inside of, or else to all of it.
+    fn enter(&mut self, to: &'m str, from: &'m str, within: Option<Opened<'m>>) {
         let ground = self.ground;
         if ground.outside.contains(to) {
             self.reach(At::Node(to));
             return;
         }
-        let above = ground.chain(from);
+        let opened = ground.sits.seen(to, within);
+        self.come(opened);
+        let above = ground.sits.around(from);
         let on: Vec<&Wire<'m>> = ground
             .levels
-            .get(to)
+            .get(opened)
             .into_iter()
             .flat_map(|level| {
                 ground
                     .drawn
-                    .get(to)
+                    .get(&opened)
                     .into_iter()
                     .flatten()
                     .map(|&wire| &ground.wires[wire])
-                    .filter(|wire| above.contains(&wire.from) && level.parts.contains_key(wire.to))
+                    .filter(|wire| above.contains(wire.from) && level.parts.contains_key(wire.to))
             })
             .collect();
         if on.is_empty() {
-            self.all(to);
+            self.all(to, opened);
         }
         for wire in on {
-            self.enter(wire.to, from);
+            self.enter(wire.to, from, Some(opened));
         }
     }
 
-    /// Comes to all of the box `id`: every type inside it, and every
-    /// function of no type that it owns.
-    fn all(&mut self, id: &'m str) {
+    /// Comes to all of the box `id`, whose level is `opened` where the
+    /// walk comes to it: every type inside it, and every function of no
+    /// type that it owns.
+    fn all(&mut self, id: &'m str, opened: Opened<'m>) {
         let ground = self.ground;
+        self.come(opened);
         self.reach(At::Node(id));
         for &function in ground.functions.get(id).into_iter().flatten() {
             self.reach(At::Function(function));
         }
-        for part in ground
-            .levels
-            .get(id)
-            .into_iter()
-            .flat_map(|level| level.parts.keys())
-        {
-            self.all(part);
+        let level = ground.levels.get(opened).into_iter();
+        for part in level.flat_map(|level| level.parts.keys()) {
+            self.all(part, ground.sits.opens(part, opened));
         }
     }
 }
@@ -396,7 +551,7 @@ impl<'m> Walk<'_, 'm> {
 impl Map<'_, '_> {
     /// What each driver of the top sets working, in the top's order, on
     /// the map whose `levels` and `top` lines are drawn whole.
-    pub(super) fn driven(&self, levels: &BTreeMap<String, Level>, top: &[Line]) -> Vec<Driven> {
+    pub(super) fn driven(&self, levels: &Levels, top: &[Line]) -> Vec<Driven> {
         let boxes = self.boxes;
         let drivers = &boxes.top.drivers;
         if drivers.is_empty() {
@@ -436,17 +591,24 @@ impl Map<'_, '_> {
                 let mut inside: BTreeSet<&str> = BTreeSet::new();
                 for &at in &walk.reached {
                     if let Some(node) = ground.node(at) {
-                        inside.extend(ground.chain(node));
+                        inside.extend(ground.around(node, &walk.came));
                     }
                 }
                 for &at in walk.reached.iter().chain(&walk.ends) {
                     if let Some(node) = ground.node(at) {
-                        shown.extend(ground.chain(node).into_iter().map(str::to_owned));
+                        let around = ground.around(node, &walk.came);
+                        shown.extend(around.into_iter().map(str::to_owned));
                     }
+                }
+                let mut came: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+                for &(held, holder) in &walk.came {
+                    let from = came.entry(held.to_owned()).or_default();
+                    from.insert(holder.to_owned());
                 }
                 Driven {
                     driver: driver.clone(),
                     shown,
+                    came,
                     ends: walk
                         .ends
                         .iter()
@@ -465,10 +627,42 @@ impl Driven {
     /// The boxes with what the driver does not reach left out: the top's
     /// nodes and each level's parts that it shows, each level's parts
     /// closed up over those left out, and the lines between what is
-    /// left. Every node stays, placed or not, as each owns its code
-    /// whoever drives.
-    pub(super) fn cut(&self, all: &Boxes) -> Boxes {
+    /// left. A box that several boxes hold, and what is inside it, it
+    /// shows in the levels under the holders the walk came into the box
+    /// from, as `sits`, where the boxes of `all` sit, tells them. Every
+    /// node stays, placed or not, as each owns its code whoever drives.
+    pub(super) fn cut(&self, all: &Boxes, sits: &Sits<'_>) -> Boxes {
         let shown = |id: &String| self.shown.contains(id);
+        let came = |opened: Opened<'_>| {
+            let came = |(held, holder)| self.came.get(held)?.get(holder);
+            sits.held_at(opened).is_none_or(|held| came(held).is_some())
+        };
+        let cut = |opened: Opened<'_>, level: &boxes::Level| {
+            let here = |id: &String| shown(id) && came(sits.seen(id, Some(opened)));
+            let open = self.shown.contains(opened.node) && came(opened);
+            (open && level.parts.keys().any(here)).then(|| {
+                let mut level = layout::closed_up(all, level, &here);
+                level
+                    .lines
+                    .retain(|line| here(&line.from) && here(&line.to));
+                level
+            })
+        };
+        let top = &all.top;
+        let levels = all.levels.iter().filter_map(|(node, level)| {
+            let opened = Opened { node, holder: None };
+            Some((node.clone(), cut(opened, level)?))
+        });
+        let shared = all.shared.iter().filter_map(|(node, under)| {
+            let under: BTreeMap<String, boxes::Level> = (under.iter())
+                .filter_map(|(holder, level)| {
+                    let holder = Some(holder.as_str());
+                    let level = cut(Opened { node, holder }, level)?;
+                    Some((holder?.to_owned(), level))
+                })
+                .collect();
+            (!under.is_empty()).then(|| (node.clone(), under))
+        });
         let kept = |lines: &[boxes::Line]| -> Vec<boxes::Line> {
             lines
                 .iter()
@@ -476,17 +670,6 @@ impl Driven {
                 .cloned()
                 .collect()
         };
-        let top = &all.top;
-        let levels = all
-            .levels
-            .iter()
-            .filter(|(opened, level)| shown(opened) && level.parts.keys().any(shown))
-            .map(|(opened, level)| {
-                let mut level = layout::closed_up(all, level, &self.shown);
-                level.lines = kept(&level.lines);
-                (opened.clone(), level)
-            })
-            .collect();
         Boxes {
             nodes: all.nodes.clone(),
             top: boxes::Top {
@@ -503,7 +686,8 @@ impl Driven {
                 right: top.right.iter().filter(|id| shown(id)).cloned().collect(),
                 lines: kept(&top.lines),
             },
-            levels,
+            levels: levels.collect(),
+            shared: shared.collect(),
         }
     }
 }

@@ -314,6 +314,7 @@ fn app_boxes() -> Boxes {
                 &[both("user", "server")],
             ),
         )]),
+        shared: BTreeMap::new(),
     }
 }
 
@@ -344,6 +345,7 @@ fn generated_from(boxes: &Boxes, index: &Index, files_from: &str) -> Generated {
         files: BTreeMap::new(),
         slices: found.slices,
         states: Vec::new(),
+        shared: found.shared,
     }
 }
 
@@ -360,6 +362,7 @@ fn one_level(center: &str, area: [i32; 4], parts: &[(&str, &[&str], [i32; 2])]) 
         nodes,
         top: top(center, &[], &[]),
         levels: by_id(&[(center, level(area, &[], &placed, &[]))]),
+        shared: BTreeMap::new(),
     }
 }
 
@@ -606,6 +609,7 @@ fn people(outer: &[(&str, Outer)], lines: &[boxes::Line]) -> Boxes {
                 level([0, 0, 800, 500], outer, &[("store", [300, 0])], lines),
             ),
         ]),
+        shared: BTreeMap::new(),
     }
 }
 
@@ -1786,6 +1790,7 @@ fn driven_boxes() -> Boxes {
                 ],
             ),
         )]),
+        shared: BTreeMap::new(),
     }
 }
 
@@ -2238,4 +2243,424 @@ fn a_constant_whose_value_is_a_function_is_a_function_of_no_type() {
     let head = &map.types["shop/src/log/store.ts/Log"].fields[0];
     assert_eq!(head.uses[0].within, "append");
     assert!(head.uses[0].writes);
+}
+
+/// Two programs that link one library: the window, whose view and tools
+/// each hold the library's `Text`; the daemon, whose jobs hold its
+/// `Diff`, and whose log holds nothing; the library, whose `Text` holds
+/// its `Diff`; and a menu of the window's, which holds its tools. Each
+/// type is in a file of its own.
+fn linked() -> Index {
+    // The file of the module `module`, of the type `name` alone, with a
+    // field that holds the type `held` names, by its symbol and its name.
+    let one = |module: &str, name: &str, held: Option<(&str, &str)>| {
+        let text = held.map_or_else(
+            || format!("pub struct {name} {{}}"),
+            |(_, held)| format!("pub struct {name} {{\n    held: {held},\n}}"),
+        );
+        let mut file = File::new(&format!("src/{module}.rs"), &text);
+        let ty = rust(&format!("{module}/{name}#"));
+        file.define(&ty, kind::STRUCT, 0, name, (0, text.lines().count() - 1));
+        if let Some((symbol, held)) = held {
+            file.define(&format!("{ty}held."), kind::FIELD, 1, "held", (1, 1));
+            file.refer(&rust(symbol), 1, held);
+        }
+        file
+    };
+    index(&[
+        one("lib/text", "Text", Some(("lib/diff/Diff#", "Diff"))),
+        one("lib/diff", "Diff", None),
+        one("win/view", "Pane", Some(("lib/text/Text#", "Text"))),
+        one("win/tools", "Tools", Some(("lib/text/Text#", "Text"))),
+        one("daemon/jobs", "Job", Some(("lib/diff/Diff#", "Diff"))),
+        one("daemon/log", "Log", None),
+        one("win/menu", "Menu", Some(("win/tools/Tools#", "Tools"))),
+    ])
+}
+
+/// [`linked`], as boxes: the window and the daemon each hold the library
+/// `lib`, which owns its code and sits in the level of each. The user
+/// comes in at the window's view, which calls the daemon at its log; the
+/// admin at the daemon's jobs, which call the window at its tools. When
+/// `wired`, each level draws a line to the library from what uses it;
+/// else the code alone tells who does. No box owns the menu.
+fn linked_boxes(wired: bool) -> Boxes {
+    let wired = |lines: &[boxes::Line], to_lib: &[boxes::Line]| {
+        let to_lib = if wired { to_lib } else { &[] };
+        [lines, to_lib].concat()
+    };
+    let window = level(
+        [0, 0, 800, 500],
+        &[("user", left(0)), ("daemon", right(0))],
+        &[("view", [60, 80]), ("tools", [380, 80]), ("lib", [60, 300])],
+        &wired(
+            &[
+                line("user", "view"),
+                line("view", "daemon"),
+                line("daemon", "tools"),
+            ],
+            &[line("view", "lib"), line("tools", "lib")],
+        ),
+    );
+    let daemon = level(
+        [0, 0, 800, 500],
+        &[("admin", left(0)), ("window", left(200))],
+        &[("jobs", [60, 80]), ("log", [380, 80]), ("lib", [380, 300])],
+        &wired(
+            &[
+                line("admin", "jobs"),
+                line("window", "log"),
+                line("jobs", "window"),
+            ],
+            &[line("jobs", "lib")],
+        ),
+    );
+    let app = level(
+        [0, 0, 800, 300],
+        &[("user", left(0)), ("admin", left(200))],
+        &[("window", [60, 80]), ("daemon", [420, 80])],
+        &[
+            line("user", "window"),
+            line("admin", "daemon"),
+            line("window", "daemon"),
+            line("daemon", "window"),
+        ],
+    );
+    Boxes {
+        nodes: by_id(&[
+            ("app", part(&[])),
+            ("user", outside()),
+            ("admin", outside()),
+            ("window", part(&[])),
+            ("daemon", part(&[])),
+            ("view", part(&["src/win/view.rs"])),
+            ("tools", part(&["src/win/tools.rs"])),
+            ("jobs", part(&["src/daemon/jobs.rs"])),
+            ("log", part(&["src/daemon/log.rs"])),
+            ("lib", part(&["src/lib"])),
+        ]),
+        top: boxes::Top {
+            drivers: ids(&["user", "admin"]),
+            ..top("app", &[], &[line("user", "app"), line("admin", "app")])
+        },
+        levels: by_id(&[("app", app), ("window", window), ("daemon", daemon)]),
+        shared: BTreeMap::new(),
+    }
+}
+
+/// [`linked_boxes`] with the library split: it opens on the box `text`,
+/// which owns the code of `Text`, and the box `more`, which opens on the
+/// box `diff`, which owns that of `Diff`. Each of the library and `more`
+/// has a level under each holder, which shows the holder's level around
+/// it; when `wired`, the library's draws the line of what uses it on to
+/// the box it uses.
+fn split_boxes(wired: bool) -> Boxes {
+    let mut boxes = linked_boxes(wired);
+    boxes.nodes.extend(by_id(&[
+        ("lib", part(&[])),
+        ("text", part(&["src/lib/text.rs"])),
+        ("more", part(&[])),
+        ("diff", part(&["src/lib/diff.rs"])),
+    ]));
+    let lib = |from: &str, to: &str| {
+        let mut lines = vec![line("text", "more")];
+        lines.extend(wired.then(|| line(from, to)));
+        level(
+            [0, 0, 700, 300],
+            &[],
+            &[("text", [60, 80]), ("more", [380, 80])],
+            &lines,
+        )
+    };
+    let more = level([0, 0, 400, 300], &[], &[("diff", [60, 80])], &[]);
+    boxes.shared = by_id(&[
+        (
+            "lib",
+            by_id(&[
+                ("window", lib("view", "text")),
+                ("daemon", lib("jobs", "more")),
+            ]),
+        ),
+        ("more", by_id(&[("window", more.clone()), ("daemon", more)])),
+    ]);
+    boxes
+}
+
+/// The lines of a level of types, each as its ends.
+fn ends(level: &Level) -> Vec<(&str, &str)> {
+    let lines = level.lines.iter();
+    lines
+        .map(|line| (line.from.as_str(), line.to.as_str()))
+        .collect()
+}
+
+/// The nodes a level places, in id order.
+fn parts(level: &Level) -> Vec<&str> {
+    level.parts.keys().map(String::as_str).collect()
+}
+
+/// The holders `slice` shows the box `opened` under, each with what it
+/// shows inside the box there.
+fn shown_under<'m>(slice: &'m Slice, opened: &str) -> Vec<(&'m str, Vec<&'m str>)> {
+    let under = slice.shared.get(opened).into_iter().flatten();
+    under
+        .map(|(holder, level)| (holder.as_str(), parts(level)))
+        .collect()
+}
+
+#[test]
+fn a_box_two_boxes_hold_has_its_types_once_and_a_level_of_them_under_each() {
+    let map = generated(&linked_boxes(true), &linked());
+    // The library's types are found once, its own.
+    let (text, diff) = ("app/lib/text/Text", "app/lib/diff/Diff");
+    assert_eq!(map.types[text].owner, "lib");
+    assert_eq!(map.types[diff].owner, "lib");
+    assert_eq!(map.types.len(), 6);
+    // It has a level of them under each box that holds it, and none
+    // apart from those.
+    assert!(!map.levels.contains_key("lib"));
+    let holders: Vec<&String> = map.shared["lib"].keys().collect();
+    assert_eq!(holders, ["daemon", "window"]);
+    let (in_window, in_daemon) = (&map.shared["lib"]["window"], &map.shared["lib"]["daemon"]);
+    assert_eq!(parts(in_window), [diff, text]);
+    assert_eq!(parts(in_daemon), [diff, text]);
+    // Each is wired to the boxes of its holder's level, which use the
+    // types there, and to none of the other's: the view and the tools
+    // hold the text, in the window; the jobs hold the diff, in the
+    // daemon.
+    assert_eq!(
+        ends(in_window),
+        [(text, diff), ("tools", text), ("view", text)]
+    );
+    assert_eq!(ends(in_daemon), [(text, diff), ("jobs", diff)]);
+    // What is held once keeps its one level.
+    assert_eq!(parts(&map.levels["view"]), ["app/win/view/Pane"]);
+    assert!(!map.shared.contains_key("view"));
+    assert_eq!(linked_boxes(true).check(), Ok(()));
+}
+
+#[test]
+fn the_boxes_inside_a_box_two_boxes_hold_have_a_level_under_each_holder() {
+    let boxes = split_boxes(true);
+    assert_eq!(boxes.check(), Ok(()));
+    let map = generated(&boxes, &linked());
+    let (text, diff) = ("app/lib/text/Text", "app/lib/diff/Diff");
+    assert_eq!(map.types[text].owner, "text");
+    assert_eq!(map.types[diff].owner, "diff");
+    // The boxes that own code, one inside the library and one a level
+    // further in, each have a level of types under each holder, and
+    // none apart from those; the boxes that open on boxes have none.
+    let levels: Vec<&String> = map.shared.keys().collect();
+    assert_eq!(levels, ["diff", "text"]);
+    for owner in ["text", "diff", "lib", "more"] {
+        assert!(!map.levels.contains_key(owner), "{owner}");
+    }
+    for holder in ["window", "daemon"] {
+        assert_eq!(parts(&map.shared["text"][holder]), [text], "{holder}");
+        assert_eq!(parts(&map.shared["diff"][holder]), [diff], "{holder}");
+    }
+    // Each is wired to what is around its box under that holder: the
+    // library's own boxes, and the holder's, which the library's level
+    // there shows around it. The line of the box that no type carries
+    // on stays, to its edge.
+    assert_eq!(
+        ends(&map.shared["text"]["window"]),
+        [("tools", text), ("view", text), ("text", "more")]
+    );
+    assert_eq!(ends(&map.shared["text"]["daemon"]), [("text", "more")]);
+    assert_eq!(ends(&map.shared["diff"]["window"]), [("text", diff)]);
+    assert_eq!(
+        ends(&map.shared["diff"]["daemon"]),
+        [("jobs", diff), ("text", diff)]
+    );
+}
+
+#[test]
+fn a_slice_shows_a_box_two_boxes_hold_under_the_holders_its_walk_comes_from() {
+    let (text, diff) = ("app/lib/text/Text", "app/lib/diff/Diff");
+    // Whether a line is drawn to the library from what uses it, or the
+    // code alone leads into it.
+    for wired in [true, false] {
+        let map = generated(&linked_boxes(wired), &linked());
+        // The user comes in at the view, in the window, which holds the
+        // library's text: the library is shown in the window. The view
+        // calls the daemon at its log, which uses nothing of the
+        // library: the daemon is shown, and the library not in it.
+        let user = slice(&map, "user");
+        assert_eq!(shown_in(user, "app"), ["daemon", "window"], "{wired}");
+        assert_eq!(shown_in(user, "window"), ["lib", "view"], "{wired}");
+        assert_eq!(shown_in(user, "daemon"), ["log"], "{wired}");
+        assert_eq!(
+            shown_under(user, "lib"),
+            [("window", vec![diff, text])],
+            "{wired}"
+        );
+        assert!(!user.levels.contains_key("lib"), "{wired}");
+        assert_eq!((user.boxes, user.types), (5, 4), "{wired}");
+        // The admin comes in at the jobs, in the daemon, which hold the
+        // library's diff, and call the window at its tools, which hold
+        // its text: the library is shown in both, the same types in
+        // each, and counted once, as each of its types is.
+        let admin = slice(&map, "admin");
+        assert_eq!(shown_in(admin, "window"), ["lib", "tools"], "{wired}");
+        assert_eq!(shown_in(admin, "daemon"), ["jobs", "lib"], "{wired}");
+        assert_eq!(
+            shown_under(admin, "lib"),
+            [("daemon", vec![diff, text]), ("window", vec![diff, text])],
+            "{wired}"
+        );
+        assert_eq!((admin.boxes, admin.types), (5, 4), "{wired}");
+    }
+    // Where the view calls no daemon, the user's slice shows none,
+    // though the library sits in the daemon too.
+    let mut alone = linked_boxes(true);
+    let window = alone.levels.get_mut("window").unwrap();
+    window.lines.retain(|line| line.to != "daemon");
+    let map = generated(&alone, &linked());
+    assert_eq!(shown_in(slice(&map, "user"), "app"), ["window"]);
+}
+
+#[test]
+fn a_line_out_of_a_box_two_boxes_hold_is_followed_under_the_holder_whose_level_draws_it() {
+    // The library calls the daemon's jobs back, as the daemon's level
+    // draws it: the user, who comes into the library from the window
+    // alone, does not start that.
+    let mut boxes = linked_boxes(true);
+    let daemon = boxes.levels.get_mut("daemon").unwrap();
+    daemon.lines.push(line("lib", "jobs"));
+    let map = generated(&boxes, &linked());
+    let user = slice(&map, "user");
+    assert_eq!(shown_in(user, "daemon"), ["log"]);
+    assert_eq!(shown_under(user, "lib").len(), 1);
+    // The admin's walk follows it, to the jobs it came from.
+    let admin = slice(&map, "admin");
+    assert_eq!(shown_in(admin, "daemon"), ["jobs", "lib"]);
+}
+
+#[test]
+fn code_a_holder_owns_in_no_level_leads_into_what_it_holds_under_that_holder() {
+    // The window owns the tools' code itself, through a node of its own
+    // that no level places, and its view owns the menu, which holds the
+    // tools: the user's walk comes to the tools from the view, in the
+    // window, and so into the library's text under the window.
+    let (text, diff) = ("app/lib/text/Text", "app/lib/diff/Diff");
+    let mut boxes = linked_boxes(false);
+    boxes.nodes.extend(by_id(&[
+        ("view", part(&["src/win/menu.rs"])),
+        ("window:code", part(&["src/win/tools.rs"])),
+    ]));
+    boxes.nodes.remove("tools");
+    let window = boxes.levels.get_mut("window").unwrap();
+    window.parts.remove("tools");
+    window.lines.retain(|line| line.to != "tools");
+    // The daemon calls the window no more, and the admin stays in it.
+    let daemon = boxes.levels.get_mut("daemon").unwrap();
+    daemon.lines.retain(|line| line.to != "window");
+    let map = generated(&boxes, &linked());
+    assert_eq!(map.types["app/win/tools/Tools"].owner, "window:code");
+    let user = slice(&map, "user");
+    assert_eq!(shown_in(user, "view"), ["app/win/menu/Menu"]);
+    assert_eq!(shown_under(user, "lib"), [("window", vec![diff, text])]);
+    assert_eq!(shown_in(user, "daemon"), ["log"]);
+}
+
+#[test]
+fn a_slice_shows_the_boxes_inside_a_box_two_boxes_hold_under_those_holders_too() {
+    let (text, diff) = ("app/lib/text/Text", "app/lib/diff/Diff");
+    for wired in [true, false] {
+        let map = generated(&split_boxes(wired), &linked());
+        let user = slice(&map, "user");
+        assert_eq!(
+            shown_under(user, "lib"),
+            [("window", vec!["more", "text"])],
+            "{wired}"
+        );
+        assert_eq!(shown_under(user, "more"), [("window", vec!["diff"])]);
+        assert_eq!(shown_under(user, "text"), [("window", vec![text])]);
+        assert_eq!(shown_under(user, "diff"), [("window", vec![diff])]);
+        assert_eq!((user.boxes, user.types), (8, 4), "{wired}");
+        let admin = slice(&map, "admin");
+        for (opened, inside) in [
+            ("lib", vec!["more", "text"]),
+            ("more", vec!["diff"]),
+            ("text", vec![text]),
+            ("diff", vec![diff]),
+        ] {
+            assert_eq!(
+                shown_under(admin, opened),
+                [("daemon", inside.clone()), ("window", inside)],
+                "{opened} {wired}"
+            );
+        }
+        assert_eq!((admin.boxes, admin.types), (8, 4), "{wired}");
+    }
+}
+
+#[test]
+fn a_box_one_box_holds_is_drawn_the_same_told_as_held_or_as_inside_it() {
+    // The library split, in the window alone: told as a box the window
+    // holds, its levels under that holder.
+    let mut held = split_boxes(true);
+    held.levels.get_mut("daemon").unwrap().parts.remove("lib");
+    held.levels.get_mut("daemon").unwrap().lines.pop();
+    for under in held.shared.values_mut() {
+        under.remove("daemon");
+    }
+    // And told as any box inside another, its levels its own.
+    let mut once = held.clone();
+    for (opened, mut under) in std::mem::take(&mut once.shared) {
+        once.levels.insert(opened, under.remove("window").unwrap());
+    }
+    let (held, once) = (generated(&held, &linked()), generated(&once, &linked()));
+    assert_eq!(held.types, once.types);
+    for owner in ["text", "diff"] {
+        assert_eq!(held.shared[owner]["window"], once.levels[owner], "{owner}");
+        assert_eq!(held.shared[owner].len(), 1, "{owner}");
+    }
+    assert_eq!(once.shared, BTreeMap::new());
+    for driver in ["user", "admin"] {
+        let (held, once) = (slice(&held, driver), slice(&once, driver));
+        for opened in ["lib", "more", "text", "diff"] {
+            assert_eq!(
+                held.shared[opened]["window"], once.levels[opened],
+                "{driver} {opened}"
+            );
+        }
+        assert_eq!(held.levels["window"], once.levels["window"], "{driver}");
+        let counts = |slice: &Slice| (slice.boxes, slice.types, slice.outside);
+        assert_eq!(counts(held), counts(once), "{driver}");
+        assert_eq!((&held.own, &held.ends), (&once.own, &once.ends), "{driver}");
+    }
+}
+
+#[test]
+fn a_box_two_boxes_hold_is_not_inside_itself_unless_its_levels_say_so() {
+    let mut boxes = split_boxes(true);
+    assert_eq!(boxes.check(), Ok(()));
+    // The library inside the box `more`, which is inside it, under one
+    // holder.
+    let more = boxes.shared.get_mut("more").unwrap();
+    let in_window = more.get_mut("window").unwrap();
+    in_window.parts.insert("lib".to_owned(), [0, 0]);
+    assert_eq!(
+        boxes.check().unwrap_err(),
+        [
+            "shared.lib: `lib` is inside itself",
+            "shared.more: `more` is inside itself",
+        ]
+    );
+    // And a holder inside the library it holds.
+    let mut boxes = split_boxes(true);
+    let lib = boxes.shared.get_mut("lib").unwrap();
+    let in_daemon = lib.get_mut("daemon").unwrap();
+    in_daemon.parts.insert("lib".to_owned(), [0, 0]);
+    in_daemon.parts.insert("window".to_owned(), [0, 0]);
+    assert_eq!(
+        boxes.check().unwrap_err(),
+        [
+            "shared.lib.daemon.parts: `lib` is inside itself",
+            "shared.lib: `lib` is inside itself",
+            "levels.window: `window` is inside itself",
+        ]
+    );
 }

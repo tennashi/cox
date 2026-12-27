@@ -10,7 +10,7 @@ What each depth holds. Keep to it: it is what makes two maps of one repository c
 
 What is no box, and where its files go instead:
 
-- A library or package that containers import, link or generate code from, as shared types, a wire format, a client, a UI kit. It runs nowhere on its own. When two or more containers use it, the system itself owns its files; when one does, that container owns them. It ships inside the containers, so it is owned, never left out.
+- A library or package that containers import, link or generate code from, as shared types, a wire format, a client, a UI kit. It runs nowhere on its own. When two or more containers use it, the system itself owns its files; when one does, that container owns them. It ships inside the containers, so it is owned, never left out. One with a responsibility and a structure of its own that two or more containers link, as an editor's engine or a protocol's implementation, is a component with the role `library`: no box beside the containers, and a box inside each container that uses it, the same box in each.
 - What a container starts for itself, or what only prepares it: a child process or a helper it runs, a mode of its command that answers and ends, a job run once at each deployment to migrate its database or to seed it. It is part of that container, and its files are that container's.
 - Tests, end-to-end suites, fixtures and stand-ins; scripts and stacks for running the system on a developer's machine; build, release and CI tooling; infrastructure code, as Terraform or Kubernetes manifests; generated and vendored code; documents. They are left out of the specification, by `ignore`.
 - A person who only builds, tests or ships the system, and the tools only that person runs. But a tool the system's people run as part of using it, as an operator's command-line tool or a program installed on a device, is a container, and when building software is what the system is for, the developer is its user.
@@ -27,7 +27,7 @@ Work in these steps, and tell me briefly what you found and decided at each.
 
 2. Sort the repository, and show me the table. Give every top-level folder, and every package, app or crate inside a folder of them, one row with one of four answers. Ask these in order, and take the first that holds:
    - Is it built into something that is started, deployed or installed on its own? It has an entry point, a binary target, an image or a place it is deployed to. Then it is a `container`.
-   - Is it only imported or linked by other code of the repository? Then it is a `library`, of the one container that uses it, or of the system when several do.
+   - Is it only imported or linked by other code of the repository? Then it is a `library`, of the one container that uses it, or of the system when several do. Mark the few that several containers link and that have a responsibility and a structure of their own: each of those is a component.
    - Does it only run on a developer's machine or in CI, to build, test, try out or ship the system? Then it is `left out`.
    - Is it generated, vendored, fixtures or documents? Then it is `left out`.
    Under the table, list each store of data the system keeps for itself. Each is a `container` too, though it has no code.
@@ -49,6 +49,7 @@ Work in these steps, and tell me briefly what you found and decided at each.
    - Each store, with the system as its `parent`, its engine as `runtime`, and no files, unless it has a schema or migrations no container owns. Its id is the id of the one container that writes it, then its kind: `_db`, `_bucket`, `_queue`, `_cache` or `_files`, as `hub_db`. A store several containers write, or the second of a kind one container keeps, is named by what it holds, one word in the singular, then its kind, as `order_queue` or `firmware_bucket`.
    - Code several containers start from, as one program run as three services, is the system's, as a library's is.
    - Give each library's files to the system or to its one container, as the table says, by another `owns` glob. Put what is left out in `ignore`.
+   - A library that is a component has the system as its `parent`, the files it owns, and no `runtime`. It is drawn inside each container one of whose parts says `uses` of it, so write those `uses` in step 7, from the parts whose code imports it. A container with no parts shows no library.
    - Ignore nothing a container ships or reads as it runs, wherever it lies: what its image, its package or its build takes in, as assets, templates, packaging and files it embeds.
    - Every source file that is not ignored is to have one owner. Do not own leftovers with a glob over everything: sort them.
 
@@ -61,7 +62,7 @@ Work in these steps, and tell me briefly what you found and decided at each.
    - Leave no container, person or outside system without a line.
 
 6. Say in `.cox/` what each component is and where it runs.
-   - A `C4Role` for the system (`system`), each person (`person`), each outside system (`external`), and each container and store (`container`), with an icon.
+   - A `C4Role` for the system (`system`), each person (`person`), each outside system (`external`), and each container and store (`container`), with an icon. A library that is a component has the role `library`, and no place: it runs where each container that links it runs.
    - A place for each container and store: the process, device or service it runs in, which fails as one, as "API server", "Customer's browser", "Database server". Two containers in one process share a place. Give outside systems a place where it tells something.
    - A `BoundaryProfile` for each interface: its two ends, with `from_comp` the end that starts the exchange; `direction`, `both` when an answer comes back and `one_way` when none does; `sync`, whether the starter waits for the answer; and `irreversible` where the exchange does something outside the system that cannot be taken back, as a payment made, a message sent or a page printed. Where several components cross one interface, its profile is of the one that crosses it most.
 
@@ -70,6 +71,7 @@ Work in these steps, and tell me briefly what you found and decided at each.
    - A folder of helpers or widgets the other parts all use, as `lib`, `utils`, `shared` or a UI kit, is no part: it stays the container's own. Where fewer than three folders are left, take the parts from the folders under the largest of them instead, as one part for each folder of `features`. A container that still has fewer than two parts stays whole.
    - Each part has the container as its `parent` and a narrower `owns` glob. The container keeps its own glob, so what no part owns is still its.
    - A `uses` between two parts where one calls the other. Where you know which part takes a line from outside the container, end the line at that part: Cox draws it at each depth between what stands there.
+   - A `uses` from each part whose code imports a library that is a component, to that library. A library that uses another says so too.
    - A part has no `C4Role`.
 
 8. Show the map and fix what it finds. Call `show_map` with the map `ael`, then with `at` the system's id, then with each container that has parts.
@@ -78,7 +80,7 @@ Work in these steps, and tell me briefly what you found and decided at each.
 
 9. Check the map against what each depth holds, and tell me the result of each.
    - The top has exactly one system of ours, and every other node there is a person or an outside system.
-   - Every box inside the system is started, deployed or installed on its own, or keeps data. None is a library, a test suite, a developer's tool or infrastructure code.
+   - Every box inside the system is started, deployed or installed on its own, or keeps data. None is a library, a test suite, a developer's tool or infrastructure code: a library that is a component stands inside the containers that use it, and `show_map` tells of one that none does.
    - Each store the code keeps data in is a box, with a line from each container that reads or writes it.
    - Each line starts at the end that starts the exchange, and each container and store has a place.
    - Then tell me the table of step 2 as it ended, what you decided on my behalf, and what you were unsure of.

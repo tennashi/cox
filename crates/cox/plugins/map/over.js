@@ -372,7 +372,7 @@ function side() {
   // chosen, the first of them.
   // Of the parts along one line, the one asked for; another place
   // chosen, or the place let go of, lets go of what was asked for.
-  const there = x && target ? parts.partsOn(x.model, target, canvas.chain) : [];
+  const there = x && target ? parts.partsOn(x.model, target, canvas.insideOf) : [];
   if (!x || (target ? !there.some((one) => one.id === asked) : seated)) asked = null;
   seated = Boolean(target && asked);
   const wanted = asked && parts.partsOf(x.model).find((one) => one.id === asked);

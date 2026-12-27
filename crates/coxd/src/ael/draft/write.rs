@@ -58,19 +58,30 @@ fn module(name: &str, ignore: &[String]) -> String {
     text
 }
 
-/// The module of `.cox/` for the repository `name`, and its lock.
-fn inserted(name: &str) -> (String, String) {
+/// The module of `.cox/` for the repository `name`, which depends on
+/// the package `cox` of `version`, and its lock.
+fn inserted(name: &str, version: &str) -> (String, String) {
     let module = format!(
         "[package]\nname = {}\nedition = \"v0.13.3\"\nversion = \"0.1.0\"\n\n[dependencies]\n\
-         cox = {{ git = \"https://github.com/tennashi/cox\", tag = \"kcl-cox-v0.2.0\", version = \
-         \"0.2.0\" }}\n",
+         cox = {{ git = \"https://github.com/tennashi/cox\", tag = \"kcl-cox-v{version}\", \
+         version = \"{version}\" }}\n",
         quoted(&format!("{name}_cox"))
     );
-    let lock = "[dependencies]\n  [dependencies.cox]\n    name = \"cox\"\n    full_name = \
-                \"cox_0.2.0\"\n    version = \"0.2.0\"\n    url = \
-                \"https://github.com/tennashi/cox\"\n    git_tag = \"kcl-cox-v0.2.0\"\n";
-    (module, lock.to_owned())
+    let lock = format!(
+        "[dependencies]\n  [dependencies.cox]\n    name = \"cox\"\n    full_name = \
+         \"cox_{version}\"\n    version = \"{version}\"\n    url = \
+         \"https://github.com/tennashi/cox\"\n    git_tag = \"kcl-cox-v{version}\"\n"
+    );
+    (module, lock)
 }
+
+/// The version of the package `cox` a draft depends on: the one every
+/// map it writes reads with.
+pub(crate) const PACKAGE: &str = "0.2.0";
+
+/// The version of the package `cox` a draft with a library that is a
+/// box depends on: the first that has the role `library`.
+pub(crate) const PACKAGE_WITH_LIBRARIES: &str = "0.3.0";
 
 /// What a component says beside its name.
 #[derive(Default)]
@@ -183,6 +194,13 @@ fn roles(plan: &Plan) -> String {
             target(&named.id)
         );
     }
+    for library in &plan.libraries {
+        let _ = writeln!(
+            text,
+            "cox.C4Role({}) {{ role = \"library\" }}",
+            target(&library.named.id)
+        );
+    }
     for container in &plan.containers {
         let _ = write!(
             text,
@@ -217,6 +235,62 @@ fn roles(plan: &Plan) -> String {
         text.push_str("}\n");
     }
     text
+}
+
+/// The file of `.ael/` that holds the libraries of `plan` that are
+/// boxes, each a component of the system with the files it owns and the
+/// libraries it uses: none for a plan with no such library.
+fn libraries(facts: &Facts, plan: &Plan) -> Option<String> {
+    let mut blocks: Vec<String> = Vec::new();
+    let mut binds = String::new();
+    for library in &plan.libraries {
+        let uses = plan.lines.iter();
+        let said = Said {
+            parent: Some(&plan.system.id),
+            uses: uses.filter(|line| line.from == library.named.id).collect(),
+            ..Said::default()
+        };
+        blocks.push(component(&library.named, &said));
+        if !library.owns.is_empty() {
+            binds.push_str(&bound(facts, &library.named.id, &library.owns));
+        }
+    }
+    if !binds.is_empty() {
+        blocks.push(binds);
+    }
+    (!blocks.is_empty()).then(|| source(&blocks))
+}
+
+/// Puts into `files` the file of the parts of each container of `plan`
+/// that has some: each part a component of the container with the
+/// folders it owns, which says what it uses of the other parts and of
+/// the libraries that are boxes.
+fn parted(facts: &Facts, plan: &Plan, files: &mut BTreeMap<String, String>) {
+    let libraries: BTreeSet<&str> = (plan.libraries.iter())
+        .map(|library| library.named.id.as_str())
+        .collect();
+
+    for (container, parts) in &plan.parts {
+        let mut blocks: Vec<String> = Vec::new();
+        let mut binds = String::new();
+        let own: BTreeSet<&str> = parts.iter().map(|part| part.named.id.as_str()).collect();
+        for part in parts {
+            let said = Said {
+                parent: Some(container),
+                uses: (plan.lines.iter())
+                    .filter(|line| line.from == part.named.id)
+                    .filter(|line| {
+                        own.contains(line.to.as_str()) || libraries.contains(line.to.as_str())
+                    })
+                    .collect(),
+                ..Said::default()
+            };
+            blocks.push(component(&part.named, &said));
+            binds.push_str(&bound(facts, &part.named.id, &part.folders));
+        }
+        blocks.push(binds);
+        files.insert(format!("{PARTS}/{container}.k"), source(&blocks));
+    }
 }
 
 /// The files of the map of `plan`, of the repository whose facts are
@@ -296,26 +370,17 @@ pub(crate) fn files(facts: &Facts, plan: &Plan) -> BTreeMap<String, String> {
         files.insert(".ael/containers.k".to_owned(), source(&inside));
     }
 
-    for (container, parts) in &plan.parts {
-        let mut blocks: Vec<String> = Vec::new();
-        let mut binds = String::new();
-        let own: BTreeSet<&str> = parts.iter().map(|part| part.named.id.as_str()).collect();
-        for part in parts {
-            let said = Said {
-                parent: Some(container),
-                uses: (uses(&part.named.id).into_iter())
-                    .filter(|line| own.contains(line.to.as_str()))
-                    .collect(),
-                ..Said::default()
-            };
-            blocks.push(component(&part.named, &said));
-            binds.push_str(&bound(facts, &part.named.id, &part.folders));
-        }
-        blocks.push(binds);
-        files.insert(format!("{PARTS}/{container}.k"), source(&blocks));
+    if let Some(shared) = libraries(facts, plan) {
+        files.insert(".ael/libraries.k".to_owned(), shared);
     }
+    parted(facts, plan, &mut files);
 
-    let (module, lock) = inserted(&name);
+    let version = if plan.libraries.is_empty() {
+        PACKAGE
+    } else {
+        PACKAGE_WITH_LIBRARIES
+    };
+    let (module, lock) = inserted(&name, version);
     files.insert(".cox/kcl.mod".to_owned(), module);
     files.insert(".cox/kcl.mod.lock".to_owned(), lock);
     files.insert(".cox/c4.k".to_owned(), roles(plan));

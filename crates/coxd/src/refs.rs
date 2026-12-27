@@ -64,14 +64,19 @@ struct Legend {
     nodes: BTreeMap<String, String>,
     states: BTreeMap<String, String>,
     places: BTreeMap<String, String>,
-    /// The node each node is inside of.
+    /// The node each node is inside of: of a library, which is in the
+    /// level of each box that holds it, the first of them.
     inside_of: BTreeMap<String, String>,
 }
 
 impl Legend {
     fn of_generated(map: &Generated) -> Self {
         let mut inside_of = BTreeMap::new();
-        for (opened, level) in &map.levels {
+        let own = map.levels.iter();
+        let shared = map.shared.iter();
+        let shared =
+            shared.flat_map(|(opened, under)| under.values().map(move |level| (opened, level)));
+        for (opened, level) in own.chain(shared) {
             for part in level.parts.keys() {
                 inside_of
                     .entry(part.clone())

@@ -4,7 +4,7 @@
 // are between. With a contract open, only what that one rests on comes
 // first, and the others are folded.
 
-import { canOpen, chain, node, partsOf, placeOf, placesDrawn, stateOf, statesDrawn, tiesOf } from "../canvas.js";
+import { canOpen, inBox, node, partsOf, placeOf, placesDrawn, stateOf, statesDrawn, tiesOf } from "../canvas.js";
 import { h } from "../dom.js";
 import { driftIn } from "../drift.js";
 import { ICON } from "../icons.js";
@@ -162,8 +162,8 @@ function tied(target) {
     const where = [target.from, target.to].map(placeOf).map((id) => placesDrawn().find((one) => one.id === id)?.name ?? "—");
     return [part("接続元と接続先", h("p.refs", named(target.from), "→", named(target.to))), where.some((one) => one !== "—") ? part("実行場所", h("p", where[0] === where[1] ? where[0] : where.join(" → "))) : null];
   }
-  const held = statesDrawn().filter((state) => chain(state.node).includes(target.id));
-  const wrote = statesDrawn().filter((state) => state.writers.some((one) => one.box && chain(one.box).includes(target.id)));
+  const held = statesDrawn().filter((state) => inBox(state.node, target.id));
+  const wrote = statesDrawn().filter((state) => state.writers.some((one) => one.box && inBox(one.box, target.id)));
   const ties = tiesOf(target.id);
   return [part("共有状態", held.length ? h("p.refs", held.map(aState)) : null), part("書き込み先", wrote.length ? h("p.refs", wrote.map(aState)) : null), part("接続", ties.length ? h("p.refs", ties.map(named)) : null)];
 }

@@ -230,7 +230,67 @@ pub(super) async fn show_map(
 struct View<'m> {
     top: &'m Top,
     levels: &'m BTreeMap<String, Level>,
+    /// The levels of each library and of each box inside one, by the
+    /// box, then by the box that holds the library.
+    shared: &'m BTreeMap<String, BTreeMap<String, Level>>,
     slice: Option<&'m Slice>,
+}
+
+impl<'m> View<'m> {
+    fn whole(map: &'m Generated) -> Self {
+        Self {
+            top: &map.top,
+            levels: &map.levels,
+            shared: &map.shared,
+            slice: None,
+        }
+    }
+
+    fn of(slice: &'m Slice) -> Self {
+        Self {
+            top: &slice.top,
+            levels: &slice.levels,
+            shared: &slice.shared,
+            slice: Some(slice),
+        }
+    }
+
+    /// Each level it has, with the node that opens it and, of a level
+    /// that is drawn once for each holder of a library, the holder.
+    fn all(self) -> impl Iterator<Item = (&'m str, Option<&'m str>, &'m Level)> {
+        let own = self.levels.iter();
+        let own = own.map(|(opens, level)| (opens.as_str(), None, level));
+        let shared = self.shared.iter().flat_map(|(opens, under)| {
+            let under = under.iter();
+            under.map(move |(holder, level)| (opens.as_str(), Some(holder.as_str()), level))
+        });
+        own.chain(shared)
+    }
+
+    /// Whether the node `id` opens on a level.
+    fn opens(self, id: &str) -> bool {
+        self.levels.contains_key(id) || self.shared.contains_key(id)
+    }
+
+    /// The level inside `opens`, as it is drawn on `way`, the nodes
+    /// opened down to it: of a library, or of a box inside one, under the
+    /// holder on the way, or else under its first.
+    fn level(self, opens: &str, way: &[String]) -> Option<&'m Level> {
+        if let Some(level) = self.levels.get(opens) {
+            return Some(level);
+        }
+        let under = self.shared.get(opens)?;
+        let on_the_way = way.iter().find_map(|on| under.get(on));
+        on_the_way.or_else(|| under.values().next())
+    }
+
+    /// Whether it shows the node `id`: at its top, or in a level.
+    fn shows(self, id: &str) -> bool {
+        let top = self.top;
+        top.center == id
+            || top.left.iter().chain(&top.right).any(|at| at == id)
+            || self.all().any(|(_, _, level)| level.parts.contains_key(id))
+    }
 }
 
 /// What of `map` is shown for `driver`, with what the page is told to
@@ -243,16 +303,8 @@ fn viewed<'m>(
     driver: Option<&str>,
     at: &[String],
 ) -> Result<Option<(View<'m>, Option<&'m str>)>, String> {
-    let whole = View {
-        top: &map.top,
-        levels: &map.levels,
-        slice: None,
-    };
-    let of = |slice: &'m Slice| View {
-        top: &slice.top,
-        levels: &slice.levels,
-        slice: Some(slice),
-    };
+    let whole = View::whole(map);
+    let of = View::of;
     let drivers = || {
         map.slices
             .iter()
@@ -279,15 +331,7 @@ fn viewed<'m>(
                 return Ok(None);
             };
             let node = type_of_function(map, last).map_or(last.as_str(), |ty| ty.id.as_str());
-            let shows = |slice: &&Slice| {
-                slice.top.center == node
-                    || slice.top.left.iter().any(|id| id == node)
-                    || slice.top.right.iter().any(|id| id == node)
-                    || slice
-                        .levels
-                        .values()
-                        .any(|level| level.parts.contains_key(node))
-            };
+            let shows = |slice: &&Slice| View::of(slice).shows(node);
             Ok(Some(match map.slices.iter().find(shows) {
                 Some(slice) => (of(slice), Some(slice.driver.as_str())),
                 None => (whole, Some(EVERYTHING)),
@@ -450,27 +494,53 @@ fn told_at(
     Ok((at, text))
 }
 
-/// The node each node `view` shows is a part of: the one that opens the
-/// level it is in.
-fn parents(view: View<'_>) -> BTreeMap<&str, &str> {
-    let mut parents = BTreeMap::new();
-    for (opens, level) in view.levels {
-        for part in level.parts.keys() {
-            parents.entry(part.as_str()).or_insert(opens.as_str());
+/// The ways down to the node `node` in `view`, each from the top: the
+/// nodes that open, one inside the other, and then `node`. There is one,
+/// but to a library and to what is inside it, which has one through each
+/// box that holds the library, in the order of their ids. `under` is the
+/// holder the way goes through, where what is below `node` on it says so,
+/// and `below` what is below it.
+fn ways(
+    view: View<'_>,
+    node: &str,
+    under: Option<&str>,
+    below: &mut Vec<String>,
+) -> Vec<Vec<String>> {
+    let mut found = Vec::new();
+    // A node inside itself, through whatever levels, is on no way twice.
+    if !below.iter().any(|on| on == node) {
+        below.push(node.to_owned());
+        for (opens, holder, level) in view.all() {
+            let through = match (holder, under) {
+                _ if !level.parts.contains_key(node) => continue,
+                (Some(holder), Some(under)) if holder != under => continue,
+                (None, Some(under)) if opens != under => continue,
+                (holder, _) => holder,
+            };
+            for mut way in ways(view, opens, through, below) {
+                way.push(node.to_owned());
+                found.push(way);
+            }
         }
+        below.pop();
     }
-    parents
+    if found.is_empty() {
+        found.push(vec![node.to_owned()]);
+    }
+    found
 }
 
 /// The level the type `ty` is shown in, by the node that opens it, as
 /// the page shows it: the one inside the box that owns it, or of a box
 /// that does not open, the one that box is in; none at the top.
-fn level_of<'a>(view: View<'a>, ty: &'a Type) -> Option<&'a str> {
+fn level_of<'a>(view: View<'a>, ty: &'a Type) -> Option<String> {
     let owner = ty.owner.as_str();
-    if view.levels.contains_key(owner) {
-        return Some(owner);
+    if view.opens(owner) {
+        return Some(owner.to_owned());
     }
-    parents(view).get(owner).copied()
+    let mut way = ways(view, owner, None, &mut Vec::new()).swap_remove(0);
+    way.pop();
+    way.pop()
 }
 
 /// The type of `map` whose function `key` is, if it is one.
@@ -505,21 +575,15 @@ fn opened(map: &Generated, view: View<'_>, at: &[String]) -> Result<Vec<String>,
             boxes.join(", ")
         ));
     };
-    let parents = parents(view);
-    let top = view.top;
     if let Some(slice) = view.slice
-        && !parents.contains_key(node)
-        && top.center != node
-        && !top.left.iter().chain(&top.right).any(|id| id == node)
+        && !view.shows(node)
     {
         let others: Vec<String> = map
             .slices
             .iter()
             .filter(|other| {
-                other
-                    .levels
-                    .values()
-                    .any(|level| level.parts.contains_key(node))
+                let mut levels = View::of(other).all();
+                levels.any(|(_, _, level)| level.parts.contains_key(node))
             })
             .map(|other| format!("`{}`", other.driver))
             .collect();
@@ -533,32 +597,35 @@ fn opened(map: &Generated, view: View<'_>, at: &[String]) -> Result<Vec<String>,
             slice.driver
         ));
     }
-    let mut way = vec![node.to_owned()];
+    let mut all = ways(view, node, None, &mut Vec::new());
     // A type in no level is on the way through the level it is shown in.
-    if !parents.contains_key(node)
+    if all[0].len() == 1
         && let Some(level) = map.types.get(node).and_then(|ty| level_of(view, ty))
     {
-        way.insert(0, level.to_owned());
-    }
-    while let Some(&parent) = parents.get(way[0].as_str()) {
-        if way.iter().any(|on| on == parent) {
-            break;
-        }
-        way.insert(0, parent.to_owned());
-    }
-    // The ids given on the way are on it, in order.
-    let mut rest = way.iter();
-    for id in &at[..at.len() - 1] {
-        if !rest.any(|on| on == id) {
-            return Err(format!(
-                "`{id}` is not on the way to `{last}`, which opens at {}",
-                way.iter()
-                    .map(|on| format!("`{on}`"))
-                    .collect::<Vec<_>>()
-                    .join(" › ")
-            ));
+        all = ways(view, &level, None, &mut Vec::new());
+        for way in &mut all {
+            way.push(node.to_owned());
         }
     }
+    // The ids given on the way are on it, in order: of the ways to what
+    // several boxes hold, the first they are on.
+    let given = &at[..at.len() - 1];
+    let off = |way: &Vec<String>| {
+        let mut rest = way.iter();
+        given.iter().find(|id| !rest.any(|on| on == *id))
+    };
+    let Some(mut way) = all.iter().find(|way| off(way).is_none()).cloned() else {
+        let told = |way: &Vec<String>| {
+            let way: Vec<String> = way.iter().map(|on| format!("`{on}`")).collect();
+            way.join(" › ")
+        };
+        let id = off(&all[0]).unwrap_or(last);
+        let opens: Vec<String> = all.iter().map(told).collect();
+        return Err(format!(
+            "`{id}` is not on the way to `{last}`, which opens at {}",
+            opens.join(", or at ")
+        ));
+    };
     way.extend(function);
     Ok(way)
 }
@@ -577,12 +644,14 @@ fn shown<'a>(map: &'a Generated, view: View<'a>, at: &'a [String]) -> BTreeSet<&
             .collect();
     };
     let ty = map.types.get(last).or_else(|| type_of_function(map, last));
+    // The level it is in is on the way to it, which `at` is.
     let level = match ty {
-        Some(ty) => level_of(view, ty),
-        None if view.levels.contains_key(last) => Some(last.as_str()),
-        None => at.len().checked_sub(2).map(|parent| at[parent].as_str()),
+        Some(ty) => level_of(view, ty).and_then(|level| at.iter().find(|on| **on == level)),
+        None if view.opens(last) => Some(last),
+        None => at.len().checked_sub(2).map(|parent| &at[parent]),
     };
-    let mut shown: BTreeSet<&str> = match level.and_then(|level| view.levels.get_key_value(level)) {
+    let inside = level.and_then(|level| Some((level, view.level(level, at)?)));
+    let mut shown: BTreeSet<&str> = match inside {
         Some((level, inside)) => inside
             .parts
             .keys()
@@ -696,7 +765,7 @@ fn top_told(map: &Generated, view: View<'_>, changed: &BTreeMap<String, Changed>
     let top = view.top;
     let mut text = String::from("At the top:");
     for id in top.left.iter().chain([&top.center]).chain(&top.right) {
-        text.push_str(&node_line(map, view, changed, id));
+        text.push_str(&node_line(map, view, changed, id, &[]));
     }
     text.push_str(&lines_told(&top.lines));
     text
@@ -714,7 +783,7 @@ fn there(
         return top_told(map, view, changed);
     };
     let around = |ty: &Type| match level_of(view, ty) {
-        Some(level) => level_told(map, view, changed, level),
+        Some(level) => level_told(map, view, changed, &level, at),
         None => top_told(map, view, changed),
     };
     if let Some(ty) = map.types.get(last) {
@@ -730,36 +799,61 @@ fn there(
         }
         return text;
     }
-    if view.levels.contains_key(last) {
-        return level_told(map, view, changed, last);
+    if view.opens(last) {
+        return level_told(map, view, changed, last, at);
     }
     let parent = at.len().checked_sub(2).map(|parent| at[parent].as_str());
     let mut text = parent.map_or_else(
         || {
             let mut text = String::from("At the top:");
-            text.push_str(&node_line(map, view, changed, &view.top.center));
+            text.push_str(&node_line(map, view, changed, &view.top.center, &[]));
             text
         },
-        |parent| level_told(map, view, changed, parent),
+        |parent| level_told(map, view, changed, parent, at),
     );
-    let _ = write!(text, "\nChosen:{}", node_line(map, view, changed, last));
+    let _ = write!(text, "\nChosen:{}", node_line(map, view, changed, last, at));
     text
 }
 
-/// The level inside `opens`, as `view` shows it and the agent is told
-/// it: its nodes, then its lines.
+/// The boxes of `map` that hold the node `id`, each in its own level, if
+/// it is a library: a box several hold, or one whose own level is drawn
+/// once for each.
+fn holders<'m>(map: &'m Generated, id: &str) -> Vec<&'m str> {
+    let levels = map.levels.iter();
+    let holds = levels.filter(|(_, level)| level.parts.contains_key(id));
+    let holders: Vec<&str> = holds.map(|(opens, _)| opens.as_str()).collect();
+    if holders.len() > 1 || map.shared.contains_key(id) {
+        holders
+    } else {
+        Vec::new()
+    }
+}
+
+/// The level inside `opens`, as `view` shows it on `way`, the nodes
+/// opened down to it, and the agent is told it: its nodes, then its
+/// lines.
 fn level_told(
     map: &Generated,
     view: View<'_>,
     changed: &BTreeMap<String, Changed>,
     opens: &str,
+    way: &[String],
 ) -> String {
     let name = map
         .nodes
         .get(opens)
         .map_or(opens, |node| node.name.as_str());
-    let mut text = format!("Inside `{opens}` {name}:");
-    let Some(level) = view.levels.get(opens) else {
+    let mut text = format!("Inside `{opens}` {name}");
+    // What is around a library's level is its holder's, so its lines
+    // are told as they are drawn under one.
+    let under = view.shared.get(opens);
+    let under = under.and_then(|under| way.iter().find(|on| under.contains_key(*on)));
+    let first = || view.shared.get(opens)?.keys().next();
+    if let Some(holder) = under.or_else(first) {
+        let _ = write!(text, ", as `{holder}` holds it");
+    }
+    text.push(':');
+    let Some(level) = view.level(opens, way) else {
         return text;
     };
     let ends = |id: &String| view.slice.is_some_and(|slice| slice.ends.contains(id));
@@ -785,20 +879,21 @@ fn level_told(
                 }
                 text.push_str(&changed_told(changed.get(id.as_str())));
             }
-            None => text.push_str(&node_line(map, view, changed, id)),
+            None => text.push_str(&node_line(map, view, changed, id, way)),
         }
     }
     text.push_str(&lines_told(&level.lines));
     text
 }
 
-/// A node of `map`, on a line of its own, as `view` shows it and the
-/// agent is told it.
+/// A node of `map`, on a line of its own, as `view` shows it on `way`,
+/// the nodes opened down to where it is told, and the agent is told it.
 fn node_line(
     map: &Generated,
     view: View<'_>,
     changed: &BTreeMap<String, Changed>,
     id: &str,
+    way: &[String],
 ) -> String {
     let Some(node) = map.nodes.get(id) else {
         return format!("\n`{id}`: not in the map");
@@ -807,7 +902,17 @@ fn node_line(
     if let Some(code) = &node.code {
         let _ = write!(line, " ({code})");
     }
-    if let Some(level) = view.levels.get(id) {
+    let holders = holders(map, id);
+    if !holders.is_empty() {
+        let holders: Vec<String> = holders.iter().map(|at| format!("`{at}`")).collect();
+        let _ = write!(
+            line,
+            "; a library, the same box in {}: put one of them before it in `at` to open it \
+             there",
+            holders.join(", ")
+        );
+    }
+    if let Some(level) = view.level(id, way) {
         let types = level
             .parts
             .keys()
@@ -931,23 +1036,26 @@ fn places_told(map: &Generated) -> String {
 /// of the top and of the levels a person placed, each with the types a
 /// rule draws it on to.
 fn effects_told(map: &Generated) -> String {
-    let placed = map
-        .levels
-        .iter()
-        .filter(|(_, level)| level.area.is_some())
-        .flat_map(|(opens, level)| level.lines.iter().map(move |line| (Some(opens), line)));
-    let lines: Vec<(Option<&String>, &Line, Effect)> = map
-        .top
-        .lines
-        .iter()
-        .map(|line| (None, line))
-        .chain(placed)
-        .filter_map(|(opens, line)| Some((opens, line, line.effect?)))
+    // A library's level has the same lines under each box that holds
+    // it, but for those to the holder's own boxes.
+    let all = View::whole(map).all();
+    let placed = all
+        .filter(|(_, _, level)| level.area.is_some())
+        .flat_map(|(opens, _, level)| level.lines.iter().map(move |line| (Some(opens), line)));
+    let mut lines: Vec<(Option<&str>, &Line, Effect)> = Vec::new();
+    for (opens, line) in map.top.lines.iter().map(|line| (None, line)).chain(placed) {
+        let Some(effect) = line.effect else {
+            continue;
+        };
         // A line a box keeps as it opens is the level above's.
-        .filter(|(opens, line, _)| {
-            opens.is_none_or(|opens| line.from != *opens && line.to != *opens)
-        })
-        .collect();
+        let kept = opens.is_some_and(|opens| line.from == opens || line.to == opens);
+        let told = |(at, other, _): &(Option<&str>, &Line, Effect)| {
+            *at == opens && other.from == line.from && other.to == line.to
+        };
+        if !kept && !lines.iter().any(told) {
+            lines.push((opens, line, effect));
+        }
+    }
     if lines.is_empty() {
         return String::new();
     }
@@ -967,11 +1075,10 @@ fn effects_told(map: &Generated) -> String {
             line.to,
             effect_word(effect)
         );
-        let mut types: Vec<&str> = map
-            .levels
-            .values()
-            .filter(|level| level.size.is_some())
-            .flat_map(|level| &level.lines)
+        let mut types: Vec<&str> = View::whole(map)
+            .all()
+            .filter(|(_, _, level)| level.size.is_some())
+            .flat_map(|(_, _, level)| &level.lines)
             .filter(|on| on.effect == Some(effect))
             .filter_map(|on| {
                 if on.to == line.to && map.types.contains_key(&on.from) {

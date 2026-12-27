@@ -45,8 +45,8 @@ pub(crate) fn users(facts: &Facts, drafts: &[Draft], dir: &str) -> BTreeSet<usiz
 
 /// Which of `drafts`, the containers of `plan` in their order, the code
 /// at `at` is, a file or a folder of the package in `dir`: the one that
-/// owns it, or else, as for code the system owns, each whose code is in
-/// the package or depends on it.
+/// owns it, or else, as for code the system or a library that is a box
+/// owns, each whose code is in the package or depends on it.
 pub(crate) fn holders(
     facts: &Facts,
     plan: &Plan,
@@ -61,7 +61,9 @@ pub(crate) fn holders(
     let nearest = owned
         .filter(|(path, _)| holds(path))
         .max_by_key(|(path, _)| reach(path));
-    let shared = (plan.system_owns.iter().chain(&plan.ignore)).filter(|path| holds(path));
+    let libraries = plan.libraries.iter().flat_map(|library| &library.owns);
+    let shared =
+        (plan.system_owns.iter().chain(&plan.ignore).chain(libraries)).filter(|path| holds(path));
     let shared = shared.map(reach).max();
     match nearest {
         Some((path, at)) if shared.is_none_or(|shared| shared < reach(path)) => {
@@ -101,6 +103,8 @@ pub(crate) fn held(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Owner {
     Container(usize),
+    /// A library that is a box, by its place among the plan's.
+    Library(usize),
     System,
     Ignored,
 }
@@ -183,6 +187,10 @@ pub(crate) fn claimed(rules: &mut Rules<'_>, plan: &mut Plan, chosen: &Ruled, dr
             (Role::Container, _) => at(key).map(Owner::Container),
             (Role::LeftOut, _) => Some(Owner::Ignored),
             (Role::PartOf(of), _) => at(of.trim_end_matches('/')).map(Owner::Container),
+            (Role::SharedLibrary, _) => {
+                let mut libraries = plan.libraries.iter();
+                (libraries.position(|library| library.key == key)).map(Owner::Library)
+            }
             (Role::Library, _) if whole => Some(shared(dir)),
             // The code a program alone is run from stays its package's.
             (Role::Library, CandidateKind::Program) => None,
@@ -285,6 +293,7 @@ pub(crate) fn claimed(rules: &mut Rules<'_>, plan: &mut Plan, chosen: &Ruled, dr
     for claim in claims {
         match claim.owner {
             Owner::Container(at) => plan.containers[at].owns.push(claim.path),
+            Owner::Library(at) => plan.libraries[at].owns.push(claim.path),
             Owner::System => plan.system_owns.push(claim.path),
             Owner::Ignored => plan.ignore.push(claim.path),
         }

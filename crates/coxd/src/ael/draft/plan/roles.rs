@@ -1,5 +1,6 @@
-//! What each candidate is: a container, a library, a part of another,
-//! or left out. The rules give each a role and say why; the agent
+//! What each candidate is: a container, a library, which is a box of
+//! its own only where the agent says so, a part of another, or left
+//! out. The rules give each a role and say why; the agent
 //! changes one by naming the candidate's key. Then the containers that
 //! run code are drafted, each with the ids it may have.
 
@@ -139,6 +140,13 @@ fn said(
             CandidateKind::Store => &["container", "left_out", "outside"],
             CandidateKind::Deployment => &["container", "part_of", "left_out"],
             CandidateKind::Outside => &["outside", "left_out"],
+            CandidateKind::Package => &[
+                "container",
+                "library",
+                "shared_library",
+                "part_of",
+                "left_out",
+            ],
             _ => &["container", "library", "part_of", "left_out"],
         };
         let given = match &one.role {

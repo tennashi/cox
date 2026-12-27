@@ -11,7 +11,9 @@
 //!   those types: a line between two of them where a field of one names
 //!   the other, and one to each box around, from the type that names it
 //!   most, or that it names most; and the lines of the box that no type
-//!   of it carries on, to its edge;
+//!   of it carries on, to its edge; of a box that several boxes hold, or
+//!   that is inside one, such a level under each holder, of the same
+//!   types with what is around the box there;
 //! - for each driver the top names, what it sets working (see
 //!   `slices.rs`): the map drawn again with only that, each level closed
 //!   up over what is left out, and the types of each box that shows some
@@ -35,7 +37,7 @@ mod text;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use self::code::{Code, SymbolId, under};
-use super::boxes::{self, Boxes};
+use super::boxes::{self, Boxes, Opened, Sits};
 use super::generated::{By, Call, Level, Line, Node, NodeKind, Slice, Top, Type, Use};
 use crate::scip::Index;
 use crate::scip::symbol::Suffix;
@@ -47,9 +49,15 @@ pub struct Found {
     pub types: BTreeMap<String, Type>,
     /// A node for each of those types, by the type's id.
     pub nodes: BTreeMap<String, Node>,
-    /// The level of types inside each box that owns some and sits in a
-    /// level, by the box.
+    /// The level of types inside each box that owns some and sits in
+    /// one level, by the box.
     pub levels: BTreeMap<String, Level>,
+    /// The levels of types inside each box that owns some and that
+    /// several boxes hold, or that is inside such a box, by the box, then
+    /// by the holder (see [`Boxes::shared`]): the same types under each,
+    /// placed and wired with what is around the box there. Such a box
+    /// has none in `levels`.
+    pub shared: BTreeMap<String, BTreeMap<String, Level>>,
     /// What each driver of the top sets working, in the top's order.
     pub slices: Vec<Slice>,
 }
@@ -116,10 +124,55 @@ struct FunctionRec {
     calls: Vec<Call>,
 }
 
+/// Levels as they are drawn, each by where it opens (see [`Opened`]): in
+/// `levels` by its node, or, under a holder, in `shared`, by its node and
+/// the holder.
+#[derive(Clone, Debug, Default)]
+struct Levels {
+    levels: BTreeMap<String, Level>,
+    shared: BTreeMap<String, BTreeMap<String, Level>>,
+}
+
+impl Levels {
+    fn get(&self, at: Opened<'_>) -> Option<&Level> {
+        match at.holder {
+            Some(holder) => self.shared.get(at.node)?.get(holder),
+            None => self.levels.get(at.node),
+        }
+    }
+
+    fn get_mut(&mut self, at: Opened<'_>) -> Option<&mut Level> {
+        match at.holder {
+            Some(holder) => self.shared.get_mut(at.node)?.get_mut(holder),
+            None => self.levels.get_mut(at.node),
+        }
+    }
+
+    fn insert(&mut self, at: Opened<'_>, level: Level) {
+        let levels = match at.holder {
+            Some(_) => self.shared.entry(at.node.to_owned()).or_default(),
+            None => &mut self.levels,
+        };
+        levels.insert(at.holder.unwrap_or(at.node).to_owned(), level);
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (Opened<'_>, &Level)> {
+        boxes::opened(&self.levels, &self.shared)
+    }
+
+    /// Each level with each node it places.
+    fn placed(&self) -> impl Iterator<Item = (Opened<'_>, &str)> {
+        self.iter().flat_map(|(at, level)| {
+            let parts = level.parts.keys();
+            parts.map(move |part| (at, part.as_str()))
+        })
+    }
+}
+
 /// The map as it is drawn (see [`Map::drawn`]).
 struct Drawn {
     top: Vec<Line>,
-    levels: BTreeMap<String, Level>,
+    levels: Levels,
 }
 
 /// The map as it is generated.
@@ -130,8 +183,8 @@ struct Map<'c, 'a> {
     owned: Vec<(&'c str, &'c str)>,
     /// The folder the files owned are from (see [`generate`]).
     files_from: &'c str,
-    /// The node each node a level places is inside of.
-    inside_of: BTreeMap<&'c str, &'c str>,
+    /// Where each box sits: in every level of boxes that places it.
+    sits: Sits<'c>,
     types: Vec<TypeRec<'c>>,
     type_ids: HashMap<String, usize>,
     type_symbols: HashMap<SymbolId, usize>,
@@ -159,7 +212,7 @@ impl<'c, 'a> Map<'c, 'a> {
             boxes,
             owned: boxes.nodes.iter().flat_map(owned).collect(),
             files_from,
-            inside_of: boxes.inside_of(),
+            sits: boxes.sits(),
             types: Vec::new(),
             type_ids: HashMap::new(),
             type_symbols: HashMap::new(),
@@ -197,21 +250,6 @@ impl<'c, 'a> Map<'c, 'a> {
     fn box_of_symbol(&self, id: SymbolId) -> Option<&'c str> {
         let (document, _) = self.code.symbols[id].definition?;
         self.box_of_file(self.code.documents[document].path)
-    }
-
-    /// `id`, and the nodes it is inside of, from the nearest out.
-    fn and_around<'s>(&self, id: &'s str) -> Vec<&'s str>
-    where
-        'c: 's,
-    {
-        let mut chain = vec![id];
-        while let Some(&outer) = chain.last().and_then(|at| self.inside_of.get(at)) {
-            if chain.contains(&outer) {
-                break;
-            }
-            chain.push(outer);
-        }
-        chain
     }
 
     /// The innermost of `spans` around `line`: the shortest, then the
@@ -339,18 +377,17 @@ impl<'c, 'a> Map<'c, 'a> {
     }
 
     /// The map as it is drawn: the top's lines, and the levels, those of
-    /// boxes and one for each box that owns types and sits in one of
-    /// them, with the lines a box keeps as it opens. The types of a box
+    /// boxes and, for each box that owns types, one in each level it sits
+    /// in, with the lines a box keeps as it opens. The types of a box
     /// that shows as many of them as its level of `whole` has sit as they
     /// do there.
-    fn drawn(&self, whole: Option<&BTreeMap<String, Level>>) -> Drawn {
-        let placed = layout::place(self);
-        let mut levels = placed.levels;
-        for (owner, level) in self.type_levels(&placed.slots, &levels, whole) {
-            levels.insert(owner.to_owned(), level);
+    fn drawn(&self, whole: Option<&Levels>) -> Drawn {
+        let mut levels = layout::place(self);
+        for (at, level) in self.type_levels(&levels, whole) {
+            levels.insert(at, level);
         }
         let top: Vec<Line> = self.boxes.top.lines.iter().map(hand_line).collect();
-        kept::keep(self.boxes, &top, &mut levels);
+        kept::keep(self.boxes, &self.sits, &top, &mut levels);
         Drawn { top, levels }
     }
 
@@ -367,21 +404,21 @@ impl<'c, 'a> Map<'c, 'a> {
         &mut self,
         driven: &'c [slices::Driven],
         cuts: &'c [Boxes],
-        whole: &BTreeMap<String, Level>,
+        whole: &Levels,
     ) -> Vec<Slice> {
         let map = self;
+        // A box several hold on the whole map opens under its holder in
+        // a slice that shows it under one alone, too.
+        let held = map.sits.held().clone();
         let mut slices = Vec::new();
         for (at, (one, cut)) in driven.iter().zip(cuts).enumerate() {
             map.boxes = cut;
-            map.inside_of = cut.inside_of();
+            map.sits = Sits::new(cut.placed(), held.clone());
             map.only = Some(&one.shown);
             let drawn = map.drawn(Some(whole));
-            let placed: BTreeSet<&str> = drawn
-                .levels
-                .values()
-                .flat_map(|level| level.parts.keys())
-                .chain(cut.top.around())
-                .map(String::as_str)
+            let placed: BTreeSet<&str> = (drawn.levels.placed())
+                .map(|(_, part)| part)
+                .chain(cut.top.around().map(String::as_str))
                 .collect();
             let types: Vec<&String> = one
                 .shown
@@ -427,30 +464,37 @@ impl<'c, 'a> Map<'c, 'a> {
                     right: cut.top.right.clone(),
                     lines: drawn.top,
                 },
-                levels: drawn.levels,
+                levels: drawn.levels.levels,
+                shared: drawn.levels.shared,
             });
         }
         slices
     }
 
     /// What the code gives of the map: its types, each with a node, the
-    /// level of types of each box that has one, and what each driver sets
-    /// working.
+    /// levels of types of each box that has some, and what each driver
+    /// sets working.
     fn into_found(self) -> Found {
         let whole = self.drawn(None);
         let boxes = self.boxes;
         let driven = self.driven(&whole.levels, &whole.top);
-        let cuts: Vec<Boxes> = driven.iter().map(|one| one.cut(boxes)).collect();
+        let cut = |one: &slices::Driven| one.cut(boxes, &self.sits);
+        let cuts: Vec<Boxes> = driven.iter().map(cut).collect();
         // The map, for as long as the cuts are there, which it borrows.
         let mut map: Map<'_, 'a> = self;
         let slices = map.slices(&driven, &cuts, &whole.levels);
         let mut found = Found {
             types: BTreeMap::new(),
             nodes: BTreeMap::new(),
-            levels: whole.levels,
+            levels: whole.levels.levels,
+            shared: whole.levels.shared,
             slices,
         };
         found.levels.retain(|_, level| level.size.is_some());
+        for under in found.shared.values_mut() {
+            under.retain(|_, level| level.size.is_some());
+        }
+        found.shared.retain(|_, under| !under.is_empty());
         for ty in std::mem::take(&mut map.types) {
             found.nodes.insert(
                 ty.id.clone(),

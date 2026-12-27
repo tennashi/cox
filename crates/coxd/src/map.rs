@@ -99,6 +99,7 @@ pub const PAGE: &[(&str, &[u8])] = of_the_page![
     "pick.js",
     "place.js",
     "plugin.json",
+    "sits.js",
     "split.js",
     "states.js",
     "wide.js",
@@ -1013,23 +1014,39 @@ fn changed_files<'c>(
 /// What changed in the code of each node of `map`, of `files`, the
 /// files of the project that changed (see [`Told::changed`]).
 fn changed(map: &Generated, files: &BTreeMap<String, (usize, usize)>) -> BTreeMap<String, Changed> {
-    // The level each node is a part of, by the node that opens it.
-    let mut parents: BTreeMap<&str, &str> = BTreeMap::new();
-    for (opens, level) in &map.levels {
+    // The nodes that open the levels each node is a part of: one, but
+    // of a library, which is a part of the level of each box that holds
+    // it, as the code that changed is in what each of them links.
+    let mut parents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let own = map.levels.iter();
+    let shared = (map.shared.iter())
+        .flat_map(|(opens, under)| under.values().map(move |level| (opens, level)));
+    for (opens, level) in own.chain(shared) {
         for part in level.parts.keys() {
-            parents.entry(part.as_str()).or_insert(opens.as_str());
+            let opened = parents.entry(part.as_str()).or_default();
+            if !opened.contains(&opens.as_str()) {
+                opened.push(opens.as_str());
+            }
         }
     }
     let mut of: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for file in files.keys() {
-        let mut node = map.files.get(file).map(String::as_str);
         // A box, and each box it is inside of, once each, however the
-        // levels nest.
+        // levels nest and however many hold it.
         let mut seen = Vec::new();
-        while let Some(at) = node.filter(|at| !seen.contains(at)) {
+        let mut look: Vec<&str> = map
+            .files
+            .get(file)
+            .map(String::as_str)
+            .into_iter()
+            .collect();
+        while let Some(at) = look.pop() {
+            if seen.contains(&at) {
+                continue;
+            }
             seen.push(at);
             of.entry(at).or_default().push(file);
-            node = parents.get(at).copied();
+            look.extend(parents.get(at).into_iter().flatten());
         }
     }
     for ty in map.types.values() {

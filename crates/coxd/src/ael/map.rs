@@ -17,6 +17,12 @@
 //! opens, and nothing else: a component that owns files itself, beside
 //! those of the components inside it, owns them on the map too, and
 //! their types are in no level.
+//!
+//! But for a library, a component whose role says so: it is in the level
+//! of each box that holds it (see [`super::held`]), and not in that of
+//! the component `.ael/` puts it under. Its own level, and that of each
+//! box inside it, is drawn with what is around it, so there is one for
+//! each holder, among [`Generated::shared`].
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -27,16 +33,17 @@ use cox_editor::map::generated::{
 };
 use globset::{GlobBuilder, GlobMatcher};
 
+use super::held::Held;
 use super::read::{Bundle, C4Kind};
 use super::{Shown, face, layout};
 use crate::contract::model::Direction;
 
 /// A line as `.ael/` says it, between two components.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Said<'b> {
-    from: &'b str,
-    to: &'b str,
-    both: bool,
+pub(super) struct Said<'b> {
+    pub from: &'b str,
+    pub to: &'b str,
+    pub both: bool,
     irreversible: bool,
 }
 
@@ -55,7 +62,8 @@ impl Bundle {
     }
 
     /// The globs of the nearest component around the component `id` that
-    /// owns any files: what the path of what `id` owns is told from.
+    /// owns any files: what the path of what `id` owns is told from. A
+    /// library's files are where `.ael/` puts it, whoever holds it.
     fn around(&self, id: &str) -> impl Iterator<Item = &str> {
         let owned = |id: &str| self.components.get(id).map(|component| &component.owns);
         let around = (self.outwards(id).skip(1))
@@ -89,7 +97,7 @@ impl Bundle {
     /// tells, one for each `uses`; and one from each component that
     /// consumes an interface no boundary is of to each that implements
     /// it.
-    fn lines(&self) -> Vec<Said<'_>> {
+    pub(super) fn lines(&self) -> Vec<Said<'_>> {
         let known = |id: &str| self.components.contains_key(id);
         let mut lines: Vec<Said<'_>> = Vec::new();
         for boundary in self.boundaries.values() {
@@ -149,60 +157,56 @@ impl Bundle {
         self.outwards(one).any(|at| at == other) || self.outwards(other).any(|at| at == one)
     }
 
-    /// What stands for the component `id` while the levels of `open` are
-    /// open: itself, or the outermost component it is inside of that is
-    /// drawn then. None for one of `open`, which is drawn as its level.
-    fn stands<'b>(&'b self, id: &'b str, open: &BTreeSet<&str>) -> Option<&'b str> {
-        let drawn = |at: &&str| {
-            let parent = self.components.get(*at).and_then(|at| at.parent.as_deref());
-            parent
-                .is_none_or(|parent| open.contains(parent) || !self.components.contains_key(parent))
-        };
-        let stands = self.outwards(id).find(drawn)?;
-        (!open.contains(stands)).then_some(stands)
-    }
-
     /// The lines drawn while the levels of `open` are open, of `lines`,
     /// each once, whichever way it is said: those `counts` takes, by
     /// what stands for their ends.
-    fn drawn(
-        &self,
-        lines: &[Said<'_>],
+    fn drawn<'b>(
+        &'b self,
+        held: &Held<'b>,
+        lines: &[Said<'b>],
         open: &BTreeSet<&str>,
         counts: impl Fn(&str, &str) -> bool,
     ) -> Vec<Line> {
         let mut drawn: Vec<Line> = Vec::new();
         for said in lines {
-            let ends = self.stands(said.from, open).zip(self.stands(said.to, open));
-            let Some((from, to)) = ends.filter(|(from, to)| from != to && counts(from, to)) else {
-                continue;
-            };
-            let effect = said.irreversible.then_some(Effect::Irreversible);
-            let same = |line: &&mut Line| {
-                (line.from == from && line.to == to) || (line.from == to && line.to == from)
-            };
-            if let Some(line) = drawn.iter_mut().find(same) {
-                // Said both ways, it is drawn both ways from the end
-                // that was said to start it first.
-                line.both |= said.both || line.from != from;
-                line.effect = line.effect.or(effect);
-                continue;
+            let ends = self.ends(held, said, open);
+            for (from, to) in ends {
+                if from == to || !counts(from, to) {
+                    continue;
+                }
+                let effect = said.irreversible.then_some(Effect::Irreversible);
+                let same = |line: &&mut Line| {
+                    (line.from == from && line.to == to) || (line.from == to && line.to == from)
+                };
+                if let Some(line) = drawn.iter_mut().find(same) {
+                    // Said both ways, it is drawn both ways from the end
+                    // that was said to start it first.
+                    line.both |= said.both || line.from != from;
+                    line.effect = line.effect.or(effect);
+                    continue;
+                }
+                drawn.push(Line {
+                    from: from.to_owned(),
+                    to: to.to_owned(),
+                    both: said.both,
+                    weak: false,
+                    effect,
+                    by: By::Hand,
+                });
             }
-            drawn.push(Line {
-                from: from.to_owned(),
-                to: to.to_owned(),
-                both: said.both,
-                weak: false,
-                effect,
-                by: By::Hand,
-            });
         }
         drawn
     }
 
     /// The place the component `id` runs in, by id: its role's, or that
     /// of the nearest component it is inside of whose role says one.
-    fn place_of(&self, id: &str) -> Option<String> {
+    /// None of a library, and of what is inside one: it runs where each
+    /// of its holders runs, which the page tells by the box it is drawn
+    /// inside of.
+    fn place_of(&self, held: &Held<'_>, id: &str) -> Option<String> {
+        if held.library_of(id).is_some() {
+            return None;
+        }
         self.outwards(id)
             .find_map(|at| self.roles.get(at).and_then(place_said))
     }
@@ -218,27 +222,43 @@ struct Around<'b> {
     rows: BTreeMap<&'b str, usize>,
 }
 
+/// Whether a component is shown, by its id and, of a library or of what
+/// is inside one, the holder it is drawn under.
+type Shows<'s> = dyn Fn(&str, Option<&str>) -> bool + 's;
+
+/// The levels of components of a map, or of a slice of it: those of the
+/// boxes that sit in one level, by the box, and those of each library
+/// and of each box inside it, by the box, then by the holder.
+type Levels = (
+    BTreeMap<String, Level>,
+    BTreeMap<String, BTreeMap<String, Level>>,
+);
+
 impl Bundle {
-    /// The level inside the component `id`, of `lines` and of the
-    /// components `shown`: those inside it, placed as the lines between
-    /// them flow, with what stands around them. Inside a component of the
-    /// level `above`, that is all `above` shows, moved aside for the box
-    /// to grow where its card sits there. None of a component none of
-    /// whose components is shown.
-    fn level(
-        &self,
-        id: &str,
-        lines: &[Said<'_>],
+    /// The level inside the component `id`, drawn under `holder` where it
+    /// is a library or inside one, of `lines` and of the components
+    /// `shown`: those drawn inside it, placed as the lines between them
+    /// flow, with what stands around them. Inside a box of the level
+    /// `above`, that is all `above` shows, moved aside for the box to
+    /// grow where its card sits there. None of a component none of whose
+    /// components is shown.
+    fn level<'b>(
+        &'b self,
+        held: &Held<'b>,
+        (id, holder): (&'b str, Option<&'b str>),
+        lines: &[Said<'b>],
         around: &Around<'_>,
-        shown: &dyn Fn(&str) -> bool,
+        shown: &Shows<'_>,
         above: Option<(&str, &Level)>,
     ) -> Option<Level> {
-        let parts: BTreeSet<&str> = self.inside(id).filter(|part| shown(part)).collect();
+        let open = self.chain(held, id, holder);
+        let shown = |at: &str| shown(at, held.holder_of(at, &open));
+        let parts = self.parts(held, id).into_iter();
+        let parts: BTreeSet<&str> = parts.filter(|part| shown(part)).collect();
         if parts.is_empty() {
             return None;
         }
-        let open: BTreeSet<&str> = self.outwards(id).collect();
-        let level_lines = self.drawn(lines, &open, |from, to| {
+        let level_lines = self.drawn(held, lines, &open, |from, to| {
             (parts.contains(from) || parts.contains(to)) && shown(from) && shown(to)
         });
         let flows: Vec<(&str, &str)> = (level_lines.iter())
@@ -292,7 +312,7 @@ impl Bundle {
         } else {
             let (people, systems): (Vec<&str>, Vec<&str>) =
                 (before.iter()).partition(|id| self.c4(id) == C4Kind::Person);
-            let all = self.drawn(lines, &open, |from, to| shown(from) && shown(to));
+            let all = self.drawn(held, lines, &open, |from, to| shown(from) && shown(to));
             rows(self, &people, &systems, &ends(&all))
         };
         let count = rows.values().max().map_or(0, |last| last + 1);
@@ -330,44 +350,78 @@ impl Bundle {
         })
     }
 
-    /// The levels of the components `shown`, of `lines`, by the
-    /// component each opens: from the top down, as a level inside
-    /// another keeps what that one shows around it.
-    fn levels(
-        &self,
-        lines: &[Said<'_>],
+    /// The levels of the components `shown`, of `lines`: from the top
+    /// down, as a level inside another keeps what that one shows around
+    /// it, and so those of a library and of the boxes inside it once for
+    /// each of its holders.
+    fn levels<'b>(
+        &'b self,
+        held: &Held<'b>,
+        lines: &[Said<'b>],
         around: &Around<'_>,
-        shown: &dyn Fn(&str) -> bool,
-    ) -> BTreeMap<String, Level> {
+        shown: &Shows<'_>,
+    ) -> Levels {
         let mut down: Vec<&str> = self.components.keys().map(String::as_str).collect();
         down.sort_by_key(|id| self.outwards(id).count());
+        let parent = |id: &str| self.components[id].parent.as_deref();
         let mut levels: BTreeMap<String, Level> = BTreeMap::new();
-        for id in down {
-            let parent = self.components[id].parent.as_deref();
-            let above = parent.and_then(|parent| Some((parent, levels.get(parent)?)));
-            if let Some(level) = self.level(id, lines, around, shown, above) {
+        for id in down.iter().copied() {
+            if held.library_of(id).is_some() {
+                continue;
+            }
+            let above = parent(id).and_then(|parent| Some((parent, levels.get(parent)?)));
+            if let Some(level) = self.level(held, (id, None), lines, around, shown, above) {
                 levels.insert(id.to_owned(), level);
             }
         }
-        levels
+        let mut shared: BTreeMap<String, BTreeMap<String, Level>> = BTreeMap::new();
+        for id in down {
+            let Some(library) = held.library_of(id) else {
+                continue;
+            };
+            for holder in held.holders(library) {
+                let above = if id == library {
+                    levels.get(holder).map(|above| (holder, above))
+                } else {
+                    parent(id).and_then(|parent| Some((parent, shared.get(parent)?.get(holder)?)))
+                };
+                let at = (id, Some(holder));
+                if let Some(level) = self.level(held, at, lines, around, shown, above) {
+                    let under = shared.entry(id.to_owned()).or_default();
+                    under.insert(holder.to_owned(), level);
+                }
+            }
+        }
+        (levels, shared)
     }
 
     /// `slice`, a driver's slice of the map of this bundle, placed as
     /// the map is: each level of components by the lines between those
-    /// it shows, and the people left of the system in the rows of the
-    /// systems they use. A level of types stays as it is.
+    /// it shows, a library's under each holder it shows it under, and
+    /// the people left of the system in the rows of the systems they
+    /// use. A level of types stays as it is.
     pub(crate) fn place(&self, slice: &mut Slice) {
+        let lines = self.lines();
+        let held = self.held(&lines);
         let known = |id: &String| {
             let known = self.components.get_key_value(id.as_str());
             known.map(|(id, _)| id.as_str())
         };
         let top = &slice.top;
-        let parts = slice.levels.values().flat_map(|level| level.parts.keys());
-        let shown: BTreeSet<&str> = (parts.chain(&top.left).chain(&top.right))
-            .chain([&top.center])
-            .filter_map(known)
-            .collect();
-        let shown = |id: &str| shown.contains(id);
+        let at_top = top.left.iter().chain(&top.right).chain([&top.center]);
+        let mut shown: BTreeSet<(&str, Option<&str>)> =
+            at_top.filter_map(known).map(|id| (id, None)).collect();
+        for (opened, level) in &slice.levels {
+            for part in level.parts.keys().filter_map(known) {
+                let holder = known(opened).filter(|_| held.is_library(part));
+                shown.insert((part, holder));
+            }
+        }
+        for (holder, level) in slice.shared.values().flatten() {
+            let parts = level.parts.keys().filter_map(known);
+            shown.extend(parts.map(|part| (part, known(holder))));
+        }
+        let shown = |id: &str, holder: Option<&str>| shown.contains(&(id, holder));
         let left: Vec<&str> = top.left.iter().filter_map(known).collect();
         let (people, systems): (Vec<&str>, Vec<&str>) =
             (left.iter()).partition(|id| self.c4(id) == C4Kind::Person);
@@ -377,12 +431,22 @@ impl Bundle {
             right: top.right.iter().filter_map(known).collect(),
             left,
         };
-        let mut placed = self.levels(&self.lines(), &around, &shown);
+        let (mut placed, mut shared) = self.levels(&held, &lines, &around, &shown);
         for (id, level) in &mut slice.levels {
             if level.area.is_some()
                 && let Some(placed) = placed.remove(id)
             {
                 *level = placed;
+            }
+        }
+        for (id, under) in &mut slice.shared {
+            for (holder, level) in under {
+                let placed = shared.get_mut(id).and_then(|under| under.remove(holder));
+                if level.area.is_some()
+                    && let Some(placed) = placed
+                {
+                    *level = placed;
+                }
             }
         }
         slice.top.rows = (around.rows.iter())
@@ -449,6 +513,7 @@ fn icon_of(kind: C4Kind) -> &'static str {
         C4Kind::System => "box",
         C4Kind::Container => "server",
         C4Kind::External => "globe",
+        C4Kind::Library => "layers",
     }
 }
 
@@ -458,6 +523,7 @@ fn icon_of(kind: C4Kind) -> &'static str {
 #[expect(clippy::too_many_lines, reason = "one map, a part after another")]
 pub(crate) fn generated(bundle: &Bundle, files: &[String], shown: &Shown) -> Generated {
     let lines = bundle.lines();
+    let held = bundle.held(&lines);
     let nothing = BTreeSet::new();
     let roots: Vec<&str> = (bundle.components.iter())
         .filter(|(_, component)| {
@@ -472,7 +538,7 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], shown: &Shown) -> Gen
         .or_else(|| roots.iter().copied().find(inside_ours))
         .or_else(|| roots.first().copied())
         .unwrap_or_default();
-    let top_lines = bundle.drawn(&lines, &nothing, |_, _| true);
+    let top_lines = bundle.drawn(&held, &lines, &nothing, |_, _| true);
     // What starts a line to the center stands left of it, with the
     // people and with what starts a line to one that does; the rest,
     // which the center reaches or nothing ties to it, stands right.
@@ -526,10 +592,11 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], shown: &Shown) -> Gen
         right: right.clone(),
         rows: top_rows.clone(),
     };
-    let levels = bundle.levels(&lines, &around, &|_| true);
+    let (levels, shared) = bundle.levels(&held, &lines, &around, &|_, _| true);
 
     let mut places: BTreeMap<String, Place> = BTreeMap::new();
-    for role in bundle.roles.values() {
+    let runs = |role: &&super::read::C4Role| held.library_of(&role.target.id).is_none();
+    for role in bundle.roles.values().filter(runs) {
         let Some(id) = place_said(role) else {
             continue;
         };
@@ -552,7 +619,7 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], shown: &Shown) -> Gen
             name: component.title.clone(),
             icon: Some(icon.unwrap_or_else(|| icon_of(kind).to_owned())),
             kind: bundle.node_kind(id),
-            place: bundle.place_of(id),
+            place: bundle.place_of(&held, id),
             code: (component.runtime.as_deref().map(face::technology))
                 .or_else(|| bundle.folder_of(id).map(str::to_owned)),
             owns: (component.owns.iter())
@@ -613,6 +680,7 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], shown: &Shown) -> Gen
             lines: top_lines,
         },
         levels,
+        shared,
         types: BTreeMap::new(),
         drift: drift(bundle, shown),
         files: owners(bundle, files, shown.code()),

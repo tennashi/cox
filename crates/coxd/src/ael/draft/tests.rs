@@ -1168,3 +1168,177 @@ fn a_container_the_meaning_makes_is_a_folder_and_no_file() {
     let plan = serving().plan(&left, true).unwrap();
     assert!(plan.ignore.contains(&"src/phone/app.js".to_owned()));
 }
+
+/// A Cargo workspace of two large programs over one crate of their own,
+/// `kit`, with `second`, a small program that links it too when
+/// `small`.
+fn kitted(small: bool) -> Repo {
+    let mut files: Vec<(String, String)> = vec![(
+        "Cargo.toml".to_owned(),
+        "[workspace]\nmembers = [\"crates/*\"]\n".to_owned(),
+    )];
+    let manifest = |name: &str| {
+        format!("[package]\nname = \"{name}\"\n\n[dependencies]\nkit = {{ path = \"../kit\" }}\n")
+    };
+    for program in ["shopd", "till"] {
+        files.push((format!("crates/{program}/Cargo.toml"), manifest(program)));
+        let main = "fn main() {}\n".to_owned();
+        files.push((format!("crates/{program}/src/main.rs"), main));
+        for nth in 0..25 {
+            let uses = "use kit::paper::Paper;\npub struct Order(Paper);\n".to_owned();
+            files.push((format!("crates/{program}/src/orders/o{nth}.rs"), uses));
+            let menu = "pub struct Menu;\n".to_owned();
+            files.push((format!("crates/{program}/src/menu/m{nth}.rs"), menu));
+        }
+    }
+    if small {
+        files.push(("crates/second/Cargo.toml".to_owned(), manifest("second")));
+        let main = "use kit::paper::Paper;\nfn main() {}\n".to_owned();
+        files.push(("crates/second/src/main.rs".to_owned(), main));
+    }
+    let kit = "[package]\nname = \"kit\"\n".to_owned();
+    files.push(("crates/kit/Cargo.toml".to_owned(), kit));
+    let root = "pub mod paper;\n".to_owned();
+    files.push(("crates/kit/src/lib.rs".to_owned(), root));
+    let paper = "pub struct Paper;\n".to_owned();
+    files.push(("crates/kit/src/paper.rs".to_owned(), paper));
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(path, text)| (&**path, &**text))
+        .collect();
+    Repo::new("shop", &files)
+}
+
+/// The meaning that says `crates/kit` a library that is a box.
+fn kit_is_a_box() -> Value {
+    json!({
+        "roles": [{ "key": "crates/kit", "role": "shared_library", "why": "it has a structure of its own" }],
+    })
+}
+
+#[test]
+fn a_library_stays_the_systems_code_until_the_meaning_says_it_a_box() {
+    let repo = kitted(false);
+    let plan = repo.ruled();
+    assert_eq!(role(&plan, "crates/kit"), Role::Library);
+    assert_eq!(plan.libraries, []);
+    assert_eq!(plan.system_owns, ["crates/kit"]);
+    let written = repo.sound(&json!({}));
+    assert!(!written.contains_key(".ael/libraries.k"));
+    assert!(written[".cox/kcl.mod"].contains("tag = \"kcl-cox-v0.2.0\""));
+    assert!(!written[".cox/c4.k"].contains("library"));
+}
+
+#[test]
+fn a_library_the_meaning_says_a_box_is_a_component_of_the_system_its_users_parts_use() {
+    let repo = kitted(true);
+    let plan = repo.plan(&kit_is_a_box(), true).unwrap();
+    let libraries: Vec<(&str, &[String])> = (plan.libraries.iter())
+        .map(|library| (library.named.id.as_str(), library.owns.as_slice()))
+        .collect();
+    assert_eq!(libraries, [("kit", &["crates/kit".to_owned()][..])]);
+    assert!(plan.system_owns.is_empty(), "{:?}", plan.system_owns);
+    let to_kit: Vec<String> = lines(&plan)
+        .into_iter()
+        .filter(|line| line.ends_with("-> kit"))
+        .collect();
+    // `second` has no parts, so it draws no line: the library is inside
+    // the two that have.
+    assert_eq!(to_kit, ["shopd_orders -> kit", "till_orders -> kit"]);
+
+    let written = repo.sound(&kit_is_a_box());
+    assert_eq!(written, repo.sound(&kit_is_a_box()));
+    assert_eq!(
+        written[".ael/libraries.k"],
+        format!(
+            "{}\nimport ael\nimport ael.impl\nimport ael.ref\n\nael.Component(\"kit\") {{\n    \
+             parent = ref.component(\"shop\")\n    title = \"Kit\"\n    statement = \"Kit is a \
+             library of Shop that Cox drafted from the files of the repository and nobody has \
+             described yet.\"\n}}\n\nimpl.Bind(ref.component(\"kit\")) {{ owns = \
+             [impl.glob(\"crates/kit/**\")] }}\n",
+            write::MARK
+        )
+    );
+    assert!(
+        written[".ael/parts/shopd.k"].contains(
+            "uses = [ael.Use(ref.component(\"kit\")) { purpose = \"Orders uses Kit.\" }]"
+        )
+    );
+    assert!(
+        written[".cox/c4.k"].contains("cox.C4Role(cox.component(\"kit\")) { role = \"library\" }")
+    );
+    assert!(written[".cox/kcl.mod"].contains("tag = \"kcl-cox-v0.3.0\", version = \"0.3.0\""));
+    assert!(written[".cox/kcl.mod.lock"].contains("git_tag = \"kcl-cox-v0.3.0\""));
+}
+
+#[test]
+fn a_library_is_no_box_where_one_container_links_it_or_no_part_imports_it() {
+    let said = json!({
+        "roles": [{ "key": "crates/kit", "role": "shared_library", "why": "it is large" }],
+        "libraries": { "kits": { "title": "Kits" } },
+    });
+    let small = Repo::new(
+        "shop",
+        &[
+            ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+            (
+                "crates/shopd/Cargo.toml",
+                "[package]\nname = \"shopd\"\n\n[dependencies]\nkit = { path = \"../kit\" }\n",
+            ),
+            (
+                "crates/shopd/src/main.rs",
+                "use kit::Paper;\nfn main() {}\n",
+            ),
+            (
+                "crates/till/Cargo.toml",
+                "[package]\nname = \"till\"\n\n[dependencies]\nkit = { path = \"../kit\" }\n",
+            ),
+            ("crates/till/src/main.rs", "use kit::Paper;\nfn main() {}\n"),
+            ("crates/kit/Cargo.toml", "[package]\nname = \"kit\"\n"),
+            ("crates/kit/src/lib.rs", "pub struct Paper;\n"),
+        ],
+    );
+    let problems = small.plan(&said, true).unwrap_err();
+    assert_eq!(
+        problems,
+        [
+            "`libraries.kits` names \"kits\", which is no id of a library that is a box. The \
+             nearest are: kit"
+                .to_owned(),
+            "`roles` says `crates/kit` a \"shared_library\", and no part of a container imports \
+             it: a library is drawn inside the containers whose parts use it, and only a \
+             container that owns more than 40 source files has parts. Say \"library\" of it, \
+             which leaves its code the system's"
+                .to_owned(),
+        ]
+    );
+    let alone = Repo::new(
+        "shop",
+        &[
+            ("Cargo.toml", "[workspace]\nmembers = [\"crates/*\"]\n"),
+            (
+                "crates/shopd/Cargo.toml",
+                "[package]\nname = \"shopd\"\n\n[dependencies]\nkit = { path = \"../kit\" }\n",
+            ),
+            ("crates/shopd/src/main.rs", "fn main() {}\n"),
+            ("crates/kit/Cargo.toml", "[package]\nname = \"kit\"\n"),
+            ("crates/kit/src/lib.rs", "pub struct Paper;\n"),
+        ],
+    );
+    let problems = alone.plan(&kit_is_a_box(), true).unwrap_err();
+    assert_eq!(
+        problems[0],
+        "`roles` says `crates/kit` a \"shared_library\", and `shopd` alone depends on it, so \
+         its code is that container's: a library is a box where two or more containers link \
+         it. Say \"library\" of it"
+    );
+    let program = json!({
+        "roles": [{ "key": "crates/shopd", "role": "shared_library", "why": "it is large" }],
+    });
+    let problems = alone.plan(&program, true).unwrap_err();
+    assert_eq!(
+        problems[0],
+        "`roles[0].role` is \"shared_library\" for `crates/shopd`: it is one of container, \
+         library, part_of, left_out"
+    );
+}

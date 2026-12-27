@@ -1718,6 +1718,19 @@ and what fits on neither is cut short. Under its name a card says what
 the component's `runtime` is, in a few words, or else the folder of the
 files it owns; pointing at the card tells all it owns.
 
+A component whose role in `.cox/` is `library` is code that runs nowhere
+on its own and that several containers link, with a responsibility of
+its own. It is no box in the level of the system. It stands in the
+level of each container beside it that has components inside and one of
+whose components says `uses` of it, or of a library that uses it: the
+same box in each, which opens on the same inside from either, with the
+lines of that container alone. A line to it crosses no place, since it
+runs where the container that links it runs, and its role says none. A
+library that no such container uses is on the map nowhere, which the
+Map lists with what it left out. The role is of version 0.3.0 of the
+package `cox`, so the `.cox/kcl.mod` of a map with a library names the
+tag `kcl-cox-v0.3.0`.
+
 The lines are those the specification says: one for each boundary
 `.cox/` tells, from its one end to its other, drawn both ways where the
 boundary goes both ways; one for each `uses` that no boundary between

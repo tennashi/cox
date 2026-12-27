@@ -117,6 +117,18 @@ pub(crate) struct Part {
     pub folders: Vec<String>,
 }
 
+/// A library that is a box: one with a responsibility and a structure
+/// of its own, drawn inside each container whose parts use it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct Library {
+    #[serde(flatten)]
+    pub named: Named,
+    /// The candidate it is.
+    pub key: String,
+    /// The folders and files it owns.
+    pub owns: Vec<String>,
+}
+
 /// What is to be drawn.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub(crate) struct Plan {
@@ -126,6 +138,9 @@ pub(crate) struct Plan {
     /// containers share.
     pub system_owns: Vec<String>,
     pub containers: Vec<Container>,
+    /// The libraries that are boxes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub libraries: Vec<Library>,
     pub around: Vec<Around>,
     pub interfaces: Vec<Interface>,
     pub lines: Vec<Line>,
@@ -406,11 +421,13 @@ impl Plan {
                 rules.wrong("", told);
             }
         }
+        libraries(&mut rules, &mut plan, &chosen, &drafts);
         owns::claimed(&mut rules, &mut plan, &chosen, &drafts);
         let kept = stores::planned(&mut rules, &mut plan, &drafts, &stores);
         lines::drawn(&mut rules, &mut plan, &drafts, &kept, read);
         parts(&mut rules, &mut plan);
         lines::parted(&rules, &mut plan);
+        lines::shared(&mut rules, &mut plan);
         lines::lonely(&mut rules, &plan);
 
         for (id, given) in plan.given() {
@@ -441,8 +458,9 @@ impl Plan {
     }
 
     /// What each id of the plan is given to, in the order the ids are
-    /// made in: the system, the containers and the stores, what is
-    /// around the system, then the parts.
+    /// made in: the system, the containers and the stores, the
+    /// libraries that are boxes, what is around the system, then the
+    /// parts.
     fn given(&self) -> BTreeMap<String, Vec<String>> {
         let system = [(&self.system.id, "the system".to_owned())];
         let containers = self.containers.iter().map(|one| {
@@ -453,6 +471,9 @@ impl Plan {
             };
             (&one.named.id, format!("the {what} of `{}`", one.key))
         });
+        let libraries = self.libraries.iter();
+        let libraries =
+            libraries.map(|one| (&one.named.id, format!("the library of `{}`", one.key)));
         let around = self.around.iter().map(|one| {
             let what = if one.person {
                 "a person"
@@ -469,6 +490,7 @@ impl Plan {
         for (id, what) in system
             .into_iter()
             .chain(containers)
+            .chain(libraries)
             .chain(around)
             .chain(parts)
         {
@@ -487,9 +509,77 @@ impl Plan {
         let containers = self.containers.iter().map(|container| &container.named);
         let around = self.around.iter().map(|around| &around.named);
         let parts = self.parts.values().flatten().map(|part| &part.named);
-        let mut all = containers.chain(around).chain(parts).chain([&self.system]);
+        let libraries = self.libraries.iter().map(|library| &library.named);
+        let mut all =
+            (containers.chain(around).chain(parts).chain(libraries)).chain([&self.system]);
         all.find(|named| named.id == id)
             .map_or(id, |named| named.title.as_str())
+    }
+}
+
+/// Makes each candidate of `chosen` that the meaning says a
+/// `shared_library` a library of `plan`, with an id that is none of
+/// `drafts`: one that two or more containers depend on, or its code is
+/// its one user's.
+fn libraries(rules: &mut Rules<'_>, plan: &mut Plan, chosen: &roles::Ruled, drafts: &[Draft]) {
+    let facts = rules.facts;
+    let meaning = rules.meaning;
+    let mut taken: BTreeSet<String> = drafts.iter().map(|draft| draft.id.clone()).collect();
+    taken.insert(plan.system.id.clone());
+    let shared = chosen.candidates.iter();
+    for candidate in shared.filter(|candidate| candidate.role == Role::SharedLibrary) {
+        let key = candidate.key.as_str();
+        let dir = if key == "." { "" } else { key };
+        let users = owns::users(facts, drafts, dir);
+        if users.len() < 2 {
+            let alone = users.iter().next().map(|at| drafts[*at].id.as_str());
+            let whose = alone.map_or_else(
+                || "no container depends on it".to_owned(),
+                |alone| format!("`{alone}` alone depends on it, so its code is that container's"),
+            );
+            let told = format!(
+                "`roles` says `{key}` a \"shared_library\", and {whose}: a library is a box \
+                 where two or more containers link it. Say \"library\" of it"
+            );
+            rules.wrong("", told);
+        }
+        let package = facts.package(dir);
+        let wanted = package.map_or_else(|| snake(base(key)), |package| snake(&package.name));
+        let wanted = Some(wanted).filter(|id| !id.is_empty());
+        let wanted = wanted.unwrap_or_else(|| "library".to_owned());
+        let id = free(&mut taken, &wanted, "library");
+        let said = meaning.libraries.get(&id);
+        let named = rules.named(
+            &format!("libraries.{id}"),
+            &id,
+            "library",
+            &plan.system.title,
+            said.and_then(|said| said.title.as_ref()),
+            said.and_then(|said| said.statement.as_ref()),
+        );
+        if said.is_some_and(|said| said.id.is_some()) {
+            let told = format!(
+                "`libraries.{id}.id` is given: a library's id is made by rule, as a \
+                 container's is, so take the `id` out and say its name in `title`"
+            );
+            rules.wrong(&id, told);
+        }
+        plan.libraries.push(Library {
+            named,
+            key: key.to_owned(),
+            owns: Vec::new(),
+        });
+    }
+    for id in meaning.libraries.keys() {
+        if !plan.libraries.iter().any(|library| library.named.id == *id) {
+            let ids = plan
+                .libraries
+                .iter()
+                .map(|library| library.named.id.as_str());
+            let path = format!("libraries.{id}");
+            let told = meaning::unknown(&path, id, "id of a library that is a box", ids);
+            rules.wrong("", told);
+        }
     }
 }
 
@@ -618,16 +708,18 @@ fn dir(own: &str) -> &str {
 
 /// The folders of the container `container` of `plan` a part may be:
 /// those of its source it owns, but one whose every source file is
-/// another container's.
+/// another container's, or a library's that is a box.
 fn owned<'f>(
     facts: &'f Facts,
     plan: &Plan,
     container: &Container,
 ) -> Vec<&'f super::facts::Folder> {
     use super::facts::within;
+    let libraries = plan.libraries.iter().flat_map(|library| &library.owns);
     let others: Vec<&String> = (plan.containers.iter())
         .filter(|other| other.named.id != container.named.id)
         .flat_map(|other| &other.owns)
+        .chain(libraries)
         .collect();
     // A file of the folder is another's when that one owns it by a path
     // at or under the folder.
@@ -700,6 +792,7 @@ fn parts(rules: &mut Rules<'_>, plan: &mut Plan) {
     }
     // A part's id gives way to every id made before it.
     let around = plan.around.iter().map(|around| &around.named.id);
+    let around = around.chain(plan.libraries.iter().map(|library| &library.named.id));
     let containers = plan.containers.iter().map(|container| &container.named.id);
     let mut taken: BTreeSet<String> = (containers.chain(around).chain([&plan.system.id]))
         .cloned()

@@ -95,15 +95,15 @@ touch kcl.mod.lock
 case "$*" in
 "mod metadata --update")
     grep -q 'tennashi/cox' kcl.mod || exit 3
-    at="$KCL_PKG_PATH/cox_kcl-cox-v0.2.0/kcl/cox"
+    at="$KCL_PKG_PATH/cox_kcl-cox-v0.3.0/kcl/cox"
     mkdir -p "$at"
-    echo "cloning 'https://github.com/tennashi/cox' with tag 'kcl-cox-v0.2.0'"
+    echo "cloning 'https://github.com/tennashi/cox' with tag 'kcl-cox-v0.3.0'"
     echo "{\"packages\":{\"cox\":{\"name\":\"cox\",\"manifest_path\":\"$at\"}}}"
     ;;
 *)
     if test -f order.k || test -f c4.k; then
         grep -q cox_collect kcl.mod && grep -q '^import cox$' _cox_collect.k || exit 3
-        echo "cloning 'https://github.com/tennashi/cox' with tag 'kcl-cox-v0.2.0'"
+        echo "cloning 'https://github.com/tennashi/cox' with tag 'kcl-cox-v0.3.0'"
     else
         test -f ext/cox.k && test -f kcl.mod && test -f _cox_collect.k && test -d .gen || exit 3
     fi
@@ -272,6 +272,7 @@ impl Shop {
 }
 
 mod apart;
+pub(crate) mod library;
 
 #[test]
 fn the_entities_and_what_cox_inserts_are_read_together() {
@@ -1546,7 +1547,7 @@ fn what_cox_inserts_is_read_from_the_cox_folder_whatever_the_ael_folder_holds() 
     assert_eq!(
         runs[3],
         format!(
-            "kcl run order.k _cox_collect.k -E cox={home}/cox_kcl-cox-v0.2.0/kcl/cox --format \
+            "kcl run order.k _cox_collect.k -E cox={home}/cox_kcl-cox-v0.3.0/kcl/cox --format \
              json --disable_none (lock {home})",
             home = home.display()
         )
@@ -1725,7 +1726,7 @@ fn the_real_programs_read_the_package_from_a_tag_of_a_git_repository() {
     run_git(&upstream, &["init", "-q"]).unwrap();
     run_git(&upstream, &["add", "-A"]).unwrap();
     run_git(&upstream, &["commit", "-qm", "the package"]).unwrap();
-    run_git(&upstream, &["tag", "-am", "0.2.0", "kcl-cox-v0.2.0"]).unwrap();
+    run_git(&upstream, &["tag", "-am", "0.3.0", "kcl-cox-v0.3.0"]).unwrap();
     let module = std::fs::read_to_string(repository.join(".cox/kcl.mod")).unwrap();
     let from = format!("file://{}", upstream.display());
     shop.write(
@@ -1840,4 +1841,53 @@ fn owned_files_are_told_from_the_deepest_folder_around_them() {
     );
     assert_eq!(within("apps/hub/**", &["apps/hub/**"]), "apps/hub");
     assert_eq!(within("packages/kit/**/*.ts", &[]), "packages/kit/**/*.ts");
+}
+
+/// Reads a role `library` with the real `kcl`, named in `COX_KCL_BIN`,
+/// against Cox's package (`kcl/cox`) as it is here: one that says where
+/// it runs is refused, by the package's own check. Run it when the
+/// package or `kcl` changes.
+#[test]
+#[ignore = "runs the real kcl"]
+fn the_real_kcl_reads_a_library_and_refuses_one_that_says_a_place() {
+    let folder = TempDir::new();
+    let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../kcl/cox");
+    let module = format!(
+        "[package]\nname = \"kit_cox\"\nedition = \"v0.13.3\"\nversion = \"0.1.0\"\n\n\
+         [dependencies]\ncox = {{ path = \"{}\" }}\n",
+        package.display()
+    );
+    std::fs::write(folder.path().join("kcl.mod"), module).unwrap();
+    let run = |said: &str| {
+        let role =
+            format!("import cox\n\nrole = cox.C4Role(cox.component(\"kit\")) {{ {said} }}\n");
+        std::fs::write(folder.path().join("c4.k"), role).unwrap();
+        let kcl = std::env::var_os("COX_KCL_BIN").unwrap();
+        let ran = std::process::Command::new(kcl)
+            .args(["run", "--format", "json"])
+            .env("KCL_PKG_PATH", folder.path().join("kcl-home"))
+            .current_dir(folder.path())
+            .output()
+            .unwrap();
+        let told = [ran.stdout, ran.stderr].concat();
+        (
+            ran.status.success(),
+            String::from_utf8_lossy(&told).into_owned(),
+        )
+    };
+    let (read, told) = run("role = \"library\"");
+    assert!(read, "{told}");
+    let said: Value = serde_json::from_str(&told).unwrap();
+    assert_eq!(said["role"]["role"], "library");
+    for place in [
+        "place = \"mac\", place_name = \"Mac\"",
+        "runs_on = \"the Mac\"",
+    ] {
+        let (read, told) = run(&format!("role = \"library\", {place}"));
+        assert!(!read, "{told}");
+        assert!(
+            told.contains("a library runs where each container that links it runs"),
+            "{told}"
+        );
+    }
 }

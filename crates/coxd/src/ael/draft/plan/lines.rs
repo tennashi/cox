@@ -868,6 +868,74 @@ pub(crate) fn parted(rules: &Rules<'_>, plan: &mut Plan) {
     plan.lines.extend(lines);
 }
 
+/// Draws the lines to each library of `plan` that is a box: one from
+/// each part of a container whose files import the library's, which is
+/// what puts the library inside that container, and one from another
+/// such library that does. A library no part imports would be on the
+/// map nowhere, which is told as wrong with the meaning.
+pub(crate) fn shared(rules: &mut Rules<'_>, plan: &mut Plan) {
+    let holds = |own: &String, path: &str| own == "." || own == path || within(own, path);
+    let library_of = |path: &str| {
+        let owning = plan.libraries.iter().filter_map(|library| {
+            let owns = library.owns.iter().filter(|own| holds(own, path));
+            Some((owns.map(String::len).max()?, library))
+        });
+        owning
+            .max_by_key(|(longest, _)| *longest)
+            .map(|(_, library)| library)
+    };
+    let part_of = |path: &str| {
+        let holding = plan.parts.values().flatten().filter_map(|part| {
+            let folders = part.folders.iter().filter(|folder| holds(folder, path));
+            Some((folders.map(String::len).max()?, part))
+        });
+        holding
+            .max_by_key(|(longest, _)| *longest)
+            .map(|(_, part)| part)
+    };
+    let mut lines: BTreeSet<Line> = BTreeSet::new();
+    let mut held: BTreeSet<&str> = BTreeSet::new();
+    for reference in &rules.facts.references {
+        let Some(to) = library_of(&reference.to) else {
+            continue;
+        };
+        let from = match library_of(&reference.from) {
+            Some(from) => &from.named,
+            None => match part_of(&reference.from) {
+                Some(part) => {
+                    held.insert(&to.named.id);
+                    &part.named
+                }
+                None => continue,
+            },
+        };
+        if from.id != to.named.id {
+            lines.insert(Line {
+                from: from.id.clone(),
+                to: to.named.id.clone(),
+                purpose: format!("{} uses {}.", from.title, to.named.title),
+                via: None,
+            });
+        }
+    }
+    let unheld = plan.libraries.iter();
+    let unheld = unheld.filter(|library| !held.contains(library.named.id.as_str()));
+    let unheld: Vec<(String, String)> = unheld
+        .map(|library| (library.named.id.clone(), library.key.clone()))
+        .collect();
+    for (id, key) in unheld {
+        let told = format!(
+            "`roles` says `{key}` a \"shared_library\", and no part of a container imports \
+             it: a library is drawn inside the containers whose parts use it, and only a \
+             container that owns more than {} source files has parts. Say \"library\" of it, \
+             which leaves its code the system's",
+            super::LARGE
+        );
+        rules.wrong(&id, told);
+    }
+    plan.lines.extend(lines);
+}
+
 /// Tells each container, person and system outside of `plan` that no
 /// line starts or ends at.
 pub(crate) fn lonely(rules: &mut Rules<'_>, plan: &Plan) {
