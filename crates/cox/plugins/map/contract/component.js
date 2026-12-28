@@ -46,16 +46,16 @@ function card(x, open, ...body) {
   const is = bad ? statusOf("broken") : x.properties.every((one) => one.status === "verified") ? statusOf("verified") : statusOf("partial");
   return h(
     "section.cgroup",
-    h("button.chead", { onclick: () => open(x) }, h("span.kind1", "契約"), h("b", x.title), h(`span.res.t-${is.tone}`, h("i", is.glyph), ` ${bad ? `${is.word} ${bad} / ${x.properties.length}` : is.word}`)),
+    h("button.chead", { onclick: () => open(x) }, h("span.kind1", "Contract"), h("b", x.title), h(`span.res.t-${is.tone}`, h("i", is.glyph), ` ${bad ? `${is.word} ${bad} / ${x.properties.length}` : is.word}`)),
     h("div.cbody", ...body),
   );
 }
 
-const count = (n, word = "なし") => h(`span.num1${n ? "" : ".dim"}`, n ? `${n} 件` : word);
+const count = (n, word = "None") => h(`span.num1${n ? "" : ".dim"}`, n ? n : word);
 function caught(mutations) {
-  if (!mutations.length) return h("span.num1.dim", "未実施");
+  if (!mutations.length) return h("span.num1.dim", "Not tried");
   const missed = mutations.filter((one) => resultOf(one) !== "killed").length;
-  return missed ? h("span.num1.t-bad", h("i", "✕"), ` ${missed} 件未検知`) : h("span.num1.t-ok", h("i", "✓"), " 検知");
+  return missed ? h("span.num1.t-bad", h("i", "✕"), ` ${missed} missed`) : h("span.num1.t-ok", h("i", "✓"), " Caught");
 }
 
 // The boxes inside `id` the contract stands on, those in trouble first.
@@ -68,7 +68,7 @@ const kidsOf = (x, id) =>
 function table(x, kids) {
   return h(
     "div.inners",
-    h("div.inner1.heads1", h("span", `構成要素 ${kids.length} 件`), h("span", "契約テスト"), h("span", "単体テスト"), h("span", "検知確認")),
+    h("div.inner1.heads1", h("span", `Components ${kids.length}`), h("span", "Contract tests"), h("span", "Unit tests"), h("span", "Mutations")),
     kids.map(({ id, at }) =>
       h(
         "div.inner1",
@@ -76,7 +76,7 @@ function table(x, kids) {
         count(at.scenes.size),
         count(unitsOf(x, at.mutations).length),
         caught(at.mutations),
-        at.broken.length ? h("small.t-bad", h("i", "✕"), ` 違反: ${[...new Set(at.broken.map(({ scene }) => scene.name))].join("、")}`) : null,
+        at.broken.length ? h("small.t-bad", h("i", "✕"), ` Broken: ${[...new Set(at.broken.map(({ scene }) => scene.name))].join(", ")}`) : null,
       ),
     ),
   );
@@ -85,7 +85,7 @@ function table(x, kids) {
 // Where in the box a property breaks.
 function brokenAt(one, kids) {
   const at = kids.filter((kid) => kid.at.broken.some(({ property: of }) => of === one)).map((kid) => node(kid.id).name);
-  return at.length ? `違反箇所: ${at.join("、")}` : statusOf(one.status).word;
+  return at.length ? `Broken at: ${at.join(", ")}` : statusOf(one.status).word;
 }
 
 // A box that opens, under the contract `x`.
@@ -93,7 +93,7 @@ const composite = (x, open, id, kids) =>
   card(
     x,
     open,
-    h("h4", "守りたい性質 ", h("small", `${x.properties.length} 件`)),
+    h("h4", "Properties to keep ", h("small", x.properties.length)),
     h(
       "ul.plist",
       x.properties.map((one) => {
@@ -121,8 +121,8 @@ function sums(x, all, id) {
   const bad = x ? kids.filter((kid) => standing(x, aNode(kid)).broken.length).length : all.filter((one) => one.properties.some(({ status }) => status === "broken")).length;
   return h(
     "div.numbers",
-    tile("bad", bad, x ? kids.length : all.length, x ? "違反の構成要素" : "違反の契約"),
-    tile(states.includes("bad") ? "bad" : "ok", states.filter((one) => one === "ok").length, kids.length, "検知確認済み", h("span.bar", { "aria-hidden": "true" }, states.map((one) => h(`i${one ? `.${one}` : ""}`)))),
+    tile("bad", bad, x ? kids.length : all.length, x ? "Components broken" : "Contracts broken"),
+    tile(states.includes("bad") ? "bad" : "ok", states.filter((one) => one === "ok").length, kids.length, "Mutations caught", h("span.bar", { "aria-hidden": "true" }, states.map((one) => h(`i${one ? `.${one}` : ""}`)))),
   );
 }
 
@@ -133,7 +133,7 @@ const brief = (x, open, at) =>
   card(
     x,
     open,
-    h("h4", "守りたい性質 ", h("small", `${at.properties.length} 件`)),
+    h("h4", "Properties to keep ", h("small", at.properties.length)),
     h(
       "ul.plist",
       at.properties.map((one) => {
@@ -145,11 +145,11 @@ const brief = (x, open, at) =>
 
 // A box that does not open, under the contract `x`.
 function leaf(x, open, at) {
-  return card(x, open, h("h4", "関わる性質 ", h("small", `${at.properties.length} 件`)), at.properties.length ? at.properties.map((one) => property(x, one, at)) : h("p.dim", "なし"));
+  return card(x, open, h("h4", "Properties it has a part in ", h("small", at.properties.length)), at.properties.length ? at.properties.map((one) => property(x, one, at)) : h("p.dim", "None"));
 }
 
 function rested(x, at) {
-  return at.settings.length ? part(h("span", "前提・設定 ", h("small", `${at.settings.length} 件`)), at.settings.map((one) => settingRow(x, one))) : null;
+  return at.settings.length ? part(h("span", "Settings ", h("small", at.settings.length)), at.settings.map((one) => settingRow(x, one))) : null;
 }
 
 // What the map says `target` is tied to.
@@ -157,16 +157,16 @@ function tied(target) {
   if (target.kind === "state") {
     const state = stateOf(target.id);
     if (!state) return null;
-    return [part("保存場所", h("p.refs", named(state.node))), part("書き込み元", state.writers.length ? h("p.refs", [...new Set(state.writers.map((one) => one.box).filter(Boolean))].map(named)) : null)];
+    return [part("Kept in", h("p.refs", named(state.node))), part("Written by", state.writers.length ? h("p.refs", [...new Set(state.writers.map((one) => one.box).filter(Boolean))].map(named)) : null)];
   }
   if (target.kind === "line") {
     const where = [target.from, target.to].map(placeOf).map((id) => placesDrawn().find((one) => one.id === id)?.name ?? "—");
-    return [part("接続元と接続先", h("p.refs", named(target.from), "→", named(target.to))), where.some((one) => one !== "—") ? part("実行場所", h("p", where[0] === where[1] ? where[0] : where.join(" → "))) : null];
+    return [part("From and to", h("p.refs", named(target.from), "→", named(target.to))), where.some((one) => one !== "—") ? part("Runs in", h("p", where[0] === where[1] ? where[0] : where.join(" → "))) : null];
   }
   const held = statesDrawn().filter((state) => inBox(state.node, target.id));
   const wrote = statesDrawn().filter((state) => state.writers.some((one) => one.box && inBox(one.box, target.id)));
   const ties = tiesOf(target.id);
-  return [part("共有状態", held.length ? h("p.refs", held.map(aState)) : null), part("書き込み先", wrote.length ? h("p.refs", wrote.map(aState)) : null), part("接続", ties.length ? h("p.refs", ties.map(named)) : null)];
+  return [part("Shared state", held.length ? h("p.refs", held.map(aState)) : null), part("Writes to", wrote.length ? h("p.refs", wrote.map(aState)) : null), part("Connections", ties.length ? h("p.refs", ties.map(named)) : null)];
 }
 
 // What was found at the box `id` or inside it, class by class under what
@@ -178,7 +178,7 @@ function found(id) {
     const rows = all.filter((x) => x.class === of);
     if (!rows.length) return null;
     const on = (x) => x.nodes.filter((at) => at !== id).map(named);
-    return h(`section.part.finds.c-${of}`, h("h3", h("b", label), " ", h("small", `${rows.length} 件`)), h("p.fd-s", says), rows.map((x) => rowOf(x, on(x))));
+    return h(`section.part.finds.c-${of}`, h("h3", h("b", label), " ", h("small", rows.length)), h("p.fd-s", says), rows.map((x) => rowOf(x, on(x))));
   });
 }
 
@@ -188,7 +188,7 @@ function head(target, close) {
   const where = id && placeOf(id);
   return h(
     "div.hd",
-    h("div.ttl", id ? iconOf(id) : null, h("b", name), id ? null : h("span.tag", target.kind === "state" ? "共有状態" : "接続"), where ? h("span.tag", placesDrawn().find((one) => one.id === where)?.name) : null, h("span.grow"), h("button.close", { "aria-label": "詳細を閉じる", onclick: close }, "×")),
+    h("div.ttl", id ? iconOf(id) : null, h("b", name), id ? null : h("span.tag", target.kind === "state" ? "Shared state" : "Connection"), where ? h("span.tag", placesDrawn().find((one) => one.id === where)?.name) : null, h("span.grow"), h("button.close", { "aria-label": "Close details", onclick: close }, "×")),
     id && node(id).says ? h("p.doc", node(id).says) : null,
     id ? ownedBy(node(id)).map((path) => h("p.k.where", path)) : null,
   );
@@ -214,11 +214,11 @@ export function draw(target, x, all, { open, close }) {
       x ? null : here,
       summed ? sums(x, counted, box) : null,
       mine && !box ? rested(x, mine.at) : null,
-      mine ? of(mine) : x ? h("p.dim", "この契約には関わりません") : null,
-      mine && box ? fold(`rested-${keyOf(target)}`, [h("b", "前提・設定"), h("small", `${mine.at.settings.length} 件`)], mine.at.settings.map((one) => settingRow(x, one))) : null,
-      rest.length ? fold(`rest-${keyOf(target)}`, [h("b", "この契約に関わらない構成要素"), h("small", `${rest.length} 件`)], h("p.refs", rest.map(named))) : null,
-      others.length ? (x ? fold(`others-${keyOf(target)}`, [h("b", "ほかの契約"), h("small", `${others.length} 件`)], others.map(of)) : others.map(of)) : x ? null : h("p.dim", "契約なし"),
-      target.kind === "node" && !x && !there.length ? part(box ? "構成要素" : "型", partsOf(target.id).length ? h("p.refs", partsOf(target.id).map(named)) : null) : null,
+      mine ? of(mine) : x ? h("p.dim", "No part in this contract") : null,
+      mine && box ? fold(`rested-${keyOf(target)}`, [h("b", "Settings"), h("small", mine.at.settings.length)], mine.at.settings.map((one) => settingRow(x, one))) : null,
+      rest.length ? fold(`rest-${keyOf(target)}`, [h("b", "Components with no part in this contract"), h("small", rest.length)], h("p.refs", rest.map(named))) : null,
+      others.length ? (x ? fold(`others-${keyOf(target)}`, [h("b", "Other contracts"), h("small", others.length)], others.map(of)) : others.map(of)) : x ? null : h("p.dim", "No contracts"),
+      target.kind === "node" && !x && !there.length ? part(box ? "Components" : "Types", partsOf(target.id).length ? h("p.refs", partsOf(target.id).map(named)) : null) : null,
       x ? here : null,
       tied(target),
     ),

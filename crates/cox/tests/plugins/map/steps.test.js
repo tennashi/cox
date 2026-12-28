@@ -25,7 +25,7 @@ test("names are the same as written, or by the name alone where one says no modu
 });
 
 test("a step is a way of breaking where the contract names one for it, or one lists its action or what it calls", () => {
-  assert.deepEqual(faultsOf(MODEL).map((one) => [one.key, one.part, one.kind]), [["drop", "oes-printers", "boundary"], ["dup", "oes-printers", "boundary"], ["相手の長期停止", "oes-printers", "boundary"], ["restart", "oes", "actor"]]);
+  assert.deepEqual(faultsOf(MODEL).map((one) => [one.key, one.part, one.kind]), [["drop", "oes-printers", "boundary"], ["dup", "oes-printers", "boundary"], ["The other side down for long", "oes-printers", "boundary"], ["restart", "oes", "actor"]]);
   assert.equal(faultOf(MODEL, { action: "dropOutbound" }).key, "drop", "named by the contract");
   assert.equal(faultOf(MODEL, { action: "dupOutbound" }).key, "dup", "listed bare");
   assert.equal(faultOf(MODEL, { action: "loseReply" }, ["AsyncBoundary::dropInbound"]).key, "drop", "listed with its module, among what is called");

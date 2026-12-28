@@ -227,7 +227,7 @@ export function drawn(laid, lit = null) {
   });
   return s(
     "svg",
-    { class: "fsm-svg", viewBox: `${laid.x0 ?? 0} 0 ${laid.wide} ${laid.high}`, role: "img", "aria-label": "状態遷移図" },
+    { class: "fsm-svg", viewBox: `${laid.x0 ?? 0} 0 ${laid.wide} ${laid.high}`, role: "img", "aria-label": "State transitions" },
     s("defs", {}, s("marker", { id: "fsm-head", viewBox: "0 0 8 8", refX: 7, refY: 4, markerWidth: 6, markerHeight: 6, orient: "auto" }, s("path", { d: "M0 .8L7.5 4L0 7.2z", fill: "context-stroke" }))),
     edges,
     nodes,

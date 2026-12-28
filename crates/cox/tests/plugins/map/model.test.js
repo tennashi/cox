@@ -8,7 +8,7 @@ const EARLIER = { result: "survived", current: false };
 
 test("a mutation with no evidence has no record, and was not run", () => {
   // coxd leaves `records` out where it has none, as with no evidence.json.
-  const bare = { id: "drop-dedup", breaks: "重複検査を外す", protects: [{ id: "no-duplicate" }], fail: [], run: false };
+  const bare = { id: "drop-dedup", breaks: "Take out the duplicate check", protects: [{ id: "no-duplicate" }], fail: [], run: false };
   assert.equal(recordOf(bare), null);
   assert.equal(resultOf(bare), "not_run");
   assert.equal(recordOf({ ...bare, records: [] }), null);

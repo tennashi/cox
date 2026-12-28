@@ -16,7 +16,7 @@ import { missedOf, talliedOf } from "./scenes.js";
 import { change, now, toScene } from "./state.js";
 import { countedOf } from "./switches.js";
 import { endingOf } from "./walk.js";
-import { ORIGIN, caughtOf, endedOf, foundOf, groupedOf, statesOf, statusOf } from "./words.js";
+import { ORIGIN, caughtOf, counted, endedOf, foundOf, groupedOf, statesOf, statusOf } from "./words.js";
 
 function head(x, close) {
   const { model, contract, pattern } = x;
@@ -24,11 +24,11 @@ function head(x, close) {
   return h(
     "section.head",
     // On a narrow page the tabs, with their own, are far below.
-    h("div.headline", h("h1", x.title), h("button.close", { "aria-label": "契約を閉じる", onclick: close }, "×")),
+    h("div.headline", h("h1", x.title), h("button.close", { "aria-label": "Close the contract", onclick: close }, "×")),
     x.modelled ? h("p.origin", h("span.kindm", ORIGIN[model.kind] ?? model.kind), h("code", model.name), model.pattern && model.pattern !== model.name ? h("span.tag", model.pattern) : null) : null,
     h("p.meta", pattern ? h("span", h("b", ...said(x, pattern.subject.says)), " ", h("code", pattern.subject.id)) : null, h("code", x.file), pattern?.checked ? h(`span${pattern.checked.stale ? ".warnp" : ""}`, pattern.checked.says) : null),
     contract.about || pattern || seen
-      ? row("about", ["概要"], contract.about ? h("p", ...coded(contract.about)) : null, pattern ? h("p", ...said(x, pattern.subject.note)) : null, seen)
+      ? row("about", ["About"], contract.about ? h("p", ...coded(contract.about)) : null, pattern ? h("p", ...said(x, pattern.subject.note)) : null, seen)
       : null,
   );
 }
@@ -44,13 +44,13 @@ function numbers(x) {
     "section.stand",
     h(
       "div.numbers",
-      { role: "group", "aria-label": "性質の件数" },
-      number("bad", all.filter(({ status }) => status === "broken").length, "違反"),
-      number("ok", all.filter(({ status }) => status === "verified").length, "成立"),
-      number("part", all.filter(unrun).length, "未実行"),
-      stale ? number("part", stale, "要再実行") : null,
+      { role: "group", "aria-label": "Properties counted" },
+      number("bad", all.filter(({ status }) => status === "broken").length, "Broken"),
+      number("ok", all.filter(({ status }) => status === "verified").length, "Holds"),
+      number("part", all.filter(unrun).length, "Not run"),
+      stale ? number("part", stale, "Run again") : null,
     ),
-    off.length ? h("p.offnote", h("b", "△ モデルと不一致"), off.map(({ property, scene }) => h("button.link", { onclick: () => toScene(property, scene) }, scene.name))) : null,
+    off.length ? h("p.offnote", h("b", "△ Differs from the model"), off.map(({ property, scene }) => h("button.link", { onclick: () => toScene(property, scene) }, scene.name))) : null,
   );
 }
 
@@ -69,21 +69,21 @@ function tally(x, property) {
   const found = talliedOf(scenes);
   // The main module has no button of its own to say so.
   const missed = missedOf(main);
-  const short = missed.length ? `${scenes.length ? `${x.model.main} で` : ""}未到達 ${missed.join("、")}` : null;
-  const words = [bad && `違反 ${bad} / ${scenarios.length}`, unrun && `未実行 ${unrun} / ${scenarios.length}`, found.words, short].filter(Boolean).join(" · ");
+  const short = missed.length ? `Not reached${scenes.length ? ` in ${x.model.main}` : ""}: ${missed.join(", ")}` : null;
+  const words = [bad && `Broken ${bad} / ${scenarios.length}`, unrun && `Not run ${unrun} / ${scenarios.length}`, found.words, short].filter(Boolean).join(" · ");
   const off = countedOf(property, x.model.switches);
   // Of what TLC searched: how the run that breaks it ends, in place of
   // the bare word that it breaks, and how many states there were.
   const ended = main?.is === "breaks" ? endedOf(endingOf(main)) : null;
   const tone = bad || found.over || ended ? ".over" : found.short || short ? ".short" : "";
-  const stands = words || (scenarios.length ? `${scenarios.length} 件` : scenes.length ? `${scenes.length} 場面` : (ended ?? statusOf(status).word));
+  const stands = words || (scenarios.length ? counted(scenarios.length, "scenario") : scenes.length ? counted(scenes.length, "scene") : (ended ?? statusOf(status).word));
   return h(`span.tally${tone}`, [stands, words || scenarios.length || scenes.length ? ended : null, off.words, statesOf(main)].filter(Boolean).join(" · "));
 }
 
 function guard(x, property) {
   const all = x.mutations.filter((one) => against(one, property));
   const caught = all.filter((one) => resultOf(one) === "killed").length;
-  return h("p.guard", h("b", "検知確認"), all.length ? glyph(caught === all.length ? caughtOf("killed") : caughtOf(all.some((one) => resultOf(one) === "survived") ? "survived" : "not_run"), `${caughtOf("killed").word} ${caught} / ${all.length}`) : h("span.dim", "未実施"));
+  return h("p.guard", h("b", "Mutations"), all.length ? glyph(caught === all.length ? caughtOf("killed") : caughtOf(all.some((one) => resultOf(one) === "survived") ? "survived" : "not_run"), `${caughtOf("killed").word} ${caught} / ${all.length}`) : h("span.dim", "Not tried"));
 }
 
 // Whether the model is read by its objects in a tab of their own: one
@@ -139,7 +139,7 @@ function card(x, property, { press: pressed, gap }) {
       ? h(
           "div.inner",
           property.vars?.length ? h("p.refs", settings(x, property.vars)) : null,
-          found ? h("p.guard", h("b", "モデル検査"), glyph(foundOf(found)), found.tried ? h("span.dim", found.tried) : null) : null,
+          found ? h("p.guard", h("b", "Model check"), glyph(foundOf(found)), found.tried ? h("span.dim", found.tried) : null) : null,
           guard(x, property),
           robust(x, property, gap),
         )
@@ -155,7 +155,7 @@ export const draw = (x, { press, gap, close }) => [
   numbers(x),
   h(
     "section",
-    h("h3", "守りたい性質", h("small", `${x.properties.length} 件`)),
+    h("h3", "Properties to keep", h("small", x.properties.length)),
     groupedOf(x.properties).map(({ kind, title, properties }) => [title ? h("h4.kindh", { "data-kind": kind }, title) : null, h("div.props", properties.map((property) => card(x, property, { press, gap })))]),
   ),
 ];

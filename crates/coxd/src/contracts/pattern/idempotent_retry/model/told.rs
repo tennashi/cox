@@ -1,6 +1,5 @@
 //! What a page tells of a question to the model: what was asked of which
-//! specification, how far it was tried, and what the specification can do,
-//! in Japanese but for the specification's own names.
+//! specification, how far it was tried, and what the specification can do.
 //! What it tells of the specification's own text is found in it by name.
 
 use serde::Serialize;
@@ -65,27 +64,27 @@ pub struct Variable {
 const VARIABLES: [Variable; 6] = [
     Variable {
         id: "clients",
-        says: "intent ごとのクライアントの状態（未送信・応答待ち・タイムアウト・応答済み）",
+        says: "Each intent's client state (not sent, waiting, timed out, answered)",
     },
     Variable {
         id: "network",
-        says: "送信中のリクエストと応答",
+        says: "The requests and answers on their way",
     },
     Variable {
         id: "kept",
-        says: "保持した応答（どの intent のものか、いつ保持したか、配達済みか）",
+        says: "The answers kept (of which intent, kept when, delivered or not)",
     },
     Variable {
         id: "made",
-        says: "intent ごとの実行回数",
+        says: "How often the work was done for each intent",
     },
     Variable {
         id: "counts",
-        says: "書き込んだ件数（最初の書き込みと、残りの書き込み）",
+        says: "How many were written (the first write, and the rest)",
     },
     Variable {
         id: "clock",
-        says: "時刻（ミリ秒）",
+        says: "The time, in milliseconds",
     },
 ];
 
@@ -110,7 +109,7 @@ impl Search<'_> {
             Model::NotRun => return Modelled::NotRun { says: None },
             Model::Old { .. } => {
                 return Modelled::NotRun {
-                    says: Some("契約の変更後は未実行"),
+                    says: Some("Not run since the contract changed"),
                 };
             }
             Model::Holds { .. } => false,
@@ -120,26 +119,26 @@ impl Search<'_> {
         let resends = self.resends();
         let facts = [
             (
-                "試行",
+                "Runs",
                 if broke {
-                    format!("最大 {} 回。違反が見つかった時点で終了", grouped(RUNS))
+                    format!("Up to {}, ended at the first break", grouped(RUNS))
                 } else {
-                    format!("{} 回", grouped(RUNS))
+                    grouped(RUNS)
                 },
             ),
             (
-                "1 回の長さ",
-                format!("最大 {STEPS} 手順。再送は最大 {resends} 回"),
+                "Length of a run",
+                format!("Up to {STEPS} steps, with up to {resends} resends"),
             ),
-            ("契約の設定", format!("`{}`", self.switches())),
+            ("Contract's switches", format!("`{}`", self.switches())),
         ];
         let (result, tone) = if broke {
-            ("違反あり", Tone::Bad)
+            ("Breaks", Tone::Bad)
         } else {
-            ("違反なし", Tone::Ok)
+            ("No break", Tone::Ok)
         };
         Modelled::Ran(Box::new(Searched {
-            says: format!("ランダムに最大 {} 回試行", grouped(RUNS)),
+            says: format!("Up to {} random runs", grouped(RUNS)),
             result,
             tone,
             invariant: defined(self.sought()),
@@ -157,34 +156,38 @@ impl Search<'_> {
         let mut all = vec![action(
             SEND,
             match self.second {
-                "never" => "最初のリクエストを送る",
-                _ => "2 つの intent が、それぞれ最初のリクエストを送る",
+                "never" => "The first request is sent",
+                _ => "Two intents each send their first request",
             },
             self.scenario.is_some() && self.second != "never",
         )];
         if self.resends() > 0 {
-            all.push(action("resend", "タイムアウト後に再送する", false));
+            all.push(action(
+                "resend",
+                "The request is sent again after a timeout",
+                false,
+            ));
         }
         let late = Fault::RequestLate.word();
         all.push(action(
             GIVE_UP,
             if self.faults.contains(&late) {
-                "リクエストが届く前でも、クライアントがタイムアウトする"
+                "The client times out, even before the request arrives"
             } else {
-                "クライアントがタイムアウトする"
+                "The client times out"
             },
             sought(late),
         ));
         all.push(action(
             "handle",
-            "サーバーが実行するか、保持した応答を返す",
+            "The server does the work, or gives an answer it kept",
             false,
         ));
         if !self.same_tx {
-            let stops = "サーバーが書き込みの途中で止まる";
+            let stops = "The server stops between its writes";
             all.push(action("stop", stops, false));
         }
-        all.push(action("readAnswer", "クライアントが応答を受け取る", false));
+        all.push(action("readAnswer", "The client reads the answer", false));
         for (fault, id) in FAULTS {
             let word = fault.word();
             if !self.faults.contains(&word) {
@@ -193,14 +196,14 @@ impl Search<'_> {
             // The two ways to lose an answer are one action there.
             match all.last_mut().filter(|last| last.id == id) {
                 Some(last) => {
-                    last.says = "応答が消える（サーバーが切断を検知する場合と、しない場合）";
+                    last.says = "The answer is lost (the server sees the disconnect, or not)";
                     last.this |= sought(word);
                 }
                 None => all.push(action(id, fault.says(), sought(word))),
             }
         }
         if self.faults.contains(&RESEND_LATE) {
-            let says = "応答を探す期間を過ぎてから再送する";
+            let says = "The request is sent again once answers are no longer looked for";
             all.push(action(RESENDS_LATE, says, sought(RESEND_LATE)));
         }
         all

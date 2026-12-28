@@ -19,7 +19,6 @@ use serde::Serialize;
 use super::quint::{Def, Is, Kind, Spec, Word, words};
 use super::said::{Kept, Moves, Said, Stands, StateDecl};
 use super::typed::Declared;
-use crate::contracts::japanese::Phrase;
 
 /// How far a type that names another, and a `val` that names another,
 /// are followed.
@@ -137,14 +136,9 @@ pub struct Cards {
 
 impl Cards {
     /// What is wrong with the states the model of `file` names.
-    pub fn problems(&self, file: &str) -> Vec<Phrase> {
+    pub fn problems(&self, file: &str) -> Vec<String> {
         let said = self.missing.iter().map(|(part, var)| {
-            Phrase::new(
-                format!(
-                    "{file} has no variable `{var}`, which the model says is a state of {part}"
-                ),
-                format!("{file} に、{part} の状態とされる変数 `{var}` がない"),
-            )
+            format!("{file} has no variable `{var}`, which the model says is a state of {part}")
         });
         said.collect()
     }

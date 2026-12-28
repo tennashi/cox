@@ -373,7 +373,7 @@ struct Broke<'v> {
 /// breaks it in another.
 pub(super) fn vals_by(of: &OfModel, simulates: &Simulates<'_>) -> Result<Vec<Looked>, Refused> {
     let file = &of.said.file;
-    let files = of.files.as_ref().map_err(|why| not_tried(why.en.clone()))?;
+    let files = of.files.as_ref().map_err(|why| not_tried(why.clone()))?;
     let vals = named_vals(of)?;
     // The simulator follows runs of some length: none of them breaks
     // what is to come to be.
@@ -544,7 +544,7 @@ pub(super) fn every_state(of: &OfModel) -> bool {
 /// one after another.
 pub(super) fn vals_by_tlc(of: &OfModel, checks: &tlc::Checks<'_>) -> Result<Vec<Looked>, Refused> {
     let file = &of.said.file;
-    let files = of.files.as_ref().map_err(|why| not_tried(why.en.clone()))?;
+    let files = of.files.as_ref().map_err(|why| not_tried(why.clone()))?;
     let vals = named_vals(of)?;
     let temporal = model_temporal_of(&of.said, &files.all);
     let modules = of.said.modules();
@@ -1604,7 +1604,7 @@ impl fmt::Display for OfVals {
                     writeln!(f, "{}", in_steps(ran))?;
                     walked(f, ran, "    ")?;
                 } else {
-                    writeln!(f, "no break found in {}", ran.sought().en)?;
+                    writeln!(f, "no break found in {}", ran.sought())?;
                 }
                 self.reached(f, property)?;
             }
@@ -1734,7 +1734,7 @@ impl OfVals {
                          {}: nothing shows there what the property speaks of. It is a warning, \
                          and no break.",
                         property.named(),
-                        ran.sought().en
+                        ran.sought()
                     )?;
                     continue;
                 }
@@ -1749,7 +1749,7 @@ impl OfVals {
                      only because what it speaks of never happens. It is a warning, and no \
                      break.",
                     property.named(),
-                    ran.sought().en
+                    ran.sought()
                 )?;
             }
         }
@@ -1846,7 +1846,7 @@ impl OfVals {
                 "warning: no property breaks with {} off{within}, in {}: it may guard nothing \
                  that a property says. It is a warning, and no break.",
                 switch.name,
-                ran.sought().en
+                ran.sought()
             )?;
         }
         Ok(())
@@ -1883,11 +1883,7 @@ impl OfVals {
             let (broke, held): (Vec<_>, Vec<_>) = ran.partition(|(_, ran)| ran.breaks);
             write!(f, "  {:width$}  ", property.named())?;
             if let Some((_, ran)) = held.first().filter(|_| broke.is_empty()) {
-                writeln!(
-                    f,
-                    "no break found in {all} modules, each {}",
-                    ran.sought().en
-                )?;
+                writeln!(f, "no break found in {all} modules, each {}", ran.sought())?;
             } else {
                 let names = broke
                     .iter()

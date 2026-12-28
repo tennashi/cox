@@ -63,7 +63,7 @@ export function fields(type, used = []) {
     "div.fields",
     type.fields.map((field) => {
       const on = used.includes(field.name);
-      return h(`div.field${on ? ".used" : ""}`, h("span.dot", { title: on ? "この式が読む" : null }, on ? "●" : ""), h("code", field.name), h("code.dim", field.is));
+      return h(`div.field${on ? ".used" : ""}`, h("span.dot", { title: on ? "This expression reads it" : null }, on ? "●" : ""), h("code", field.name), h("code.dim", field.is));
     }),
   );
 }
@@ -104,12 +104,12 @@ export function card(x, about) {
   const object = objectAbout(x, about);
   const said = object && objectOf(x, object.name);
   return [
-    h("header", h("span.tag", namedOf(about.kind)), said ? h("span", h("b", said.says ?? said.name), " ", h("code.dim", said.name)) : null, h("span.hint", "クリックで定義へ")),
+    h("header", h("span.tag", namedOf(about.kind)), said ? h("span", h("b", said.says ?? said.name), " ", h("code.dim", said.name)) : null, h("span.hint", "Click for the definition")),
     ...(ABOUT[about.kind] ?? defined)(x, about).flat(9).filter(Boolean),
   ];
 }
 
-const WHAT = { param: "仮引数", contract: "契約の補助定義", binding: "モデルでの実体", fairness: "フェアネス前提", overview: "契約" };
+const WHAT = { param: "Parameter", contract: "Helper of the contract", binding: "What it is in the model", fairness: "Fairness assumed", overview: "Contract" };
 const where = (lines) => (lines.length ? h("div.pt-where", lines.map((line) => [h("b", line.left), h("i", line.sign), h("span", line.right)])) : null);
 const definition = (head, says, body, place) => h("div.pt-def", h("p.cline", h("code", head)), says ? h("p", ...coded(says)) : null, body ? h("pre.cbody", body) : null, place ? h("small.pt-at", place) : null);
 const termed = (term) => definition(h("b", term.head), term.says, term.body, placeOf(term));
@@ -121,7 +121,7 @@ const TOLD = {
     h("header", h("span.tag", WHAT.overview), h("code", h("b", of)), h("code.dim", place)),
     where(lines),
     definition([applied.val ? [h("b", `${applied.keyword} ${applied.val}`), " = "] : null, applied.text], null, null, applied.place),
-    fairness.length ? h("p.pt-at", `前提: ${fairness.join("、")}`) : null,
+    fairness.length ? h("p.pt-at", `Assuming: ${fairness.join(", ")}`) : null,
   ],
 };
 

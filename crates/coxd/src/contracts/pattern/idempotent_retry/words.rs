@@ -1,17 +1,15 @@
 //! How the pattern's sentences say a count, a list and which send it
-//! is. An agent is told plain English, and the page Japanese
-//! ([`crate::contracts::japanese`]).
+//! is.
 
 use super::declared::{Declared, Effect};
 use crate::contracts::contract::{millis, span};
-use crate::contracts::japanese::{self, Phrase};
 
 /// What the pattern's sentences say of one contract.
 pub(super) struct Words<'d> {
     pub client: &'d str,
     pub server: &'d str,
     /// How long the server looks back, as `30 s`.
-    pub window: Phrase,
+    pub window: String,
 }
 
 impl<'d> Words<'d> {
@@ -21,21 +19,20 @@ impl<'d> Words<'d> {
         Self {
             client: &world.client.party.name,
             server: &world.server.party.name,
-            window: Phrase::new(span(window), japanese::length(window)),
+            window: span(window),
         }
     }
 }
 
 impl Effect {
     /// `count` of it, as `1 order` or `2 kitchen slips`.
-    pub fn counted(&self, count: u32) -> Phrase {
+    pub fn counted(&self, count: u32) -> String {
         let name = self.named();
-        let en = if count == 1 {
+        if count == 1 {
             format!("1 {name}")
         } else {
             format!("{count} {}", plural(&name))
-        };
-        Phrase::new(en, japanese::counted(&self.name, count))
+        }
     }
 
     /// Its name within a sentence, as `order`.
@@ -59,7 +56,7 @@ fn in_a_sentence(name: &str) -> String {
 
 /// More than one of `name`, if it ends as an English word does, else
 /// `name`.
-fn plural(name: &str) -> String {
+pub(super) fn plural(name: &str) -> String {
     let ends = |with: &[&str]| with.iter().any(|end| name.ends_with(end));
     if !name.ends_with(|last: char| last.is_ascii_lowercase()) {
         name.to_owned()
@@ -70,13 +67,6 @@ fn plural(name: &str) -> String {
     } else {
         format!("{name}s")
     }
-}
-
-/// The counts of several effects, as `1 order and 1 kitchen slip`.
-pub(super) fn counts(all: impl IntoIterator<Item = Phrase>) -> Phrase {
-    let (en, ja): (Vec<String>, Vec<String>) =
-        all.into_iter().map(|count| (count.en, count.ja)).unzip();
-    Phrase::new(listed(en), ja.join("・"))
 }
 
 /// `items` as `a`, `a and b` or `a, b and c`.
@@ -123,7 +113,11 @@ mod tests {
             ("Key", "1 key", "2 keys"),
             ("Push", "1 push", "2 pushes"),
             ("SMS", "1 SMS", "2 SMS"),
-            ("注文", "1 注文", "2 注文"),
+            (
+                "\u{6ce8}\u{6587}",
+                "1 \u{6ce8}\u{6587}",
+                "2 \u{6ce8}\u{6587}",
+            ),
         ] {
             assert_eq!(format!("1 {}", in_a_sentence(name)), one);
             assert_eq!(format!("2 {}", plural(&in_a_sentence(name))), many);

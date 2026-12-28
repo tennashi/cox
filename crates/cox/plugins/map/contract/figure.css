@@ -2,9 +2,8 @@
    page and with a trace. The colors are those of the page it is
    in. */
 
-/* What either page shows of a pattern's contract is often Japanese. Its
-   fonts come last, after that of the pages' marks, which they have of
-   their own too. */
+/* A contract may be written in Japanese. Its fonts come last, after
+   that of the pages' marks, which they have of their own too. */
 .patterned {
   --sans: -apple-system, "Segoe UI", "Noto Sans", "Helvetica Neue", Arial, "Zapf Dingbats", "Hiragino Sans", "Noto Sans JP", "Noto Sans CJK JP", sans-serif;
   --mono: ui-monospace, Menlo, "DejaVu Sans Mono", "Zapf Dingbats", "Hiragino Sans", "Noto Sans Mono CJK JP", monospace;

@@ -7,7 +7,6 @@
 use super::declared::{Declared, Fault, Keeps, Var, World};
 use super::words::Words;
 use crate::contracts::contract::{millis, span};
-use crate::contracts::japanese::{amid, length, named};
 
 /// How long after the first send the same thing is asked for again, and
 /// how long after it another terminal asks for it, unless the server
@@ -250,24 +249,24 @@ impl Scenario {
     fn after(self, declared: &Declared) -> String {
         let plays = self.plays(&declared.world);
         let last = plays.first().and_then(|play| play.sends.last()?.at);
-        length(millis(last.unwrap_or_default()))
+        span(millis(last.unwrap_or_default()))
     }
 
     /// It in a few words, as the page names it.
     pub fn short(self, declared: &Declared) -> String {
         match self {
-            Self::Normal => "正常系".to_owned(),
-            Self::RequestLost => "リクエスト喪失".to_owned(),
-            Self::AnswerLostClosed => "切断検知".to_owned(),
-            Self::AnswerLostSilent => "サイレント切断".to_owned(),
-            Self::RequestLate => "リクエスト遅延".to_owned(),
-            Self::RequestTwice => "リクエスト重複".to_owned(),
+            Self::Normal => "Normal".to_owned(),
+            Self::RequestLost => "Request lost".to_owned(),
+            Self::AnswerLostClosed => "Disconnect seen".to_owned(),
+            Self::AnswerLostSilent => "Silent disconnect".to_owned(),
+            Self::RequestLate => "Request late".to_owned(),
+            Self::RequestTwice => "Request twice".to_owned(),
             Self::ResendLate if declared.world.resends_past_window() => {
-                format!("{}超の押し直し", Words::of(declared).window.ja)
+                format!("Resend past {}", Words::of(declared).window)
             }
-            Self::ResendLate => format!("{}後の押し直し", self.after(declared)),
-            Self::SameAgain => "意図したもう 1 回".to_owned(),
-            Self::OtherTerminal => "別端末から同じ内容".to_owned(),
+            Self::ResendLate => format!("Resend after {}", self.after(declared)),
+            Self::SameAgain => "Same again on purpose".to_owned(),
+            Self::OtherTerminal => "Same from another terminal".to_owned(),
         }
     }
 
@@ -275,33 +274,31 @@ impl Scenario {
     pub fn tells(self, declared: &Declared) -> String {
         let Words { client, server, .. } = Words::of(declared);
         match self {
-            Self::Normal => "応答がそのまま届く。".to_owned(),
-            Self::RequestLost => {
-                format!("リクエストが{}に届く前に消える。", amid(server))
+            Self::Normal => "The answer arrives as it is.".to_owned(),
+            Self::RequestLost => format!("The request is lost before it reaches {server}."),
+            Self::AnswerLostClosed => {
+                format!("The answer is lost, and {server} sees the disconnect.")
             }
-            Self::AnswerLostClosed => format!("応答が消え、{}が切断を検知する。", named(server)),
-            Self::AnswerLostSilent => format!(
-                "応答が消えるが、{}からは接続が続いているように見える。",
-                named(server)
+            Self::AnswerLostSilent => {
+                format!("The answer is lost, but the connection still looks open to {server}.")
+            }
+            Self::RequestLate => format!("The request is handled after {client} timed out."),
+            Self::RequestTwice => "The same request arrives twice.".to_owned(),
+            Self::ResendLate => format!(
+                "The answer is lost, and the request is sent again after {}.",
+                self.after(declared)
             ),
-            Self::RequestLate => {
-                format!(
-                    "{}のタイムアウト後に、リクエストが処理される。",
-                    named(client)
-                )
-            }
-            Self::RequestTwice => "同じリクエストが 2 回届く。".to_owned(),
-            Self::ResendLate => format!("応答が消え、{}後に押し直す。", self.after(declared)),
             Self::SameAgain => format!(
-                "応答が届き、{}後に同じ内容を意図してもう 1 回送る。",
+                "The answer arrives, and the same is sent once more on purpose after {}.",
                 self.after(declared)
             ),
             Self::OtherTerminal if declared.world.lists(Fault::AnswerLostClosed) => format!(
-                "1 台目の応答が消え、{}後に別の端末が同じ内容を送る。",
+                "The first terminal's answer is lost, and another terminal sends the same after \
+                 {}.",
                 self.after(declared)
             ),
             Self::OtherTerminal => format!(
-                "1 台目に応答が届き、{}後に別の端末が同じ内容を送る。",
+                "The first terminal gets its answer, and another terminal sends the same after {}.",
                 self.after(declared)
             ),
         }
@@ -311,16 +308,19 @@ impl Scenario {
     /// tells it.
     pub fn injected(self, declared: &Declared) -> String {
         match self {
-            Self::Normal => "障害なし".to_owned(),
-            Self::RequestLost => "リクエストを破棄".to_owned(),
-            Self::AnswerLostClosed => "応答の前に切断".to_owned(),
-            Self::AnswerLostSilent => "接続したまま応答を破棄".to_owned(),
-            Self::RequestLate => "タイムアウトまでリクエストを保留".to_owned(),
-            Self::RequestTwice => "リクエストを 2 回配信".to_owned(),
-            Self::ResendLate => format!("{}後に再送", self.after(declared)),
-            Self::SameAgain => format!("{}後に同じ内容を送信", self.after(declared)),
+            Self::Normal => "No fault".to_owned(),
+            Self::RequestLost => "Drops the request".to_owned(),
+            Self::AnswerLostClosed => "Disconnects before the answer".to_owned(),
+            Self::AnswerLostSilent => "Drops the answer, connection left open".to_owned(),
+            Self::RequestLate => "Holds the request until the timeout".to_owned(),
+            Self::RequestTwice => "Delivers the request twice".to_owned(),
+            Self::ResendLate => format!("Resends after {}", self.after(declared)),
+            Self::SameAgain => format!("Sends the same after {}", self.after(declared)),
             Self::OtherTerminal => {
-                format!("{}後に 2 台目から同じ内容を送信", self.after(declared))
+                format!(
+                    "Sends the same from a second terminal after {}",
+                    self.after(declared)
+                )
             }
         }
     }
@@ -457,45 +457,14 @@ impl Play {
     /// tells it.
     pub fn times(&self) -> &'static str {
         if self.twice {
-            "2 回喪失"
+            "lost twice"
         } else {
-            "1 回喪失"
+            "lost once"
         }
     }
 
-    /// What the helper does to have it happen, as the page tells it: the
-    /// same as [`Self::cause`].
-    pub fn did(&self) -> String {
-        let mut said = Vec::new();
-        // What is done twice is done to the first send and its resend.
-        if let Some(Meets::Fault(fault)) = self.sends.first().map(|send| send.meets) {
-            let of = match (self.twice, self.sends.len()) {
-                (true, _) => "1 回目と 2 回目の送信は、",
-                (false, 1) => "",
-                (false, _) => "1 回目の送信は、",
-            };
-            let injected = match fault {
-                Fault::RequestLost => "サーバーが読む前に中断する",
-                Fault::AnswerLostClosed => "処理の完了後、応答を書き込む前に切断する",
-                Fault::AnswerLostSilent => "応答を破棄し、切断は通知しない",
-                Fault::RequestLate => "タイムアウトの後、再送の直前にサーバーへ渡す",
-                Fault::RequestTwice => "処理が終わった後、もう一度サーバーへ渡す",
-            };
-            said.push(format!("{of}{injected}。"));
-        }
-        let held = self.sends.iter().zip(1..);
-        said.extend(held.filter_map(|(send, n)| {
-            let after = length(millis(send.at?));
-            Some(format!("{n} 回目は、開始から{}後に送る。", amid(&after)))
-        }));
-        if said.is_empty() {
-            "障害は起こさない。".to_owned()
-        } else {
-            said.concat()
-        }
-    }
-
-    /// What the helper does to have it happen, as a run's file says it.
+    /// What the helper does to have it happen, as a run's file says it
+    /// and the page tells it.
     pub fn cause(&self) -> String {
         let each = self.sends.iter().zip(1..).filter_map(|(send, n)| {
             let Meets::Fault(fault) = send.meets else {

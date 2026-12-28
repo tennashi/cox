@@ -292,11 +292,13 @@ impl Fault {
     /// What happens, in a few words, as the page tells it.
     pub fn says(self) -> &'static str {
         match self {
-            Self::RequestLost => "リクエストが届く前に消える",
-            Self::AnswerLostClosed => "応答が消え、サーバーが切断を検知する",
-            Self::AnswerLostSilent => "応答が消えるが、サーバーからは接続が続いているように見える",
-            Self::RequestLate => "クライアントのタイムアウト後に、リクエストが処理される",
-            Self::RequestTwice => "ネットワークがリクエストを複製する",
+            Self::RequestLost => "The request is lost before it arrives",
+            Self::AnswerLostClosed => "The answer is lost, and the server sees the disconnect",
+            Self::AnswerLostSilent => {
+                "The answer is lost, but the connection still looks open to the server"
+            }
+            Self::RequestLate => "The request is handled after the client timed out",
+            Self::RequestTwice => "The network delivers the request twice",
         }
     }
 }
@@ -587,18 +589,18 @@ impl Declared {
     pub fn holds(&self, property: &Property) -> String {
         let of = &self.effects()[property.of];
         match property.keeps {
-            Keeps::AtMostOnce => format!("One intent makes no more than {}", of.counted(1).en),
+            Keeps::AtMostOnce => format!("One intent makes no more than {}", of.counted(1)),
             Keeps::OnceAcknowledged => {
                 format!(
                     "An intent whose answer was read made {} or more",
-                    of.counted(1).en
+                    of.counted(1)
                 )
             }
             Keeps::Matches { per, times } => format!(
                 "For each {} there {} {}",
                 self.effects()[per].named(),
                 if times == 1 { "is" } else { "are" },
-                of.counted(times).en
+                of.counted(times)
             ),
         }
     }

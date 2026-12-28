@@ -98,7 +98,7 @@ function habitRow(habit, armed) {
       learned ? el("span", { class: "learned" }, "Learned") : null,
       habit.text),
     el("div", { class: "foot" },
-      learned ? el("span", { class: "from" }, `From 「${learned.said}」`) : null,
+      learned ? el("span", { class: "from" }, `From "${learned.said}"`) : null,
       el("button", {
         type: "button",
         class: "edit",

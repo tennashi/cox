@@ -231,7 +231,7 @@ fn a_text_is_followed_as_its_file_changes_and_told_once_it_is_gone() {
     let model = model_of(&project, "orders");
     assert_eq!(
         model["problems"],
-        json!(["orders.qnt に、one-order の `oneOrder` がない"])
+        json!(["orders.qnt has no `oneOrder`, which is to say one-order"])
     );
 }
 
@@ -390,11 +390,6 @@ fn a_property_is_told_what_was_found_of_it_in_each_scene() {
              which shows nothing of the code."
         )
     );
-    let page = broken.page.as_ref().unwrap().detail.as_deref().unwrap();
-    assert!(
-        page.starts_with("lost で one-order が破れる（2 手順、receive → receive）。"),
-        "{page}"
-    );
     let mut all = contract.attention.iter();
     assert!(
         all.any(|one| one.says == "orders.qnt was not tried for one-order and told-once."),
@@ -414,9 +409,9 @@ fn a_scene_that_is_no_module_to_run_is_a_problem() {
     assert_eq!(
         model["problems"],
         json!([
-            "orders.qnt に、model.scenes のモジュール `calm` がない",
-            "model.scenes に `calm` が 2 回ある",
-            "model.scenes に main のモジュール `now` がある（main は書かなくても実行する）",
+            "orders.qnt has no module `calm`, which model.scenes lists",
+            "model.scenes lists `calm` twice",
+            "model.scenes lists `now`, the main module, which is run without being listed",
         ])
     );
 }
@@ -443,10 +438,11 @@ fn a_state_to_reach_that_is_no_val_of_its_own_is_a_problem() {
     assert_eq!(
         model_of(&project, "orders")["problems"],
         json!([
-            "model.reaches の `no-such` は model.properties に `val` がない",
-            "orders.qnt に、one-order が到達を確かめる `val isGone` がない",
-            "orders.qnt に、one-order が到達を確かめる `val receive` がない",
-            "model.reaches.one-order の `toldOnce` は model.properties の `val`（到達を確かめる状態は別の `val` で書く）",
+            "model.reaches names `no-such`, which model.properties has no `val` for",
+            "orders.qnt has no `val isGone`, which one-order is to reach",
+            "orders.qnt has no `val receive`, which one-order is to reach",
+            "model.reaches.one-order has `toldOnce`, which model.properties names: a state to reach is \
+             said by a `val` of its own",
         ])
     );
     let invalid = |reaches: Value| {
@@ -479,8 +475,10 @@ fn a_state_listed_for_a_scene_that_is_not_run_is_a_problem() {
     assert_eq!(
         model_of(&project, "orders")["problems"],
         json!([
-            "model.reaches.one-order の `hasOrder` の scene `lost` は model.main でも model.scenes のモジュールでもない",
-            "model.reaches.one-order の `hasOrder` の scene `orders` は model.main でも model.scenes のモジュールでもない",
+            "model.reaches.one-order has `hasOrder` in the scene `lost`, which is neither model.main \
+             nor a module of model.scenes",
+            "model.reaches.one-order has `hasOrder` in the scene `orders`, which is neither \
+             model.main nor a module of model.scenes",
         ])
     );
     let invalid = |reach: Value| {
@@ -694,16 +692,6 @@ fn a_property_that_holds_is_told_the_states_it_speaks_of_that_are_reached() {
              warning, and no break."
         )
     );
-    let page = warned.page.as_ref().unwrap();
-    assert_eq!(
-        page.says,
-        "orders.qnt のモデル検査で未到達: one-order、told-once。"
-    );
-    assert!(
-        (page.detail.as_deref().unwrap())
-            .starts_with("one-order は成立するが `isTold` にどの場面でも届かない。"),
-        "{page:?}"
-    );
     let mut all = contract.attention.iter();
     assert!(
         !all.any(|one| one.says.contains("was not tried")),
@@ -863,10 +851,6 @@ fn a_switch_is_told_by_what_breaks_with_it_off_alone() {
             .unwrap()
             .ends_with("It is a warning, and no break."),
         "{idle:?}"
-    );
-    assert_eq!(
-        idle.page.as_ref().unwrap().says,
-        "`NOOP` を外してもどの性質も破れない。"
     );
     let mut all = drawn.attention.iter();
     assert!(
@@ -1237,7 +1221,7 @@ fn a_model_of_too_many_files_is_refused() {
     project.write("contracts/orders/orders.qnt", &many);
     assert_eq!(
         problems_of(&project),
-        ["モデルのファイルが 64 を超える: m63.qnt は読み込まない"]
+        ["the model is of more than 64 files: m63.qnt is not read"]
     );
 }
 
@@ -1251,13 +1235,15 @@ fn files_that_import_each_other_in_a_circle_are_refused() {
     project.write("contracts/orders/lib/types.qnt", &circle);
     assert_eq!(
         problems_of(&project),
-        ["モデルのファイルの `import` が循環している: orders.qnt → lib/types.qnt → orders.qnt"]
+        [
+            "the files of the model import each other in a circle: orders.qnt → lib/types.qnt → orders.qnt"
+        ]
     );
     let itself = OWN.replace("\"./lib/types\"", "\"../orders/orders\"");
     project.write("contracts/orders/orders.qnt", &itself);
     assert_eq!(
         problems_of(&project),
-        ["モデルのファイルの `import` が循環している: orders.qnt → orders.qnt"]
+        ["the files of the model import each other in a circle: orders.qnt → orders.qnt"]
     );
 }
 
@@ -1273,8 +1259,7 @@ fn an_import_is_read_only_as_a_file_of_the_project() {
         assert_eq!(
             problems_of(&project),
             [format!(
-                "\"{path}\" はプロジェクトの外を指すため読み込まない（orders.qnt が `import` \
-                 している）"
+                "\"{path}\" leads out of the project, so it is not read (orders.qnt imports it)"
             )]
         );
     }
@@ -1285,8 +1270,7 @@ fn an_import_is_read_only_as_a_file_of_the_project() {
     assert_eq!(
         problems_of(&project),
         [format!(
-            "\"{there}\" はプロジェクトの外を指すため読み込まない（orders.qnt が `import` \
-             している）"
+            "\"{there}\" leads out of the project, so it is not read (orders.qnt imports it)"
         )]
     );
     let project = of_several();
@@ -1296,7 +1280,7 @@ fn an_import_is_read_only_as_a_file_of_the_project() {
     );
     assert_eq!(
         problems_of(&project),
-        ["\"lib/..\" はファイルではない（orders.qnt が `import` している）"]
+        ["\"lib/..\" is no file (orders.qnt imports it)"]
     );
 
     // A link to a file of the project is read.
@@ -1307,8 +1291,8 @@ fn an_import_is_read_only_as_a_file_of_the_project() {
     assert_eq!(model_of(&project, "orders")["problems"], json!([]));
 
     // By a link, of the file and of a folder above it.
-    let told = "../shared/retry.qnt はプロジェクトの外を指すため読み込まない（orders.qnt が \
-                `import` している）";
+    let told = "../shared/retry.qnt leads out of the project, so it is not read (orders.qnt \
+                imports it)";
     let project = of_several();
     let retry = project.0.join("contracts/shared/retry.qnt");
     std::fs::remove_file(&retry).unwrap();
@@ -1327,7 +1311,7 @@ fn an_import_that_is_not_there_is_told_with_the_file_that_has_it() {
     std::fs::remove_file(project.0.join("contracts/shared/retry.qnt")).unwrap();
     assert_eq!(
         problems_of(&project),
-        ["../shared/retry.qnt がない（orders.qnt が `import` している）"]
+        ["../shared/retry.qnt is not there (orders.qnt imports it)"]
     );
     // Quint adds `.qnt` to what is written, so a path with it names none.
     let project = of_several();
@@ -1335,7 +1319,7 @@ fn an_import_that_is_not_there_is_told_with_the_file_that_has_it() {
     project.write("contracts/orders/orders.qnt", &with);
     assert_eq!(
         problems_of(&project),
-        ["lib/types.qnt.qnt がない（orders.qnt が `import` している）"]
+        ["lib/types.qnt.qnt is not there (orders.qnt imports it)"]
     );
 }
 
@@ -1348,8 +1332,8 @@ fn what_a_pair_names_that_is_nowhere_is_told() {
     assert_eq!(
         model["problems"],
         json!([
-            "orders.qnt に `Order.none` がない（orders）",
-            "契約にシナリオ `none` がない（orders）"
+            "orders.qnt has no `Order.none`, for orders",
+            "the contract's pattern has no scenario `none`, for orders"
         ])
     );
 }
@@ -1627,11 +1611,7 @@ fn the_format_s_example_is_refused_as_the_format_says() {
         );
         let unpaired = project.drawn("place-order").model.unwrap().unpaired();
         assert_eq!((unpaired.code, unpaired.map), (Vec::new(), Vec::new()));
-        unpaired
-            .spec
-            .into_iter()
-            .map(|one| one.en)
-            .collect::<Vec<_>>()
+        unpaired.spec
     };
     // An object is a type of records, and not the variable that keeps them.
     assert_eq!(
@@ -1782,12 +1762,12 @@ fn a_temporal_property_and_how_its_run_ends_are_told_with_the_actors_and_boundar
     assert_eq!(lands["kind"], "liveness");
     assert_eq!(
         first["found"],
-        json!({ "is": "holds", "tried": "5,403 状態を全探索", "distinct_states": 5403,
+        json!({ "is": "holds", "tried": "all 5403 distinct states", "distinct_states": 5403,
                 "checker": "tlc" })
     );
     assert_eq!(
         lands["found"],
-        json!({ "is": "breaks", "tried": "5,403 状態を全探索", "steps": steps,
+        json!({ "is": "breaks", "tried": "all 5403 distinct states", "steps": steps,
                 "ending": "stuttering", "distinct_states": 5403, "checker": "tlc" })
     );
     // As the contract says them.
@@ -1827,10 +1807,11 @@ fn what_the_structure_names_that_is_not_there_is_a_problem() {
     assert_eq!(
         model["problems"],
         json!([
-            "waits.qnt に、model.actors の ours のモジュール `theirs` がない",
-            "waits.qnt に、境界 wire の壊し方 #1 に対処するアクション `retry` がない",
-            "waits.qnt に、model.actions のアクション `resend` がない",
-            "model.checker が `sim` だが、lands の `lands` は `temporal`（シミュレーターでは破れない。`checker` を省くか `tlc` にする）",
+            "waits.qnt has no module `theirs`, which model.actors says ours is",
+            "waits.qnt has no action `retry`, which the fault #1 of the boundary wire is handled by",
+            "waits.qnt has no action `resend`, which model.actions names",
+            "model.checker is `sim`, and lands is the `temporal` `lands`, which the simulator cannot \
+             break: leave `checker` out, or say `tlc`",
         ])
     );
     assert_eq!(model.get("checker"), None);
@@ -1937,7 +1918,7 @@ fn a_file_in_common_that_does_not_read_and_what_it_leaves_unsaid_are_problems() 
         serde_json::from_value(problems).unwrap()
     };
     let told = problems(&project);
-    assert_eq!(told[0], "../shared/gone.json がない");
+    assert_eq!(told[0], "../shared/gone.json is not there");
     assert!(told[1].starts_with("../../../outside.json "), "{}", told[1]);
     // With no file, the boundary's ends and the printer are nowhere.
     assert!(
@@ -1949,7 +1930,7 @@ fn a_file_in_common_that_does_not_read_and_what_it_leaves_unsaid_are_problems() 
     said["model"]["shared"] = json!(["../shared/broken.json"]);
     project.write("contracts/print-slip/contract.json", &said.to_string());
     assert!(
-        problems(&project)[0].starts_with("../shared/broken.json を読み込めない: "),
+        problems(&project)[0].starts_with("../shared/broken.json does not read: "),
         "{:?}",
         problems(&project)
     );
@@ -1987,15 +1968,15 @@ fn a_state_is_said_by_its_name_alone_or_with_what_a_page_says_of_it() {
         json!({
             "part": "oes", "var": "OesSlip::watching", "name": "watching", "module": "OesSlip",
             "type": "Set[SlipId]", "kind": "set", "role": "volatile",
-            "says": "応答待ちで監視中の伝票（再起動で消失）",
+            "says": "The slips watched while an answer is awaited (lost on a restart)",
             "mutations": [
                 { "op": "startPrint", "tag": "add" },
                 { "op": "onOk", "tag": "remove" },
                 { "op": "onErr", "tag": "remove" },
                 { "op": "onTimeout", "tag": "remove" },
-                { "op": "restart", "tag": "clear", "fault": "処理中の停止・再起動" },
+                { "op": "restart", "tag": "clear", "fault": "Stop and restart while working" },
                 { "op": "recover", "tag": "add" },
-                { "op": "restartAndRequeue", "tag": "clear", "fault": "処理中の停止・再起動" },
+                { "op": "restartAndRequeue", "tag": "clear", "fault": "Stop and restart while working" },
             ],
         })
     );
@@ -2026,7 +2007,7 @@ fn a_state_is_said_by_its_name_alone_or_with_what_a_page_says_of_it() {
     assert_eq!(card("PrinterDevice::paper")["role"], "observed");
     assert_eq!(
         card("AsyncBoundary::inbound")["mutations"][2],
-        json!({ "op": "dropInbound", "tag": "remove", "fault": "欠落（往路 / 復路）" })
+        json!({ "op": "dropInbound", "tag": "remove", "fault": "Lost (outbound / inbound)" })
     );
 }
 
@@ -2093,7 +2074,10 @@ fn a_variable_that_keeps_one_of_several_states_is_the_machine_its_actions_make()
         ]
     );
     // The comment above the action.
-    assert_eq!(jobs["edges"][1]["says"], "紙に出す（不可逆、2 で飽和）");
+    assert_eq!(
+        jobs["edges"][1]["says"],
+        "Puts it on paper (irreversible, counted up to 2)"
+    );
 }
 
 #[test]
@@ -2161,8 +2145,8 @@ fn a_state_that_is_no_variable_of_the_model_is_a_problem() {
     assert_eq!(
         model["problems"],
         json!([
-            "print_slip.qnt に、oes の状態とされる変数 `OesSlip::nowhere` がない",
-            "print_slip.qnt に、oes の状態とされる変数 `OesSlip::alerted` がない",
+            "print_slip.qnt has no variable `OesSlip::nowhere`, which the model says is a state of oes",
+            "print_slip.qnt has no variable `OesSlip::alerted`, which the model says is a state of oes",
         ])
     );
 }

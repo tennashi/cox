@@ -15,25 +15,25 @@ import { change } from "./state.js";
 import { entriesOf as switchesOf } from "./switches.js";
 import { OVERVIEW, formulaOf } from "./terms.js";
 import { countsOf, firstBroken, rowOf, rowsOf, searchedOf, shownOf } from "./verdicts.js";
-import { endedOf, reachedAs } from "./words.js";
+import { counted, endingAs, reachedAs, statesOf } from "./words.js";
 
 const TILES = [
-  ["all", "", "すべて"],
-  ["bad", "bad", "✕ 破綻"],
-  ["ok", "ok", "✓ 成立"],
-  ["rerun", "part", "↻ 要再実行"],
-  ["unrun", "none", "未実行"],
+  ["all", "", "All"],
+  ["bad", "bad", "✕ Broken"],
+  ["ok", "ok", "✓ Holds"],
+  ["rerun", "part", "↻ Run again"],
+  ["unrun", "none", "Not run"],
 ];
 const KINDS = [
-  ["all", "すべて"],
-  ["safety", "安全性"],
-  ["liveness", "活性"],
+  ["all", "All"],
+  ["safety", "Safety"],
+  ["liveness", "Liveness"],
 ];
-const KIND = { safety: "安全性 · always", liveness: "活性 · eventually" };
+const KIND = { safety: "Safety · always", liveness: "Liveness · eventually" };
 const BADGE = {
-  violation: (row) => ["bad", row.kind === "liveness" ? "✗ 活性違反" : "✗ 安全性違反"],
-  stuttering: () => ["part", "⏸ 停止 (Stuttering)"],
-  loop: () => ["loop", "∞ ループ"],
+  violation: (row) => ["bad", row.kind === "liveness" ? "✗ Liveness broken" : "✗ Safety broken"],
+  stuttering: () => ["part", "⏸ Stops (stuttering)"],
+  loop: () => ["loop", "∞ Loop"],
 };
 
 // What the filters show, the row a link led to, and where the table and
@@ -68,27 +68,27 @@ function tiles(rows) {
   return h(
     "div.tiles",
     TILES.filter(([stand]) => stand !== "unrun" || counts.unrun).map(([stand, tone, says]) => h(`button.tile${tone ? `.t-${tone}` : ""}`, { "aria-pressed": String(shown.stand === stand), onclick: () => pick({ stand }) }, says, " ", h("b", counts[stand]))),
-    h("span.levels", { role: "group", "aria-label": "種類" }, KINDS.map(([kind, says]) => h("button", { "aria-pressed": String(shown.kind === kind), onclick: () => pick({ kind }) }, says))),
+    h("span.levels", { role: "group", "aria-label": "Kind" }, KINDS.map(([kind, says]) => h("button", { "aria-pressed": String(shown.kind === kind), onclick: () => pick({ kind }) }, says))),
     h("span.grow"),
-    searched === null ? null : h("span.searched", `最大 ${searched.toLocaleString("ja-JP")} 状態を探索`),
+    searched === null ? null : h("span.searched", `Up to ${searched.toLocaleString("en-US")} states searched`),
   );
 }
 
 function result(row) {
-  if (row.stand === "rerun") return h("span.res.t-part", h("i", "↻"), " 要再実行");
-  if (row.stand === "unrun") return h("span.res.t-none", h("i", "○"), " 未実行");
+  if (row.stand === "rerun") return h("span.res.t-part", h("i", "↻"), " Run again");
+  if (row.stand === "unrun") return h("span.res.t-none", h("i", "○"), " Not run");
   if (row.stand === "ok") {
-    const states = row.found?.checker === "tlc" && Number.isFinite(row.found.distinct_states) ? `${row.found.distinct_states.toLocaleString("ja-JP")} 状態` : null;
-    return h("span.res.t-ok", h("i", "✓"), " 成立", states ? h("small", states) : null, row.short ? h("small.t-part", row.short === "unreached" ? "△ 未到達の状態あり" : "○ 到達確認が未実行") : null);
+    const states = statesOf(row.found);
+    return h("span.res.t-ok", h("i", "✓"), " Holds", states ? h("small", states) : null, row.short ? h("small.t-part", row.short === "unreached" ? "△ Some states not reached" : "○ Reach check not run") : null);
   }
-  if (!row.taken) return h("span.res.t-bad", h("i", "✕"), " 破綻");
+  if (!row.taken) return h("span.res.t-bad", h("i", "✕"), " Broken");
   const on = isOpen(row.id, row.module);
-  const ended = endedOf(row.ending)?.split("・").at(-1);
+  const ended = endingAs(row.ending);
   return h(
     `button.pt-bad${row.ending?.kind === "violation" || !row.ending ? "" : ".is-stop"}`,
     { "aria-pressed": String(on), onclick: () => (on ? shut() : open(row.id, row.module)) },
-    "✕ 破綻",
-    h("small", [`${row.taken} 手`, ended].filter(Boolean).join(" · ")),
+    "✕ Broken",
+    h("small", [counted(row.taken, "step"), ended].filter(Boolean).join(" · ")),
   );
 }
 
@@ -102,7 +102,7 @@ function formula(row) {
   return [
     h("code.pt-formula", said.lead ? [h("b", said.lead), " = "] : null, said.pieces.map((piece) => (piece.key === undefined ? piece.text : token("", piece.key, piece.text)))),
     said.promise || said.fairness.length
-      ? h("p.pt-meta", said.promise ? token(".pt-of", OVERVIEW, said.promise.name, " · ", said.promise.place) : null, said.fairness.length ? h("span.pt-fair", "前提:", said.fairness.map((name) => token(".pt-chip", name, name))) : null)
+      ? h("p.pt-meta", said.promise ? token(".pt-of", OVERVIEW, said.promise.name, " · ", said.promise.place) : null, said.fairness.length ? h("span.pt-fair", "Assuming:", said.fairness.map((name) => token(".pt-chip", name, name))) : null)
       : null,
   ];
 }
@@ -126,9 +126,9 @@ function sound(x) {
   if (!reaches.length && !switched.length) return null;
   const made = fold(
     "sound-all",
-    [h("b", "モデルの健全性チェック"), h("small", [reaches.length && `到達確認 ${reaches.length}`, switched.length && `スイッチ外し ${switched.length}`].filter(Boolean).join(" · "))],
-    reaches.length ? [h("h5", "到達確認"), h("ul.sound-list", reaches)] : null,
-    switched.length ? [h("h5", "スイッチ外し"), h("ul.sound-list", switched)] : null,
+    [h("b", "Model sanity checks"), h("small", [reaches.length && `Reach checks ${reaches.length}`, switched.length && `Switches off ${switched.length}`].filter(Boolean).join(" · "))],
+    reaches.length ? [h("h5", "Reach checks"), h("ul.sound-list", reaches)] : null,
+    switched.length ? [h("h5", "Switches off"), h("ul.sound-list", switched)] : null,
   );
   made.classList.add("sound");
   return made;
@@ -136,24 +136,24 @@ function sound(x) {
 
 function run(x, rows) {
   const at = runOf(x);
-  if (!at) return h(`div.empty-detail${rows.some((row) => row.stand === "bad") ? "" : ".is-ok"}`, rows.some((row) => row.stand === "bad") ? "反例は選択されていません" : "✓ 反例はありません");
+  if (!at) return h(`div.empty-detail${rows.some((row) => row.stand === "bad") ? "" : ".is-ok"}`, rows.some((row) => row.stand === "bad") ? "No counterexample is chosen" : "✓ No counterexamples");
   const { row, laid } = at;
   const last = laid.rows.length - 1;
-  const [tone, badge] = (BADGE[row.ending?.kind] ?? (() => ["bad", "✕ 破綻"]))(row);
+  const [tone, badge] = (BADGE[row.ending?.kind] ?? (() => ["bad", "✕ Broken"]))(row);
   const about = { says: coded(row.property.says), liveness: row.kind === "liveness" };
   return [
     h(
       "div.run-head",
       h("div.rh-title", h(`span.badge.b-${tone}`, badge), h("span", ...coded(row.says))),
-      h("span.sq-legend", h("span", h("i"), "依頼"), h("span", h("i.dash"), "応答"), h("span", h("i.lost"), "✕ 届かない")),
+      h("span.sq-legend", h("span", h("i"), "Request"), h("span", h("i.dash"), "Answer"), h("span", h("i.lost"), "✕ Not delivered")),
       h(
         "span.step-nav",
-        { role: "group", "aria-label": "ステップ送り" },
-        h("button.step-btn", { "data-by": -1, title: "前のステップ", "aria-label": "前のステップ", onclick: () => stepBy(-1, last) }, "◀"),
-        h("span.step-pos", "ステップ送り"),
-        h("button.step-btn", { "data-by": 1, title: "次のステップ", "aria-label": "次のステップ", onclick: () => stepBy(1, last) }, "▶"),
+        { role: "group", "aria-label": "Step through" },
+        h("button.step-btn", { "data-by": -1, title: "Previous step", "aria-label": "Previous step", onclick: () => stepBy(-1, last) }, "◀"),
+        h("span.step-pos", "Step through"),
+        h("button.step-btn", { "data-by": 1, title: "Next step", "aria-label": "Next step", onclick: () => stepBy(1, last) }, "▶"),
       ),
-      h("button.rh-back", { onclick: shut }, "反例を閉じる"),
+      h("button.rh-back", { onclick: shut }, "Close the counterexample"),
     ),
     sequence(laid, `run-${row.key}`, about, { point, pin }),
   ];
@@ -171,7 +171,7 @@ function mark() {
   const rows = detail.querySelectorAll(".lane-row").length;
   const at = detail.querySelector(".step-pos");
   if (!at) return;
-  at.textContent = lit === null ? "ステップ送り" : `Step ${lit} / ${rows - 1}`;
+  at.textContent = lit === null ? "Step through" : `Step ${lit} / ${rows - 1}`;
   at.classList.toggle("is-live", lit !== null);
   detail.querySelector('[data-by="-1"]').disabled = live.pin !== null && live.pin <= 0;
   detail.querySelector('[data-by="1"]').disabled = live.pin !== null && live.pin >= rows - 1;
@@ -200,7 +200,7 @@ export function draw(x) {
   const listed = shownOf(rows, shown);
   table = h(
     "div.pt-wrap",
-    h("table.pt", h("thead", h("tr", h("th", "種類"), h("th", "性質"), h("th", "結果"))), h("tbody", listed.length ? listed.map(line) : h("tr", h("td.pt-empty", { colspan: 3 }, "該当する性質はありません")))),
+    h("table.pt", h("thead", h("tr", h("th", "Kind"), h("th", "Property"), h("th", "Result"))), h("tbody", listed.length ? listed.map(line) : h("tr", h("td.pt-empty", { colspan: 3 }, "No property matches")))),
   );
   detail = h("div.verify-detail", run(x, rows));
   return [x.model.problems?.length ? h("ul.problems", x.model.problems.map((text) => h("li", text))) : null, tiles(rows), table, sound(x), detail];

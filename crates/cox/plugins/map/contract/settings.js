@@ -33,7 +33,7 @@ export function row(x, one) {
           uses.length
             ? h(
                 "div.uses",
-                h("b", "関係する性質・シナリオ"),
+                h("b", "Properties and scenarios it bears on"),
                 uses.map((property) =>
                   h(
                     "p",

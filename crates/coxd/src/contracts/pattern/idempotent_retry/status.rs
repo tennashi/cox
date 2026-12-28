@@ -12,7 +12,7 @@ use super::run::drawn::{Finding, Told, Why};
 use super::run::figure::Figure;
 use super::scenario::{Meets, Play, Scenario, Send};
 use super::words::Words;
-use crate::contracts::japanese::Phrase;
+
 use crate::contracts::trace::Judged;
 
 /// The worst first: what several come to together is the first of them.
@@ -65,12 +65,12 @@ pub struct OfScenario {
     /// What the property counts came to, as `2 orders`.
     pub made: Option<String>,
     /// The same beside what it was to be, as the page tells it:
-    /// `注文 2 件（期待 1 件）`.
+    /// `2 orders (expected 1)`.
     pub against: Option<String>,
     /// Each way to run it that was not run.
     pub missing: Vec<Missing>,
     /// Why it is not verified, when no run says.
-    pub why_not: Option<Phrase>,
+    pub why_not: Option<String>,
     pub because: Option<Why>,
     pub fix: Option<Fix>,
     /// Whether the contract's own rules keep it.
@@ -127,8 +127,8 @@ pub struct OfCode {
     pub trace: String,
     pub title: String,
     pub is: Judged,
-    pub reason: Phrase,
-    pub made: Phrase,
+    pub reason: String,
+    pub made: String,
     /// What it made beside what that was to be, as the page tells it.
     pub against: String,
     /// It did something else than the contract's rules somewhere.
@@ -142,7 +142,7 @@ pub enum Proven {
     Fresh,
     /// What it rests on changed since, or whether it did is not known.
     Stale {
-        why: Phrase,
+        why: String,
         /// The files that changed, where that is why.
         files: Vec<String>,
     },
@@ -261,7 +261,7 @@ struct Shown<'s> {
 struct Seen {
     status: Status,
     missing: Vec<Missing>,
-    why_not: Option<Phrase>,
+    why_not: Option<String>,
 }
 
 impl Default for Seen {
@@ -409,7 +409,7 @@ impl<'s> Of<'s> {
             tells: scenario.tells(self.declared),
             vars: scenario.vars().iter().map(|var| var.key()).collect(),
             status,
-            made: decides.map(|finding| finding.verdict.made.en.clone()),
+            made: decides.map(|finding| finding.verdict.made.clone()),
             against: decides.map(|finding| finding.verdict.against.clone()),
             missing: seen.missing,
             why_not: seen.why_not,
@@ -448,14 +448,9 @@ impl<'s> Of<'s> {
                 });
                 if let Some(run) = of_play.first() {
                     let trace = &run.trace;
-                    seen.why_not = Some(Phrase::new(
-                        format!(
-                            "{trace} holds, and no check of it is in the evidence: run `cox \
-                             --check` on it."
-                        ),
-                        format!(
-                            "{trace} は成立しているが、確認の記録がない。`cox --check` で確認する。"
-                        ),
+                    seen.why_not = Some(format!(
+                        "{trace} holds, and no check of it is in the evidence: run `cox --check` \
+                         on it."
                     ));
                 }
                 Status::NotVerified
@@ -469,15 +464,9 @@ impl<'s> Of<'s> {
             let tried = counted.iter().map(|run| &run.code);
             let tried = tried.clone().find(|run| run.is == Judged::Inconclusive);
             seen.why_not = Some(match tried {
-                Some(run) => {
-                    let of = |reason: &str| format!("{}: {reason}", run.trace);
-                    Phrase::new(of(&run.reason.en), of(&run.reason.ja))
-                }
-                None if none => Phrase::new("No run of the code is of it.", "実コードでは未実行。"),
-                None => Phrase::new(
-                    "Its runs were written by hand, and show nothing of the code.",
-                    "手書きの記録だけでは、実コードの動作は分からない。",
-                ),
+                Some(run) => format!("{}: {}", run.trace, run.reason),
+                None if none => "No run of the code is of it.".to_owned(),
+                None => "Its runs were written by hand, and show nothing of the code.".to_owned(),
             });
         }
         seen
@@ -494,7 +483,7 @@ impl<'s> Of<'s> {
             }
             let run = self.told(&self.property.id, ran, finding);
             let happened = &ran.told.happened;
-            if let Some(row) = others.iter_mut().find(|row| row.name == happened.en) {
+            if let Some(row) = others.iter_mut().find(|row| row.name == *happened) {
                 row.runs.push(run);
                 continue;
             }
@@ -502,11 +491,11 @@ impl<'s> Of<'s> {
             others.push(OfScenario {
                 target: self.property.id.clone(),
                 id: None,
-                name: happened.en.clone(),
-                tells: happened.ja.clone(),
+                name: happened.clone(),
+                tells: ran.told.tells.clone(),
                 vars: Vec::new(),
                 status: Status::Broken,
-                made: Some(finding.verdict.made.en.clone()),
+                made: Some(finding.verdict.made.clone()),
                 against: Some(finding.verdict.against.clone()),
                 missing: Vec::new(),
                 why_not: None,
@@ -539,11 +528,11 @@ impl<'s> Of<'s> {
         Some(OfScenario {
             target: self.property.id.clone(),
             id: None,
-            name: ran.told.happened.en.clone(),
-            tells: ran.told.happened.ja.clone(),
+            name: ran.told.happened.clone(),
+            tells: ran.told.tells.clone(),
             vars: Vec::new(),
             status: Status::Broken,
-            made: Some(finding.verdict.made.en.clone()),
+            made: Some(finding.verdict.made.clone()),
             against: Some(finding.verdict.against.clone()),
             missing: Vec::new(),
             why_not: None,

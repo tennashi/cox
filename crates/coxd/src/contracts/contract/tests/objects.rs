@@ -607,8 +607,7 @@ fn unpaired(edit: impl FnOnce(&mut Value), code: &str) -> (Vec<String>, Vec<Stri
     let project = built(&contract, SPEC);
     project.write("src/kitchen.ts", code);
     let unpaired = project.drawn("kitchen").model.unwrap().unpaired();
-    let en = |all: Vec<Phrase>| all.into_iter().map(|one| one.en).collect();
-    (en(unpaired.code), en(unpaired.spec))
+    (unpaired.code, unpaired.spec)
 }
 
 #[test]

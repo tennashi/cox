@@ -12,7 +12,6 @@ use std::path::Path;
 
 use super::super::grounds;
 use super::super::table::path_wrong;
-use crate::contracts::japanese::Phrase;
 use crate::contracts::refs::Ref;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -856,17 +855,13 @@ impl Said {
     /// does not. What it says itself of an actor, a boundary or an
     /// action stands in place of what a file says of it, and a later
     /// file's in place of an earlier one's.
-    pub fn joined(&self, home: &Path, root: &Path) -> (Self, Vec<Phrase>) {
+    pub fn joined(&self, home: &Path, root: &Path) -> (Self, Vec<String>) {
         let mut problems = Vec::new();
         let files = self.shared.iter().map(|file| {
             let read = grounds::text(&home.join(file), root).map_err(|why| why.says(file));
             let said = read.and_then(|(_, text)| {
-                serde_json::from_str::<Shared>(&text).map_err(|error| {
-                    Phrase::new(
-                        format!("{file} does not read: {error}"),
-                        format!("{file} を読み込めない: {error}"),
-                    )
-                })
+                serde_json::from_str::<Shared>(&text)
+                    .map_err(|error| format!("{file} does not read: {error}"))
             });
             said.unwrap_or_else(|why| {
                 problems.push(why);
@@ -909,7 +904,7 @@ impl Said {
         };
         if !self.shared.is_empty() {
             let wrong = joined.structure_problems().into_iter();
-            problems.extend(wrong.map(|why| Phrase::new(why.clone(), why)));
+            problems.extend(wrong);
         }
         (joined, problems)
     }
@@ -920,7 +915,7 @@ impl Said {
         let texts = self.shared.iter().flat_map(|file| {
             let text = match grounds::text(&home.join(file), root) {
                 Ok((_, text)) => text,
-                Err(why) => why.says(file).en,
+                Err(why) => why.says(file),
             };
             [file.clone(), text]
         });

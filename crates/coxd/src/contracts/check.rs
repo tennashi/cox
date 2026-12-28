@@ -498,10 +498,10 @@ fn contract_at(
 fn unpaired(
     folder: &Path,
     name: &str,
-    of: impl FnOnce(crate::contracts::contract::Unpaired) -> Vec<crate::contracts::japanese::Phrase>,
+    of: impl FnOnce(crate::contracts::contract::Unpaired) -> Vec<String>,
 ) -> Option<Refused> {
     let (file, all) = crate::contracts::contract::unpaired(folder, name)?;
-    let problems: Vec<String> = of(all).into_iter().map(|one| one.en).collect();
+    let problems: Vec<String> = of(all);
     (!problems.is_empty()).then_some(Refused::Unpaired { file, problems })
 }
 

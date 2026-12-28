@@ -21,7 +21,7 @@ export function sources(x, pair) {
 }
 function around(x, pair) {
   const all = sources(x, pair);
-  return all.length ? fold(`around-${pair.id}`, [h("b", "前後の実装コード"), h("small", `${all.length} 件`)], all) : null;
+  return all.length ? fold(`around-${pair.id}`, [h("b", "The code around it"), h("small", all.length)], all) : null;
 }
 
 function inside(x, pair) {
@@ -35,7 +35,7 @@ function inside(x, pair) {
     scenes.length
       ? h(
           "p.refs",
-          h("b", "シナリオ"),
+          h("b", "Scenarios"),
           scenes.map(({ property, scene }) => h("button.link", { onclick: () => toScene(property, scene) }, `${statusOf(scene.status).glyph} ${scene.name}`)),
         )
       : null,
@@ -52,7 +52,7 @@ function row(x, pair, pick, cells) {
 }
 const heads = (...names) => h("div.prow.heads1", names.map((name) => h("span", name)));
 
-const GROUPS = { state: "状態・型", rule: "ルール・遷移" };
+const GROUPS = { state: "States and types", rule: "Rules and transitions" };
 
 /// The pairs of the model and the code, and what the tests read.
 export function draw(x, pick) {
@@ -61,20 +61,20 @@ export function draw(x, pick) {
   return [
     h(
       "section.pairs",
-      h("h3", "自社実装との対応", h("small", `${pairs.length} 件`), gaps ? h("span.res.t-bad", h("i", "✕"), ` ${gaps}`) : null),
+      h("h3", "Paired with our code", h("small", pairs.length), gaps ? h("span.res.t-bad", h("i", "✕"), ` ${gaps}`) : null),
       h(
         "div.ptab",
         Object.entries(GROUPS).map(([group, name]) => {
           const all = pairs.filter((pair) => pair.group === group);
-          return all.length ? [heads(name, "実装", "Map"), all.map((pair) => row(x, pair, pick, [code(pair), h("span.refs", places(x, pair))]))] : null;
+          return all.length ? [heads(name, "Code", "Map"), all.map((pair) => row(x, pair, pick, [code(pair), h("span.refs", places(x, pair))]))] : null;
         }),
-        pairs.length ? null : h("p.none", "モデルと実装の対応はまだありません"),
+        pairs.length ? null : h("p.none", "Nothing of the model is paired with the code yet"),
       ),
     ),
     observed.length || x.pattern?.ran_with.length
       ? fold(
           "observed",
-          [h("b", "テストでの観測"), h("small", `${observed.length} 件`)],
+          [h("b", "Observed in tests"), h("small", observed.length)],
           h(
             "div.ptab.seen",
             observed.map((one) => h("div.prow", h("code", one.quint.map(({ text }) => text).join("")), h("span.impl", ...coded(one.by)), h("span", one.says ? coded(one.says) : null))),
@@ -92,10 +92,10 @@ export function assumed(x, pick) {
   return [
     h(
       "section.pairs.env",
-      h("h3", "ライブラリ・環境の前提", h("small", `${assumptions.length} 件`), open ? h("span.res.t-part", h("i", "○"), ` ${open}`) : null),
+      h("h3", "Assumed of the libraries and the world", h("small", assumptions.length), open ? h("span.res.t-part", h("i", "○"), ` ${open}`) : null),
       h(
         "div.ptab",
-        heads("モデル", "実物", "テスト", "確認"),
+        heads("Model", "The real thing", "Test", "Checked"),
         assumptions.map((pair) => {
           const is = watchOf(pair.state);
           return row(x, pair, pick, [code(pair), h("span.by", pair.test ? coded(pair.test) : "—"), h(`span.st1${is.tone === "part" ? ".warnp" : ""}`, is.tone === "part" ? "○ " : "", is.word)]);

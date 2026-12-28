@@ -54,7 +54,6 @@ pub(crate) use self::vals::{
 use super::drawn::Invariant;
 use super::fresh::{Measured, Watch};
 use super::grounds::{self, Places, Watched};
-use crate::contracts::japanese::Phrase;
 use crate::contracts::pattern::{Standing, Status, Step};
 use crate::contracts::refs::{Atlas, Ref};
 
@@ -82,7 +81,7 @@ pub(crate) struct Declared {
     /// What whoever declared it found wrong with it, told with what is
     /// wrong with the specification: of one an AEL repository declares,
     /// what `.ael/` says of it that does not hold.
-    pub told: Vec<Phrase>,
+    pub told: Vec<String>,
 }
 
 /// The model as the page is told it.
@@ -102,8 +101,7 @@ pub struct Model {
     /// The lines of the code the pairs name, and some around them.
     pub sources: Vec<Source>,
     /// What of the specification is not as the contract says.
-    #[serde(serialize_with = "Phrase::all_for_the_page")]
-    pub problems: Vec<Phrase>,
+    pub problems: Vec<String>,
     /// The types of the specification.
     pub types: Vec<TypeDeclared>,
     /// What the specification keeps, each with the operations on it.
@@ -502,11 +500,8 @@ pub struct Source {
     pub watch: Watched,
     pub lines: Vec<Line>,
     /// Why it does not say what the contract names in it.
-    #[serde(
-        skip_serializing_if = "Option::is_none",
-        serialize_with = "Phrase::any_for_the_page"
-    )]
-    pub problem: Option<Phrase>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
     /// The pairs that name it.
     #[serde(skip)]
     pub of: BTreeSet<String>,
@@ -515,7 +510,7 @@ pub struct Source {
     pub lost: BTreeSet<String>,
     /// Each thing it does not say, with the pair that names it.
     #[serde(skip)]
-    pub each: Vec<Phrase>,
+    pub each: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -530,11 +525,11 @@ pub struct Line {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Unpaired {
     /// The texts of the code.
-    pub code: Vec<Phrase>,
+    pub code: Vec<String>,
     /// What of the specification is not as the contract says.
-    pub spec: Vec<Phrase>,
+    pub spec: Vec<String>,
     /// The nodes, states, places and lines of the Map.
-    pub map: Vec<Phrase>,
+    pub map: Vec<String>,
 }
 
 impl Model {
@@ -561,21 +556,16 @@ impl Model {
 
 impl OnMap {
     /// That the Map has none of it, which the pair `id` names.
-    fn lacking(&self, id: &str) -> Phrase {
-        let (kind, kind_ja) = match self.kind {
-            "state" => ("state", "状態"),
-            "place" => ("place", "場所"),
-            "line" => ("line", "線"),
-            _ => ("node", "ノード"),
+    fn lacking(&self, id: &str) -> String {
+        let kind = match self.kind {
+            kind @ ("state" | "place" | "line") => kind,
+            _ => "node",
         };
         let named = match &self.to {
             Some(to) => format!("`{}` → `{to}`", self.id),
             None => format!("`{}`", self.id),
         };
-        Phrase::new(
-            format!("the Map has no {kind} {named}, for {id}"),
-            format!("Map に{kind_ja} {named} がない（{id}）"),
-        )
+        format!("the Map has no {kind} {named}, for {id}")
     }
 }
 
@@ -602,7 +592,7 @@ pub(super) struct Given<'g> {
 
 impl Declared {
     /// The files of the specification, with their names.
-    fn files(&self, given: &Given<'_>) -> Result<Vec<(String, String)>, Phrase> {
+    fn files(&self, given: &Given<'_>) -> Result<Vec<(String, String)>, String> {
         if !self.library.is_empty() {
             return Ok(self.library.clone());
         }
@@ -624,7 +614,7 @@ impl Declared {
                     sum.update([0]);
                 }
             }
-            Err(why) => sum.update(&why.en),
+            Err(why) => sum.update(why),
         }
         for part in self.said.shared_texts(home, root) {
             sum.update(part);
@@ -659,7 +649,7 @@ impl Declared {
 
     /// [`Self::told`], of one whose files in common are read into it,
     /// with what was wrong with them.
-    fn told_with(&self, given: &Given<'_>, mut problems: Vec<Phrase>) -> Model {
+    fn told_with(&self, given: &Given<'_>, mut problems: Vec<String>) -> Model {
         let files = self.files(given).unwrap_or_else(|why| {
             problems.push(why);
             Vec::new()
@@ -892,7 +882,7 @@ struct Telling<'t> {
     /// The specification's files, each its name and its text.
     files: &'t [(String, String)],
     sources: Sources,
-    problems: Vec<Phrase>,
+    problems: Vec<String>,
 }
 
 impl Telling<'_> {
@@ -901,10 +891,7 @@ impl Telling<'_> {
         let mut defs = self.spec.files.iter().flat_map(|file| &file.defs);
         if !defs.any(|def| def.kind == Kind::Module && def.name == *main) {
             let file = &self.said.file;
-            self.problems.push(Phrase::new(
-                format!("{file} has no module `{main}`"),
-                format!("{file} にモジュール `{main}` がない"),
-            ));
+            self.problems.push(format!("{file} has no module `{main}`"));
         }
     }
 
@@ -918,25 +905,14 @@ impl Telling<'_> {
             let module = &scene.module;
             let mut defs = self.spec.files.iter().flat_map(|file| &file.defs);
             let problem = if module == main {
-                Phrase::new(
-                    format!(
-                        "model.scenes lists `{module}`, the main module, which is run without \
+                format!(
+                    "model.scenes lists `{module}`, the main module, which is run without \
                          being listed"
-                    ),
-                    format!(
-                        "model.scenes に main のモジュール `{module}` がある（main は書かなくても実行する）"
-                    ),
                 )
             } else if !seen.insert(module) {
-                Phrase::new(
-                    format!("model.scenes lists `{module}` twice"),
-                    format!("model.scenes に `{module}` が 2 回ある"),
-                )
+                format!("model.scenes lists `{module}` twice")
             } else if !defs.any(|def| def.kind == Kind::Module && def.name == *module) {
-                Phrase::new(
-                    format!("{file} has no module `{module}`, which model.scenes lists"),
-                    format!("{file} に、model.scenes のモジュール `{module}` がない"),
-                )
+                format!("{file} has no module `{module}`, which model.scenes lists")
             } else {
                 continue;
             };
@@ -955,39 +931,25 @@ impl Telling<'_> {
             .collect();
         for (id, reaches) in &self.said.reaches {
             if !self.said.properties.contains_key(id) {
-                self.problems.push(Phrase::new(
-                    format!("model.reaches names `{id}`, which model.properties has no `val` for"),
-                    format!("model.reaches の `{id}` は model.properties に `val` がない"),
+                self.problems.push(format!(
+                    "model.reaches names `{id}`, which model.properties has no `val` for"
                 ));
             }
             for reach in reaches {
                 let val = reach.val();
                 if let Some(scene) = reach.scene().filter(|scene| !run.contains(scene)) {
-                    self.problems.push(Phrase::new(
-                        format!(
-                            "model.reaches.{id} has `{val}` in the scene `{scene}`, which is \
+                    self.problems.push(format!(
+                        "model.reaches.{id} has `{val}` in the scene `{scene}`, which is \
                              neither model.main nor a module of model.scenes"
-                        ),
-                        format!(
-                            "model.reaches.{id} の `{val}` の scene `{scene}` は model.main でも model.scenes のモジュールでもない"
-                        ),
                     ));
                 }
                 let is_val = (self.spec.def(val)).is_some_and(|(_, def)| def.kind == Kind::Val);
                 let problem = if !is_val {
-                    Phrase::new(
-                        format!("{file} has no `val {val}`, which {id} is to reach"),
-                        format!("{file} に、{id} が到達を確かめる `val {val}` がない"),
-                    )
+                    format!("{file} has no `val {val}`, which {id} is to reach")
                 } else if self.said.properties.values().any(|own| own == val) {
-                    Phrase::new(
-                        format!(
-                            "model.reaches.{id} has `{val}`, which model.properties names: a \
+                    format!(
+                        "model.reaches.{id} has `{val}`, which model.properties names: a \
                              state to reach is said by a `val` of its own"
-                        ),
-                        format!(
-                            "model.reaches.{id} の `{val}` は model.properties の `val`（到達を確かめる状態は別の `val` で書く）"
-                        ),
                     )
                 } else {
                     continue;
@@ -1014,54 +976,35 @@ impl Telling<'_> {
         let mut problems = Vec::new();
         for actor in &self.said.actors {
             if let Some(module) = actor.module.as_ref().filter(|module| !is_module(module)) {
-                problems.push(Phrase::new(
-                    format!(
-                        "{file} has no module `{module}`, which model.actors says {} is",
-                        actor.id
-                    ),
-                    format!(
-                        "{file} に、model.actors の {} のモジュール `{module}` がない",
-                        actor.id
-                    ),
+                problems.push(format!(
+                    "{file} has no module `{module}`, which model.actors says {} is",
+                    actor.id
                 ));
             }
         }
         for boundary in &self.said.boundaries {
             for fault in &boundary.faults {
                 for action in fault.handled_by.iter().filter(|action| !is_action(action)) {
-                    problems.push(Phrase::new(
-                        format!(
-                            "{file} has no action `{action}`, which the fault {} of the boundary \
+                    problems.push(format!(
+                        "{file} has no action `{action}`, which the fault {} of the boundary \
                              {} is handled by",
-                            fault.key(),
-                            boundary.id
-                        ),
-                        format!(
-                            "{file} に、境界 {} の壊し方 {} に対処するアクション `{action}` がない",
-                            boundary.id,
-                            fault.key()
-                        ),
+                        fault.key(),
+                        boundary.id
                     ));
                 }
             }
         }
         for action in self.said.actions.keys().filter(|action| !is_action(action)) {
-            problems.push(Phrase::new(
-                format!("{file} has no action `{action}`, which model.actions names"),
-                format!("{file} に、model.actions のアクション `{action}` がない"),
+            problems.push(format!(
+                "{file} has no action `{action}`, which model.actions names"
             ));
         }
         if self.said.checker == Some(Checker::Sim) {
             for (id, val) in &self.said.properties {
                 if self.spec.is_temporal(val) {
-                    problems.push(Phrase::new(
-                        format!(
-                            "model.checker is `sim`, and {id} is the `temporal` `{val}`, which \
+                    problems.push(format!(
+                        "model.checker is `sim`, and {id} is the `temporal` `{val}`, which \
                              the simulator cannot break: leave `checker` out, or say `tlc`"
-                        ),
-                        format!(
-                            "model.checker が `sim` だが、{id} の `{val}` は `temporal`（シミュレーターでは破れない。`checker` を省くか `tlc` にする）"
-                        ),
                     ));
                 }
             }
@@ -1107,10 +1050,8 @@ impl Telling<'_> {
                 stands = self.derived.stands(self.typed, name);
             } else if !self.spec.files.is_empty() {
                 let file = &self.said.file;
-                self.problems.push(Phrase::new(
-                    format!("{file} has no `{name}`, which is to say {id}"),
-                    format!("{file} に、{id} の `{name}` がない"),
-                ));
+                self.problems
+                    .push(format!("{file} has no `{name}`, which is to say {id}"));
             }
         }
         let reaches = self.said.reaches_of(&id);
@@ -1309,19 +1250,17 @@ impl Telling<'_> {
 
     /// That the specification has no `what` named `name`, which `id`
     /// names.
-    fn has_no(&mut self, (what, what_ja): (&str, &str), name: &str, id: &str) {
+    fn has_no(&mut self, what: &str, name: &str, id: &str) {
         let file = &self.said.file;
-        self.problems.push(Phrase::new(
-            format!("{file} has no {what} `{name}`, for {id}"),
-            format!("{file} に{what_ja} `{name}` がない（{id}）"),
-        ));
+        self.problems
+            .push(format!("{file} has no {what} `{name}`, for {id}"));
     }
 
     /// Tells that `object` is none of the specification's, if so.
     fn object(&mut self, object: &str, id: &str) {
         let is_known = self.derived.objects.iter().any(|one| one.name == object);
         if !is_known && !self.spec.files.is_empty() {
-            self.has_no(("object", "オブジェクト"), object, id);
+            self.has_no("object", object, id);
         }
     }
 
@@ -1356,7 +1295,7 @@ impl Telling<'_> {
             if let Some(like) = one.like.as_ref().filter(|like| !is_action(like))
                 && !self.spec.files.is_empty()
             {
-                self.has_no(("action", "アクション"), like, &one.id);
+                self.has_no("action", like, &one.id);
             }
             Outside {
                 id: one.id.clone(),
@@ -1377,9 +1316,8 @@ impl Telling<'_> {
     /// contract's, if so.
     fn property_of(&mut self, property: &str, list: &str, properties: &[Property]) {
         if !properties.iter().any(|one| one.id == property) {
-            self.problems.push(Phrase::new(
-                format!("the contract has no property `{property}`, which `{list}` names"),
-                format!("契約に性質 `{property}` がない（{list}）"),
+            self.problems.push(format!(
+                "the contract has no property `{property}`, which `{list}` names"
             ));
         }
     }
@@ -1441,10 +1379,8 @@ impl Telling<'_> {
             let unknown = store.filter(|store| !said.stores.iter().any(|one| one.id == **store));
             if let Some(store) = unknown {
                 let id = &pair.id;
-                self.problems.push(Phrase::new(
-                    format!("the contract has no store `{store}`, for {id}"),
-                    format!("契約に保存先 `{store}` がない（{id}）"),
-                ));
+                self.problems
+                    .push(format!("the contract has no store `{store}`, for {id}"));
             }
         }
         let of_links = links().filter_map(|(_, link)| link.gap_id.as_deref());
@@ -1457,14 +1393,9 @@ impl Telling<'_> {
         for one in &said.unverified {
             self.property_of(&one.property, "unverified", properties);
             if let Some(gap) = one.gap_id.as_deref().filter(|gap| !known.contains(gap)) {
-                self.problems.push(Phrase::new(
-                    format!(
-                        "no link, entry of `outside` or contrast has the gap `{gap}`, which \
+                self.problems.push(format!(
+                    "no link, entry of `outside` or contrast has the gap `{gap}`, which \
                          `unverified` names"
-                    ),
-                    format!(
-                        "ギャップ `{gap}` を持つ links・outside・contrasts がない（unverified）"
-                    ),
                 ));
             }
         }
@@ -1472,10 +1403,8 @@ impl Telling<'_> {
 
     fn unknown(&mut self, symbol: &str, id: &str) {
         let file = &self.said.file;
-        self.problems.push(Phrase::new(
-            format!("{file} has no `{symbol}`, for {id}"),
-            format!("{file} に `{symbol}` がない（{id}）"),
-        ));
+        self.problems
+            .push(format!("{file} has no `{symbol}`, for {id}"));
     }
 
     /// The scenarios the pair decides: those it names, and those of its
@@ -1487,9 +1416,8 @@ impl Telling<'_> {
         for scenario in &pair.scenarios {
             if !known.clone().any(|one| one.id == Some(scenario.as_str())) {
                 let id = &pair.id;
-                self.problems.push(Phrase::new(
-                    format!("the contract's pattern has no scenario `{scenario}`, for {id}"),
-                    format!("契約にシナリオ `{scenario}` がない（{id}）"),
+                self.problems.push(format!(
+                    "the contract's pattern has no scenario `{scenario}`, for {id}"
                 ));
             }
         }
@@ -1498,9 +1426,8 @@ impl Telling<'_> {
                 all.extend(scenarios);
             } else {
                 let id = &pair.id;
-                self.problems.push(Phrase::new(
-                    format!("the contract's pattern has no switch `{switch}`, for {id}"),
-                    format!("契約に設定 `{switch}` がない（{id}）"),
+                self.problems.push(format!(
+                    "the contract's pattern has no switch `{switch}`, for {id}"
                 ));
             }
         }
@@ -1579,27 +1506,15 @@ impl Telling<'_> {
         };
         if found.is_none() && !self.spec.files.is_empty() {
             let file = &self.said.file;
-            let (place, place_ja) = match within {
-                Some(within) => (
-                    format!("`{within}` of {file}"),
-                    format!("{file} の `{within}`"),
-                ),
-                None => (file.clone(), file.clone()),
+            let place = match within {
+                Some(within) => format!("`{within}` of {file}"),
+                None => file.clone(),
             };
             self.problems.push(match times {
-                0 => Phrase::new(
-                    format!("`{has}` is not in {place}, for {id}"),
-                    format!("{place_ja} に `{has}` がない（{id}）"),
-                ),
-                _ => Phrase::new(
-                    format!(
-                        "`{has}` is in {place} {times} times, for {id}: name the definition it \
+                0 => format!("`{has}` is not in {place}, for {id}"),
+                _ => format!(
+                    "`{has}` is in {place} {times} times, for {id}: name the definition it \
                          is in, or more of its line"
-                    ),
-                    format!(
-                        "{place_ja} に `{has}` が {times} か所ある（{id}）。定義の名前か、行の続きも\
-                         指定する"
-                    ),
                 ),
             });
         }
@@ -1671,13 +1586,13 @@ struct Sources(Vec<OfCode>);
 struct OfCode {
     file: String,
     /// Its path and its lines, or why it is not read.
-    read: Result<(std::path::PathBuf, Vec<String>), Phrase>,
+    read: Result<(std::path::PathBuf, Vec<String>), String>,
     /// The lines named of it, from 1.
     named: BTreeSet<usize>,
     watch: Vec<Watched>,
-    problems: Vec<Phrase>,
+    problems: Vec<String>,
     /// The same, each with the pair that names it.
-    each: Vec<Phrase>,
+    each: Vec<String>,
     of: BTreeSet<String>,
     lost: BTreeSet<String>,
 }
@@ -1753,10 +1668,7 @@ impl Sources {
                 Ok((path, text)) => (Some(path), text),
                 Err(why) => {
                     let pairs: Vec<&str> = one.lost.iter().map(String::as_str).collect();
-                    let each = Phrase::new(
-                        format!("{}, for {}", why.en, pairs.join(", ")),
-                        format!("{}（{}）", why.ja, pairs.join("、")),
-                    );
+                    let each = format!("{}, for {}", why, pairs.join(", "));
                     return Source {
                         file: one.file,
                         href: None,
@@ -1786,13 +1698,7 @@ impl Sources {
                         text: text[n - 1].clone(),
                     })
                     .collect(),
-                problem: (!one.problems.is_empty()).then(|| {
-                    let each = |of: fn(&Phrase) -> &str| one.problems.iter().map(of);
-                    Phrase::new(
-                        each(|one| &one.en).collect::<Vec<_>>().join("; "),
-                        each(|one| &one.ja).collect::<Vec<_>>().join("。"),
-                    )
-                }),
+                problem: (!one.problems.is_empty()).then(|| one.problems.join("; ")),
                 of: one.of,
                 lost: one.lost,
                 each: one.each,
@@ -1817,31 +1723,17 @@ enum Lost {
 impl Lost {
     /// Why, in a sentence: with the `pair` that names the text, where each
     /// is told on its own.
-    fn says(&self, file: &str, has: &str, pair: Option<&str>) -> Phrase {
-        let (of, of_ja) = match pair {
-            Some(id) => (format!(", for {id}"), format!("（{id}）")),
-            None => Default::default(),
-        };
+    fn says(&self, file: &str, has: &str, pair: Option<&str>) -> String {
+        let of = pair.map_or_else(String::new, |id| format!(", for {id}"));
         match self {
-            Self::Short(lines) => Phrase::new(
-                format!("{file} has only {lines} lines{of}"),
-                format!("{file} は {lines} 行しかない{of_ja}"),
-            ),
-            Self::Gone => Phrase::new(
-                format!("`{has}` is not in {file} any more{of}"),
-                format!("{file} に `{has}` がない{of_ja}"),
-            ),
-            Self::Open(ends) => Phrase::new(
-                format!("no line of {file} begins with `{ends}` in the {FAR} after `{has}`{of}"),
-                format!("{file} の `{has}` から {FAR} 行以内に、`{ends}` で始まる行がない{of_ja}"),
-            ),
-            Self::Several(times) => Phrase::new(
-                format!("`{has}` is in {file} {times} times{of}: say its lines, as `{file}:22-26`"),
-                format!(
-                    "{file} に `{has}` が {times} か所ある{of_ja}。`{file}:22-26` \
-                     のように行も指定する"
-                ),
-            ),
+            Self::Short(lines) => format!("{file} has only {lines} lines{of}"),
+            Self::Gone => format!("`{has}` is not in {file} any more{of}"),
+            Self::Open(ends) => {
+                format!("no line of {file} begins with `{ends}` in the {FAR} after `{has}`{of}")
+            }
+            Self::Several(times) => {
+                format!("`{has}` is in {file} {times} times{of}: say its lines, as `{file}:22-26`")
+            }
         }
     }
 }

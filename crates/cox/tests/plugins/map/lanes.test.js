@@ -6,14 +6,14 @@ import { DOUBLE, MODEL as SLIP, STUTTER } from "./slip.fixture.js";
 
 const MODEL = {
   actors: [
-    { id: "staff", name: "Store Staff", role: "person", observes: [{ name: "要確認として見えている伝票", says: "画面に出ている伝票" }] },
+    { id: "staff", name: "Store Staff", role: "person", observes: [{ name: "Slips shown as needing a check", says: "Slips on the screen" }] },
     { id: "oes", name: "Oes", role: "system", module: "Oes", states: ["Oes::slips"] },
-    { id: "printer", name: "Printer", role: "outside", module: "Printer", observes: [{ name: "紙に出た枚数", var: "Printer::paper" }] },
+    { id: "printer", name: "Printer", role: "outside", module: "Printer", observes: [{ name: "Sheets printed", var: "Printer::paper" }] },
     { id: "pos", name: "Pos", role: "outside", module: "Pos" },
   ],
   lanes: {
-    requestPrint: { from: "oes", to: "printer", role: "system", label: "印刷を依頼" },
-    dropSilent: { from: "printer", to: "printer", role: "fault", label: "無応答・欠落" },
+    requestPrint: { from: "oes", to: "printer", role: "system", label: "Request print" },
+    dropSilent: { from: "printer", to: "printer", role: "fault", label: "No answer, dropped" },
     onTimeout: { role: "bad" },
     press: { from: "staff", to: "oes" },
   },
@@ -36,8 +36,8 @@ const goes = (model, step) => {
 };
 
 test("what the contract says of an action is where it goes, what it is and what it is called", () => {
-  assert.deepEqual(moveOf(MODEL, STEPS[2]), { from: "oes", to: "printer", role: "system", label: "印刷を依頼", reply: false, lost: false, boundary: null });
-  assert.deepEqual(goes(MODEL, { action: "Printer::dropSilent", changes: { "Printer::jobs": "Map()" } }), { from: "printer", to: "printer", role: "fault", label: "無応答・欠落" });
+  assert.deepEqual(moveOf(MODEL, STEPS[2]), { from: "oes", to: "printer", role: "system", label: "Request print", reply: false, lost: false, boundary: null });
+  assert.deepEqual(goes(MODEL, { action: "Printer::dropSilent", changes: { "Printer::jobs": "Map()" } }), { from: "printer", to: "printer", role: "fault", label: "No answer, dropped" });
 });
 
 test("whether a step answers or never arrives, and the boundary it goes over, are as the contract says", () => {
@@ -72,14 +72,14 @@ test("only the actors that take part in a run have a lane, in their order, and t
 
 test("a row reads as whose doing it is, the action as it is called, and what it changed", () => {
   const { rows } = laidOf(MODEL, run("violation"));
-  assert.deepEqual(rows.map(pillOf), ["初期状態", "Oes 操作", "Oes 操作", "Printer 動作", "誤対処"]);
-  assert.equal(pillOf({ role: "fault", from: null }), "境界の壊し方");
+  assert.deepEqual(rows.map(pillOf), ["Initial state", "Operation by Oes", "Operation by Oes", "Action by Printer", "Wrong handling"]);
+  assert.equal(pillOf({ role: "fault", from: null }), "Boundary fault");
   assert.equal(rows[2].called, "requestPrint(s = 1)");
   assert.deepEqual(rows[3].changes, [["Printer::paper", "Map(1 -> 1)"], ["Printer::jobs", "Map(1 -> JobEmitted)"]]);
 });
 
 test("what is seen from outside is the variable an actor is observed by, where the step tells its state", () => {
-  assert.deepEqual(observedOf(MODEL, STEPS[3]), [{ name: "紙に出た枚数", is: "Map(1 -> 1)" }]);
+  assert.deepEqual(observedOf(MODEL, STEPS[3]), [{ name: "Sheets printed", is: "Map(1 -> 1)" }]);
   assert.deepEqual(observedOf(MODEL, STEPS[4]), [], "a step that tells no state");
   const { rows } = laidOf(MODEL, run("violation"));
   assert.deepEqual(rows[3].state, Object.entries(state("Map(1 -> 1)")));
@@ -100,11 +100,11 @@ test("with no actors a run told how it ends has one lane, which every step spans
   const { lanes, rows } = laidOf({}, run("stuttering"));
   assert.deepEqual(lanes, []);
   assert.deepEqual(rows.map((one) => one.span), STEPS.map(() => [0, 0]));
-  assert.deepEqual(rows.map(pillOf), ["初期状態", "操作", "操作", "操作", "操作"]);
+  assert.deepEqual(rows.map(pillOf), ["Initial state", "Operation", "Operation", "Operation", "Operation"]);
 });
 
 test("a run of a model with none of this is drawn as it was", () => {
-  const old = { is: "breaks", tried: "反例まで 1 手順", steps: [{ action: "init", changes: { seated: "Set()" } }, { action: "seat", changes: { seated: "Set(2)" } }] };
+  const old = { is: "breaks", tried: "1 step to the counterexample", steps: [{ action: "init", changes: { seated: "Set()" } }, { action: "seat", changes: { seated: "Set(2)" } }] };
   assert.equal(laned({}, old), false);
   assert.equal(laned({ actors: [], boundaries: [], lanes: {} }, old), false);
   assert.equal(laned({}, { ...old, ending: "stuttering" }), true);
@@ -137,28 +137,28 @@ test("a step between two actors with no boundary said goes over the one that joi
 
 test("what is seen from outside is told as it starts, where it changed, where it breaks the property, and at the end as it stayed", () => {
   const how = (found, n) => seenOf(SLIP, found.steps, n, laidOf(SLIP, found).ending).map((one) => [one.name, one.is, one.how]);
-  assert.deepEqual(how(STUTTER, 0), [["未解決の通知", "Set()", "init"], ["紙に出た枚数", "Map()", "init"]]);
+  assert.deepEqual(how(STUTTER, 0), [["Unresolved alerts", "Set()", "init"], ["Sheets printed", "Map()", "init"]]);
   assert.deepEqual(how(STUTTER, 2), [], "a step that changed nothing seen");
-  assert.deepEqual(how(STUTTER, 4), [["未解決の通知", "Set()", "quiet"], ["紙に出た枚数", "Map()", "quiet"]]);
-  assert.deepEqual(how(DOUBLE, 4), [["未解決の通知", "Set()", "quiet"], ["紙に出た枚数", "Map(1 -> 2)", "violation"]]);
+  assert.deepEqual(how(STUTTER, 4), [["Unresolved alerts", "Set()", "quiet"], ["Sheets printed", "Map()", "quiet"]]);
+  assert.deepEqual(how(DOUBLE, 4), [["Unresolved alerts", "Set()", "quiet"], ["Sheets printed", "Map(1 -> 2)", "violation"]]);
   const mid = { steps: [...DOUBLE.steps, DOUBLE.steps[0]] };
   assert.deepEqual(seenOf(SLIP, mid.steps, 4).map((one) => one.how), ["changed"]);
   assert.deepEqual(seenOf(SLIP, [{ action: "init" }], 0), [], "a step that tells no state");
 });
 
 test("a variable two actors are observed by is seen once, as the first of them names it", () => {
-  const twice = { ...MODEL, actors: [...MODEL.actors, { id: "kitchen", name: "Kitchen", role: "person", observes: [{ name: "厨房で見た紙", var: "Printer::paper" }, { name: "伝票", var: "Oes::slips" }] }] };
-  assert.deepEqual(observedOf(twice, STEPS[3]), [{ name: "紙に出た枚数", is: "Map(1 -> 1)" }, { name: "伝票", is: "Map()" }]);
-  assert.deepEqual(seenOf(twice, STEPS, 0).map((one) => [one.name, one.var]), [["紙に出た枚数", "Printer::paper"], ["伝票", "Oes::slips"]]);
-  assert.deepEqual(seenOf(twice, STEPS, 3).map((one) => one.name), ["紙に出た枚数"]);
+  const twice = { ...MODEL, actors: [...MODEL.actors, { id: "kitchen", name: "Kitchen", role: "person", observes: [{ name: "Paper seen in the kitchen", var: "Printer::paper" }, { name: "Slips", var: "Oes::slips" }] }] };
+  assert.deepEqual(observedOf(twice, STEPS[3]), [{ name: "Sheets printed", is: "Map(1 -> 1)" }, { name: "Slips", is: "Map()" }]);
+  assert.deepEqual(seenOf(twice, STEPS, 0).map((one) => [one.name, one.var]), [["Sheets printed", "Printer::paper"], ["Slips", "Oes::slips"]]);
+  assert.deepEqual(seenOf(twice, STEPS, 3).map((one) => one.name), ["Sheets printed"]);
 });
 
 // A model in layers: the module that is run only joins the parts, and
 // keeps a variable of its own to tell the requests apart.
 const LAYERS = {
   actors: [
-    { id: "staff", name: "Store Staff", role: "person", observes: [{ name: "一覧に見える注文", var: "OesImpl::listedOrders", says: "注文一覧に載っている注文の数" }] },
-    { id: "oes", name: "OES v2", role: "system", module: "OesImpl", states: [{ var: "OesImpl::slips", says: "伝票ごとの実行" }, "visits"] },
+    { id: "staff", name: "Store Staff", role: "person", observes: [{ name: "Orders in the list", var: "OesImpl::listedOrders", says: "How many orders the order list shows" }] },
+    { id: "oes", name: "OES v2", role: "system", module: "OesImpl", states: [{ var: "OesImpl::slips", says: "The run of each slip" }, "visits"] },
     { id: "printer", name: "Printer", role: "outside", module: "PrinterDevice", states: ["PrinterDevice::printerJobs"] },
   ],
   boundaries: [{ id: "handy-oes", from: "staff", to: "oes", module: "HandyOesBoundary", states: ["HandyOesBoundary::handyInbound"] }],
@@ -184,8 +184,8 @@ test("a row lists the changes of the variables the contract says are of its part
   const changes = [["intents", "Map(1 -> AddOrder)"], ["OesImpl::slips", "Map(1 -> Queued)"], ["OesImpl::visits", "1"], ["OesImpl::listedOrders", "1"], ["HandyOesBoundary::handyInbound", "Set()"], ["HandyDevice::handyCalls", "2"]];
   const { shown, hidden } = diffsOf(LAYERS, changes);
   assert.deepEqual(shown.map((one) => [one.name, one.is, one.of]), [["OesImpl::slips", "Map(1 -> Queued)", "OES v2"], ["OesImpl::visits", "1", "OES v2"], ["OesImpl::listedOrders", "1", "Store Staff"], ["HandyOesBoundary::handyInbound", "Set()", "handy-oes"]]);
-  assert.equal(shown[0].title, "OesImpl::slips — OES v2\n伝票ごとの実行");
-  assert.equal(shown[2].title, "OesImpl::listedOrders — Store Staff\n一覧に見える注文\n注文一覧に載っている注文の数", "what an actor is observed by is told by its name");
+  assert.equal(shown[0].title, "OesImpl::slips — OES v2\nThe run of each slip");
+  assert.equal(shown[2].title, "OesImpl::listedOrders — Store Staff\nOrders in the list\nHow many orders the order list shows", "what an actor is observed by is told by its name");
   assert.deepEqual(hidden, ["intents", "HandyDevice::handyCalls"]);
 });
 
@@ -253,7 +253,7 @@ test("the sequence under the map has four columns, with what a step changed left
   globalThis.document = { createElement: () => new Made() };
   t.after(() => delete globalThis.document);
   const drawn = sequence(laidOf(SLIP, STUTTER), "run", null, { point() {}, pin() {} });
-  assert.deepEqual(classed(drawn, "lane-head")[0].kids.map((kid) => kid.textContent), ["手番", "Store StaffOES v2Receipt Printers", "外から見える結果", "詳細（全状態）"]);
+  assert.deepEqual(classed(drawn, "lane-head")[0].kids.map((kid) => kid.textContent), ["Step", "Store StaffOES v2Receipt Printers", "Seen from outside", "Details (all)"]);
   const rows = classed(drawn, "lane-grid");
   assert.equal(rows.length, STUTTER.steps.length);
   assert.ok(rows.every((row) => row.kids.length === 4));

@@ -16,12 +16,12 @@ import { entriesOf, saidOf, sideOf as sideFound, soundOf, underOf } from "./scen
 import { toScene } from "./state.js";
 import { entriesOf as switchesOf } from "./switches.js";
 import { calledOf, takenIn, walkOf } from "./walk.js";
-import { caughtOf, foundOf, reachedAs, statusOf } from "./words.js";
+import { caughtOf, counted, foundOf, reachedAs, statusOf } from "./words.js";
 
 const SIDES = {
-  ok: { glyph: "✓", word: "耐える", none: "記録なし" },
-  bad: { glyph: "✕", word: "破れる", none: "反例の記録なし" },
-  none: { glyph: "？", word: "モデル外・未検証", none: "なし" },
+  ok: { glyph: "✓", word: "Stands", none: "No records" },
+  bad: { glyph: "✕", word: "Breaks", none: "No counterexample recorded" },
+  none: { glyph: "?", word: "Not in the model, or not verified", none: "None" },
 };
 const sideOf = (tone) => (tone === "ok" || tone === "bad" ? tone : "none");
 
@@ -34,14 +34,14 @@ function run(x, key, says, found, about = null) {
   const walk = walkOf(found);
   if (!walk.length) return null;
   const step = (one) => h("li", h(one.action ? "b.act" : "b.act.unnamed", calledOf(one)), one.changes.map(([name, is]) => h("code", h("b", name), ` = ${is}`)));
-  return fold(key, [...says, " ", h("small", `${takenIn(walk)} 手順`)], laned(x.model, found) ? lanes(x.model, found, key, about) : h("ol.found", { start: 0 }, walk.map(step)));
+  return fold(key, [...says, " ", h("small", counted(takenIn(walk), "step"))], laned(x.model, found) ? lanes(x.model, found, key, about) : h("ol.found", { start: 0 }, walk.map(step)));
 }
 const aboutOf = (property) => ({ says: coded(property.says), liveness: property.kind === "liveness" });
-const broke = (x, property, key, found) => run(x, key, ["違反に至る手順"], found, aboutOf(property));
+const broke = (x, property, key, found) => run(x, key, ["Steps to where it breaks"], found, aboutOf(property));
 // The runs that break the property with a switch off, each in a module.
-const without = (x, property, runs) => runs.map((one) => run(x, one.fold, ["破れる手順 ", h("code", one.says || one.module)], one, aboutOf(property)));
+const without = (x, property, runs) => runs.map((one) => run(x, one.fold, ["Steps that break it ", h("code", one.says || one.module)], one, aboutOf(property)));
 // The runs that come to a state the property speaks of.
-const reached = (x, all) => all.map((reach) => run(x, reach.fold, ["到達する手順 ", h("code", reach.val)], reach));
+const reached = (x, all) => all.map((reach) => run(x, reach.fold, ["Steps that reach ", h("code", reach.val)], reach));
 
 const JUDGED = { conformant: "ok", non_conformant: "bad" };
 
@@ -49,26 +49,26 @@ const JUDGED = { conformant: "ok", non_conformant: "bad" };
 function known(x, property, go) {
   const scenes = property.scenarios.map((scene) => {
     const is = statusOf(scene.status);
-    return { side: sideOf(is.tone), glyph: is.glyph, title: h("button.link.plain", { onclick: () => toScene(property, scene) }, scene.name), by: "シナリオ", sub: sideOf(is.tone) === "none" ? is.word : null };
+    return { side: sideOf(is.tone), glyph: is.glyph, title: h("button.link.plain", { onclick: () => toScene(property, scene) }, scene.name), by: "Scenario", sub: sideOf(is.tone) === "none" ? is.word : null };
   });
   const records = ((x.contract.invariants ?? []).find((one) => one.id === property.id)?.records ?? [])
     .filter((record) => record.current)
     .map((record) => {
       const side = JUDGED[record.verdict] ?? "none";
       const run = (x.json.runs ?? []).find((one) => one.name === record.trace?.text);
-      const said = run?.title ?? record.trace?.text ?? record.test ?? record.by ?? "記録";
-      return { side, glyph: SIDES[side].glyph, title: opens(record.trace?.href) ? goes(h("a.link.plain", said), record.trace.href) : said, by: "実コードの実行", sub: record.reason ? coded(record.reason) : null };
+      const said = run?.title ?? record.trace?.text ?? record.test ?? record.by ?? "Record";
+      return { side, glyph: SIDES[side].glyph, title: opens(record.trace?.href) ? goes(h("a.link.plain", said), record.trace.href) : said, by: "Run of the code", sub: record.reason ? coded(record.reason) : null };
     });
   const tries = x.mutations.filter((one) => against(one, property)).map((mutation) => {
     const is = caughtOf(resultOf(mutation));
     const failed = recordOf(mutation)?.failed ?? [];
-    return { side: sideOf(is.tone === "bad" ? "none" : is.tone), glyph: is.glyph, title: ["変異「", coded(mutation.breaks ?? mutation.id), `」: ${is.word}`], by: "変異テスト", sub: failed.length ? `落ちた検査 ${failed.length} 件` : null };
+    return { side: sideOf(is.tone === "bad" ? "none" : is.tone), glyph: is.glyph, title: ['Mutation "', coded(mutation.breaks ?? mutation.id), `": ${is.word}`], by: "Mutation test", sub: failed.length ? `${counted(failed.length, "check")} failed` : null };
   });
   const { found } = property;
   const key = `found-${property.id}`;
-  const searched = found ? { side: sideFound(found), glyph: foundOf(found).glyph, title: `モデル検査: ${saidOf(found)}`, by: property.scenes.length && x.model.main ? `モデル検査 ${x.model.main}` : "モデル検査", sub: underOf(found), body: broke(x, property, key, found) } : null;
+  const searched = found ? { side: sideFound(found), glyph: foundOf(found).glyph, title: `Model check: ${saidOf(found)}`, by: property.scenes.length && x.model.main ? `Model check ${x.model.main}` : "Model check", sub: underOf(found), body: broke(x, property, key, found) } : null;
   const staged = entriesOf(property).map((one) => ({ ...one, body: broke(x, property, one.fold, one.found) }));
-  const untried = x.model.unverified.filter((one) => one.property === property.id).map((one) => ({ side: "none", glyph: "？", title: [coded(one.says ?? ""), gap(one.gap_id, go)], sub: one.note ? coded(one.note) : null }));
+  const untried = x.model.unverified.filter((one) => one.property === property.id).map((one) => ({ side: "none", glyph: "?", title: [coded(one.says ?? ""), gap(one.gap_id, go)], sub: one.note ? coded(one.note) : null }));
   return [...scenes, ...records, ...tries, searched, ...staged, ...untried].filter(Boolean);
 }
 
@@ -81,16 +81,16 @@ const item = (one) => h("div.it", { "data-model-scene": one.module }, h("span.mk
 function sound(x, property) {
   const reaches = soundOf(property, x.model.main).map((one) => {
     const is = reachedAs(one.is);
-    return { glyph: is.glyph, title: [h("code", one.val), ` ${is.word}`], by: one.module ? `モデル検査 ${one.module}` : "モデル検査", body: one.is === "reached" ? reached(x, [one]) : null };
+    return { glyph: is.glyph, title: [h("code", one.val), ` ${is.word}`], by: one.module ? `Model check ${one.module}` : "Model check", body: one.is === "reached" ? reached(x, [one]) : null };
   });
   const switched = switchesOf(property).map((one) => ({ ...one, body: without(x, property, one.runs) }));
   if (!reaches.length && !switched.length) return null;
   const made = fold(
     `sound-${property.id}`,
-    [h("b", "モデルの健全性チェック"), h("small", [reaches.length && `到達確認 ${reaches.length}`, switched.length && `スイッチ外し ${switched.length}`].filter(Boolean).join(" · "))],
-    h("p.sy", "仕様の判定ではなく、モデル自体の確かめ: 性質が語る状態に実際に到達するか、スイッチを外すと破れるか"),
-    reaches.length ? [h("h5", "到達確認"), reaches.map(item)] : null,
-    switched.length ? [h("h5", "スイッチ外し"), switched.map(item)] : null,
+    [h("b", "Model sanity checks"), h("small", [reaches.length && `Reach checks ${reaches.length}`, switched.length && `Switches off ${switched.length}`].filter(Boolean).join(" · "))],
+    h("p.sy", "No verdict on the specification, but checks of the model itself: whether a run reaches each state the property speaks of, and whether it breaks with a switch off"),
+    reaches.length ? [h("h5", "Reach checks"), reaches.map(item)] : null,
+    switched.length ? [h("h5", "Switches off"), switched.map(item)] : null,
   );
   made.classList.add("sound");
   return made;
@@ -102,7 +102,7 @@ export function robust(x, property, go) {
   const all = known(x, property, go);
   return h(
     "div.rb",
-    h("h4", "どの操作に対して堅牢か", x.model.unverified.some((one) => one.gap_id) ? h("small", "← G は該当箇所へ") : null),
+    h("h4", "What it stands against", x.model.unverified.some((one) => one.gap_id) ? h("small", "← G goes to the place") : null),
     Object.entries(SIDES).map(([side, said]) => {
       const here = all.filter((one) => one.side === side);
       // A side with nothing is left out, unless nothing is known at all.

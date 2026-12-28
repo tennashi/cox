@@ -1,7 +1,7 @@
 // The run the model found that breaks a property, as its steps read:
 // the first is the first state, and each after it an action taken.
 
-export const UNNAMED = "操作名なし";
+export const UNNAMED = "(unnamed)";
 
 /// The steps of `found`: of each, the action as the specification
 /// names it, none where Quint names none; what it picked, as it is

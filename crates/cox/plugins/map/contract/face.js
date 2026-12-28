@@ -56,7 +56,7 @@ function cell(x, link, side, first) {
 
 function missing(link) {
   if (link.code.length && !link.gap) return null;
-  return h(`span.nopair${link.gap ? ".bad1" : ""}`, link.gap ? "✕ " : "", link.note ?? "対応なし", link.tag ? h("span.tag", link.tag) : null);
+  return h(`span.nopair${link.gap ? ".bad1" : ""}`, link.gap ? "✕ " : "", link.note ?? "No pair", link.tag ? h("span.tag", link.tag) : null);
 }
 
 /// All the links of `pair`, face to face.
@@ -66,7 +66,7 @@ export function face(x, pair) {
   const named = (side, name) => h("span", h("b", name), " ", first(side) === undefined ? null : h("code", SIDES[side].file(x, first(side))));
   return h(
     "div.face",
-    h("div.fhead", named("quint", "Quint"), named("code", "実装")),
+    h("div.fhead", named("quint", "Quint"), named("code", "Code")),
     pair.links.map((link) =>
       h(
         `div.frow.${link.hue}`,
@@ -81,7 +81,7 @@ export function face(x, pair) {
 
 /// What the code has for `pair`.
 export function code(pair) {
-  if (!pair.code) return pair.group === "assumption" ? h("span.impl.dim", "—") : h("span.impl", h("b.bad1", "✕ 対応なし"), pair.links.find((link) => link.tag) ? h("small", pair.links.find((link) => link.tag).tag) : null);
+  if (!pair.code) return pair.group === "assumption" ? h("span.impl.dim", "—") : h("span.impl", h("b.bad1", "✕ No pair"), pair.links.find((link) => link.tag) ? h("small", pair.links.find((link) => link.tag).tag) : null);
   return h("span.impl", h("code", pair.code.name), pair.code.type ? h("small", pair.code.type) : null);
 }
 

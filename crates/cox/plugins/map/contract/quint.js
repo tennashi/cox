@@ -8,7 +8,7 @@ import { glyph } from "./chips.js";
 import { brief, face, line } from "./face.js";
 import { pairOf, pairOfSymbol } from "./model.js";
 import { now } from "./state.js";
-import { foundOf } from "./words.js";
+import { counted, foundOf } from "./words.js";
 
 // The lines `from` to `to` of a file of the model. The line a name is
 // made in is of the pair that name is of, and each line is a spot to go
@@ -53,7 +53,7 @@ export function draw(x) {
       files.map((file, at) => [
         files.length > 1 ? h("h4.filename", h("code", file.name)) : null,
         file.sections.map((one) => [one.title ? h("h4", one.title) : null, text(x, at, one.from, one.to)]),
-        file.sections.length > 1 ? row(`whole-${file.name}`, [h("b", "全文"), h("small", `${file.lines.length} 行`)], text(x, at, 1, file.lines.length)) : null,
+        file.sections.length > 1 ? row(`whole-${file.name}`, [h("b", "Whole file"), h("small", counted(file.lines.length, "line"))], text(x, at, 1, file.lines.length)) : null,
       ]),
     ),
     pair ? dock(x, pair) : null,

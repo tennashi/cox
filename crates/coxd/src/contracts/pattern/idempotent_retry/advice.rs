@@ -2,7 +2,7 @@
 //! switches are turned one by one and together, and each time the rules
 //! are played through every scenario again. So a change that mends one
 //! property and breaks another is told with what it breaks. The page alone
-//! is told it, in Japanese.
+//! is told it.
 
 use std::collections::BTreeSet;
 
@@ -11,6 +11,7 @@ use super::fields::word_of;
 use super::run::Run;
 use super::scenario::Scenario;
 use super::status::by_rules;
+use super::words::listed;
 use crate::contracts::trace::Judged;
 
 /// A way to turn a switch, or the two that go together.
@@ -73,13 +74,17 @@ impl Turn {
     fn does(self, world: &World) -> String {
         let code = self.code(world);
         match self {
-            Self::Key => format!("リクエストに intent ごとのキーを追加し、キーで照合（{code}）"),
-            Self::When(When::Any) => format!("配達済みでも、保持した応答を返却（{code}）"),
-            Self::When(_) => format!("未配達の応答だけを返却（{code}）"),
-            Self::Within => {
-                format!("応答を探す期間を過ぎたら再送しない（`retry_on_error` の {code}）")
+            Self::Key => {
+                format!("Add a key for each intent to the request, and match by key ({code})")
             }
-            Self::SameTx => format!("書き込みを 1 つのトランザクションに統合（{code}）"),
+            Self::When(When::Any) => {
+                format!("Give the kept answer even when it was delivered ({code})")
+            }
+            Self::When(_) => format!("Give only an answer that was not delivered ({code})"),
+            Self::Within => format!(
+                "Do not resend once answers are no longer looked for ({code} of `retry_on_error`)"
+            ),
+            Self::SameTx => format!("Put the writes in one transaction ({code})"),
         }
     }
 }
@@ -142,21 +147,21 @@ impl<'d> Advice<'d> {
         let world = &self.declared.world;
         let does = |turns: &[Turn]| -> String {
             let does: Vec<String> = turns.iter().map(|turn| turn.does(world)).collect();
-            does.join("。")
+            does.join(". ")
         };
-        let mut says = vec![format!("{}。", does(&best.turns))];
+        let mut says = vec![format!("{}.", does(&best.turns))];
         let smaller = self.tried.iter().filter(mends).filter(spoils);
         let mut smaller = smaller.filter(|tried| tried.turns.len() <= best.turns.len());
         if let Some(tried) = smaller.next() {
             let codes: Vec<String> = tried.turns.iter().map(|turn| turn.code(world)).collect();
-            let codes = codes.join(" と ");
-            let with = if tried.turns.len() < best.turns.len() {
-                "だけを変えると"
+            let codes = listed(codes);
+            let only = if tried.turns.len() < best.turns.len() {
+                "only "
             } else {
-                "に変えると"
+                ""
             };
             let newly = self.newly(&tried.breaks);
-            says.push(format!("{codes} {with}、{newly}が新たに違反になる。"));
+            says.push(format!("Changing {only}{codes} newly breaks {newly}."));
         }
         let whole = self.tried.iter().find(|tried| tried.breaks.is_empty());
         if let Some(whole) = whole.filter(|_| !best.breaks.is_empty()) {
@@ -164,16 +169,16 @@ impl<'d> Advice<'d> {
             let rest: Vec<Turn> = rest.copied().collect();
             let added = rest.len() + best.turns.len() == whole.turns.len();
             let (turns, too) = if added {
-                (&rest, "も")
+                (&rest, " too")
             } else {
-                (&whole.turns, "が")
+                (&whole.turns, "")
             };
             let does = does(turns);
             says.push(format!(
-                "すべての性質を成立させるには、次{too}必要: {does}。"
+                "For every property to hold, this is needed{too}: {does}."
             ));
         }
-        Some(says.concat())
+        Some(says.join(" "))
     }
 
     /// The first of `breaks` that the contract does not break now, as
@@ -182,11 +187,11 @@ impl<'d> Advice<'d> {
         let new: Vec<&String> = breaks.difference(&self.breaks).collect();
         let first = self.targets().find(|(target, ..)| new.contains(&target));
         let first = first.map_or_else(String::new, |(_, property, scenario)| {
-            format!("`{}`（{}）", property.id, scenario.short(self.declared))
+            format!("`{}` ({})", property.id, scenario.short(self.declared))
         });
         match new.len() {
             0 | 1 => first,
-            n => format!("{first}ほか {} 件", n - 1),
+            n => format!("{first} and {} more", n - 1),
         }
     }
 

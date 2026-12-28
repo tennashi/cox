@@ -192,7 +192,7 @@ fn row(
             .debug_selector(move || format!("float-habit-from-{id}"))
             .text_size(px(TEXT_XS))
             .text_color(rgb(FAINT))
-            .child(ellipsis(format!("From 「{}」", said.replace('\n', " "))))
+            .child(ellipsis(format!("From \"{}\"", said.replace('\n', " "))))
     });
     let text = match editing {
         Some(editing) => boxed(
@@ -564,10 +564,10 @@ mod tests {
         };
 
         assert_eq!(says(&habit(Wrote::Human)).learned, None);
-        let said = "日本語で報告して".to_owned();
+        let said = "\u{65e5}\u{672c}\u{8a9e}\u{3067}\u{5831}\u{544a}\u{3057}\u{3066}".to_owned();
         assert_eq!(
             says(&habit(Wrote::Thread { said })).learned,
-            Some("日本語で報告して")
+            Some("\u{65e5}\u{672c}\u{8a9e}\u{3067}\u{5831}\u{544a}\u{3057}\u{3066}")
         );
     }
 
@@ -579,9 +579,9 @@ mod tests {
         );
         assert_eq!(rule(" \n "), None);
         assert_eq!(
-            rule(&"字".repeat(HABIT_MOST)),
-            Some("字".repeat(HABIT_MOST))
+            rule(&"\u{5b57}".repeat(HABIT_MOST)),
+            Some("\u{5b57}".repeat(HABIT_MOST))
         );
-        assert_eq!(rule(&"字".repeat(HABIT_MOST + 1)), None);
+        assert_eq!(rule(&"\u{5b57}".repeat(HABIT_MOST + 1)), None);
     }
 }

@@ -75,7 +75,7 @@ export function contractBadge(id, { drivers, center, counts }) {
   const { total = 0, broken = 0 } = counts[id] ?? {};
   const says = drivers.length ? drivers.includes(id) : id === center;
   if (!says || !total) return null;
-  return { total, broken, text: broken ? `契約 ${total} · 違反 ${broken}` : `契約 ${total}` };
+  return { total, broken, text: broken ? `Contracts ${total} · broken ${broken}` : `Contracts ${total}` };
 }
 
 /// Of `contracts`, those `who` starts: each that `reach`, the nodes a
@@ -90,7 +90,7 @@ export function byDriver(contracts, drivers, reach) {
   if (!drivers.length) return [{ id: null, name: null, contracts }];
   const groups = drivers.map(({ id, name }) => ({ id, name, contracts: contractsOf(contracts, id, reach) })).filter((group) => group.contracts.length);
   const rest = contracts.filter((one) => !drivers.some(({ id }) => reach.get(one.name)?.has(id)));
-  return rest.length ? [...groups, { id: null, name: "その他", contracts: rest }] : groups;
+  return rest.length ? [...groups, { id: null, name: "Others", contracts: rest }] : groups;
 }
 
 /// Whose contracts the column lists, a driver's or `EVERYTHING`, or null

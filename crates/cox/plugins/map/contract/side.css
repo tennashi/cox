@@ -190,7 +190,7 @@
     font-weight: 500;
   }
   .pl .link + .link::before {
-    content: "、";
+    content: ", ";
   }
   .try {
     padding: 6px 9px;

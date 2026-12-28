@@ -51,7 +51,7 @@ test("the ways of breaking that are on, wholly or in part, count of all listed",
 test("a part's state cards are its variables in the order it lists them, each as coxd tells it or by its value alone", () => {
   const cards = cardsOf(MODEL, part("oes"));
   assert.deepEqual(cards.map((card) => [card.name, card.kind, card.role ?? null]), [["slips", "fsm", "persist"], ["watching", "set", "volatile"], ["restarts", "value", null]]);
-  assert.equal(cards[1].says, "メモリ上の監視対象", "what the part says of a variable is said of its card");
+  assert.equal(cards[1].says, "Watched in memory", "what the part says of a variable is said of its card");
   assert.equal(cards[2].module, "OesSlip");
   assert.deepEqual(cardsOf(MODEL, part("staff")), []);
   const unlisted = cardsOf({ ...MODEL, actors: [{ id: "printer" }] }, { kind: "actor", id: "printer", actor: { id: "printer" } });
@@ -60,10 +60,10 @@ test("a part's state cards are its variables in the order it lists them, each as
 
 test("a card is tagged as its variable is kept, and a boundary's by which way it carries", () => {
   const tag = (id, n) => badgeOf(MODEL, part(id), cardsOf(MODEL, part(id))[n]);
-  assert.deepEqual([tag("oes", 0), tag("oes", 1), tag("oes", 2)], ["永続", "揮発", null]);
-  assert.equal(tag("printer", 1), "外部観測");
+  assert.deepEqual([tag("oes", 0), tag("oes", 1), tag("oes", 2)], ["Persistent", "Volatile", null]);
+  assert.equal(tag("printer", 1), "Observed outside");
   assert.deepEqual([tag("oes-printers", 0), tag("oes-printers", 1)], ["OES v2 → Receipt Printers", "Receipt Printers → OES v2"]);
-  assert.equal(badgeOf(MODEL, part("oes"), { badge: "設定値", role: "persist" }), "設定値");
+  assert.equal(badgeOf(MODEL, part("oes"), { badge: "Setting", role: "persist" }), "Setting");
 });
 
 test("the properties that read a part are those that list it", () => {
@@ -82,7 +82,7 @@ test("a person starts the actions the contract says go from them, and observes w
 test("a step lights the nodes it goes between, the line it goes over, and says what it is", () => {
   const rows = laidOf(MODEL, STUTTER).rows;
   assert.equal(traceOf(MODEL, null), null);
-  assert.deepEqual(traceOf(MODEL, rows[0]), { nodes: [], line: null, tone: "normal", says: "初期状態" });
+  assert.deepEqual(traceOf(MODEL, rows[0]), { nodes: [], line: null, tone: "normal", says: "Initial state" });
   assert.deepEqual(traceOf(MODEL, rows[1]), { nodes: ["staff", "oes"], line: null, tone: "normal", says: "Step 1 · issue" });
   assert.deepEqual(traceOf(MODEL, rows[3]), { nodes: ["oes", "printers"], line: { from: "oes", to: "printers" }, tone: "fault", says: "Step 3 · dropOutbound" });
   assert.deepEqual(traceOf(MODEL, rows[4]), { nodes: ["oes"], line: null, tone: "fault", says: "Step 4 · restart" });
@@ -139,7 +139,7 @@ test("after a step the map says what each part holds: the things of a machine by
   const rows = laidOf(MODEL, STUTTER).rows;
   const sent = statesOf(MODEL, rows[2]);
   assert.deepEqual(sent.nodes.map((one) => [one.id, one.part, one.changed, one.tone, read(one)]), [["oes", "oes", true, "normal", ["●slips: Printing: 1", "●watching: 1"]]]);
-  assert.deepEqual(sent.nodes[0].entries[1], { name: "watching", text: "1", changed: true, tone: "normal", title: "OesSlip::watching = Set(1)\nメモリ上の監視対象" });
+  assert.deepEqual(sent.nodes[0].entries[1], { name: "watching", text: "1", changed: true, tone: "normal", title: "OesSlip::watching = Set(1)\nWatched in memory" });
   assert.deepEqual(sent.lines.map((one) => [one.from, one.to, one.part, one.changed, one.tone, read(one)]), [["oes", "printers", "oes-printers", true, "normal", ["●→ outbound: { id: 1, payload: 1 }"]]]);
   const door = { actors: [{ id: "oes", role: "system", map: "oes", states: ["door"] }], state_cards: [{ part: "oes", var: "door", name: "door", kind: "fsm", fsm: { nodes: ["Open", "Shut"] } }] };
   assert.deepEqual(read(statesOf(door, { n: 0, changed: new Set(), calls: [], values: { door: "Shut" } }).nodes[0]), ["door: Shut"], "one value that is in a state");
@@ -170,7 +170,7 @@ test("a person is said what they observe by its name, but for what a node says a
   const told = statesOf(MODEL, broke);
   assert.deepEqual(told.nodes.map((one) => [one.id, one.tone, read(one)]), [["oes", null, ["slips: Queued: 1"]], ["printers", "bad", ["●jobs: JobEmitted: 1,2", "●paper: 1: 2"]]], "nothing of the staff, whose notices are empty");
   const alerted = { ...broke, values: { ...broke.values, "OesSlip::alerted": "Set(1)" } };
-  assert.deepEqual([statesOf(MODEL, alerted).nodes[0].id, read(statesOf(MODEL, alerted).nodes[0])], ["staff", ["未解決の通知: 1"]]);
-  const watching = { ...MODEL, actors: [{ ...MODEL.actors[0], observes: [{ name: "紙に出た枚数", var: "PrinterDevice::paper" }] }, ...MODEL.actors.slice(1)] };
+  assert.deepEqual([statesOf(MODEL, alerted).nodes[0].id, read(statesOf(MODEL, alerted).nodes[0])], ["staff", ["Unresolved alerts: 1"]]);
+  const watching = { ...MODEL, actors: [{ ...MODEL.actors[0], observes: [{ name: "Sheets printed", var: "PrinterDevice::paper" }] }, ...MODEL.actors.slice(1)] };
   assert.deepEqual(statesOf(watching, broke).nodes.map((one) => one.id), ["oes", "printers"], "the paper is the printer's");
 });

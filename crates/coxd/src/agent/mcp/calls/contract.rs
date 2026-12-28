@@ -782,7 +782,7 @@ fn shared_unknown(contract: &Contract) -> Option<&str> {
     let mut whys = of_targets
         .chain(of_mutations)
         .filter_map(|fresh| match fresh {
-            Fresh::Unknown { why } => Some(why.en.as_str()),
+            Fresh::Unknown { why } => Some(why.as_str()),
             Fresh::Fresh | Fresh::Stale { .. } => None,
         });
     let first = whys.next()?;
@@ -914,8 +914,7 @@ fn record_said<F: Copy>(
         }
         None => &[],
     };
-    let told_once =
-        matches!(&record.fresh, Fresh::Unknown { why } if Some(why.en.as_str()) == untold);
+    let told_once = matches!(&record.fresh, Fresh::Unknown { why } if Some(why.as_str()) == untold);
     match (told_once, &record.reason) {
         (true, None) => text.push('.'),
         (true, Some(reason)) => {
@@ -948,7 +947,7 @@ fn record_said<F: Copy>(
 fn fresh_said(fresh: &Fresh) -> String {
     match fresh {
         Fresh::Fresh => "fresh.".to_owned(),
-        Fresh::Unknown { why } => format!("freshness unknown, {}.", why.en),
+        Fresh::Unknown { why } => format!("freshness unknown, {why}."),
         Fresh::Stale { why } => {
             let why: Vec<String> = why.iter().map(ToString::to_string).collect();
             format!("stale: {}.", why.join("; "))

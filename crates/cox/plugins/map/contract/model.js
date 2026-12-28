@@ -10,10 +10,10 @@ const HUES = 5;
 // What an operation does to its object, as the page calls it when the
 // contract gives no word of its own.
 const ROLES = {
-  create: { label: "作る", tone: "ok" },
-  update: { label: "変える", tone: "info" },
-  remove: { label: "消す", tone: "bad" },
-  other: { label: "その他", tone: "none" },
+  create: { label: "Create", tone: "ok" },
+  update: { label: "Change", tone: "info" },
+  remove: { label: "Remove", tone: "bad" },
+  other: { label: "Other", tone: "none" },
 };
 const roleOf = (op) => ({ ...(ROLES[op.role] ?? ROLES.other), ...(op.label ? { label: op.label } : {}) });
 

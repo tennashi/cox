@@ -95,7 +95,7 @@ function show(pair, from) {
   clearTimeout(hiding);
   explaining = false;
   if (peek.hidden || peek.dataset.pair !== pair.id) {
-    peek.replaceChildren(brief(x, pair, "クリックで固定"), face(x, pair));
+    peek.replaceChildren(brief(x, pair, "Click to pin"), face(x, pair));
     peek.dataset.pair = pair.id;
     peek.hidden = false;
   }

@@ -18,11 +18,11 @@ test("a property is a row for each module it was searched in, those that break f
 
 test("a scene is told by what it says of itself, over the property it is of, and never by its module", () => {
   const scene = rowOf(rows, "no-double-print", "SlipRequeueOnRestart");
-  assert.equal(scene.says, "再起動で Queued に戻して再送する");
-  assert.equal(scene.under, "同じ伝票が紙に出るのは 1 回以下");
+  assert.equal(scene.says, "On restart, puts it back to Queued and sends again");
+  assert.equal(scene.under, "A slip comes out on paper at most once");
   assert.equal(rowOf(rows, "no-double-print").under, null);
-  const unsaid = rowsOf({ properties: [{ id: "p", says: "性質", scenes: [{ module: "Hidden", found: { is: "holds" } }] }] });
-  assert.deepEqual(unsaid.map((one) => [one.says, one.under]), [["性質", null]]);
+  const unsaid = rowsOf({ properties: [{ id: "p", says: "Property", scenes: [{ module: "Hidden", found: { is: "holds" } }] }] });
+  assert.deepEqual(unsaid.map((one) => [one.says, one.under]), [["Property", null]]);
   assert.ok(!JSON.stringify(unsaid.map(({ says, under }) => [says, under])).includes("Hidden"));
 });
 
