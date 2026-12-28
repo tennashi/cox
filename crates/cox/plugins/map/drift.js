@@ -1,101 +1,102 @@
-// The drift: what `ael check` found wrong with the specification the map
-// is drawn from, and where the indexes show the code is not laid out as
-// the specification tells, kind by kind, to talk through one by one, and
-// settle by fixing the specification or changing the code. A count on
-// each box with drift; and the list behind the button in the bar, whose
-// rows light the boxes they are on as they are pointed at, and go to
-// them as they are pressed.
+// What was found of the map, in two classes kept apart: the drift, what
+// `ael check` found wrong with the specification the map is drawn from
+// and where the indexes show the code is not laid out as the
+// specification tells; and the grain of the code, where the two agree
+// and the code itself is flat or large. Each is counted on the box it is
+// on and on every closed box around that one, and listed behind its own
+// button in the bar, kind by kind: a row lights the boxes it is on as it
+// is pointed at, and goes to them as it is pressed.
 
-import { canOpen, center, draw, esc, fitAbove, fitAll, goTo, inBox, parentOf, render, view } from "./canvas.js";
+import { canOpen, center, draw, fitAbove, fitAll, goTo, inAll, inBox, node, parentOf, render, view, whenFound } from "./canvas.js";
+import { h } from "./dom.js";
+import { CLASSES, brief, kinds, line, read, row } from "./found.js";
 
-const button = document.getElementById("dfb");
+const buttons = Object.fromEntries(CLASSES.map(({ id }) => [id, document.getElementById(`${id}-button`)]));
 const dr = document.getElementById("dr");
 
-let drift = [];
+let found = [];
 let byId = {};
+// Where a file opens on a tab of the stage, where there is one.
+let opens = null;
+// The class whose button opened the list.
+let shown = null;
 
-// The kinds of drift, in the order the list shows them, each with what
-// heads its rows and what it asks for.
-const kinds = [
-  ["spec", "What the check of the specification found", "ael check says the specification does not hold together."],
-  ["unmapped-submodule", "Modules in no box", "A box with components inside it owns only its root and its entry points: these modules it owns itself, so its level shows them in no box."],
-  ["mixed-modules", "Components of several module trees", "A component is one tree of modules, or one package of a library: these own several that are apart."],
-  ["crowded-level", "Crowded levels", "A level shows more components than are read at a glance: the modules under its box are too flat."],
-  ["large-leaf", "Large components", "A component with none inside it opens on more types than are read at a glance."],
-  ["undeclared-dependency", "Dependencies no line says", "The code of one component names the code of another, outside tests, and the specification says no line from the one to the other."],
-];
+const name = (id) => node(id).name;
+const TITLES = {
+  drift: ["What ael check found wrong with the specification, and where the code is not laid out as it tells", "ael check found nothing wrong with the specification, and the indexes show no code laid out otherwise than it tells"],
+  grain: ["Where the specification shows the code as it is, and the code itself is flat or large: no drift"],
+};
 
-// `text`, with what it has between backticks as code.
-const said = (text) => esc(text).replace(/`([^`]+)`/g, "<code>$1</code>");
-
-/// Reads the drift of `map`, whose specification is in `file`.
-export function setDrift(map, file) {
-  drift = map.drift;
-  byId = Object.fromEntries(drift.map((x) => [x.id, x]));
-  view.drift = {};
-  for (const x of drift) for (const n of x.nodes) view.drift[n] = (view.drift[n] ?? 0) + 1;
-  button.hidden = false;
-  button.textContent = `Drift ${drift.length}`;
-  button.title = drift.length
-    ? "What ael check found wrong with the specification, and where the code is not laid out as it tells"
-    : "ael check found nothing wrong with the specification, and the indexes show no code laid out otherwise than it tells";
-  const site = (at) => `<div class="at">${esc(at.file)}:${at.line}${at.in ? ` in ${esc(at.in)}` : ""}</div>`;
-  const row = (x) =>
-    `<div class="di" data-d="${esc(x.id)}"><div class="tx">${said(x.text)}</div>${(x.at ?? []).map(site).join("")}<div class="id">${esc(x.id)}</div></div>`;
-  const of = (kind) => drift.filter((x) => x.kind === kind);
-  const group = ([kind, head, asks]) => {
-    const rows = of(kind);
-    return rows.length ? `<div class="dk"><b>${head} ${rows.length}</b><div>${asks}</div></div>${rows.map(row).join("")}` : "";
+/// Reads what was found of `map`, whose specification is in `file`. The
+/// files of the project in `root` open on the stage when `link` says
+/// they can.
+export function setDrift(map, file, root, link) {
+  found = read(map);
+  byId = Object.fromEntries(found.map((x) => [x.id, x]));
+  opens = link ? (path, at) => `cox://open${root}/${path}#L${at}` : null;
+  view.found = found.map((x) => ({ id: x.id, class: x.class, nodes: x.nodes, ends: x.kind === "undeclared-dependency" ? [x.from, x.to] : null, says: line(x, name), brief: brief(x, name) }));
+  const of = (id) => found.filter((x) => x.class === id);
+  for (const { id, label } of CLASSES) {
+    const count = of(id).length;
+    // No drift is worth saying; no grain found says nothing.
+    buttons[id].hidden = id !== "drift" && !count;
+    buttons[id].textContent = `${label} ${count}`;
+    buttons[id].title = TITLES[id][count ? 0 : 1];
+  }
+  if (shown && buttons[shown].hidden) turn(null);
+  // The rows of a class, kind by kind; a kind the page does not know last.
+  const ordered = (rows) => [...kinds.flatMap((kind) => rows.filter((x) => x.kind === kind)), ...rows.filter((x) => !kinds.includes(x.kind))];
+  const section = ({ id, label, says }) => {
+    const rows = of(id);
+    return h(`section.dc.c-${id}`, { "data-class": id }, h("div.hd2", h("b", `${label} ${rows.length}`), h("div", says, id === "drift" ? ` 仕様: ${file}` : null)), rows.length ? ordered(rows).map((x) => row(x, { name, opens })) : h("p.dnone", "なし"));
   };
-  const known = new Set(kinds.map(([kind]) => kind));
-  const others = drift.filter((x) => !known.has(x.kind));
-  dr.innerHTML =
-    `<div class="hd2"><b>Drift ${drift.length}</b><div>What <code>ael check</code> found of the specification, ${esc(file)}, and where the indexes show the code is not laid out as it tells: fix the specification, or change the code. How the code is laid out fails no check.</div></div>` +
-    kinds.map(group).join("") +
-    others.map(row).join("");
+  dr.replaceChildren(...CLASSES.map(section));
 }
 
 /// Whether the list is shown.
 export const isOpen = () => dr.classList.contains("on");
-/// How many items of drift are at the node `id` or inside it.
-export const driftIn = (id) => drift.filter((x) => x.nodes.some((node) => inBox(node, id))).length;
+/// The row of the finding `x`, with `on` over it: what stands for the
+/// boxes it is on.
+export const rowOf = (x, on) => row(x, { name, opens, on });
+/// What was found at the node `id` or inside it.
+export const foundIn = (id) => found.filter((x) => x.nodes.some((at) => inAll(at, id)));
 
-// The level the most drift is in, of those placed: where the list opens
-// the map when it is at the top.
-function busiest() {
+// The level the most of the class `of` is in, of those placed: where the
+// list opens the map when it is at the top.
+function busiest(of) {
   const count = {};
-  for (const x of drift) for (const n of x.nodes) count[parentOf(n)] = (count[parentOf(n)] ?? 0) + 1;
+  for (const x of found.filter((one) => one.class === of)) for (const n of x.nodes) count[parentOf(n)] = (count[parentOf(n)] ?? 0) + 1;
   const best = Object.entries(count).sort((a, b) => b[1] - a[1])[0];
   return best && best[0] !== "root" ? best[0] : canOpen(center()) ? center() : "root";
 }
 
-function turn(on) {
-  dr.classList.toggle("on", on);
-  button.classList.toggle("on", on);
+function turn(of) {
+  shown = of;
+  dr.classList.toggle("on", Boolean(of));
+  for (const { id } of CLASSES) buttons[id].classList.toggle("on", id === of);
 }
 /// Takes the list away for what is told in its place, the drawing left as
 /// it is until it is drawn next.
 export function hide() {
   if (!isOpen()) return;
-  turn(false);
+  turn(null);
   view.mark = new Set();
 }
-/// Shows the list, or hides it.
-export function show(on) {
-  turn(on);
-  if (on) {
+/// Shows the list at the class `of`, or hides it with none.
+export function show(of) {
+  turn(of);
+  if (of) {
     view.sel = view.at = null;
-    if (view.stack.length < 2) goTo(busiest());
+    if (view.stack.length < 2) goTo(busiest(of));
   }
   render();
-  if (!on) fitAll();
-  else {
-    const first = drift.find((x) => x.nodes.length)?.nodes[0];
-    if (first && inBox(first, view.stack.at(-1))) fitAbove(first);
-  }
+  if (!of) return fitAll();
+  dr.querySelector(`[data-class="${of}"]`)?.scrollIntoView({ block: "start" });
+  const first = found.find((x) => x.class === of && x.nodes.length)?.nodes[0];
+  if (first && inBox(first, view.stack.at(-1))) fitAbove(first);
 }
 
-button.addEventListener("click", () => show(!isOpen()));
+for (const { id } of CLASSES) buttons[id].addEventListener("click", () => show(shown === id ? null : id));
 dr.addEventListener("pointerover", (e) => {
   const d = e.target.closest("[data-d]");
   const x = d && byId[d.dataset.d];
@@ -106,11 +107,12 @@ dr.addEventListener("pointerleave", () => {
   view.mark = new Set();
   draw();
 });
-// A row pressed goes to the box its drift is on, in the level it is in.
+// A row pressed goes to the box it is on, in the level that box is in;
+// a place of the code in it opens as a link does.
 dr.addEventListener("click", (e) => {
   const d = e.target.closest("[data-d]");
   const x = d && byId[d.dataset.d];
-  if (!x || !x.nodes.length) return;
+  if (!x || !x.nodes.length || e.target.closest("a")) return;
   const n = x.nodes[0];
   const level = parentOf(n);
   if (view.stack.at(-1) !== level) goTo(level);
@@ -118,3 +120,6 @@ dr.addEventListener("click", (e) => {
   draw();
   fitAbove(n);
 });
+// A badge or a dashed line pressed chose its box: what was found there,
+// of the class pressed, is brought into sight where the box is told.
+whenFound((of) => requestAnimationFrame(() => document.querySelector(`#at .finds.c-${of} > h3`)?.scrollIntoView({ block: "center" })));

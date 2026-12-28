@@ -208,7 +208,8 @@ tool `draft_map` answers of a repository, without a running Cox, and
 
 `cargo run -p coxd --example map_drift -- beside <checkout> <index>...`
 answers the drift the Map tab lists of a checkout that keeps its own
-`.ael/`, without a running Cox, and `apart <project> <repository>
+`.ael/`, and the grain of its code apart from it, without a running
+Cox, and `apart <project> <repository>
 <checkout> <index>...` of one whose project keeps it in
 `ael/<repository>`. Each index is a SCIP index of the checkout's code,
 as Cox keeps them, gzipped, in `cache/indexes` in its data folder, by

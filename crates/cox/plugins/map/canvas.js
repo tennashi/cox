@@ -37,6 +37,7 @@
 
 import { faintBeside, pulled, tiedTo } from "./area.js";
 import { APART, apart, around, faced, leftOfTop, shape } from "./beside.js";
+import { CLASSES } from "./found.js";
 import { ICON } from "./icons.js";
 import { hint, shownIn } from "./owned.js";
 import { EVERYTHING, contractBadge, driverLines, sameLine } from "./pick.js";
@@ -105,8 +106,10 @@ export const view = {
   /// How many contracts each node, or what is in it, has a part in, as
   /// `total`, and how many of those are `broken`.
   contracts: {},
-  /// How many items of drift each node has.
-  drift: {},
+  /// What was found of the map: each with its `id`, its `class`, the
+  /// `nodes` it is on, what it `says` in a line and in `brief`, and, of
+  /// a dependency no line says, its `ends`, from the one to the other.
+  found: [],
   /// What changed in the code of each node.
   changed: {},
   /// Whether a contract whose model names its parts is open over the
@@ -253,6 +256,10 @@ export const chain = (f, stack = view.stack) => sit.chain(f, stack);
 /// Whether `id` is the node `box` or inside it: a box several boxes hold
 /// is inside each of them where none of them is open.
 export const inBox = (id, box) => sit.within(id, box, view.stack);
+/// Whether the node `id` is the box `box` or inside it in all of the
+/// map, whatever of it is drawn: what is found of a node is found of the
+/// boxes around it, though the slice drawn shows none of it.
+export const inAll = (id, box) => whole.within(id, box, view.stack);
 /// The node `id` and every box it is inside of.
 export const insideOf = (id) => [...new Set(sit.chains(id, view.stack).flat())];
 
@@ -717,10 +724,30 @@ function contractsPick(id, left, y) {
   const says = `${node(id).name} の契約 ${total} 件${broken ? `、違反 ${broken} 件` : ""}`;
   return `<g class="ct pick${broken ? " broken" : ""}" data-contracts="${esc(id)}" tabindex="0" role="button" aria-label="${esc(says)}" transform="translate(${left(wide)},${y})"><title>${esc(says)}</title><rect width="${wide}" height="18" rx="9"/><text x="${wide / 2}" y="13" text-anchor="middle" font-size="11" font-weight="600">${text}</text></g>`;
 }
-const driftBadge = (id, w, down = 0) =>
-  view.drift[id] && !anim
-    ? `<g class="dn" transform="translate(${w - 2},${2 + down})"><circle r="9" fill="var(--drift)"/><text y="4" text-anchor="middle" font-size="10.5" font-weight="700" fill="#1b1408">${view.drift[id]}</text></g>`
-    : "";
+// How many findings a badge says where it is pointed at.
+const SAID = 6;
+// What was found at the node `id`, a badge for each class that has some,
+// from `w` to the left: the drift a disc, the grain a square. A card
+// counts what is inside its box too, which shows once the box is
+// opened; the edge of a box opened counts its `own` alone, from `w` to
+// the right, clear of the mark that closes it. A badge pressed chooses
+// the box, for what was found there to be told.
+function foundBadges(id, w, down = 0, own = false) {
+  if (anim) return "";
+  const at = view.found.filter((x) => x.nodes.some((on) => (own ? on === id : inAll(on, id))));
+  let x = w - 2;
+  let badges = "";
+  for (const { id: of, label } of CLASSES) {
+    const these = at.filter((one) => one.class === of);
+    if (!these.length) continue;
+    // One finding is said in full; several, each in short.
+    const says = these.length === 1 ? `${label}  ${these[0].says}` : [`${label} ${these.length} 件`, ...these.slice(0, SAID).map((one) => `・${one.brief}`), ...(these.length > SAID ? [`ほか ${these.length - SAID} 件`] : [])].join("\n");
+    const mark = of === "drift" ? '<circle r="9"/>' : '<rect x="-8.5" y="-8.5" width="17" height="17" rx="4"/>';
+    badges += `<g class="fb c-${of}" data-found="${esc(id)}" data-class="${of}" tabindex="0" role="button" aria-label="${esc(`${node(id).name} の ${label} ${these.length} 件`)}" transform="translate(${x},${2 + down})"><title>${esc(says)}</title>${mark}<text y="4" text-anchor="middle" font-size="10.5" font-weight="700">${these.length}</text></g>`;
+    x += own ? 22 : -22;
+  }
+  return badges;
+}
 
 // What has a part of the drawing reached and pressed from the keyboard.
 const pressable = (name, on) => `tabindex="0" role="button" aria-pressed="${on}" aria-label="${esc(name)}"`;
@@ -747,7 +774,7 @@ function card(id, r, op = 1, appearing = 0) {
   return `<g class="obj${inn ? " in" : ""}${p.kind === "person" ? " person" : ""}${marks.idle && top.left.includes(id) ? " pick" : ""}" data-id="${esc(id)}" ${pressable(p.name, id === view.sel)} opacity="${op}" transform="${tf}"><rect class="body" width="${w}" height="${h}" rx="${round}" fill="var(--raised)" stroke="${on ? "var(--accent)" : (tint(id) ?? (inn ? "color-mix(in srgb, var(--accent) 45%, transparent)" : "var(--border-strong)"))}" stroke-width="${on ? 1.8 : tint(id) ? 1.5 : 1}"${ended ? ' stroke-dasharray="5 4"' : ""}>${end}</rect>
   <rect class="face" x="11" y="${(h - 36) / 2}" width="36" height="36" rx="${face}" fill="${inn ? "var(--accent-ground)" : "var(--button)"}"/>
   <g transform="translate(17,${(h - 36) / 2 + 6})" fill="none" stroke="${inn ? "var(--accent)" : "var(--dim)"}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${ICON[iconOf(id)] ?? ICON.box}</g>
-  ${text}${open}${anim ? "" : changedTab(id, inset) + contractTab(id, w - inset / 2)}${driftBadge(id, w - inset / 4, inset / 4)}</g>`;
+  ${text}${open}${anim ? "" : changedTab(id, inset) + contractTab(id, w - inset / 2)}${foundBadges(id, w - inset / 4, inset / 4)}</g>`;
 }
 
 // The node of the project, in the middle of the top.
@@ -757,7 +784,7 @@ function centerCard(id, r, op) {
   return `<g class="obj" data-id="${esc(id)}" ${pressable(node(id).name, on)} opacity="${op}"><rect class="body" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="16" fill="var(--accent-ground)" stroke="var(--accent)" stroke-width="${on ? 2.4 : 1.6}"/>
   ${name.map((line, i) => `<text x="${r.x + r.w / 2}" y="${r.y + r.h / 2 + 8 + 28 * (i - (name.length - 1) / 2)}" font-size="22" font-weight="700" fill="var(--foreground)" text-anchor="middle">${esc(line)}</text>`).join("")}
   ${canOpen(id) && !anim ? `<g class="open" data-open="${esc(id)}" transform="translate(${r.x + r.w - 30},${r.y + 8})"><title>Open</title><rect width="22" height="22" rx="5" fill="transparent"/><g transform="translate(3,3) scale(.7)" fill="none" stroke="var(--dim)" stroke-width="2" stroke-linecap="round">${ICON.drill}</g></g>` : ""}
-  ${anim ? "" : `<g transform="translate(${r.x},${r.y})">${changedTab(id)}${view.pull ? "" : contractsPick(id, (wide) => r.w - wide - (canOpen(id) ? 36 : 14), 10)}${driftBadge(id, r.w)}</g>`}</g>`;
+  ${anim ? "" : `<g transform="translate(${r.x},${r.y})">${changedTab(id)}${view.pull ? "" : contractsPick(id, (wide) => r.w - wide - (canOpen(id) ? 36 : 14), 10)}${foundBadges(id, r.w)}</g>`}</g>`;
 }
 
 // The mark that closes the open box `id`, on the top right corner of its
@@ -779,7 +806,7 @@ function boundary(id, r, op) {
   // Its edge in its place's colour.
   const on = view.sel === id;
   return `<g class="region" data-region="${esc(id)}" opacity="${op}"><rect class="ground" ${pressable(n.name, on)} x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="20" fill="color-mix(in srgb, var(--accent) ${on ? 9 : 4}%, transparent)" stroke="${on ? "var(--accent)" : (tint(id) ?? "var(--accent)")}" stroke-width="${on ? 2.6 : 1.6}" ${on ? "" : 'stroke-dasharray="7 5"'}/>
-  <text x="${r.x + 18}" y="${r.y + 28}" font-size="14" font-weight="700" fill="var(--accent)">${says(id)}${n.code ? `<tspan class="mono" dx="10" font-size="11.5" font-weight="400" fill="var(--dim)">${esc(n.code)}</tspan>` : ""}</text>${shut(id, r)}</g>`;
+  <text x="${r.x + 18}" y="${r.y + 28}" font-size="14" font-weight="700" fill="var(--accent)">${says(id)}${n.code ? `<tspan class="mono" dx="10" font-size="11.5" font-weight="400" fill="var(--dim)">${esc(n.code)}</tspan>` : ""}</text><g transform="translate(${r.x},${r.y})">${foundBadges(id, 34, -2, true)}</g>${shut(id, r)}</g>`;
 }
 
 const cv = document.getElementById("cv");
@@ -1317,6 +1344,31 @@ export function draw() {
       const on = act.to.writes[i].every((id) => !pointed || hotCards.has(id));
       o.push(`<path class="writes" d="${path(P.a, P.b)}" opacity="${on ? 0.9 : 0.3}" marker-end="url(#hl)"/>`);
     });
+  // A dependency no line says, between the cards that stand for its
+  // ends here: a dashed line in the drift's colour, which says what was
+  // found where it is pointed at, and pressed chooses the card it is
+  // from. None while the level opens, or is arranged for something else.
+  if (resting && !view.focus && !view.pull) {
+    const lacks = new Map();
+    for (const x of view.found) {
+      const [from, to] = (x.ends ?? []).map((id) => standsFor(id, here.r, here.id));
+      if (!from || !to || from === to) continue;
+      const key = `${from}>${to}`;
+      if (!lacks.has(key)) lacks.set(key, { from, to, of: [] });
+      lacks.get(key).of.push(x);
+    }
+    const lines = [...lacks.values()];
+    anchors(
+      lines.map(({ from, to }) => [from, to, 0]),
+      rect,
+    ).forEach((P, i) => {
+      const { from, to, of } = lines[i];
+      const d = path(P.a, P.b);
+      const says = of.map((one) => one.says).join("\n");
+      o.push(`<path class="lack" d="${d}" opacity="${dim(from) * dim(to)}" marker-end="url(#hd)"/>`);
+      said.push(`<path class="lackhit" d="${d}" data-found="${esc(from)}" data-class="drift" data-lack="${esc(to)}" tabindex="0" role="button" aria-label="${esc(`${node(from).name} から ${node(to).name} への宣言のない依存`)}"><title>${esc(says)}</title></path>`);
+    });
+  }
   o.push(...said);
   for (const id in gA.r) {
     if (id === a || id === b) continue;
@@ -1367,7 +1419,8 @@ function heldAt(el) {
   const at = (name) => el.closest(`[data-${name}]`)?.dataset[name];
   const [contracts, state, shut, node] = [at("contracts"), at("state"), at("shut"), at("id") ?? at("region")];
   const line = lineAt(el);
-  return contracts ? { contracts } : state ? { state } : shut ? { shut, node: shut } : node ? { node } : line ? { line } : null;
+  const found = foundAt(el);
+  return found ? { found } : contracts ? { contracts } : state ? { state } : shut ? { shut, node: shut } : node ? { node } : line ? { line } : null;
 }
 // The line a part of the drawing is of: the line itself, or what is
 // written of it.
@@ -1375,8 +1428,16 @@ function lineAt(el) {
   const one = el.closest("[data-from][data-to]");
   return one ? { from: one.dataset.from, to: one.dataset.to } : null;
 }
-function drawnOf({ contracts, state, shut, node, line }) {
+// What was found that a part of the drawing is of: the box its badge is
+// on, or its dashed line is from, the class of it, and the box the line
+// goes to.
+function foundAt(el) {
+  const one = el.closest("[data-found]");
+  return one ? { id: one.dataset.found, of: one.dataset.class, to: one.dataset.lack ?? null } : null;
+}
+function drawnOf({ contracts, state, shut, node, line, found }) {
   const find = (selector, id) => id && W.querySelector(selector.replace("*", CSS.escape(id)));
+  if (found) return [...W.querySelectorAll(`[data-found="${CSS.escape(found.id)}"][data-class="${found.of}"]`)].find((one) => (one.dataset.lack ?? null) === found.to);
   if (contracts) return find('[data-contracts="*"]', contracts);
   if (line) return W.querySelector(`.wirehit[data-from="${CSS.escape(line.from)}"][data-to="${CSS.escape(line.to)}"]`);
   return find('[data-state="*"]', state) ?? find('[data-shut="*"]', shut) ?? find('.obj[data-id="*"]', node) ?? find('[data-region="*"] > .ground', node);
@@ -1592,6 +1653,18 @@ function press(state, on) {
   view.sel = !state && on && on !== view.sel ? on : null;
   render();
 }
+let tellFound = () => {};
+/// Has `hook` told the class of what was found, once a badge of it, or a
+/// dashed line, was pressed and the box it is of chosen.
+export const whenFound = (hook) => (tellFound = hook);
+// Chooses the box a badge pressed is on, or a dashed line is from, and
+// has what was found there told.
+function pressFound({ id, of }) {
+  view.at = null;
+  view.sel = id;
+  render();
+  tellFound(of);
+}
 // Chooses the line pressed, or lets go of it as it was.
 function pressLine(line) {
   const on = sameLine(view.at, line);
@@ -1626,6 +1699,7 @@ cv.addEventListener("pointerdown", (e) => {
     cy: cam.y,
     moved: 0,
     contracts: e.target.closest("[data-contracts]")?.dataset.contracts,
+    found: foundAt(e.target),
     on: e.target.closest(".obj")?.dataset.id ?? e.target.closest("[data-pick]")?.dataset.pick,
     line: lineAt(e.target),
     open: e.target.closest("[data-open]")?.dataset.open,
@@ -1670,7 +1744,8 @@ addEventListener("pointercancel", (e) => {
 addEventListener("pointerup", (e) => {
   lift(e);
   if (drag && drag.moved <= 4 && !anim) {
-    if (drag.contracts) listContracts(drag.contracts);
+    if (drag.found) pressFound(drag.found);
+    else if (drag.contracts) listContracts(drag.contracts);
     else if (drag.open) open(drag.open);
     else if (drag.shut) close(drag.shut);
     else if (drag.line) pressLine(drag.line);
@@ -1727,7 +1802,8 @@ cv.addEventListener("focusout", (e) => {
 cv.addEventListener("keydown", (e) => {
   if (!held || anim || (e.key !== "Enter" && e.key !== " ")) return;
   e.preventDefault();
-  if (held.contracts) listContracts(held.contracts);
+  if (held.found) pressFound(held.found);
+  else if (held.contracts) listContracts(held.contracts);
   else if (held.shut) close(held.shut);
   else if (e.target.matches(".obj") && held.node === view.sel && canOpen(held.node)) open(held.node);
   else if (held.line) pressLine(held.line);

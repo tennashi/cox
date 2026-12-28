@@ -1,10 +1,11 @@
 /* What only the map has: the edge of what the pointer is on, the color
-   of drift, and how much larger than the drawing the mark that closes a
-   box is drawn. */
+   of drift, that of the grain of the code, which is no drift, and how
+   much larger than the drawing the mark that closes a box is drawn. */
 :root {
   --focused-edge: var(--faint);
   --drift: light-dark(#a8660a, #e2a64f);
   --on-drift: light-dark(#ffffff, #1b1408);
+  --grain: light-dark(#5a6996, #a3b1dc);
   --shut: 1;
 }
 /* The colours of the places a map's boxes run in, given to them in the
@@ -218,6 +219,15 @@ svg .pick {
   background: var(--drift);
   color: var(--on-drift);
 }
+.drift-button.c-grain {
+  margin-right: 4px;
+  border-color: var(--grain);
+  color: var(--grain);
+}
+.drift-button.c-grain.on {
+  background: var(--grain);
+  color: var(--on-drift);
+}
 .states-button {
   flex: none;
   font-size: 12.5px;
@@ -400,9 +410,49 @@ svg .mono {
 #w .shut:hover .face {
   fill: var(--button-hover);
 }
-#w .obj .dn,
 #w .obj .ch {
   pointer-events: none;
+}
+/* What was found at a box: the drift a disc, filled, and the grain a
+   square, only edged, so that they are told apart without their colors.
+   A dependency no line says is a dashed line in the drift's color,
+   pressed on a path wider than it is drawn. */
+#w .fb {
+  cursor: pointer;
+}
+#w .fb.c-drift circle {
+  fill: var(--drift);
+}
+#w .fb.c-drift text {
+  fill: var(--on-drift);
+}
+#w .fb.c-grain rect {
+  fill: var(--raised);
+  stroke: var(--grain);
+  stroke-width: 1.5;
+}
+#w .fb.c-grain text {
+  fill: var(--grain);
+}
+#w .fb:is(:hover, :focus-visible) :is(circle, rect) {
+  stroke: var(--foreground);
+  stroke-width: 1.5;
+}
+#w .lack {
+  fill: none;
+  stroke: var(--drift);
+  stroke-width: 1.6;
+  stroke-dasharray: 6 4;
+}
+#w .lackhit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+  pointer-events: stroke;
+  cursor: pointer;
+}
+#w .lackhit:is(:hover, :focus-visible) {
+  stroke: color-mix(in srgb, var(--drift) 24%, transparent);
 }
 .zoom {
   display: flex;
@@ -666,49 +716,124 @@ svg .mono {
   display: inline;
 }
 
-/* The drift, and the states. */
-#dr .dk {
-  font-size: 11px;
-  color: var(--dim);
-  padding: 14px 18px 4px;
-}
-#dr .dk b {
-  letter-spacing: 0.04em;
-  color: var(--drift);
-}
-#dr .dk div {
-  line-height: 1.5;
-  margin-top: 2px;
-}
-#dr .di code {
-  font-family: var(--mono);
-  font-size: 11.5px;
-}
-#dr .di {
-  padding: 8px 18px;
-  border-left: 2px solid transparent;
-  cursor: pointer;
-}
-#dr .di:hover,
-#dr .di.hot {
-  background: color-mix(in srgb, var(--drift) 8%, transparent);
-  border-left-color: var(--drift);
-}
-#dr .di .tx {
+/* What was found, and the states. A finding: what it is, with the boxes
+   it is on, what it tells and lists, what settles it, and its places in
+   the code; in its class's color at its left edge, in the list as at the
+   box it is told at. */
+.fd {
+  --c: var(--drift);
+  padding: 8px 0 8px 10px;
+  border-left: 2px solid var(--c);
   font-size: 12.5px;
   line-height: 1.6;
 }
-#dr .di .id {
+.fd.c-grain {
+  --c: var(--grain);
+}
+.fd + .fd {
+  margin-top: 8px;
+}
+.fd p {
+  margin: 0;
+}
+.fd code {
+  display: inline;
+  padding: 0;
+  background: none;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.fd .dim {
+  color: var(--dim);
+}
+.fd-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+.fd-h b {
+  color: var(--c);
+}
+.fd-n {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin-top: 2px;
+  color: var(--dim);
+}
+.fd .fd-x {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+.fd-x b {
+  flex: none;
+  font-size: 11px;
+  color: var(--dim);
+}
+.fd-a {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.fd-a a {
+  color: var(--accent);
+  text-decoration: none;
+}
+.fd-a a:hover {
+  text-decoration: underline;
+}
+.fd-i {
+  display: block;
+  margin-top: 3px;
   font-family: var(--mono);
   font-size: 10.5px;
   color: var(--dim);
-  margin-top: 2px;
   user-select: all;
 }
-#dr .di .at {
-  font-family: var(--mono);
-  font-size: 10.5px;
+/* What was found at a box, told at it: each class under what it is. */
+.finds > h3 b {
+  color: var(--drift);
+}
+.finds.c-grain > h3 b {
+  color: var(--grain);
+}
+.finds > .fd-s {
+  margin: 0 0 8px;
+  font-size: 11.5px;
+  line-height: 1.6;
   color: var(--dim);
+}
+#dr .dc + .dc {
+  border-top: 1px solid var(--border);
+}
+#dr .hd2 {
+  border-bottom: none;
+  padding-bottom: 12px;
+}
+#dr .c-drift .hd2 b {
+  color: var(--drift);
+}
+#dr .c-grain .hd2 b {
+  color: var(--grain);
+}
+#dr .dnone {
+  margin: 0;
+  padding: 0 18px 14px;
+  font-size: 12px;
+  color: var(--dim);
+}
+#dr .fd {
+  margin: 0 18px 8px 16px;
+  padding-right: 6px;
+  cursor: pointer;
+}
+#dr .fd:hover {
+  background: color-mix(in srgb, var(--c) 8%, transparent);
 }
 .pane .hd2 {
   padding: 16px 18px 8px;

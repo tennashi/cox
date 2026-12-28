@@ -342,6 +342,7 @@ fn generated_from(boxes: &Boxes, index: &Index, files_from: &str) -> Generated {
         levels: found.levels,
         types: found.types,
         drift: Vec::new(),
+        grain: Vec::new(),
         files: BTreeMap::new(),
         slices: found.slices,
         states: Vec::new(),
@@ -700,6 +701,125 @@ fn the_outline_is_the_map_without_its_types_details() {
     assert_eq!(serde_json::to_value(map.outline()).unwrap(), whole);
     let driven = generated(&driven_boxes(), &driven());
     assert!(serde_json::to_value(driven.outline()).unwrap()["slices"].is_array());
+}
+
+/// Something found on the server, of the kind `kind`.
+fn found_of<K>(id: &str, kind: K) -> crate::map::generated::Finding<K> {
+    crate::map::generated::Finding {
+        id: id.to_owned(),
+        kind,
+        nodes: vec!["server".to_owned()],
+        text: "Told".to_owned(),
+        at: Vec::new(),
+    }
+}
+
+/// What a page is told of something found on the server, whose kind
+/// tells `kind`.
+fn told_of(id: &str, kind: serde_json::Value) -> serde_json::Value {
+    let mut found = kind;
+    found["id"] = id.into();
+    found["nodes"] = serde_json::json!(["server"]);
+    found["text"] = "Told".into();
+    found
+}
+
+#[test]
+fn a_page_is_told_each_kind_of_drift_with_its_own_fields() {
+    use crate::map::generated::{Counted, DriftKind, Site};
+    let counted = |name: &str, count| Counted {
+        name: name.to_owned(),
+        count,
+    };
+    let mut map = generated(&app_boxes(), &app());
+    let mut spec = found_of("spec:rule:component.server", DriftKind::Spec);
+    spec.at.push(Site {
+        file: ".ael/system.k".to_owned(),
+        line: 3,
+        within: String::new(),
+    });
+    let unmapped = DriftKind::UnmappedSubmodule {
+        modules: vec![counted("app/util", 2)],
+    };
+    let mixed = DriftKind::MixedModules {
+        trees: vec![counted("app/a", 3), counted("app/b", 1)],
+    };
+    let unsplit = DriftKind::UnsplitSubmodules {
+        types: 40,
+        most: 25,
+        modules: vec![counted("app/a", 30), counted("app/b", 10)],
+    };
+    let undeclared = DriftKind::UndeclaredDependency {
+        from: "server".to_owned(),
+        to: "store".to_owned(),
+        times: 5,
+        files: 2,
+        first: "Store".to_owned(),
+    };
+    map.drift = vec![
+        spec,
+        found_of("unmapped-submodule:server", unmapped),
+        found_of("mixed-modules:server", mixed),
+        found_of("unsplit-submodules:server", unsplit),
+        found_of("undeclared-dependency:server->store", undeclared),
+    ];
+
+    let told = serde_json::to_value(map.outline()).unwrap();
+    let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+    let mut spec = told_of("spec:rule:component.server", json(r#"{ "kind": "spec" }"#));
+    spec["at"] = json(r#"[{ "file": ".ael/system.k", "line": 3 }]"#);
+    let unmapped = r#"{ "kind": "unmapped-submodule",
+        "modules": [{ "name": "app/util", "count": 2 }] }"#;
+    let mixed = r#"{ "kind": "mixed-modules",
+        "trees": [{ "name": "app/a", "count": 3 }, { "name": "app/b", "count": 1 }] }"#;
+    let unsplit = r#"{ "kind": "unsplit-submodules", "types": 40, "most": 25,
+        "modules": [{ "name": "app/a", "count": 30 }, { "name": "app/b", "count": 10 }] }"#;
+    let undeclared = r#"{ "kind": "undeclared-dependency", "from": "server", "to": "store",
+        "times": 5, "files": 2, "first": "Store" }"#;
+    assert_eq!(
+        told["drift"],
+        serde_json::json!([
+            spec,
+            told_of("unmapped-submodule:server", json(unmapped)),
+            told_of("mixed-modules:server", json(mixed)),
+            told_of("unsplit-submodules:server", json(unsplit)),
+            told_of("undeclared-dependency:server->store", json(undeclared)),
+        ])
+    );
+    assert_eq!(told["grain"], serde_json::json!([]));
+}
+
+#[test]
+fn a_page_is_told_the_grain_of_the_code_apart_from_the_drift() {
+    use crate::map::generated::GrainKind;
+    let mut map = generated(&app_boxes(), &app());
+    let crowded = GrainKind::CrowdedLevel {
+        parts: 18,
+        most: 15,
+    };
+    let large = GrainKind::LargeModule {
+        types: 31,
+        most: 25,
+        module: "app/server".to_owned(),
+    };
+    map.grain = vec![
+        found_of("crowded-level:server", crowded),
+        found_of("large-module:server", large),
+    ];
+
+    let told = serde_json::to_value(map.outline()).unwrap();
+    assert_eq!(told["drift"], serde_json::json!([]));
+    let crowded = serde_json::json!({ "kind": "crowded-level", "parts": 18, "most": 15 });
+    let large = serde_json::json!(
+        { "kind": "large-module", "types": 31, "most": 25, "module": "app/server" }
+    );
+    assert_eq!(
+        told["grain"],
+        serde_json::json!([
+            told_of("crowded-level:server", crowded),
+            told_of("large-module:server", large),
+        ])
+    );
 }
 
 #[test]

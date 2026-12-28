@@ -91,6 +91,7 @@ pub const PAGE: &[(&str, &[u8])] = of_the_page![
     "dom.js",
     "drawer.js",
     "drift.js",
+    "found.js",
     "icons.js",
     "index.html",
     "map.css",
@@ -206,9 +207,10 @@ pub struct Told {
     /// The `.ael/` that declares it.
     pub file: Option<PathBuf>,
     pub state: State,
-    /// Whether the map's drift, and who writes each of its states, are
-    /// all there: its `.ael/` says them, but the drift of how the code
-    /// is laid out, which the indexes kept tell.
+    /// Whether the map's drift, the grain of its code, and who writes
+    /// each of its states, are all there: its `.ael/` says them, but the
+    /// drift of how the code is laid out, and the code's grain, which
+    /// the indexes kept tell.
     pub whole: bool,
     /// Why there is no map: each problem of its `.ael/`, or that the
     /// project has no map of the name asked. Of a map that is there, what
@@ -217,7 +219,8 @@ pub struct Told {
     /// The index of each language of each of the project's repositories.
     pub indexes: Vec<Indexed>,
     /// The map: what its `.ael/` says, its drift too, with the types the
-    /// indexes there are have; none when its `.ael/` does not read.
+    /// indexes there are have, and the grain of their code; none when
+    /// its `.ael/` does not read.
     /// Its JSON goes last, after its tag (see [`Told::json`]).
     #[serde(skip)]
     pub map: Option<Arc<Generated>>,
@@ -381,8 +384,8 @@ struct Source<'s> {
 
 /// The sum of `map`, the map an AEL repository's `.ael/` tells, of who
 /// owns each file, of `files`, the repository's, and of the lines
-/// `bundle` says: what the types put on the map, and the drift of how
-/// the code is laid out, are of, beside the indexes.
+/// `bundle` says: what the types put on the map, the drift of how the
+/// code is laid out, and the code's grain, are of, beside the indexes.
 fn declared_sum(
     bundle: &crate::map::ael::read::Bundle,
     map: &Generated,

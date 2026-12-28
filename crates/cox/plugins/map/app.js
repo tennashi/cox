@@ -188,9 +188,9 @@ driverBar.addEventListener("click", (e) => {
 document.addEventListener(
   "click",
   (e) => {
-    const list = e.target.closest("#dfb,#stb");
+    const list = e.target.closest(".drift-button,#stb");
     if (!list) return;
-    if (list.id === "dfb") hideStates();
+    if (list.id !== "stb") hideStates();
     else hideDrift();
     over.unlist();
     whole();
@@ -497,7 +497,7 @@ function shown(json) {
     note.hidden = true;
     driverBar.hidden = true;
     placeBar.hidden = true;
-    document.getElementById("dfb").hidden = true;
+    for (const button of document.querySelectorAll(".drift-button")) button.hidden = true;
     document.getElementById("stb").hidden = true;
     drawn = null;
     bars();
@@ -509,7 +509,7 @@ function shown(json) {
   // Another map's drivers are not this one's.
   drawFor(over.keepsWhole() ? EVERYTHING : was === told.name ? driver : null);
   setTypes(map, tag, detail, told.root, onStage);
-  setDrift(map, relative(told.file));
+  setDrift(map, relative(told.file), told.root, onStage);
   setStates(map, relative(told.file), told.root, onStage);
   bars();
   over.onMap({ json: map, there: true, none: false });
@@ -563,7 +563,7 @@ function go() {
     load();
   } else if (told?.map) {
     if (!same) {
-      showDrift(false);
+      showDrift(null);
       showStates(false);
     }
     goWhere(at);

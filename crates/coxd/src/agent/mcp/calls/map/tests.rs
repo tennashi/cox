@@ -8,8 +8,8 @@ use cox_editor::map::Named;
 use cox_editor::map::boxes::{self, Boxes};
 use cox_editor::map::generate::generate;
 use cox_editor::map::generated::{
-    Allowed, Drift, DriftKind, Level, Node, NodeKind, Outer, Place, Side, Site, Top, Use, Write,
-    Writer,
+    Allowed, Counted, Drift, DriftKind, Grain, GrainKind, Level, Node, NodeKind, Outer, Place,
+    Side, Site, Top, Use, Write, Writer,
 };
 use cox_editor::scip::Index;
 use prost::Message as _;
@@ -94,6 +94,7 @@ fn shop() -> Generated {
             text: "Gone claims shop/gone, which the code no longer has".to_owned(),
             at: Vec::new(),
         }],
+        grain: Vec::new(),
         files: BTreeMap::new(),
         slices: Vec::new(),
         states: Vec::new(),
@@ -278,7 +279,7 @@ async fn shows_the_map_at_its_top_and_tells_what_is_there_and_its_drift() {
          It shows: The shop\n\
          At the top:\n\
          `buyer` Buyer\n\
-         `shop` Shop; opens\n\
+         `shop` Shop; opens; drift: 1\n\
          Lines: `buyer` ↔ `shop`\n\
          What `ael check` found of the specification, .ael, 1: talk each through with the \
          human, then fix the specification or change the code.\n\
@@ -400,7 +401,7 @@ async fn a_type_in_no_level_opens_the_level_of_the_box_that_owns_it() {
     let answered = answered.unwrap();
     assert!(
         answered.contains(
-            "\nAt the top:\n`buyer` Buyer\n`shop` Shop; opens\n\
+            "\nAt the top:\n`buyer` Buyer\n`shop` Shop; opens; drift: 1\n\
              Lines: `buyer` ↔ `shop`\n\
              Chosen: `shop/Cart` struct Cart,"
         ),
@@ -644,7 +645,7 @@ async fn drift_on_what_is_shown_comes_first_and_the_rest_is_counted() {
         "{answered}"
     );
     assert!(
-        answered.contains("\n- and 6 more, which the Map tab's Drift lists"),
+        answered.contains("\n- and 6 more, in the Map tab's Drift and Grain lists"),
         "{answered}"
     );
 }
@@ -664,20 +665,33 @@ async fn where_the_code_is_not_laid_out_as_told_follows_what_the_check_found() {
                 within: "add".to_owned(),
             }],
         };
-        let dependency = DriftKind::UndeclaredDependency;
+        let dependency = |from: &str, to: &str| DriftKind::UndeclaredDependency {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            times: 1,
+            files: 1,
+            first: "Cart".to_owned(),
+        };
+        let mixed = DriftKind::MixedModules { trees: Vec::new() };
         map.drift.extend([
-            laid("mixed-modules:far", DriftKind::MixedModules, &["far"]),
-            laid("undeclared-dependency:far->cart", dependency, &["far"]),
-            laid("undeclared-dependency:cart->far", dependency, &["cart"]),
+            laid("mixed-modules:far", mixed, &["far"]),
+            laid(
+                "undeclared-dependency:far->cart",
+                dependency("far", "cart"),
+                &["far"],
+            ),
+            laid(
+                "undeclared-dependency:cart->far",
+                dependency("cart", "far"),
+                &["cart"],
+            ),
         ]);
     }
     let (answered, _) = shown(json!({ "at": ["shop"] }), told).await;
 
     let answered = answered.unwrap();
     let (checked, laid) = answered
-        .split_once(
-            "\nWhere the indexes show the code is not laid out as the specification tells, ",
-        )
+        .split_once("\nDrift, where the indexes show `.ael/` and the code disagree, ")
         .unwrap_or_else(|| panic!("{answered}"));
     assert!(
         checked.contains("\nWhat `ael check` found of the specification, .ael, 1:"),
@@ -692,6 +706,147 @@ async fn where_the_code_is_not_laid_out_as_told_follows_what_the_check_found() {
              - `mixed-modules:far`: Of mixed-modules:far"
         ),
         "what is on a box the level shows first: {answered}"
+    );
+    assert!(!answered.contains("Code grain"), "{answered}");
+}
+
+/// Something found of the grain of the shop's code, on `node`.
+fn grain(id: &str, kind: GrainKind, node: &str) -> Grain {
+    Grain {
+        id: id.to_owned(),
+        kind,
+        nodes: vec![node.to_owned()],
+        text: format!("Of {id}"),
+        at: vec![Site {
+            file: "src/lib.rs".to_owned(),
+            line: 2,
+            within: String::new(),
+        }],
+    }
+}
+
+/// The shop's map with a module of the cart's that is large, a level
+/// of its box `gone` that is crowded, and modules of the cart's that no
+/// component follows.
+fn with_grain() -> Told {
+    let mut told = told(&[]);
+    let map = std::sync::Arc::make_mut(told.map.as_mut().unwrap());
+    let large = GrainKind::LargeModule {
+        types: 31,
+        most: 25,
+        module: "shop".to_owned(),
+    };
+    let crowded = GrainKind::CrowdedLevel {
+        parts: 18,
+        most: 15,
+    };
+    map.grain = vec![
+        grain("crowded-level:gone", crowded, "gone"),
+        grain("large-module:cart", large, "cart"),
+    ];
+    map.drift.push(Drift {
+        id: "unsplit-submodules:cart".to_owned(),
+        kind: DriftKind::UnsplitSubmodules {
+            types: 31,
+            most: 25,
+            modules: vec![Counted {
+                name: "shop".to_owned(),
+                count: 31,
+            }],
+        },
+        nodes: vec!["cart".to_owned()],
+        text: "Of unsplit-submodules:cart".to_owned(),
+        at: Vec::new(),
+    });
+    told
+}
+
+#[tokio::test]
+async fn the_grain_of_the_code_is_told_apart_from_the_drift_and_after_it() {
+    let (answered, _) = shown(json!({ "at": ["shop"] }), with_grain()).await;
+
+    let answered = answered.unwrap();
+    assert!(
+        answered.ends_with(
+            "\nWhat `ael check` found of the specification, .ael, 1: talk each through with \
+             the human, then fix the specification or change the code.\n\
+             - `claim-gone:shop/gone`: Gone claims shop/gone, which the code no longer has\n\
+             Drift, where the indexes show `.ael/` and the code disagree, 1: 1 \
+             unsplit-submodules. None of it fails a check: talk each through with the human, \
+             then say it in the specification or move the code.\n\
+             - `unsplit-submodules:cart`: Of unsplit-submodules:cart\n\
+             Code grain, 2: 1 crowded-level, 1 large-module. This is no drift: `.ael/` shows \
+             the code as it is, and the code itself is flat or large there. Change the code, \
+             then the specification with it, if the human wants it finer.\n\
+             - `crowded-level:gone`: Of crowded-level:gone; at src/lib.rs:2\n\
+             - `large-module:cart`: Of large-module:cart; at src/lib.rs:2"
+        ),
+        "{answered}"
+    );
+}
+
+#[tokio::test]
+async fn the_grain_of_a_map_with_no_drift_is_no_drift() {
+    let mut told = with_grain();
+    std::sync::Arc::make_mut(told.map.as_mut().unwrap())
+        .drift
+        .clear();
+    let (answered, _) = shown(json!({}), told).await;
+
+    let answered = answered.unwrap();
+    assert!(
+        answered.contains(
+            "\n`ael check` found nothing wrong with the specification, .ael.\n\
+             Code grain, 2: 1 crowded-level, 1 large-module."
+        ),
+        "{answered}"
+    );
+    assert!(!answered.contains("Drift, where"), "{answered}");
+}
+
+#[tokio::test]
+async fn a_box_tells_the_drift_and_the_grain_on_it_and_inside_it() {
+    let (answered, _) = shown(json!({}), with_grain()).await;
+    let answered = answered.unwrap();
+    assert!(
+        answered.contains("\n`shop` Shop; opens; drift: 2; code grain: 2\n"),
+        "a closed box counts what is inside it: {answered}"
+    );
+
+    let (answered, _) = shown(json!({ "at": ["shop"] }), with_grain()).await;
+    let answered = answered.unwrap();
+    assert!(
+        answered.contains(
+            "\n`cart` Cart (shop); opens on its 1 type; drift: 1; code grain: 1\n\
+             `gone` Gone (shop/gone); drift: 1; code grain: 1\n"
+        ),
+        "{answered}"
+    );
+}
+
+#[tokio::test]
+async fn what_is_told_one_by_one_is_counted_over_the_check_the_drift_and_the_grain() {
+    let mut told = with_grain();
+    let map = std::sync::Arc::make_mut(told.map.as_mut().unwrap());
+    let crowded = GrainKind::CrowdedLevel {
+        parts: 18,
+        most: 15,
+    };
+    for number in 0..DRIFT_TOLD {
+        let id = format!("crowded-level:far_{number}");
+        map.grain.push(grain(&id, crowded.clone(), "far"));
+    }
+    let (answered, _) = shown(json!({}), told).await;
+
+    let answered = answered.unwrap();
+    let listed = answered.lines().filter(|line| line.starts_with("- `"));
+    assert_eq!(listed.count(), DRIFT_TOLD, "{answered}");
+    assert!(
+        answered.ends_with(
+            "\n- and 4 more, in the Map tab's Drift and Grain lists, as the next show_map at \
+             the boxes they are on tells"
+        ),
+        "{answered}"
     );
 }
 

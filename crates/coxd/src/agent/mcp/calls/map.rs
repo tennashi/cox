@@ -1,9 +1,11 @@
 //! `show_map`: shows the human a map of the project on the stage, opens
 //! it where the agent talks of, and tells the agent what is there, how
 //! the indexes of the code stand, and the map's drift, what `ael check`
-//! found of its specification and where the code is not laid out as that
-//! tells, for the agent to talk it through with the human (see
-//! [`crate::map`]). It also tells the places the boxes run in, the
+//! found of its specification and where the indexes show the code laid
+//! out otherwise than that tells, for the agent to talk it through with
+//! the human (see [`crate::map`]). Apart from the drift, it tells the
+//! code's grain: where the specification shows the code as it is, and the
+//! code itself is flat or large. It also tells the places the boxes run in, the
 //! lines with an effect, and each state the boxes share with who writes
 //! it.
 
@@ -14,8 +16,8 @@ use std::path::Path;
 use cox_editor::map::EVERYTHING;
 use cox_editor::map::generated::Effect;
 use cox_editor::map::generated::{
-    CallKind, Drift, DriftKind, Function, Generated, Level, Line, NodeKind, Slice, Top, Type, Use,
-    Writer,
+    CallKind, Drift, DriftKind, Finding, Function, Generated, Level, Line, NodeKind, Slice, Top,
+    Type, Use, Writer,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
@@ -106,11 +108,12 @@ pub(super) fn ael_told(cwd: &Path) -> String {
     crate::contracts::named::Project::of(folder).ael_told()
 }
 
-/// How many places in the code an item of drift is told with, at most.
+/// How many places in the code something found is told with, at most.
 const SITES: usize = 3;
 
-/// How many items of drift the agent is told of, at most, those on what
-/// the map shows first: the Map tab lists all.
+/// How many items of drift and of the code's grain the agent is told
+/// of, at most, in all, those on what the map shows first: the Map tab
+/// lists all.
 const DRIFT_TOLD: usize = 15;
 
 /// How many of a type's fields, and of its functions, the agent is told
@@ -134,10 +137,15 @@ pub(super) fn tool() -> Value {
             from an index of the code of each commit. Use it to show the human where what you \
             talk of is in the project, before you talk it through or show the diff: open it \
             at the box or the type you talk of. Answers what the map shows there, how the \
-            indexes of the code stand, and the drift, what `ael check` found of the \
-            specification and where the code is not laid out as it tells, as modules no box \
-            shows and dependencies no line says, each by its id, to talk through with the \
-            human: to fix the specification or change the code. It also answers the places the boxes run in, as processes and devices, \
+            indexes of the code stand, and the drift, where the specification and the code \
+            disagree: what `ael check` found of the specification, and where the indexes show \
+            the code laid out otherwise than it tells, as modules no box shows and \
+            dependencies no line says, each by its id, to talk through with the human: to fix \
+            the specification or change the code. Apart from the drift, it answers the code's \
+            grain: where the specification shows the code as it is, and the code itself is \
+            flat or large, as a level of too many components or one large module, which is \
+            for the code to change first. Each box of a level is told with how many of each \
+            are on it or inside it. It also answers the places the boxes run in, as processes and devices, \
             the lines that cannot be taken back, and each state the boxes share, with every \
             box that writes it and the drivers that reach it. A map whose top names drivers, \
             who starts the project working, is shown for one of them at a time, what that \
@@ -934,15 +942,38 @@ fn node_line(
         line.push_str("; what the driver sets working ends here");
     }
     line.push_str(&changed_told(changed.get(id)));
-    let drift = map
-        .drift
-        .iter()
-        .filter(|drift| drift.nodes.iter().any(|node| node == id))
-        .count();
+    let within = within(map, id);
+    let drift = on(&map.drift, &within);
     if drift > 0 {
         let _ = write!(line, "; drift: {drift}");
     }
+    let grain = on(&map.grain, &within);
+    if grain > 0 {
+        let _ = write!(line, "; code grain: {grain}");
+    }
     line
+}
+
+/// The node `id` of `map` and all inside it, down its levels: a box
+/// that is closed tells what is found inside it, to be followed down.
+fn within<'m>(map: &'m Generated, id: &'m str) -> BTreeSet<&'m str> {
+    let mut within = BTreeSet::new();
+    let mut open = vec![id];
+    while let Some(id) = open.pop() {
+        if !within.insert(id) {
+            continue;
+        }
+        let shared = map.shared.get(id).into_iter().flat_map(BTreeMap::values);
+        let levels = map.levels.get(id).into_iter().chain(shared);
+        open.extend(levels.flat_map(|level| level.parts.keys().map(String::as_str)));
+    }
+    within
+}
+
+/// How many of `found` are on a node of `nodes`.
+fn on<K>(found: &[Finding<K>], nodes: &BTreeSet<&str>) -> usize {
+    let on = |found: &&Finding<K>| found.nodes.iter().any(|node| nodes.contains(node.as_str()));
+    found.iter().filter(on).count()
 }
 
 /// What changed in a node, if anything did.
@@ -1410,17 +1441,15 @@ const DECLARED: &str = "The map is drawn from the repository's AEL specification
      repository without `.cox/kcl.mod` has them in `.ael/cox/`, by the schemas in \
      `.ael/ext/cox.k`.";
 
-/// The drift of `map`, whose specification is `file`, as the agent is
-/// told it to talk through with the human: what `ael check` found, then
-/// where the indexes show the code is not laid out as the specification
-/// tells (see [`crate::map::ael::structure`]), how many of each kind; of both,
+/// The drift of `map`, whose specification is `file`, and the grain of
+/// its code, as the agent is told them to talk through with the human,
+/// each in a paragraph of its own: what `ael check` found, then the
+/// drift the indexes show, then the code's grain (see
+/// [`crate::map::ael::structure`]), how many of each kind; of each,
 /// that on the nodes `shown` first, as many as [`DRIFT_TOLD`] in all.
 fn drift(map: &Generated, file: &str, shown: &BTreeSet<&str>) -> String {
-    let (mut checked, mut laid): (Vec<&Drift>, Vec<&Drift>) =
+    let (checked, laid): (Vec<&Drift>, Vec<&Drift>) =
         (map.drift.iter()).partition(|drift| drift.kind == DriftKind::Spec);
-    for open in [&mut checked, &mut laid] {
-        open.sort_by_key(|drift| !drift.nodes.iter().any(|node| shown.contains(node.as_str())));
-    }
     let mut text = if checked.is_empty() {
         format!("\n`ael check` found nothing wrong with the specification, {file}.")
     } else {
@@ -1430,53 +1459,74 @@ fn drift(map: &Generated, file: &str, shown: &BTreeSet<&str>) -> String {
             checked.len()
         )
     };
-    let told = checked.len().min(DRIFT_TOLD);
-    for drift in &checked[..told] {
-        let _ = write!(text, "{}", item(drift));
-    }
+    let mut left = DRIFT_TOLD;
+    text.push_str(&items(checked, shown, &mut left));
     if !laid.is_empty() {
-        let mut kinds: Vec<(&str, usize)> = Vec::new();
-        for drift in &map.drift {
-            let kind = drift.id.split(':').next().unwrap_or_default();
-            match kinds.iter_mut().find(|(seen, _)| *seen == kind) {
-                Some((_, count)) => *count += 1,
-                None if drift.kind != DriftKind::Spec => kinds.push((kind, 1)),
-                None => {}
-            }
-        }
-        let kinds: Vec<String> = kinds
-            .iter()
-            .map(|(kind, count)| format!("{count} {kind}"))
-            .collect();
         let _ = write!(
             text,
-            "\nWhere the indexes show the code is not laid out as the specification tells, \
-             {}: {}. None of it fails a check: talk each through with the human, then say it \
-             in the specification or move the code.",
+            "\nDrift, where the indexes show `.ael/` and the code disagree, {}: {}. None of it \
+             fails a check: talk each through with the human, then say it in the \
+             specification or move the code.",
             laid.len(),
-            kinds.join(", ")
+            kinds(&laid)
         );
     }
-    let also = laid.len().min(DRIFT_TOLD - told);
-    for drift in &laid[..also] {
-        let _ = write!(text, "{}", item(drift));
+    text.push_str(&items(laid, shown, &mut left));
+    let grain: Vec<_> = map.grain.iter().collect();
+    if !grain.is_empty() {
+        let _ = write!(
+            text,
+            "\nCode grain, {}: {}. This is no drift: `.ael/` shows the code as it is, and the \
+             code itself is flat or large there. Change the code, then the specification with \
+             it, if the human wants it finer.",
+            grain.len(),
+            kinds(&grain)
+        );
     }
-    let more = map.drift.len() - told - also;
+    text.push_str(&items(grain, shown, &mut left));
+    let more = map.drift.len() + map.grain.len() - (DRIFT_TOLD - left);
     if more > 0 {
         let _ = write!(
             text,
-            "\n- and {more} more, which the Map tab's Drift lists, as the next show_map at \
-             the boxes they are on tells"
+            "\n- and {more} more, in the Map tab's Drift and Grain lists, as the next \
+             show_map at the boxes they are on tells"
         );
     }
     text
 }
 
-/// An item of drift, as the agent is told it: with its first places, as
+/// How many of `found` there are of each kind, as their ids start, in
+/// the order they are found in.
+fn kinds<K>(found: &[&Finding<K>]) -> String {
+    let mut kinds: Vec<(&str, usize)> = Vec::new();
+    for found in found {
+        let kind = found.id.split(':').next().unwrap_or_default();
+        match kinds.iter_mut().find(|(seen, _)| *seen == kind) {
+            Some((_, count)) => *count += 1,
+            None => kinds.push((kind, 1)),
+        }
+    }
+    let kinds: Vec<String> = kinds
+        .iter()
+        .map(|(kind, count)| format!("{count} {kind}"))
+        .collect();
+    kinds.join(", ")
+}
+
+/// The first of `found`, those on the nodes `shown` first, as many as
+/// are `left` to tell, which it takes them from.
+fn items<K>(mut found: Vec<&Finding<K>>, shown: &BTreeSet<&str>, left: &mut usize) -> String {
+    found.sort_by_key(|found| !found.nodes.iter().any(|node| shown.contains(node.as_str())));
+    let told = found.len().min(*left);
+    *left -= told;
+    found[..told].iter().map(|found| item(found)).collect()
+}
+
+/// Something found, as the agent is told it: with its first places, as
 /// many as [`SITES`].
-fn item(drift: &Drift) -> String {
-    let mut text = format!("\n- `{}`: {}", drift.id, drift.text);
-    let sites: Vec<String> = drift
+fn item<K>(found: &Finding<K>) -> String {
+    let mut text = format!("\n- `{}`: {}", found.id, found.text);
+    let sites: Vec<String> = found
         .at
         .iter()
         .take(SITES)

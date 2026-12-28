@@ -1,21 +1,34 @@
-//! Where the code is not laid out as `.ael/` tells the map, as drift on
-//! the map: nothing here fails a check.
+//! What the indexes of the code show of the map `.ael/` tells, in two
+//! classes that are told apart: nothing here fails a check.
 //!
 //! A container is the package of an entry point, and a component the
 //! tree of one module inside it, or a library the container links. Each
 //! level of the map is held to that, the levels of a library too, by
-//! what the index says of the code (see [`Structure`]):
+//! what the index says of the code (see [`Structure`]).
+//!
+//! Drift is where `.ael/` and the code disagree, so that one of them is
+//! to change ([`DRIFT`]):
 //!
 //! - a box with components inside it owns only its root and its entry
 //!   points: a module it owns beside them is in no box of its level
 //!   ([`DriftKind::UnmappedSubmodule`]);
 //! - a component with none inside it owns one tree of modules, or one
 //!   package ([`DriftKind::MixedModules`]);
-//! - a level shows no more components than are read at a glance
-//!   ([`DriftKind::CrowdedLevel`]), and a component with none inside it
-//!   no more types ([`DriftKind::LargeLeaf`]);
+//! - a component with none inside it, and more types than are read at a
+//!   glance, has them in one module: where the code splits them over
+//!   several, `.ael/` does not follow it with components inside
+//!   ([`DriftKind::UnsplitSubmodules`]);
 //! - a component whose code names the code of another has a line to it
 //!   ([`DriftKind::UndeclaredDependency`]).
+//!
+//! The code's grain is where `.ael/` shows the code as it is, and the
+//! code itself is flat or large: there is nothing for `.ael/` to follow
+//! until the code changes ([`GRAIN`]):
+//!
+//! - a level shows more components than are read at a glance
+//!   ([`GrainKind::CrowdedLevel`]);
+//! - a component with none inside it has more types than are read at a
+//!   glance, all in one module ([`GrainKind::LargeModule`]).
 //!
 //! The system is held to none of the first two: what it owns itself is
 //! what all inside it share. And no line is asked between a box and one
@@ -32,7 +45,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cox_editor::map::generate::{File, Structure};
-use cox_editor::map::generated::{Drift, DriftKind, Generated, NodeKind, Site};
+use cox_editor::map::generated::{
+    Counted, Drift, DriftKind, Finding, Generated, Grain, GrainKind, NodeKind, Site, Type,
+};
 
 use super::held::Held;
 use super::read::Bundle;
@@ -44,7 +59,7 @@ pub(crate) const PARTS_MOST: usize = 15;
 /// most, before it is large.
 pub(crate) const TYPES_MOST: usize = 25;
 
-/// How many places an item of drift is told with, at most.
+/// How many places something found is told with, at most.
 const SITES_MOST: usize = 5;
 
 /// How many of the modules of a component's types a text names, at most.
@@ -63,13 +78,20 @@ const TARGETS_ALONE: &[&str] = &["custom-build", "proc-macro", "lib"];
 /// The files a folder is entered by, where each file is a module.
 const ENTERED_BY: &[&str] = &["main", "index", "mod", "__init__", "__main__"];
 
-/// The rules, each with the drift it finds.
-const RULES: &[fn(&Laid<'_>) -> Vec<Drift>] = &[unmapped, mixed, crowded, large, undeclared];
+/// The rules of drift, each with what it finds.
+const DRIFT: &[fn(&Laid<'_>) -> Vec<Drift>] = &[unmapped, mixed, unsplit, undeclared];
 
-/// The drift of the map `map` of `bundle`, with its types, against how
-/// `structure` says the code is laid out: in the order of the rules,
-/// then of the boxes.
-pub(super) fn drift(bundle: &Bundle, map: &Generated, structure: &Structure) -> Vec<Drift> {
+/// The rules of the code's grain, each with what it finds.
+const GRAIN: &[fn(&Laid<'_>) -> Vec<Grain>] = &[crowded, large];
+
+/// What is found of the map `map` of `bundle`, with its types, against
+/// how `structure` says the code is laid out, its drift and the code's
+/// grain: each in the order of its rules, then of the boxes.
+pub(super) fn found(
+    bundle: &Bundle,
+    map: &Generated,
+    structure: &Structure,
+) -> (Vec<Drift>, Vec<Grain>) {
     let part = |id: &&str| {
         let ours = bundle.components.get(*id).is_some_and(|of| !of.external);
         ours && map
@@ -92,7 +114,9 @@ pub(super) fn drift(bundle: &Bundle, map: &Generated, structure: &Structure) -> 
         structure,
         owner: structure.files.iter().map(owner).collect(),
     };
-    RULES.iter().flat_map(|rule| rule(&laid)).collect()
+    let drift = DRIFT.iter().flat_map(|rule| rule(&laid));
+    let grain = GRAIN.iter().flat_map(|rule| rule(&laid));
+    (drift.collect(), grain.collect())
 }
 
 /// The map and the code it is held to.
@@ -166,16 +190,72 @@ impl<'a> Laid<'a> {
         self.declared.iter().any(said)
     }
 
-    fn drift(kind: DriftKind, of: &str, nodes: &[&str], text: String, at: Vec<Site>) -> Drift {
-        Drift {
-            id: format!("{}:{of}", id_of(kind)),
-            kind,
-            nodes: nodes.iter().map(|node| (*node).to_owned()).collect(),
-            text,
-            at,
+    /// The files `id` owns itself, each with the module it is of beside
+    /// the box's root and its entry points, if it is of one (see
+    /// [`under`]).
+    ///
+    /// Where the components inside the box own code of a package, the
+    /// box's root there is the module all of that code is in, or one
+    /// above it, and a module of the box that is neither is told by its
+    /// first part that is not theirs. Of a package none of them owns
+    /// code of, the box's root is the module all it owns there is in,
+    /// and what it owns beside that root and its entry points is one
+    /// such module, whole: a library the box links, which is a
+    /// component of it.
+    fn beside(&self, id: &str) -> Vec<(usize, Option<String>)> {
+        let below = self.below(id);
+        let mut files = Vec::new();
+        for (package, own) in self.own(id) {
+            let theirs = below.get(&package);
+            let root = self.shared(theirs.unwrap_or(&own));
+            for at in &own {
+                let file = self.file(*at);
+                let module =
+                    under(file, same(&file.module, root)).map(|module| match (theirs, root) {
+                        (Some(_), _) => module,
+                        (None, []) => package.1.to_owned(),
+                        (None, root) => root.join("/"),
+                    });
+                files.push((*at, module));
+            }
+        }
+        files
+    }
+
+    /// The box `id` as a text names it: by its title, then its id, or
+    /// by its id alone where that is its title.
+    fn titled(&self, id: &str) -> String {
+        match self.map.nodes.get(id) {
+            Some(node) if node.name != id => format!("{} (`{id}`)", node.name),
+            _ => format!("`{id}`"),
         }
     }
 
+    /// The components with none inside them that have more types than
+    /// [`TYPES_MOST`], each with its types by module, the module with
+    /// most first.
+    fn full(&self) -> Vec<Full<'a>> {
+        let mut owned: BTreeMap<&str, BTreeMap<&str, Vec<&Type>>> = BTreeMap::new();
+        for ty in self.map.types.values() {
+            let modules = owned.entry(ty.owner.as_str()).or_default();
+            modules.entry(ty.module.as_str()).or_default().push(ty);
+        }
+        let mut full = Vec::new();
+        for (id, modules) in owned {
+            let types: usize = modules.values().map(Vec::len).sum();
+            let known = self.bundle.components.get_key_value(id);
+            let leaf = known.is_some_and(|(id, _)| self.bundle.parts(&self.held, id).is_empty());
+            if !leaf || types <= TYPES_MOST {
+                continue;
+            }
+            let mut modules: Vec<(&str, Vec<&Type>)> = modules.into_iter().collect();
+            modules.sort_by(|one, other| other.1.len().cmp(&one.1.len()).then(one.0.cmp(other.0)));
+            full.push(Full { id, types, modules });
+        }
+        full
+    }
+
+    /// The top of the file at `at`.
     /// The top of the file at `at`.
     fn top(&self, at: usize) -> Site {
         Site {
@@ -186,16 +266,50 @@ impl<'a> Laid<'a> {
     }
 }
 
-/// What starts the id of an item of drift of `kind`.
-fn id_of(kind: DriftKind) -> &'static str {
-    match kind {
-        DriftKind::Spec => "spec",
-        DriftKind::UnmappedSubmodule => "unmapped-submodule",
-        DriftKind::MixedModules => "mixed-modules",
-        DriftKind::CrowdedLevel => "crowded-level",
-        DriftKind::LargeLeaf => "large-leaf",
-        DriftKind::UndeclaredDependency => "undeclared-dependency",
+/// A component with none inside it and more types than are read at a
+/// glance.
+struct Full<'a> {
+    id: &'a str,
+    types: usize,
+    /// Its types by module, the module with most first.
+    modules: Vec<(&'a str, Vec<&'a Type>)>,
+}
+
+/// What is found of `of`, of the kind `kind`, which ids name `named`.
+fn finding<K>(
+    named: &str,
+    kind: K,
+    of: &str,
+    nodes: &[&str],
+    text: String,
+    at: Vec<Site>,
+) -> Finding<K> {
+    Finding {
+        id: format!("{named}:{of}"),
+        kind,
+        nodes: nodes.iter().map(|node| (*node).to_owned()).collect(),
+        text,
+        at,
     }
+}
+
+/// Where the first of `types` is defined, by file, then line.
+fn first(types: &[&Type]) -> Option<Site> {
+    let first = types.iter().min_by_key(|ty| (ty.file.as_str(), ty.line))?;
+    Some(Site {
+        file: first.file.clone(),
+        line: first.line,
+        within: String::new(),
+    })
+}
+
+/// `names`, each with its count.
+fn counted<'n>(names: impl Iterator<Item = (&'n str, usize)>) -> Vec<Counted> {
+    let counted = names.map(|(name, count)| Counted {
+        name: name.to_owned(),
+        count,
+    });
+    counted.collect()
 }
 
 /// The lines `.ael/` says, each from the component whose code may name
@@ -281,37 +395,17 @@ fn files_counted(count: usize) -> String {
 }
 
 /// Each box with components inside it that owns modules itself beside
-/// its root and its entry points (see [`under`]).
-///
-/// Where the components inside it own code of a package, the box's root
-/// there is the module all of that code is in, or one above it, and a
-/// module of the box that is neither is in no box: it is told by its
-/// first part that is not theirs. Of a package none of them owns code
-/// of, the box's root is the module all it owns there is in, and what it
-/// owns beside that root and its entry points is one such module, whole:
-/// a library the box links, which is a component of it.
+/// its root and its entry points (see [`Laid::beside`]).
 fn unmapped(laid: &Laid<'_>) -> Vec<Drift> {
     let mut found = Vec::new();
     for id in laid.inner() {
         if laid.bundle.inside(id).next().is_none() {
             continue;
         }
-        let below = laid.below(id);
         let mut modules: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-        for (package, files) in laid.own(id) {
-            let theirs = below.get(&package);
-            let root = laid.shared(theirs.unwrap_or(&files));
-            for at in &files {
-                let file = laid.file(*at);
-                let Some(module) = under(file, same(&file.module, root)) else {
-                    continue;
-                };
-                let module = match (theirs, root) {
-                    (Some(_), _) => module,
-                    (None, []) => package.1.to_owned(),
-                    (None, root) => root.join("/"),
-                };
-                modules.entry(module).or_default().push(*at);
+        for (at, module) in laid.beside(id) {
+            if let Some(module) = module {
+                modules.entry(module).or_default().push(at);
             }
         }
         if modules.is_empty() {
@@ -319,23 +413,28 @@ fn unmapped(laid: &Laid<'_>) -> Vec<Drift> {
         }
         let names = modules.iter();
         let names = names.map(|(module, files)| (module.as_str(), files_counted(files.len())));
+        let (them, each) = match modules.len() {
+            1 => ("it", "it"),
+            _ => ("them", "each"),
+        };
         let text = format!(
-            "`{id}` has components inside it, and owns the code of {} itself, which none of \
-             them owns, so no box of its level shows it: {}. A box with components inside it \
-             owns only its root and its entry points: say that a component inside `{id}` owns \
-             each, or make one for it",
+            "{} owns {} itself that no component inside it owns, so its level shows {them} in \
+             no box: {}. Declare a component inside `{id}` for {each}, or have one that is \
+             there own it",
+            laid.titled(id),
             count(modules.len(), "module"),
             named(names, MODULES_MOST),
         );
         let sites = modules.values().map(|files| laid.top(files[0]));
-        let sites = sites.take(SITES_MOST);
-        found.push(Laid::drift(
-            DriftKind::UnmappedSubmodule,
-            id,
-            &[id],
-            text,
-            sites.collect(),
-        ));
+        let sites = sites.take(SITES_MOST).collect();
+        let kind = DriftKind::UnmappedSubmodule {
+            modules: counted(
+                modules
+                    .iter()
+                    .map(|(name, files)| (name.as_str(), files.len())),
+            ),
+        };
+        found.push(finding("unmapped-submodule", kind, id, &[id], text, sites));
     }
     found
 }
@@ -392,16 +491,85 @@ fn mixed(laid: &Laid<'_>) -> Vec<Drift> {
         let names = trees.iter();
         let names = names.map(|(tree, files)| (tree.as_str(), files_counted(files.len())));
         let text = format!(
-            "`{id}` owns {} trees of modules that are apart: {}. A component is one tree of \
-             modules, or one package of a library: gather them under one module, or say a \
-             component for each",
+            "{} owns {} module trees that are apart: {}. Declare a component for each, or \
+             gather them under one module in the code",
+            laid.titled(id),
             trees.len(),
             named(names, MODULES_MOST),
         );
         let sites = trees.iter().map(|(_, files)| laid.top(files[0]));
-        let sites = sites.take(SITES_MOST);
-        found.push(Laid::drift(
-            DriftKind::MixedModules,
+        let sites = sites.take(SITES_MOST).collect();
+        let kind = DriftKind::MixedModules {
+            trees: counted(
+                trees
+                    .iter()
+                    .map(|(name, files)| (name.as_str(), files.len())),
+            ),
+        };
+        found.push(finding("mixed-modules", kind, id, &[id], text, sites));
+    }
+    found
+}
+
+/// Each component with none inside it whose types, more than
+/// [`TYPES_MOST`], are in several modules: the code is split, and
+/// `.ael/` does not follow it. With where each module's first type is.
+fn unsplit(laid: &Laid<'_>) -> Vec<Drift> {
+    let mut found = Vec::new();
+    for Full { id, types, modules } in laid.full() {
+        if modules.len() < 2 {
+            continue;
+        }
+        let names = modules.iter();
+        let names = names.map(|(module, types)| (*module, format!(" ({})", types.len())));
+        let text = format!(
+            "{} has {types} types over {} modules, more than the {TYPES_MOST} a box shows at \
+             a glance, and no components inside it: {}. Declare a component inside `{id}` \
+             for each module",
+            laid.titled(id),
+            modules.len(),
+            named(names, NAMED_MOST),
+        );
+        let sites = modules.iter().filter_map(|(_, types)| first(types));
+        let sites = sites.take(SITES_MOST).collect();
+        let kind = DriftKind::UnsplitSubmodules {
+            types,
+            most: TYPES_MOST,
+            modules: counted(modules.iter().map(|(name, types)| (*name, types.len()))),
+        };
+        found.push(finding("unsplit-submodules", kind, id, &[id], text, sites));
+    }
+    found
+}
+
+/// Each level that shows more components than [`PARTS_MOST`]: those
+/// inside the box it opens, with the libraries the box holds. With the
+/// box's own root and entry points, which the modules that are flat are
+/// right under.
+fn crowded(laid: &Laid<'_>) -> Vec<Grain> {
+    let mut found = Vec::new();
+    for id in laid.bundle.components.keys() {
+        let parts = laid.bundle.parts(&laid.held, id).len();
+        if parts <= PARTS_MOST {
+            continue;
+        }
+        let text = format!(
+            "{} shows {parts} components on one level, more than the {PARTS_MOST} read at a \
+             glance. `.ael/` shows the code as it is: the modules right under it are flat. \
+             Gather some under a module of their own in the code, then declare that module \
+             as a component around theirs",
+            laid.titled(id),
+        );
+        let entered = laid.beside(id).into_iter();
+        let entered = entered.filter(|(_, module)| module.is_none());
+        let sites = entered.map(|(at, _)| laid.top(at)).take(SITES_MOST);
+        let kind = GrainKind::CrowdedLevel {
+            parts,
+            most: PARTS_MOST,
+        };
+        found.push(finding(
+            "crowded-level",
+            kind,
             id,
             &[id],
             text,
@@ -411,54 +579,35 @@ fn mixed(laid: &Laid<'_>) -> Vec<Drift> {
     found
 }
 
-/// Each level that shows more components than [`PARTS_MOST`]: those
-/// inside the box it opens, with the libraries the box holds.
-fn crowded(laid: &Laid<'_>) -> Vec<Drift> {
+/// Each component with none inside it whose types, more than
+/// [`TYPES_MOST`], are all in one module. With the files that hold
+/// them, the one with most first, each at its first type.
+fn large(laid: &Laid<'_>) -> Vec<Grain> {
     let mut found = Vec::new();
-    for id in laid.bundle.components.keys() {
-        let parts = laid.bundle.parts(&laid.held, id).len();
-        if parts <= PARTS_MOST {
+    for Full { id, types, modules } in laid.full() {
+        let [(module, of)] = modules.as_slice() else {
             continue;
-        }
+        };
         let text = format!(
-            "`{id}` opens on {parts} components, more than the {PARTS_MOST} a level shows at \
-             a glance: the modules right under it are too flat. Gather some of them under a \
-             module of their own, and say it as a component around theirs"
+            "{} has {types} types in one module, `{module}`, more than the {TYPES_MOST} a \
+             box shows at a glance. `.ael/` shows the code as it is: the module is large. \
+             Split it into submodules in the code, then declare a component for each",
+            laid.titled(id),
         );
-        let kind = DriftKind::CrowdedLevel;
-        found.push(Laid::drift(kind, id, &[id], text, Vec::new()));
-    }
-    found
-}
-
-/// Each component with none inside it that opens on more types than
-/// [`TYPES_MOST`], with the modules most of them are in.
-fn large(laid: &Laid<'_>) -> Vec<Drift> {
-    let mut modules: BTreeMap<&str, BTreeMap<&str, usize>> = BTreeMap::new();
-    for ty in laid.map.types.values() {
-        let modules = modules.entry(ty.owner.as_str()).or_default();
-        *modules.entry(ty.module.as_str()).or_default() += 1;
-    }
-    let mut found = Vec::new();
-    for (id, modules) in modules {
-        let types: usize = modules.values().sum();
-        let known = laid.bundle.components.get_key_value(id);
-        let leaf = known.is_some_and(|(id, _)| laid.bundle.parts(&laid.held, id).is_empty());
-        if !leaf || types <= TYPES_MOST {
-            continue;
+        let mut files: BTreeMap<&str, Vec<&Type>> = BTreeMap::new();
+        for ty in of {
+            files.entry(ty.file.as_str()).or_default().push(ty);
         }
-        let mut most: Vec<(&str, usize)> = modules.into_iter().collect();
-        most.sort_by(|one, other| other.1.cmp(&one.1).then(one.0.cmp(other.0)));
-        let names = most.iter();
-        let names = names.map(|(module, types)| (*module, format!(" ({types})")));
-        let text = format!(
-            "`{id}` opens on {types} types, more than the {TYPES_MOST} a box shows at a \
-             glance, in the modules {}. Say a component inside `{id}` for each module under \
-             it, or split its code",
-            named(names, NAMED_MOST),
-        );
-        let kind = DriftKind::LargeLeaf;
-        found.push(Laid::drift(kind, id, &[id], text, Vec::new()));
+        let mut files: Vec<Vec<&Type>> = files.into_values().collect();
+        files.sort_by_key(|types| std::cmp::Reverse(types.len()));
+        let sites = files.iter().filter_map(|types| first(types));
+        let sites = sites.take(SITES_MOST).collect();
+        let kind = GrainKind::LargeModule {
+            types,
+            most: TYPES_MOST,
+            module: (*module).to_owned(),
+        };
+        found.push(finding("large-module", kind, id, &[id], text, sites));
     }
     found
 }
@@ -509,18 +658,29 @@ fn undeclared(laid: &Laid<'_>) -> Vec<Drift> {
             (one.file.as_str(), one.line).cmp(&(other.file.as_str(), other.line))
         });
         named.first.truncate(SITES_MOST);
+        let first = named.first[0].1;
         let text = format!(
-            "the code of `{from}` names the code of `{to}` {} in {}, first `{}`, and `.ael/` \
-             says no line from `{from}` to `{to}`. Say `uses` of `{to}` in `{from}`, or take \
-             the dependency out of the code",
+            "the code of {} uses the code of {}, {} in {}, first `{first}`, and `.ael/` has \
+             no line from `{from}` to `{to}`. Add `uses` of `{to}` to `{from}`, or take the \
+             dependency out of the code",
+            laid.titled(from),
+            laid.titled(to),
             count(named.count, "time"),
             count(named.files.len(), "file"),
-            named.first[0].1,
         );
+        let kind = DriftKind::UndeclaredDependency {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            times: named.count,
+            files: named.files.len(),
+            first: first.to_owned(),
+        };
         let sites = named.first.into_iter().map(|(site, _)| site);
-        found.push(Laid::drift(
-            DriftKind::UndeclaredDependency,
-            &format!("{from}->{to}"),
+        let of = format!("{from}->{to}");
+        found.push(finding(
+            "undeclared-dependency",
+            kind,
+            &of,
             &[from, to],
             text,
             sites.collect(),
