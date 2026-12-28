@@ -81,7 +81,7 @@ mod complete;
 mod details;
 pub(crate) use details::DETAILS;
 mod entries;
-pub(crate) use entries::{report_row, report_said};
+pub(crate) use entries::reports::{report_row, report_said};
 mod find;
 mod pulls;
 mod settings;
@@ -91,7 +91,8 @@ mod unread;
 
 use crate::ui::text::translation::Written;
 use crate::vim::hints::Hinted as _;
-use entries::{Folds, disclosure, render_steps};
+use entries::folds::{Folds, disclosure};
+use entries::plan::render_steps;
 
 actions!(
     cox,
@@ -275,7 +276,7 @@ impl Over {
 #[derive(Clone, Debug)]
 enum Place {
     /// On the timeline.
-    OnLine(entries::Place),
+    OnLine(entries::timeline::Place),
     /// A row of the conversation as messages.
     Row(coxd::chats::chat::bubbles::Row),
 }
@@ -1513,7 +1514,7 @@ impl ChatView {
                     div()
                         .debug_selector(|| "plan-revision".to_owned())
                         .pl(px(PLAN_REVISION_INDENT))
-                        .text_color(rgb(entries::revision_color(revision)))
+                        .text_color(rgb(entries::plan::revision_color(revision)))
                         .child(revision.headline())
                 }))
                 .when(open, |plan| {
@@ -1722,7 +1723,9 @@ impl ChatView {
             .iter()
             .filter_map(Place::quiet)
             .map(|run| {
-                let open = self.folds.is_open(entries::Fold::Quiet(run.start), false);
+                let open = self
+                    .folds
+                    .is_open(entries::folds::Fold::Quiet(run.start), false);
                 (run, open)
             })
             .collect()
@@ -1739,7 +1742,7 @@ impl ChatView {
         let Some(run) = run else {
             return;
         };
-        self.folds.open(entries::Fold::Quiet(run.start));
+        self.folds.open(entries::folds::Fold::Quiet(run.start));
         self.show_entry(run.start, cx);
     }
 
@@ -1856,7 +1859,7 @@ impl ChatView {
     /// picture being kept yet, and why what was not taken was not.
     fn render_attached(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let handed = self.attached.iter().enumerate().map(|(index, attachment)| {
-            let link = entries::link_of(attachment);
+            let link = entries::handed::link_of(attachment);
             let unattach = div()
                 .id(("unattach", index))
                 .debug_selector(move || format!("unattach-{index}"))
@@ -1873,10 +1876,10 @@ impl ChatView {
                         cx.notify();
                     }
                 }));
-            entries::handed_shown(
+            entries::handed::handed_shown(
                 ("attached", index).into(),
                 attachment,
-                entries::Where::Composer,
+                entries::handed::Where::Composer,
             )
             .on_hint_click(cx.listener(move |view, _, window, cx| {
                 if let Some(link) = &link {
@@ -1888,7 +1891,7 @@ impl ChatView {
         let arriving = (0..self.arriving).map(|index| {
             div()
                 .debug_selector(move || format!("arriving-{index}"))
-                .size(px(entries::TILE))
+                .size(px(entries::handed::TILE))
                 .rounded(px(8.))
                 .bg(rgb(RAISED))
                 .flex()

@@ -22,7 +22,11 @@ use coxd::chats::chat::conversation::Entry;
 
 use super::ChatView;
 use super::bubbles::work_mark;
-use super::entries::{Fold, INDENT, flow_button, render_content, render_steps, step_title};
+use super::entries::INDENT;
+use super::entries::content::render_content;
+use super::entries::folds::Fold;
+use super::entries::plan::render_steps;
+use super::entries::work::{flow_button, step_title};
 use crate::ui::controls::sheet;
 use crate::ui::text::Reading;
 use crate::ui::text::drag;
