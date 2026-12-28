@@ -433,7 +433,10 @@ impl Maps {
     /// The map of the project in `folder` named `name`, or its first
     /// unless named, as it can be drawn now, starting to make each index
     /// of the code checked out that is not made yet, and again one that
-    /// failed, when `again`. The project's maps are those of [`list`].
+    /// failed, when `again`. The project's maps are those of [`list`]. A
+    /// name without its repository, as `ael`, is the map of that name of
+    /// the repository `folder` is a checkout of, or else the project's
+    /// one map of that name, when it has no more.
     #[must_use]
     pub fn told(&self, folder: &Path, name: Option<&str>, again: bool) -> Told {
         crate::host::storage::keep_on_this_thread(self.0.data.clone());
@@ -448,6 +451,13 @@ impl Maps {
                 .or_else(|| {
                     let name = format!("{}/{name}", directory?);
                     maps.iter().find(|named| named.name == name)
+                })
+                .or_else(|| {
+                    let mut of_a_repository = maps.iter().filter(|named| {
+                        (named.name.rsplit_once('/')).is_some_and(|(_, stem)| stem == name)
+                    });
+                    let only = of_a_repository.next()?;
+                    of_a_repository.next().is_none().then_some(only)
                 })
                 .cloned(),
         };

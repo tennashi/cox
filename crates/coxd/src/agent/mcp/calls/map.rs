@@ -231,7 +231,11 @@ pub(super) async fn show_map(
         .await
         .map_err(|_| "the chat closed before the map was drawn".to_owned())??;
     let (at, text) = told_at(&told, name.as_deref(), driver.as_deref(), &at, cwd)?;
-    ask(requests, ToolRequest::ShowMap { map: name, at })?;
+    // The stage draws the project's maps, whatever folder the chat works
+    // in: it knows the map by the name the project has it under, not by
+    // the one the chat gave.
+    let map = name.and(told.name.clone());
+    ask(requests, ToolRequest::ShowMap { map, at })?;
     Ok(text)
 }
 

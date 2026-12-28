@@ -498,6 +498,31 @@ fn code_no_indexer_reads_or_not_committed_is_told() {
 }
 
 #[test]
+fn a_map_named_without_its_repository_is_the_one_map_of_that_name() {
+    let fake = Fake::new();
+    let shop = Shop::new();
+    let root = shop.root();
+
+    let told = fake.maps.told(root, Some("ael"), false);
+    assert_eq!(told.name.as_deref(), Some(MAP));
+    assert!(told.problems.is_empty(), "{:?}", told.problems);
+
+    let copied = std::process::Command::new("cp")
+        .arg("-R")
+        .arg(shop.repository())
+        .arg(root.join("directories/stall"))
+        .status()
+        .unwrap();
+    assert!(copied.success());
+    let told = fake.maps.told(root, Some("ael"), false);
+    let names: Vec<&str> = told.maps.iter().map(|map| map.name.as_str()).collect();
+    assert_eq!(names, [MAP, "stall/ael"]);
+    assert_eq!(told.name, None);
+    assert_eq!(told.state, State::None);
+    assert_eq!(told.problems, ["the project has no map `ael`"]);
+}
+
+#[test]
 fn a_map_that_does_not_read_or_is_not_there_is_told_why() {
     let fake = Fake::new();
     let shop = Shop::new();

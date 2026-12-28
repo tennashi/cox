@@ -288,6 +288,17 @@ async fn shows_the_map_at_its_top_and_tells_what_is_there_and_its_drift() {
 }
 
 #[tokio::test]
+async fn opens_the_map_by_the_name_the_project_has_it_under() {
+    let (answered, asked) = shown(json!({ "map": "ael" }), told(&[])).await;
+
+    assert_eq!(
+        opened_at(&asked),
+        Some((Some("shop".to_owned()), Vec::new()))
+    );
+    assert!(answered.is_ok(), "{answered:?}");
+}
+
+#[tokio::test]
 async fn opens_inside_a_box_with_its_parts_lines_and_drift() {
     let mut told = told(&[]);
     told.changed.insert(
