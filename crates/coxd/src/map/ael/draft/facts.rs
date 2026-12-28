@@ -1,8 +1,8 @@
 //! What a repository's files say is there, with no judgement: its
 //! packages and what they depend on, the programs that can be started,
 //! where infrastructure and build files say each runs, the stores and
-//! the traces of what is outside, the folders of each package's source
-//! and the imports between them. Each source of facts is a file of
+//! the traces of what is outside, the types each source file declares
+//! and what each imports. Each source of facts is a file of
 //! `facts/`, and reads the list of the repository's files and their
 //! texts alone, so that two readings of one tree are equal.
 
@@ -363,19 +363,8 @@ pub(crate) struct Outsider {
     pub code: bool,
 }
 
-/// A folder of a package's source, with what is under it at any depth.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct Folder {
-    /// The folder of its package.
-    pub package: String,
-    pub path: String,
-    pub files: usize,
-    pub types: usize,
-    pub lines: usize,
-}
-
-/// How often the files of one folder, or package, import those of
-/// another.
+/// How often the source file `from` imports `to`: a source file or a
+/// folder of source, by its path, or a package, by its key.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 pub(crate) struct Reference {
     pub from: String,
@@ -404,7 +393,6 @@ pub(crate) struct Facts {
     pub stores: Vec<StoreTrace>,
     pub outside: Vec<OutsideTrace>,
     pub outsiders: Vec<Outsider>,
-    pub folders: Vec<Folder>,
     pub references: Vec<Reference>,
     pub loose: Vec<Loose>,
     /// The documents the agent should read.
@@ -413,6 +401,11 @@ pub(crate) struct Facts {
     /// what is written is worked out from them.
     #[serde(skip)]
     pub sources: Vec<String>,
+    /// How many types each source file of a package declares, as a scan
+    /// of its lines counts them: not told, but which box is split into
+    /// parts is worked out from them.
+    #[serde(skip)]
+    pub types: BTreeMap<String, usize>,
     /// Every file of the repository.
     #[serde(skip)]
     pub files: Vec<String>,
@@ -527,8 +520,8 @@ impl Facts {
             stores,
             outsiders: outsiders(&outside),
             outside,
-            folders: scanned.folders,
             references: scanned.references,
+            types: scanned.types,
             loose: loose.collect(),
             documents,
             sources,

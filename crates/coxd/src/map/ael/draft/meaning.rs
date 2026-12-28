@@ -1,7 +1,7 @@
 //! What the agent says of a repository that its files cannot: which
 //! candidate is what where the rule's answer is wrong, who the people
-//! and the systems outside are, names and statements, and how a large
-//! container's folders group into parts. It is read from the agent's
+//! and the systems outside are, names and statements, and which box the
+//! rules left whole is split into parts. It is read from the agent's
 //! JSON, which names nothing the facts do not have: what is wrong with
 //! it is told in sentences the agent can act on, each naming where in
 //! the JSON it is, what was given and what is accepted.
@@ -236,13 +236,25 @@ pub(crate) struct Line {
     pub interface: Option<Interface>,
 }
 
-/// Folders of a container that make a part together.
+/// A line between two parts, or from a part to a library that is a
+/// box, that the scan of the imports did not see, with where the code
+/// makes it.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Group {
+pub(crate) struct Use {
+    pub from: String,
+    pub to: String,
+    pub purpose: Option<String>,
+    /// `path` or `path:line`.
+    pub evidence: Option<String>,
+}
+
+/// What is said of a part, by the id the rules gave it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Part {
     pub title: Option<String>,
     pub statement: Option<String>,
-    pub folders: Vec<String>,
 }
 
 /// What the agent says of a repository.
@@ -270,7 +282,14 @@ pub(crate) struct Meaning {
     #[serde(default)]
     pub lines: Vec<Line>,
     #[serde(default)]
-    pub parts: BTreeMap<String, Vec<Group>>,
+    pub parts: BTreeMap<String, Part>,
+    /// The boxes the rules left whole that are split into a part for
+    /// each of their modules, by their ids: a container, a library that
+    /// is a box, or a part.
+    #[serde(default)]
+    pub split: Vec<String>,
+    #[serde(default)]
+    pub uses: Vec<Use>,
 }
 
 /// Something wrong with a meaning, as a sentence the agent can act on.

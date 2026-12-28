@@ -4,7 +4,7 @@
 //! beside the tool `show_map`). The texts are of the plan alone, so the
 //! same plan gives the same bytes.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
 
@@ -76,12 +76,8 @@ fn inserted(name: &str, version: &str) -> (String, String) {
 }
 
 /// The version of the package `cox` a draft depends on: the one every
-/// map it writes reads with.
-pub(crate) const PACKAGE: &str = "0.2.0";
-
-/// The version of the package `cox` a draft with a library that is a
-/// box depends on: the first that has the role `library`.
-pub(crate) const PACKAGE_WITH_LIBRARIES: &str = "0.3.0";
+/// map it writes reads with, which has the role `library`.
+pub(crate) const PACKAGE: &str = "0.3.0";
 
 /// What a component says beside its name.
 #[derive(Default)]
@@ -261,35 +257,26 @@ fn libraries(facts: &Facts, plan: &Plan) -> Option<String> {
     (!blocks.is_empty()).then(|| source(&blocks))
 }
 
-/// Puts into `files` the file of the parts of each container of `plan`
-/// that has some: each part a component of the container with the
-/// folders it owns, which says what it uses of the other parts and of
-/// the libraries that are boxes.
+/// Puts into `files` the file of the parts of each box of `plan` that
+/// has some, a container, a library that is a box or a part: each part
+/// a component of that box with what it owns, which says what it uses
+/// of the other parts and of the libraries that are boxes.
 fn parted(facts: &Facts, plan: &Plan, files: &mut BTreeMap<String, String>) {
-    let libraries: BTreeSet<&str> = (plan.libraries.iter())
-        .map(|library| library.named.id.as_str())
-        .collect();
-
-    for (container, parts) in &plan.parts {
+    for (around, parts) in &plan.parts {
         let mut blocks: Vec<String> = Vec::new();
         let mut binds = String::new();
-        let own: BTreeSet<&str> = parts.iter().map(|part| part.named.id.as_str()).collect();
         for part in parts {
+            let uses = plan.lines.iter();
             let said = Said {
-                parent: Some(container),
-                uses: (plan.lines.iter())
-                    .filter(|line| line.from == part.named.id)
-                    .filter(|line| {
-                        own.contains(line.to.as_str()) || libraries.contains(line.to.as_str())
-                    })
-                    .collect(),
+                parent: Some(around),
+                uses: uses.filter(|line| line.from == part.named.id).collect(),
                 ..Said::default()
             };
             blocks.push(component(&part.named, &said));
-            binds.push_str(&bound(facts, &part.named.id, &part.folders));
+            binds.push_str(&bound(facts, &part.named.id, &part.owns));
         }
         blocks.push(binds);
-        files.insert(format!("{PARTS}/{container}.k"), source(&blocks));
+        files.insert(format!("{PARTS}/{around}.k"), source(&blocks));
     }
 }
 
@@ -375,12 +362,7 @@ pub(crate) fn files(facts: &Facts, plan: &Plan) -> BTreeMap<String, String> {
     }
     parted(facts, plan, &mut files);
 
-    let version = if plan.libraries.is_empty() {
-        PACKAGE
-    } else {
-        PACKAGE_WITH_LIBRARIES
-    };
-    let (module, lock) = inserted(&name, version);
+    let (module, lock) = inserted(&name, PACKAGE);
     files.insert(".cox/kcl.mod".to_owned(), module);
     files.insert(".cox/kcl.mod.lock".to_owned(), lock);
     files.insert(".cox/c4.k".to_owned(), roles(plan));

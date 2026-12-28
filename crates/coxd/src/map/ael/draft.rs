@@ -13,7 +13,7 @@ pub(crate) mod told;
 mod write;
 
 #[cfg(test)]
-pub(crate) use self::write::{PACKAGE, PACKAGE_WITH_LIBRARIES};
+pub(crate) use self::write::PACKAGE;
 
 #[cfg(test)]
 mod tests;

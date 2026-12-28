@@ -3,6 +3,7 @@
 //! and the texts written.
 
 mod around;
+mod parts;
 mod read;
 mod safe;
 
@@ -643,7 +644,7 @@ fn what_is_wrong_with_a_meaning_names_where_and_what_is_accepted() {
         "containers": { "window": { "title": "Window" }, "shop_app": { "icon": "windw" } },
         "people": [{ "id": "Staff", "uses": [{ "to": "windows" }] }],
         "lines": [{ "from": "shop_app", "to": "shopd", "evidence": "crates/shop/src/nope.rs:3" }],
-        "parts": { "shop_app": [{ "folders": ["crates/shop/src"] }] },
+        "parts": { "shop_app_window": { "title": "Window" } },
     });
     let problems = workspace().problems(&meaning);
     let has = |start: &str| problems.iter().any(|problem| problem.starts_with(start));
@@ -664,7 +665,7 @@ fn what_is_wrong_with_a_meaning_names_where_and_what_is_accepted() {
         "`lines[0].evidence` names \"crates/shop/src/nope.rs\", which is no file"
     ));
     assert!(has(
-        "`parts.shop_app` splits a container that owns 1 source files"
+        "`parts.shop_app_window` names \"shop_app_window\", and there is no part's id at all"
     ));
     assert!(has("`system.title` is missing"));
 
@@ -717,52 +718,6 @@ fn the_same_facts_and_meaning_write_the_same_files() {
         "cox.BoundaryProfile(cox.interface(\"stripe_api\")) {\n    from_comp = \
          cox.component(\"admin\")\n    to_comp = cox.component(\"stripe\")"
     ));
-}
-
-#[test]
-fn a_large_container_has_its_largest_folders_as_parts() {
-    let mut files: Vec<(String, String)> = vec![
-        (
-            "Cargo.toml".to_owned(),
-            "[package]\nname = \"big\"\n".to_owned(),
-        ),
-        ("src/main.rs".to_owned(), "fn main() {}\n".to_owned()),
-    ];
-    for nth in 0..25 {
-        files.push((
-            format!("src/orders/o{nth}.rs"),
-            "pub struct Order;\n".to_owned(),
-        ));
-        let uses = "use crate::orders::Order;\npub struct Menu(Order);\n".to_owned();
-        files.push((format!("src/menu/m{nth}.rs"), uses));
-    }
-    let files: Vec<(&str, &str)> = files
-        .iter()
-        .map(|(path, text)| (&**path, &**text))
-        .collect();
-    let repo = Repo::new("big_shop", &files);
-    let plan = repo.ruled();
-    let parts = &plan.parts["big"];
-    let ids: Vec<&str> = parts.iter().map(|part| part.named.id.as_str()).collect();
-    assert_eq!(ids, ["big_menu", "big_orders"]);
-    assert!(
-        lines(&plan).contains(&"big_menu -> big_orders".to_owned()),
-        "{:?}",
-        lines(&plan)
-    );
-    let written = repo.written(&json!({}));
-    assert!(written[".ael/parts/big.k"].contains(
-        "impl.Bind(ref.component(\"big_menu\")) { owns = [impl.glob(\"src/menu/**\")] }"
-    ));
-
-    let grouped = json!({
-        "parts": { "big": [{ "folders": ["src/menu"] }, { "folders": ["src/menus"] }] },
-    });
-    let problems = repo.plan(&grouped, true).unwrap_err();
-    assert!(
-        problems[0].starts_with("`parts.big[1].folders[0]` names \"src/menus\""),
-        "{problems:#?}"
-    );
 }
 
 #[test]
@@ -1225,7 +1180,8 @@ fn a_library_stays_the_systems_code_until_the_meaning_says_it_a_box() {
     assert_eq!(plan.system_owns, ["crates/kit"]);
     let written = repo.sound(&json!({}));
     assert!(!written.contains_key(".ael/libraries.k"));
-    assert!(written[".cox/kcl.mod"].contains("tag = \"kcl-cox-v0.2.0\""));
+    assert!(written[".cox/kcl.mod"].contains("tag = \"kcl-cox-v0.3.0\", version = \"0.3.0\""));
+    assert!(written[".cox/kcl.mod.lock"].contains("git_tag = \"kcl-cox-v0.3.0\""));
     assert!(!written[".cox/c4.k"].contains("library"));
 }
 
@@ -1259,16 +1215,12 @@ fn a_library_the_meaning_says_a_box_is_a_component_of_the_system_its_users_parts
             write::MARK
         )
     );
-    assert!(
-        written[".ael/parts/shopd.k"].contains(
-            "uses = [ael.Use(ref.component(\"kit\")) { purpose = \"Orders uses Kit.\" }]"
-        )
-    );
+    assert!(written[".ael/parts/shopd.k"].contains(
+        "uses = [ael.Use(ref.component(\"kit\")) { purpose = \"Shopd orders uses Kit.\" }]"
+    ));
     assert!(
         written[".cox/c4.k"].contains("cox.C4Role(cox.component(\"kit\")) { role = \"library\" }")
     );
-    assert!(written[".cox/kcl.mod"].contains("tag = \"kcl-cox-v0.3.0\", version = \"0.3.0\""));
-    assert!(written[".cox/kcl.mod.lock"].contains("git_tag = \"kcl-cox-v0.3.0\""));
 }
 
 #[test]
@@ -1306,9 +1258,9 @@ fn a_library_is_no_box_where_one_container_links_it_or_no_part_imports_it() {
              nearest are: kit"
                 .to_owned(),
             "`roles` says `crates/kit` a \"shared_library\", and no part of a container imports \
-             it: a library is drawn inside the containers whose parts use it, and only a \
-             container that owns more than 40 source files has parts. Say \"library\" of it, \
-             which leaves its code the system's"
+             it: a library is drawn inside a container that has parts, by the parts that use \
+             it. Name a container that links it in `split`, which gives that container parts, \
+             or say \"library\" of it, which leaves its code the system's"
                 .to_owned(),
         ]
     );
