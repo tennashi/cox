@@ -28,7 +28,7 @@ const MODULE: &str = include_str!("testdata/shop/.ael/kcl.mod");
 /// and what its module leaves out.
 pub(super) fn bundle() -> Bundle {
     let mut bundle = Bundle::of(INSPECTED, CHECKED, Some(COLLECTED)).unwrap();
-    bundle.ignore = read::ignored(MODULE);
+    bundle.ignore = read::run::ignored(MODULE);
     bundle
 }
 
@@ -719,7 +719,7 @@ fn a_file_the_module_leaves_out_is_of_no_component() {
 
 #[test]
 fn the_module_says_what_is_left_out_or_nothing_is() {
-    assert_eq!(read::ignored(MODULE), ["specs/**"]);
+    assert_eq!(read::run::ignored(MODULE), ["specs/**"]);
     let none: [&str; 0] = [];
     for module in [
         "",
@@ -729,7 +729,7 @@ fn the_module_says_what_is_left_out_or_nothing_is() {
         "[ael]\nignore = [\"specs/**\", 1]\n",
         "[ael\nignore = [\"specs/**\"]\n",
     ] {
-        assert_eq!(read::ignored(module), none, "{module}");
+        assert_eq!(read::run::ignored(module), none, "{module}");
     }
 }
 
@@ -1419,7 +1419,7 @@ fn the_real_programs_read_the_shop() {
         kcl: Some(named("COX_KCL_BIN")),
         kcl_home: Some(shop.root().join("kcl-home")),
     };
-    let read = read::read_with(&shop.ael(), &tools).unwrap();
+    let read = read::run::read_with(&shop.ael(), &tools).unwrap();
     assert_eq!(read, bundle());
     assert_eq!(
         run_git(&shop.repository(), &["status", "--porcelain"]).unwrap(),
@@ -1826,14 +1826,14 @@ fn the_real_programs_read_the_package_from_a_tag_of_a_git_repository() {
         kcl: Some(named("COX_KCL_BIN")),
         kcl_home: Some(shop.root().join("kcl-home")),
     };
-    assert_eq!(read::read_with(&shop.ael(), &tools).unwrap(), bundle());
+    assert_eq!(read::run::read_with(&shop.ael(), &tools).unwrap(), bundle());
     assert_eq!(
         run_git(&repository, &["status", "--porcelain"]).unwrap(),
         ""
     );
     // Once fetched, the package is read with nothing to fetch it from.
     std::fs::remove_dir_all(&upstream).unwrap();
-    assert_eq!(read::read_with(&shop.ael(), &tools).unwrap(), bundle());
+    assert_eq!(read::run::read_with(&shop.ael(), &tools).unwrap(), bundle());
     let check = std::process::Command::new(&tools.ael)
         .args(["--no-daemon", "check", "--json"])
         .current_dir(&repository)
