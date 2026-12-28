@@ -19,6 +19,7 @@ use crate::testing::TempDir;
 mod habits;
 mod listing;
 mod making;
+mod screen;
 mod serving;
 mod showing;
 mod subagent_agent;

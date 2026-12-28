@@ -18,6 +18,8 @@
 //!   it was last told ([`Standing::projects`]), and with them the
 //!   human's habits (see [`habits`]). Which of Cox's tools it gets is its
 //!   seat's (see [`crate::agent::setup::Seat::Standing`]);
+//! - what it is told and reads of what the human has open in the
+//!   window (see [`screen`]);
 //! - what it is told of a project that does not say what it is
 //!   ([`Glances`]): the start of its README and its last commits, read
 //!   apart from coxd's loop;
@@ -69,6 +71,7 @@
 pub mod asked;
 pub(super) mod busy;
 pub(super) mod habits;
+pub(super) mod screen;
 pub(super) mod start;
 
 use std::collections::HashMap;
@@ -371,6 +374,7 @@ pub(super) fn talks(message: &ToDaemon, thread: u64) -> bool {
         | ToDaemon::AnswerKeep { .. }
         | ToDaemon::SaveToWiki { .. }
         | ToDaemon::Float { .. }
+        | ToDaemon::Over { .. }
         | ToDaemon::Unbook { .. }
         | ToDaemon::Habit(_)
         | ToDaemon::Pulse { .. }
@@ -461,6 +465,11 @@ pub(super) struct Standing {
     /// when they differ. Forgotten as its agent starts, and as a line of
     /// Cox's tells it what they came to.
     told_held: Option<u64>,
+    /// What its agent was last told of what the window shows the human,
+    /// with a line of the human's, as [`told_as`] marks it: a line of
+    /// theirs tells it again when it differs. Forgotten as its agent
+    /// starts.
+    told_screen: Option<u64>,
     /// The human's habits, told to its agent with the projects.
     habits: Habits,
     /// How many entries its conversation held as the line went that last
@@ -563,6 +572,7 @@ pub(super) fn directly<'a>(
         | ToDaemon::SaveToWiki { .. }
         // What is done to the thread alone, or to no chat.
         | ToDaemon::Float { .. }
+        | ToDaemon::Over { .. }
         | ToDaemon::Unbook { .. }
         | ToDaemon::Habit(_)
         | ToDaemon::Pulse { .. }
@@ -1200,6 +1210,9 @@ pub(super) struct Brief {
     /// thread, and what marks them (see [`held_told`]): with a line of
     /// the human's alone, and when some are.
     pub held: Option<(String, u64)>,
+    /// What the human has before them of the window (see [`screen`]):
+    /// with a line of the human's alone.
+    pub screen: Option<screen::Before>,
 }
 
 /// What a line tells the thread's agent of the projects, of the wakes it
@@ -1220,6 +1233,9 @@ pub(super) struct Projects {
     habits: u64,
     /// What marks the chats held, when the line is one that tells them.
     held: Option<u64>,
+    /// What marks what the window shows, when the line is one that tells
+    /// it.
+    screen: Option<u64>,
 }
 
 /// A wake to send the thread's agent, and what to keep once it went.
@@ -1286,6 +1302,7 @@ impl Standing {
             schedules: Vec::new(),
             heard: Timestamp::now(),
             told_held: None,
+            told_screen: None,
             habits,
             entries_when_told: None,
         }
@@ -1345,7 +1362,9 @@ impl Standing {
     /// human did in the chats directly since a line last told it goes
     /// with them, whether they changed or not. With a line of the
     /// human's, the chats whose word is held behind their talk are named
-    /// after that, when they differ from those last named. The human's
+    /// after that, when they differ from those last named. What the
+    /// window shows them goes after those, with a line of theirs too,
+    /// as it changes (see [`screen`]). The human's
     /// habits are told last, as they change too, and while none holds (see
     /// [`Habits::line`]). Once its agent compacted what it holds, all of
     /// it is told again, changed or not (see
@@ -1361,6 +1380,7 @@ impl Standing {
             projects,
             direct,
             held,
+            screen,
         } = brief;
         let lost = self.compacted_since_told();
         let mark = told_as(projects);
@@ -1386,6 +1406,14 @@ impl Standing {
             listed.push_str("\nNever book again what the human took back, unless they ask for it.");
         }
         let (tells_habits, habits) = self.habits.line(lost);
+        let screen = screen.as_ref().map(|before| {
+            let told = before.told();
+            let mark = told_as(&told);
+            // While it was never told a window, nothing is told of none.
+            let tells = (lost || self.told_screen != Some(mark))
+                && !(*before == screen::Before::NoWindow && self.told_screen.is_none());
+            (tells.then_some(told), mark)
+        });
         let says: Vec<String> = [
             (lost || self.told != Some(mark))
                 .then(|| format!("{PROJECTS}\n\n{}", projects.trim_end())),
@@ -1394,6 +1422,7 @@ impl Standing {
             held.as_ref()
                 .filter(|(_, mark)| lost || self.told_held != Some(*mark))
                 .map(|(told, _)| told.clone()),
+            screen.as_ref().and_then(|(told, _)| told.clone()),
             tells_habits,
         ]
         .into_iter()
@@ -1406,6 +1435,7 @@ impl Standing {
             heard_to: direct.as_ref().map(|(_, to)| *to),
             habits,
             held: held.as_ref().map(|(_, mark)| *mark),
+            screen: screen.map(|(_, mark)| mark),
         }
     }
 
@@ -1417,6 +1447,9 @@ impl Standing {
         self.told = Some(projects.mark);
         if projects.held.is_some() {
             self.told_held = projects.held;
+        }
+        if projects.screen.is_some() {
+            self.told_screen = projects.screen;
         }
         self.entries_when_told = self
             .slot
@@ -1479,6 +1512,7 @@ impl Standing {
         self.told = None;
         self.told_booked = None;
         self.told_held = None;
+        self.told_screen = None;
         self.entries_when_told = None;
         self.habits.forget();
     }
@@ -1760,6 +1794,11 @@ impl Standing {
         }
     }
 
+    /// Whether the window's float of it is open.
+    pub(super) fn float_open(&self) -> bool {
+        self.float_open
+    }
+
     /// The window's float of it opened, or was put away, as `open` says.
     /// Opening it is looking.
     pub(super) fn float(&mut self, open: bool) {
@@ -1972,6 +2011,7 @@ pub(super) fn takes(message: &ToDaemon, standing: u64) -> bool {
         | ToDaemon::SwitchAgent { .. }
         | ToDaemon::Rename { .. }
         | ToDaemon::Float { .. }
+        | ToDaemon::Over { .. }
         | ToDaemon::Unbook { .. }
         | ToDaemon::Pulse { .. }
         | ToDaemon::Habit(_)
@@ -3035,6 +3075,7 @@ mod tests {
             projects: projects.to_owned(),
             direct: None,
             held: None,
+            screen: None,
         }
     }
 
@@ -3334,6 +3375,64 @@ mod tests {
                 .says
                 .is_some()
         );
+    }
+
+    #[test]
+    fn a_line_of_the_human_s_tells_what_the_window_shows_when_it_differs() {
+        let kept = Store::in_memory().unwrap().make_standing(NAME).unwrap();
+        let mut thread = Standing::read(
+            kept,
+            7,
+            None,
+            Unseen::default(),
+            Vec::new(),
+            Habits::default(),
+        );
+        thread.told(&thread.projects(&told("- shop\n"), &TimeZone::UTC));
+        let shows = |chat: Option<&str>| {
+            screen::Before::Screen(Box::new(screen::Screen {
+                project: Some("shop".to_owned()),
+                chat: chat.map(|title| (title.to_owned(), 12)),
+                float: true,
+                over: None,
+                folder: PathBuf::from("/projects/shop"),
+                tabs: 0,
+                tab: None,
+            }))
+        };
+        let gone = screen::Before::NoWindow;
+        let with = |screen: Option<screen::Before>| Brief {
+            screen,
+            ..told("- shop\n")
+        };
+        let says = |thread: &Standing, brief: &Brief| thread.projects(brief, &TimeZone::UTC).says;
+
+        // A line that is not the human's tells nothing of it, and while
+        // no window was ever told, nothing is told of none.
+        assert_eq!(says(&thread, &with(None)), None);
+        assert_eq!(says(&thread, &with(Some(gone.clone()))), None);
+        thread.told(&thread.projects(&with(Some(gone.clone())), &TimeZone::UTC));
+
+        let chat = with(Some(shows(Some("Fix the cart"))));
+        let first = thread.projects(&chat, &TimeZone::UTC);
+        assert_eq!(first.says, Some(shows(Some("Fix the cart")).told()));
+        // A line that did not go told nothing.
+        assert!(says(&thread, &chat).is_some());
+        thread.told(&first);
+        assert_eq!(says(&thread, &chat), None);
+        // A line of Cox's between leaves what was told as it was.
+        thread.told(&thread.projects(&with(None), &TimeZone::UTC));
+        assert_eq!(says(&thread, &chat), None);
+
+        assert!(says(&thread, &with(Some(shows(None)))).is_some());
+        assert_eq!(
+            says(&thread, &with(Some(gone.clone()))),
+            Some(screen::NO_WINDOW.to_owned()),
+            "the window it was told went"
+        );
+        // An agent that starts has none of it.
+        thread.started();
+        assert!(says(&thread, &chat).is_some_and(|says| says.contains(screen::SCREEN)));
     }
 
     #[test]

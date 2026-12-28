@@ -59,6 +59,7 @@ impl Workspace {
         hints::forget_marks(window);
         self.rail.keep_moving(&self.roster, cx);
         self.measure(window, cx);
+        self.overlays.tell_over(cx);
         let (waits, settings) = (self.waits_open(), self.overlays.settings().is_some());
         let rail = self.rail.render(&self.roster, waits, settings, window, cx);
         let float = self.float.render(

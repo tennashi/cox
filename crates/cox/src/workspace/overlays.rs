@@ -20,7 +20,7 @@ use crate::settings::view::{
 use crate::vim::hints::{self, Part};
 use cox_core::store::{ChatId, ProjectId};
 use coxd::daemon::Link;
-use coxd::daemon::wire::ToDaemon;
+use coxd::daemon::wire::{Over, ToDaemon};
 use coxd::reading::theme::GAP;
 
 /// The card of a project open over the window: one at a time.
@@ -51,6 +51,8 @@ pub(super) struct Overlays {
     /// The card where the human edits a project, or makes one, while it
     /// is open.
     card: Option<OpenCard>,
+    /// What the daemon was last told is open over the window.
+    told: Option<Over>,
 }
 
 impl Overlays {
@@ -63,6 +65,32 @@ impl Overlays {
             home_given,
             settings: None,
             card: None,
+            told: None,
+        }
+    }
+
+    /// What is open over the window now: the settings, which cover a
+    /// card, or the card.
+    fn over(&self, cx: &App) -> Option<Over> {
+        if self.settings.is_some() {
+            return Some(Over::Settings);
+        }
+        match self.card.as_ref()? {
+            OpenCard::Edit { card, .. } => Some(Over::Project {
+                project: card.read(cx).project(),
+            }),
+            OpenCard::Make { .. } => Some(Over::NewProject),
+        }
+    }
+
+    /// Tells the daemon what is open over the window, when it is not
+    /// what it was last told: asked as the window is drawn, so that every
+    /// way one of them opens or closes is told.
+    pub(super) fn tell_over(&mut self, cx: &App) {
+        let over = self.over(cx);
+        if over != self.told {
+            self.told = over;
+            self.link.send(ToDaemon::Over { over });
         }
     }
 

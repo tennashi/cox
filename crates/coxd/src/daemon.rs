@@ -1000,6 +1000,8 @@ pub struct Daemon {
     home_given: bool,
     /// The chat the window shows, if it shows one.
     shown: Option<u64>,
+    /// What is open over the window, if anything is.
+    over: Option<wire::Over>,
     /// The agents that wait for a chat, by its key.
     waiting: Vec<(u64, oneshot::Sender<Result<Waited, String>>)>,
     /// The chats whose closed agent did not start again to hear its
@@ -1276,6 +1278,7 @@ impl Daemon {
             last_key: 0,
             home_given,
             shown: None,
+            over: None,
             waiting: Vec::new(),
             deaf: HashSet::new(),
             store,
@@ -2789,6 +2792,7 @@ impl Daemon {
                     standing.float(open);
                 }
             }
+            ToDaemon::Over { over } => self.over = over,
             ToDaemon::Unbook { wake } => {
                 if let Some(standing) = &mut self.standing
                     && standing.take_back(&self.store, wake)
@@ -2972,17 +2976,20 @@ impl Daemon {
             ),
             direct: self.standing_direct(key, zone),
             held: None,
+            screen: None,
         }
     }
 
     /// As [`Self::standing_projects`], with a line of the human's: the
     /// chats whose word is held behind their talk with the thread are
-    /// named with it too (see [`standing::held_told`]).
+    /// named with it too (see [`standing::held_told`]), and what the
+    /// window shows them is told (see [`standing::screen`]).
     fn standing_projects_talking(&mut self, key: u64) -> Option<standing::Projects> {
         self.glance_projects();
         let zone = jiff::tz::TimeZone::system();
         let mut brief = self.standing_brief(key, &zone);
         brief.held = standing::held_told(&self.standing_held(&zone));
+        brief.screen = Some(self.before());
         Some(self.standing.as_ref()?.projects(&brief, &zone))
     }
 
@@ -4226,6 +4233,7 @@ impl Daemon {
         self.window_watches.clear();
         self.listed = None;
         self.shown = None;
+        self.over = None;
         // What only the window has shows again.
         self.tell_phones(&FromDaemon::Staged {});
         answer
@@ -4242,6 +4250,7 @@ impl Daemon {
         self.window_id = None;
         self.window_watches.clear();
         self.shown = None;
+        self.over = None;
         // What only the window has shows no more.
         self.tell_phones(&FromDaemon::Staged {});
         for (_, ran) in self.running.drain() {
@@ -4380,9 +4389,38 @@ impl Daemon {
         width: u32,
         answer: oneshot::Sender<Option<Glance>>,
     ) {
+        tracing::trace!(target: LOOKS, %tab, after, "the window is asked to look");
+        let glanced = self.glance(|id| FromDaemon::Look {
+            id,
+            folder,
+            tab,
+            after,
+            width,
+        });
+        spawn(async move {
+            let mut answer = answer;
+            tokio::select! {
+                glance = glanced => {
+                    answer.send(glance.ok().flatten()).ok();
+                }
+                // Dropped with the task, what waits for the window
+                // tells it to look no more.
+                () = answer.closed() => {}
+            }
+        })
+        .detach();
+    }
+
+    /// Asks the window what `ask` asks to look at, by the number the
+    /// window answers it with, and answers how it went: as the window
+    /// says, that it shows the same once [`Self::look_for`] passed, or,
+    /// at once, that no window runs. The window is told once what is
+    /// answered is let go, as nothing waits for its answer any more.
+    fn glance(&mut self, ask: impl FnOnce(u64) -> FromDaemon) -> oneshot::Receiver<Option<Glance>> {
+        let (answer, glanced) = oneshot::channel();
         if self.window.is_none() {
             answer.send(Some(Glance::NoWindow)).ok();
-            return;
+            return glanced;
         }
         let id = self.next_id();
         let (looked, heard) = oneshot::channel();
@@ -4407,16 +4445,11 @@ impl Daemon {
             };
             answer.send(Some(glance)).ok();
         });
-        tracing::trace!(target: LOOKS, id, %tab, after, "the window is asked to look");
+        tracing::trace!(target: LOOKS, id, "the window is asked");
         self.looking.insert(id, looked);
         self.stops.insert(id, waits);
-        self.tell(FromDaemon::Look {
-            id,
-            folder,
-            tab,
-            after,
-            width,
-        });
+        self.tell(ask(id));
+        glanced
     }
 
     /// The number the window answers what an agent sees by, to `answer`:
@@ -4495,6 +4528,17 @@ impl Daemon {
             ChatRequest::HeldReports { chats, answer } => {
                 if !answer.is_closed() {
                     answer.send(self.held_reports(key, chats.as_deref())).ok();
+                }
+            }
+            ChatRequest::SeeScreen { what, answer } => {
+                if self.standing_is(key) {
+                    self.see_screen(what, answer);
+                } else {
+                    answer
+                        .send(Err(
+                            "only the standing thread sees the human's screen".to_owned()
+                        ))
+                        .ok();
                 }
             }
             ChatRequest::Habit { edit, said, answer } => {
