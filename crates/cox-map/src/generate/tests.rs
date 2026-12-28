@@ -7,8 +7,8 @@ use prost::Message;
 
 use super::text::{doc_of, sig_of};
 use super::*;
-use crate::map::boxes::{Effect, Outer, Side};
-use crate::map::generated::{CallKind, Generated, Slice};
+use crate::boxes::{Effect, Outer, Side};
+use crate::generated::{CallKind, Generated, Slice};
 use crate::scip::{Document, Occurrence, SymbolInformation, kind, role};
 
 /// A file of a project, and what an index says of it.
@@ -704,8 +704,8 @@ fn the_outline_is_the_map_without_its_types_details() {
 }
 
 /// Something found on the server, of the kind `kind`.
-fn found_of<K>(id: &str, kind: K) -> crate::map::generated::Finding<K> {
-    crate::map::generated::Finding {
+fn found_of<K>(id: &str, kind: K) -> crate::generated::found::Finding<K> {
+    crate::generated::found::Finding {
         id: id.to_owned(),
         kind,
         nodes: vec!["server".to_owned()],
@@ -726,7 +726,7 @@ fn told_of(id: &str, kind: serde_json::Value) -> serde_json::Value {
 
 #[test]
 fn a_page_is_told_each_kind_of_drift_with_its_own_fields() {
-    use crate::map::generated::{Counted, DriftKind, Site};
+    use crate::generated::found::{Counted, DriftKind, Site};
     let counted = |name: &str, count| Counted {
         name: name.to_owned(),
         count,
@@ -791,7 +791,7 @@ fn a_page_is_told_each_kind_of_drift_with_its_own_fields() {
 
 #[test]
 fn a_page_is_told_the_grain_of_the_code_apart_from_the_drift() {
-    use crate::map::generated::GrainKind;
+    use crate::generated::found::GrainKind;
     let mut map = generated(&app_boxes(), &app());
     let crowded = GrainKind::CrowdedLevel {
         parts: 18,

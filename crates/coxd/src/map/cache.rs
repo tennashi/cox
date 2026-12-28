@@ -14,7 +14,7 @@ use std::io::{self, Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use cox_editor::scip::Index;
+use cox_map::scip::Index;
 use prost::Message as _;
 
 /// How the indexes are written: another way of writing them is kept in
@@ -203,7 +203,7 @@ fn name(text: &str) -> String {
 mod tests {
     use super::*;
     use crate::testing::TempDir;
-    use cox_editor::scip::Document;
+    use cox_map::scip::Document;
 
     fn key(commit: &str) -> Key {
         Key {

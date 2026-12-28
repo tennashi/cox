@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use cox_editor::map::generated::Side;
-use cox_editor::map::generated::{DriftKind, Generated, Level, NodeKind, Type};
-use cox_editor::scip::{Document, Index, Occurrence, SymbolInformation, kind, role};
+use cox_map::generated::Side;
+use cox_map::generated::found::DriftKind;
+use cox_map::generated::{Generated, Level, NodeKind, Type};
+use cox_map::scip::{Document, Index, Occurrence, SymbolInformation, kind, role};
 use prost::Message as _;
 use serde_json::Value;
 
@@ -822,7 +823,7 @@ fn the_types_of_an_ael_repository_fill_in_once_its_code_is_indexed() {
     assert_eq!(cart.file, "directories/shop/apps/core/src/orders/cart.rs");
     assert_eq!(map.types["shop/entry/Entry"].owner, "core");
     let lines = &map.levels["orders"].lines;
-    let between = |line: &&cox_editor::map::generated::Line| {
+    let between = |line: &&cox_map::generated::Line| {
         line.from == "shop/orders/cart/Cart" && line.to == "shop/orders/cart/Item"
     };
     assert!(lines.iter().any(|line| between(&line)), "{lines:?}");
