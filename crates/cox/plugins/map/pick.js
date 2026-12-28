@@ -30,6 +30,15 @@ export function sliceAt(at, { driver, drivers, whole }) {
   return { who: whole ? EVERYTHING : named ? at[0] : rest.length ? driver : null, at: rest };
 }
 
+/// Whether the card of the node `id`, chosen, chooses whose slice is
+/// drawn in place of the card: `id` is one of the `drivers`, and what is
+/// drawn is not what that driver starts but another's slice, all of the
+/// map, or the drivers alone. So a driver's card is chosen only in that
+/// driver's own slice, and the bar of the drivers says whose card it is.
+/// Not while `whole`: under a contract or a trace all of the map stays
+/// drawn, and a driver's card there is a box as any other.
+export const startsSlice = (id, { driver, drivers, whole }) => !whole && id !== driver && drivers.includes(id);
+
 /// The lines of `top` drawn while its drivers alone are, around the
 /// `center`: those between the nodes drawn, and, for each driver none of
 /// them ties to the center, one that stands for the way there through

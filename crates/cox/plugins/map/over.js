@@ -76,9 +76,11 @@ let beside = null;
 let inView = null;
 
 // The map's own: where it is, and whether it is there.
-let map = { hash: () => "#", whole: () => {}, there: false };
-/// Takes what of the map is app.js's: `hash`, where the map is, and
-/// `whole`, which has all of it drawn.
+let map = { hash: () => "#", whole: () => {}, chooseDriver: () => false, there: false };
+/// Takes what of the map is app.js's: `hash`, where the map is, `whole`,
+/// which has all of it drawn, and `chooseDriver`, which draws the slice
+/// of a driver chosen outside it, with their card chosen, and says
+/// whether it did.
 export const join = (of) => (map = { ...map, ...of });
 /// Takes whose slice of the map is drawn, as it is read for drawing. All
 /// of it drawn under a contract is no slice chosen: the one before stays.
@@ -152,6 +154,7 @@ function toTarget(target, choosing = true) {
   hover.rest();
   canvas.whenStill(() => {
     const id = canvas.nodeOf(target);
+    if (choosing && target.kind === "node" && map.chooseDriver(id)) return;
     if (!canvas.seated(target)) canvas.goTo(id ? canvas.parentOf(id) : "root");
     if (!choosing) return;
     canvas.view.sel = target.kind === "node" ? id : null;
