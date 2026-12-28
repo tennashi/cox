@@ -32,9 +32,9 @@
 // a few hundred megabytes of it each, so that the map read whole every
 // few seconds filled the page's memory by gigabytes.
 //
-// The map comes without its types' details, most of those megabytes:
-// the detail of a type is read as the type is chosen, from the same
-// address, asked with `detail=<id>` (see detail.js).
+// The map comes without the details of its types and functions, most of
+// those megabytes: the detail of one is read as it is chosen, from the
+// same address, asked with `detail=<id>` (see detail.js).
 //
 // What stands over the map, the contracts and the traces, has a hash of
 // its own, which starts with `#/` (see place.js and over.js): the map
@@ -69,10 +69,10 @@ import {
   whenStill,
 } from "./canvas.js";
 import * as drawer from "./drawer.js";
-import { chosenFunction, jump, ownerOf, setTypes } from "./detail.js";
+import { chosenFunction, jump, ownerOf, setCards } from "./detail.js";
 import { hide as hideDrift, setDrift, show as showDrift } from "./drift.js";
 import * as over from "./over.js";
-import { keepsDrawn, sliceAt, startsSlice } from "./pick.js";
+import { keepsDrawn, sliceAt, sliceSays, startsSlice } from "./pick.js";
 import { parsed as parsedOver } from "./place.js";
 import { sitting } from "./sits.js";
 import "./split.js";
@@ -193,10 +193,8 @@ function drivers() {
   const tab = (id, name, title) =>
     `<button class="tab${id === driver ? " on" : ""}" data-driver="${esc(id)}" title="${esc(title)}">${esc(name)}</button>`;
   const slice = all.find((one) => one.driver === driver);
-  const types = Object.keys(told.map.types).length;
-  const count = (n, what) => `${n} ${what}${n === 1 ? "" : "s"}`;
   const says = slice
-    ? `${slice.boxes} box${slice.boxes === 1 ? "" : "es"} · ${slice.types} of ${count(types, "type")}, ${slice.own.length} its own · ${count(slice.outside, "system")} around`
+    ? sliceSays(slice, told.map)
     : driver === EVERYTHING
       ? "All of the map, whoever starts it"
       : "Choose who starts it, to see what they set working";
@@ -282,13 +280,13 @@ const address = (name, asks, again = false) => {
   return asked ? `${path}?${asked}` : path;
 };
 
-// Reads the detail of the type `id` of the map drawn, or nothing when it
-// does not read or the map has no such type.
+// Reads the detail of the type or the function `id` of the map drawn, or
+// nothing when it does not read or the map has none.
 async function detail(id) {
   try {
     const response = await fetch(address(told?.name, { detail: id }));
     const json = await response.json();
-    return json.type ? json : null;
+    return json.type || json.function ? json : null;
   } catch {
     return null;
   }
@@ -376,8 +374,8 @@ function goWhereNow(at) {
   let id = last;
   let fn = null;
   if (last && !map.nodes[last]) {
-    // A function, by its key: its type is shown, and it once the type's
-    // detail is read.
+    // A type's function, by its key: its type is shown, and it once the
+    // type's detail is read.
     id = last.includes("::") ? ownerOf(last) : null;
     if (id) fn = last;
   }
@@ -468,7 +466,7 @@ function noteLines() {
           const since = minutes < 60 ? (minutes ? `${minutes} min` : "") : `${Math.round(minutes / 60)} h`;
           const meanwhile = x.drawn
             ? `the map is drawn from ${commit(x.drawn)} meanwhile`
-            : "its boxes show their types once it is done";
+            : "its boxes show their types and functions once it is done";
           return `<div class="line indexing"><span class="dot"></span><span class="text">${code} at ${commit(x.commit)} is being indexed by ${tool}${since ? ` (${since})` : ""}: ${meanwhile}.${extra}</span></div>`;
         }
         case "failed":
@@ -499,7 +497,7 @@ function why() {
   if (told.state === "none" && told.maps?.length)
     return `<div class="card"><h2>No such map</h2><p>The project has ${told.maps.map((m) => `<button class="tab" data-map="${esc(m.name)}" title="${esc(m.says || m.name)}">${esc(m.name)}</button>`).join(" ")}</p><ul>${problems}</ul></div>`;
   if (told.state === "none")
-    return `<div class="card"><h2>The project has no map yet</h2><p>A map is drawn from a repository's specification: its components, in AEL, in <code>.ael/</code>, and beside it, in <code>.cox/</code>, what each component is and where it runs; Cox reads the types from the code. Ask the agent to make one with you, with its prompt <code>draft_map</code> or <code>make_map</code>.</p></div>`;
+    return `<div class="card"><h2>The project has no map yet</h2><p>A map is drawn from a repository's specification: its components, in AEL, in <code>.ael/</code>, and beside it, in <code>.cox/</code>, what each component is and where it runs; Cox reads the types and the functions from the code. Ask the agent to make one with you, with its prompt <code>draft_map</code> or <code>make_map</code>.</p></div>`;
   return `<div class="card"><h2>The map could not be drawn</h2><ul>${problems}</ul></div>`;
 }
 const relative = (file) => (file && told.root && file.startsWith(`${told.root}/`) ? file.slice(told.root.length + 1) : (file ?? ""));
@@ -537,7 +535,7 @@ function shown(json) {
   const map = told.map;
   // Another map's drivers are not this one's.
   drawFor(over.keepsWhole() ? EVERYTHING : was === told.name ? driver : null);
-  setTypes(map, tag, detail, told.root, onStage);
+  setCards(map, tag, detail, told.root, onStage);
   setDrift(map, relative(told.file), told.root, onStage);
   setStates(map, relative(told.file), told.root, onStage);
   bars();

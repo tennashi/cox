@@ -251,7 +251,7 @@ impl Page {
     /// drawn again after a failed index when the path says `again/`
     /// before the name (see [`map_asked`]); without the map when the
     /// query gives the tag of the map the page has, `seen=<tag>`, and it
-    /// is the same; or the detail of the type the query names,
+    /// is the same; or the detail of the type or the function the query names,
     /// `detail=<id>` (see [`crate::map::Part`]).
     pub(super) async fn map(&self, request: &Request<Incoming>) -> Response<Body> {
         if !self.paired(request) {

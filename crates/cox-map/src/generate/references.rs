@@ -1,8 +1,12 @@
 //! Every reference the index has, read once: where each type and member
-//! is used, and what each function calls.
+//! is used, and what each function calls. A line is the code of one
+//! function, the innermost around it that is no other's code (see
+//! [`super::code::Doc::functions`]).
 
-use super::Map;
+use std::collections::{BTreeSet, HashMap};
+
 use super::code::{Role, SymbolId};
+use super::{Map, What};
 use crate::generated::{Call, CallKind, Use};
 use crate::scip::role;
 
@@ -32,14 +36,16 @@ impl Map<'_, '_> {
                 let Some(key) = self.key(id).map(str::to_owned) else {
                     continue;
                 };
-                let Some((within, declaration, function)) = self.within(document, line, function)
+                let within = self.within(document, line, function);
+                let Some((within, declaration, function)) =
+                    within.or_else(|| self.within_module(document, &key))
                 else {
                     continue;
                 };
                 let writes =
                     code.writes(document, occurrence, code.after(document, &occurrence.span));
                 let node = match &function {
-                    Some(function) => self.key_type(function),
+                    Some(function) => self.key_card(function),
                     None => self.box_of_file(doc.path).map(str::to_owned),
                 };
                 self.uses.entry(key).or_default().push(Use {
@@ -78,7 +84,7 @@ impl Map<'_, '_> {
         let ty = self.inner(&self.code.documents[document].types, line)?;
         let (name, field) = match self.type_symbols.get(&ty) {
             Some(&index) => {
-                let ty = &self.types[index];
+                let ty = &self.cards[index];
                 let field = ty
                     .fields
                     .iter()
@@ -94,62 +100,76 @@ impl Map<'_, '_> {
         Some((within, true, None))
     }
 
-    /// Finds what each function of the map calls, and the fields it uses.
+    /// What a use of `key` that is in no function and no type of `document`
+    /// is in, as [`Self::within`] says it: of a function of no type, the
+    /// file, whose own code calls it, or hands it on, as it is loaded.
+    /// Nothing of anything else.
+    fn within_module(&self, document: usize, key: &str) -> Option<(String, bool, Option<String>)> {
+        let card = *self.card_ids.get(key)?;
+        let path = self.code.documents[document].path;
+        let name = path.rsplit('/').next().unwrap_or(path);
+        (self.cards[card].what == What::Function).then(|| (name.to_owned(), false, None))
+    }
+
+    /// Finds what each function of the map calls, and the fields it uses;
+    /// and of a function of no type, all it names.
     pub(super) fn read_calls(&mut self) {
         let code = self.code;
-        let mut all = Vec::new();
-        for (index, ty) in self.types.iter().enumerate() {
-            for (at, function) in ty.functions.iter().enumerate() {
-                let (start, end) = function.span;
-                let document = function.document;
-                let mut calls: Vec<(SymbolId, Call)> = Vec::new();
-                for occurrence in &code.documents[document].occurrences {
-                    let line = occurrence.span.start_line;
-                    let Some(id) = occurrence.symbol else {
-                        continue;
-                    };
-                    let sym = &code.symbols[id];
-                    if occurrence.roles & role::DEFINITION != 0
-                        || !sym.own
-                        || line < start
-                        || line > end
-                        || id == function.symbol
-                    {
-                        continue;
-                    }
-                    let is_function = sym.role == Some(Role::Function);
-                    let owner = if sym.role == Some(Role::Field) {
-                        self.owner(id)
-                    } else {
-                        None
-                    };
-                    if !is_function && owner.is_none() {
-                        continue;
-                    }
-                    let at = if let Some(at) = calls.iter().position(|(seen, _)| *seen == id) {
-                        at
-                    } else {
-                        let owner = owner.map(|(index, _)| index);
-                        calls.push((id, self.call(id, is_function, owner, line)));
-                        calls.len() - 1
-                    };
-                    let call = &mut calls[at].1;
-                    call.count += 1;
-                    if !is_function && occurrence.span.one_line {
-                        call.writes |= code.writes(
-                            document,
-                            occurrence,
-                            code.after(document, &occurrence.span),
-                        );
-                    }
+        let mut calls: HashMap<(usize, SymbolId), Vec<(SymbolId, Call)>> = HashMap::new();
+        let mut names: HashMap<(usize, SymbolId), BTreeSet<SymbolId>> = HashMap::new();
+        for (document, doc) in code.documents.iter().enumerate() {
+            for occurrence in &doc.occurrences {
+                let line = occurrence.span.start_line;
+                let Some(id) = occurrence.symbol else {
+                    continue;
+                };
+                let sym = &code.symbols[id];
+                if occurrence.roles & role::DEFINITION != 0 || !sym.own {
+                    continue;
                 }
-                let mut calls: Vec<Call> = calls.into_iter().map(|(_, call)| call).collect();
-                calls.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
-                all.push((index, at, calls));
+                let function = self.inner(&doc.functions, line);
+                let Some(function) = function
+                    .filter(|function| *function != id && self.member_keys.contains_key(function))
+                else {
+                    continue;
+                };
+                names.entry((document, function)).or_default().insert(id);
+                let is_function = sym.role == Some(Role::Function);
+                let owner = if sym.role == Some(Role::Field) {
+                    self.owner(id)
+                } else {
+                    None
+                };
+                if !is_function && owner.is_none() {
+                    continue;
+                }
+                let calls = calls.entry((document, function)).or_default();
+                let at = if let Some(at) = calls.iter().position(|(seen, _)| *seen == id) {
+                    at
+                } else {
+                    let owner = owner.map(|(index, _)| index);
+                    calls.push((id, self.call(id, is_function, owner, line)));
+                    calls.len() - 1
+                };
+                let call = &mut calls[at].1;
+                call.count += 1;
+                if !is_function && occurrence.span.one_line {
+                    let after = code.after(document, &occurrence.span);
+                    call.writes |= code.writes(document, occurrence, after);
+                }
             }
         }
-        for (index, at, calls) in all {
-            self.types[index].functions[at].calls = calls;
+        for card in &mut self.cards {
+            for function in &mut card.functions {
+                let at = (function.document, function.symbol);
+                let calls = calls.remove(&at).unwrap_or_default();
+                let mut calls: Vec<Call> = calls.into_iter().map(|(_, call)| call).collect();
+                calls.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
+                function.calls = calls;
+                if card.what == What::Function {
+                    card.names = names.remove(&at).unwrap_or_default();
+                }
+            }
         }
     }
 
@@ -168,14 +188,14 @@ impl Map<'_, '_> {
             .filter(|key| self.functions.contains_key(*key) || self.fields.contains_key(*key))
             .cloned();
         let node = match &key {
-            Some(key) => self.key_type(key),
+            Some(key) => self.key_card(key),
             None => self.box_of_symbol(id).map(str::to_owned),
         };
         let name = match owner {
             Some(owner) if !is_function => {
                 format!(
                     "{}.{}",
-                    self.types[owner].name,
+                    self.cards[owner].name,
                     self.code.symbols[id].name()
                 )
             }

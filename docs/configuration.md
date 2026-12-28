@@ -1674,7 +1674,8 @@ starts, so these hold for every project.
 A map shows a repository of the project as boxes, as the C4 model has
 them: the system among the people who use it and the systems around it
 at the top, the containers inside the system, the parts inside a
-container, and down to the types of the code each box owns. It is drawn
+container, and down to the types and functions of the code each box
+owns. It is drawn
 from a specification of the repository, which you and the agents keep in
 two folders: `.ael/`, the repository's components, interfaces and
 states in AEL, which the program `ael` reads and checks against the
@@ -1739,14 +1740,18 @@ consumes an interface no boundary is of to each that implements it. On
 each level a line is drawn between what stands there for its two ends.
 
 Cox reads the rest from an index of the code: the types of the files
-each component owns, their fields and functions, where each is used and
-what each calls. A box that owns code and has no components inside it
-opens on a level of its types; there, a line between two types that only
-a function of one naming the other makes is drawn while one of them is
-chosen. The types of the files a component owns beside the components
-inside it are on the map and in no level. What changed in the code
+each component owns, their fields and functions, and the functions that
+are of no type, where each is used and what each calls. A box that owns
+code and has no components inside it opens on a level of its types and,
+beside them, the functions of no type that its modules hold, tests left
+out; one inside another function is told as part of that. There, a line
+goes from a function of no type to each type and function it names, and
+between types where a field of one names the other; one that only a
+function of a type naming the other makes is drawn while one of the two
+is chosen. The types and functions of the files a component owns beside
+the components inside it are on the map and in no level. What changed in the code
 shows on the boxes it falls in. Until the code is indexed, the map has
-its boxes and no types.
+its boxes and no types or functions.
 
 A map is told from whoever starts the system working: its drivers. A
 person who starts a line at the top is one, and so is a system around
@@ -1754,7 +1759,7 @@ that starts one and that nothing but our system has a line to, as a
 clock or a build; a system people use ours through is none. Opened, the
 Map shows the drivers alone; choose one, in the bar under the map's
 name or by its card, and it shows what that driver sets working, and
-nothing else: the boxes, the types inside them, and the people and
+nothing else: the boxes, the types and functions inside them, and the people and
 systems around, placed anew so that no room is left for the rest.
 "Everything" shows all of the map, whoever starts it. A map with no
 drivers is shown whole.
@@ -1837,7 +1842,7 @@ its top, as JavaScript. Code in a folder the top does not name so is not
 indexed.
 
 An index takes from seconds to minutes, as rust-analyzer does on a large
-project; meanwhile the Map draws the types from the last commit's
+project; meanwhile the Map draws the types and functions from the last commit's
 index, if there is one, and says what it waits for, or what an indexer
 needs that is not there. Cox keeps the indexes of the commits it drew last in
 `cache/indexes` in its [data folder](#the-data-folder). rust-analyzer

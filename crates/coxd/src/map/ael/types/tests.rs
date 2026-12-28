@@ -72,6 +72,17 @@ impl File {
             ..Occurrence::default()
         });
     }
+
+    fn document(self) -> Document {
+        Document {
+            relative_path: self.path.to_owned(),
+            occurrences: self.occurrences,
+            symbols: self.symbols,
+            text: self.text.to_owned(),
+            position_encoding: 1,
+            ..Document::default()
+        }
+    }
 }
 
 /// A symbol of the Rust package `shop`, as rust-analyzer writes it.
@@ -164,14 +175,7 @@ fn index() -> Index {
     entry.refer("orders/cart/Cart#", 1, "Cart");
     entry.define("entry/impl#[Entry]open().", kind::METHOD, 4, "open", (4, 4));
     driver.define("driver/Driver#", kind::STRUCT, 0, "Driver", (0, 0));
-    let documents = [cart, entry, driver].into_iter().map(|file| Document {
-        relative_path: file.path.to_owned(),
-        occurrences: file.occurrences,
-        symbols: file.symbols,
-        text: file.text.to_owned(),
-        position_encoding: 1,
-        ..Document::default()
-    });
+    let documents = [cart, entry, driver].into_iter().map(File::document);
     Index {
         documents: documents.collect(),
     }
@@ -328,11 +332,14 @@ fn a_type_of_what_a_box_with_boxes_inside_owns_is_in_no_level_and_found_from_tho
     // An item of the orders comes from it, calls it and reads its field:
     // each names it as a type of the map, or the core that owns it.
     let item = map.detail("shop/orders/cart/Item").unwrap();
-    let from = item.ty.fields.iter().find(|field| field.name == "from");
+    let from = map.types["shop/orders/cart/Item"]
+        .fields
+        .iter()
+        .find(|field| field.name == "from");
     assert_eq!(from.unwrap().to, ["core"]);
     let enter = item
-        .ty
-        .functions
+        .card
+        .functions()
         .iter()
         .find(|function| function.name == "enter");
     let calls: Vec<(&str, Option<&str>, Option<&str>)> = (enter.unwrap().calls.iter())
@@ -356,7 +363,7 @@ fn a_type_of_what_a_box_with_boxes_inside_owns_is_in_no_level_and_found_from_tho
 
     // Its own detail answers, and says who uses it.
     let detail = map.detail(entry).unwrap();
-    let open = &detail.ty.functions[0];
+    let open = &detail.card.functions()[0];
     assert_eq!(open.name, "open");
     let by = &open.uses[0];
     assert_eq!(by.function.as_deref(), Some("shop/orders/cart/Item::enter"));
@@ -364,6 +371,52 @@ fn a_type_of_what_a_box_with_boxes_inside_owns_is_in_no_level_and_found_from_tho
     let cart = &map.types["shop/orders/cart/Cart"];
     let held = cart.uses.iter().find(|used| used.within == "Entry.cart");
     assert_eq!(held.unwrap().node.as_deref(), Some("core"));
+}
+
+#[test]
+fn a_function_of_no_type_is_owned_and_placed_as_a_type_is() {
+    // The orders open one by a function of theirs, which calls one that
+    // the core owns itself, beside the boxes inside it.
+    let mut open = File::new(
+        "apps/core/src/orders/open.rs",
+        "pub fn open() {\n    greet();\n}\n",
+    );
+    open.define("orders/open/open().", kind::FUNCTION, 0, "open", (0, 2));
+    open.refer("greet/greet().", 1, "greet");
+    let mut greet = File::new(
+        "apps/core/src/greet.rs",
+        "pub fn greet(item: &Item) {\n    item.enter();\n}\n",
+    );
+    greet.define("greet/greet().", kind::FUNCTION, 0, "greet", (0, 2));
+    greet.refer("orders/cart/Item#", 0, "Item");
+    greet.refer("orders/cart/impl#[Item]enter().", 1, "enter");
+    let added = [open.path, greet.path];
+    let mut index = index();
+    let documents = [open, greet].into_iter().map(File::document);
+    index.documents.extend(documents);
+    let files = FILES.iter().map(|(path, _)| *path).chain(added);
+    let files: Vec<String> = files.map(str::to_owned).collect();
+    let told = super::super::map::generated(&bundle(), &files, &Shown::default());
+    let map = typed(&bundle(), &told, &files, "", &index).unwrap();
+
+    let (open, greet) = ("shop/orders/open::open", "shop/greet::greet");
+    assert_eq!(map.functions[open].owner, "orders");
+    assert!(map.levels["orders"].parts.contains_key(open));
+    assert_eq!(map.functions[greet].owner, "core");
+    let mut levels = map.levels.values();
+    assert!(!levels.any(|level| level.parts.contains_key(greet)));
+    // Each is found from the other, and from the type it calls.
+    let node = |detail: &str| -> Vec<Option<String>> {
+        let function = &map.functions[detail].function;
+        let from = function.uses.iter().map(|used| used.node.clone());
+        let to = function.calls.iter().map(|call| call.node.clone());
+        from.chain(to).collect()
+    };
+    let item = "shop/orders/cart/Item";
+    assert_eq!(node(open), [Some(greet.to_owned())]);
+    assert_eq!(node(greet), [Some(open.to_owned()), Some(item.to_owned())]);
+    let uses = &map.types[item].uses;
+    assert!(uses.iter().any(|used| used.node.as_deref() == Some(greet)));
 }
 
 #[test]

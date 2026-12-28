@@ -4,7 +4,8 @@
 //! the code disagree, and the code's grain, where they agree and the
 //! code itself is flat or large. It is all a page needs to draw the map. A
 //! page is told it in parts: its [`Outline`] first, which the map is
-//! drawn from, then the [`Detail`] of each type the human chooses.
+//! drawn from, then the [`Detail`] of each type or function the human
+//! chooses.
 //!
 //! Where the boxes run, and what they share, comes with it: each node's
 //! place, each line's effect, and for each state a [`State`], with who
@@ -15,7 +16,9 @@
 //! What is of the code has the index's id: a module is its package and
 //! namespaces, as `cox/daemon/chat`; a type is its module and its name,
 //! as `cox/daemon/chat/Chat`; a field is its type's id, `.` and its
-//! name; a function is its type's id, `::` and its name.
+//! name; a function is its type's id, `::` and its name, as
+//! `cox/daemon/chat/Chat::attach`, and a function of no type its module's,
+//! as `cox/daemon/chat::spawn`.
 
 pub mod found;
 
@@ -33,22 +36,26 @@ pub struct Generated {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub places: BTreeMap<String, Place>,
     /// The boxes, and the people and systems around them, by id, and a
-    /// node for each type of a box that opens, by its type's id.
+    /// node for each type and function of a box that opens, by its id.
     pub nodes: BTreeMap<String, Node>,
     pub top: Top,
     /// The levels, by the node each is inside of: those of boxes, and
-    /// one for each box that opens on its types.
+    /// one for each box that opens on its types and functions.
     pub levels: BTreeMap<String, Level>,
     /// The levels of a box that several boxes hold, as a library each
     /// of them links, and of each box inside it: by the box, then by the
     /// holder, the box whose level it sits in, as it opens there, with
     /// what is around it there. Such a box has none in `levels`: it is
-    /// one box, with the same boxes or types inside it wherever it is
+    /// one box, with the same boxes or code inside it wherever it is
     /// opened, and what is around them is its holder's.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub shared: BTreeMap<String, BTreeMap<String, Level>>,
     /// The types of the boxes that open, by id.
     pub types: BTreeMap<String, Type>,
+    /// The functions of the boxes that open which are of no type and in
+    /// no other function, by id: each has a card beside the types.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub functions: BTreeMap<String, FreeFunction>,
     /// Where what tells the map and the code disagree.
     pub drift: Vec<Drift>,
     /// Where they agree, and the code itself is flat or large.
@@ -69,10 +76,10 @@ pub struct Generated {
     pub states: Vec<State>,
 }
 
-/// What a page draws a map from before a type is chosen: all of it but
-/// what only a type's detail shows, its documentation, its members and
+/// What a page draws a map from before a type or a function is chosen:
+/// all of it but what only its detail shows, its documentation, its members and
 /// where they are used, which is megabytes of a large project's map and
-/// is told of one type at a time (see [`Generated::detail`]).
+/// is told of one at a time (see [`Generated::detail`]).
 #[derive(Clone, Debug, Serialize)]
 pub struct Outline<'m> {
     says: &'m str,
@@ -84,6 +91,8 @@ pub struct Outline<'m> {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     shared: &'m BTreeMap<String, BTreeMap<String, Level>>,
     types: BTreeMap<&'m str, Head<'m>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    functions: BTreeMap<&'m str, Head<'m>>,
     drift: &'m [Drift],
     grain: &'m [Grain],
     #[serde(skip_serializing_if = "<[Slice]>::is_empty")]
@@ -92,7 +101,7 @@ pub struct Outline<'m> {
     states: &'m [State],
 }
 
-/// A type as the map draws it: what it is and where, without its detail.
+/// A type or a function as the map draws it: what it is and where, without its detail.
 #[derive(Clone, Debug, Serialize)]
 struct Head<'m> {
     id: &'m str,
@@ -119,18 +128,70 @@ impl Type {
     }
 }
 
-/// The detail of a type: all of it, and, for what its functions relate
-/// to, the nodes that each field of another type they use names (see
-/// [`Field::to`]), by the field's key, of the fields that name some.
+impl FreeFunction {
+    fn head(&self) -> Head<'_> {
+        Head {
+            id: &self.function.key,
+            name: &self.function.name,
+            module: &self.module,
+            owner: &self.owner,
+            kind: FUNCTION,
+            file: &self.function.file,
+            line: self.function.line,
+        }
+    }
+}
+
+/// What has a card of its own in the level inside a box that owns code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Card<'m> {
+    Type(&'m Type),
+    Function(&'m FreeFunction),
+}
+
+impl<'m> Card<'m> {
+    #[must_use]
+    pub fn id(self) -> &'m str {
+        match self {
+            Self::Type(ty) => &ty.id,
+            Self::Function(free) => &free.function.key,
+        }
+    }
+
+    /// The box that owns it.
+    #[must_use]
+    pub fn owner(self) -> &'m str {
+        match self {
+            Self::Type(ty) => &ty.owner,
+            Self::Function(free) => &free.owner,
+        }
+    }
+
+    /// Its functions: a type's, or the function it is.
+    #[must_use]
+    pub fn functions(self) -> &'m [Function] {
+        match self {
+            Self::Type(ty) => &ty.functions,
+            Self::Function(free) => std::slice::from_ref(&free.function),
+        }
+    }
+}
+
+/// The detail of a type or a function: all of it, and, for what its
+/// functions relate to, the nodes that each field of another type they
+/// use names (see [`Field::to`]), by the field's key, of the fields that
+/// name some.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Detail<'m> {
-    #[serde(rename = "type")]
-    pub ty: &'m Type,
+    /// It, under `type` or `function`.
+    #[serde(flatten)]
+    pub card: Card<'m>,
     pub to: BTreeMap<&'m str, &'m [String]>,
 }
 
 impl Generated {
-    /// The map without its types' details.
+    /// The map without the details of its types and functions.
     #[must_use]
     pub fn outline(&self) -> Outline<'_> {
         Outline {
@@ -145,6 +206,11 @@ impl Generated {
                 .iter()
                 .map(|(id, ty)| (id.as_str(), ty.head()))
                 .collect(),
+            functions: self
+                .functions
+                .iter()
+                .map(|(id, free)| (id.as_str(), free.head()))
+                .collect(),
             drift: &self.drift,
             grain: &self.grain,
             slices: &self.slices,
@@ -152,20 +218,27 @@ impl Generated {
         }
     }
 
-    /// The detail of the type `id`, if the map has it.
+    /// The type or the function `id`, if the map has it.
+    #[must_use]
+    pub fn card(&self, id: &str) -> Option<Card<'_>> {
+        let free = || self.functions.get(id).map(Card::Function);
+        self.types.get(id).map(Card::Type).or_else(free)
+    }
+
+    /// The detail of the type or the function `id`, if the map has it.
     #[must_use]
     pub fn detail(&self, id: &str) -> Option<Detail<'_>> {
-        let ty = self.types.get(id)?;
-        let to = ty
-            .functions
+        let card = self.card(id)?;
+        let to = card
+            .functions()
             .iter()
             .flat_map(|function| &function.calls)
             .filter(|call| call.kind == CallKind::Field)
             .filter_map(|call| self.field(call.key.as_deref()?))
-            .filter(|(owner, field)| owner.id != ty.id && !field.to.is_empty())
+            .filter(|(owner, field)| owner.id != id && !field.to.is_empty())
             .map(|(_, field)| (field.key.as_str(), field.to.as_slice()))
             .collect();
-        Some(Detail { ty, to })
+        Some(Detail { card, to })
     }
 
     /// The field keyed `key`, and its type: a field's key is its type's
@@ -182,7 +255,7 @@ impl Generated {
 /// What a driver sets working: the map with what the driver does not
 /// reach left out, placed anew, so that what is left sits together.
 ///
-/// The driver starts at the types the lines between the boxes lead it
+/// The driver starts at the types and functions the lines between the boxes lead it
 /// to, each line from the end that starts it, through the people and
 /// systems on the way, and from there follows the code, the way it goes:
 /// what a type's functions call and name, and what its fields hold. A
@@ -204,15 +277,17 @@ pub struct Slice {
     /// a holder whose own boxes or code it comes into the box from.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub shared: BTreeMap<String, BTreeMap<String, Level>>,
-    /// Of the types it shows, those no other driver's slice shows.
+    /// Of the types and functions it shows, those no other driver's
+    /// slice shows.
     pub own: Vec<String>,
     /// The nodes its walk ended at, shown and not gone into: the types
-    /// another driver starts at.
+    /// and functions another driver starts at.
     pub ends: Vec<String>,
-    /// How many boxes it shows, how many types, and how many people and
-    /// systems around the project, itself not counted.
+    /// How many boxes it shows, how many types and functions, and how
+    /// many people and systems around the project, itself not counted.
     pub boxes: usize,
     pub types: usize,
+    pub functions: usize,
     pub outside: usize,
 }
 
@@ -224,11 +299,12 @@ pub struct Node {
     pub icon: Option<String>,
     pub kind: NodeKind,
     /// The place it runs in, by id, of a box: its own, or that of the
-    /// nearest box it is inside of. A type is in its box's.
+    /// nearest box it is inside of. A type or a function is in its
+    /// box's.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
     /// What it is to the code, drawn under its name: for a type, what
-    /// kind of type, as `struct`.
+    /// kind of type, as `struct`, and for a function, `function`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
     /// The folders and files it owns, told where it is chosen or
@@ -252,7 +328,21 @@ pub enum NodeKind {
     Person,
     /// A type of the code, inside the box that owns it.
     Type,
+    /// A function of the code that is of no type, inside the box that
+    /// owns it.
+    Function,
 }
+
+impl NodeKind {
+    /// Whether it is of the code a box owns, not a box or around one.
+    #[must_use]
+    pub fn is_code(self) -> bool {
+        matches!(self, Self::Type | Self::Function)
+    }
+}
+
+/// What a function's card says it is, as a type's says `struct`.
+pub(crate) const FUNCTION: &str = "function";
 
 /// The top level: the project in the middle, and what is around it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -273,7 +363,7 @@ pub struct Top {
 }
 
 /// A level: one of boxes, with `area`, or one generated for a box's
-/// types, with `size`, which grows out of the box where it sits.
+/// types and functions, with `size`, which grows out of the box where it sits.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Level {
     /// Where the node opened sits, in a level of boxes: `[x, y, width,
@@ -309,7 +399,7 @@ pub struct Line {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub both: bool,
     /// Whether it is drawn only while one of its ends is chosen: one
-    /// between two types that no field gives, only a name in a function.
+    /// from a type that no field gives, only a name in a function of it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub weak: bool,
     /// What is done once `to` has taken what it carries, if that is to
@@ -366,12 +456,25 @@ pub struct Field {
     pub line: usize,
     pub doc: String,
     pub uses: Vec<Use>,
-    /// The nodes its declared type names: a type of its own box, by id,
-    /// or another box.
+    /// The nodes its declaration names: a type or a function of no type of
+    /// its own box, by id, or another box.
     pub to: Vec<String>,
 }
 
-/// A function of a type.
+/// A function of no type and in no other function, which has a card of
+/// its own in the level of the box that owns it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct FreeFunction {
+    pub module: String,
+    /// The box that owns it.
+    #[serde(rename = "box")]
+    pub owner: String,
+    /// It, its key being its id.
+    #[serde(flatten)]
+    pub function: Function,
+}
+
+/// A function of a type, or of none (see [`FreeFunction`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Function {
     pub key: String,
@@ -393,21 +496,22 @@ pub struct Function {
 pub struct Use {
     pub file: String,
     pub line: usize,
-    /// What it is named in: a function, as `Chat::attach`, or a type's
-    /// declaration, as `Chat.agent`.
+    /// What it is named in: a function, as `Chat::attach`, a type's
+    /// declaration, as `Chat.agent`, or, for a function that a module
+    /// itself names as it is loaded, the file, as `main.ts`.
     #[serde(rename = "in")]
     pub within: String,
     /// Whether it is named in a type's declaration, rather than in a
     /// function.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub declaration: bool,
-    /// The key of the function it is named in, if that is a function of a
-    /// type of the map.
+    /// The key of the function it is named in, if that is a function of
+    /// the map.
     #[serde(rename = "fn", skip_serializing_if = "Option::is_none")]
     pub function: Option<String>,
     pub module: String,
-    /// The node it is named from: the type of the function, or the box
-    /// that owns the code.
+    /// The node it is named from: the type of the function, the function
+    /// of no type, or the box that owns the code.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub node: Option<String>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -424,10 +528,11 @@ pub struct Call {
     /// As `Chat::attach`, `chat::spawn` for a free function, or
     /// `Chat.agent` for a field.
     pub name: String,
-    /// The key of the member, if it is one of a type of the map.
+    /// The key of the member or the function, if it is one of the map.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
-    /// The node it is on: its type, or the box that owns its code.
+    /// The node it is on: its type, the function of no type it is, or
+    /// the box that owns its code.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub node: Option<String>,
     /// The first line it is named on, from 1.

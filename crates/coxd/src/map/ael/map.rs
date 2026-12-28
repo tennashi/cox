@@ -726,6 +726,7 @@ pub(crate) fn generated(bundle: &Bundle, files: &[String], shown: &Shown) -> Gen
         levels,
         shared,
         types: BTreeMap::new(),
+        functions: BTreeMap::new(),
         drift: drift(bundle, shown),
         grain: Vec::new(),
         files: owners(bundle, files, shown.code()),

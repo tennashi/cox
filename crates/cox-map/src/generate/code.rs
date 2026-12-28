@@ -39,10 +39,13 @@ pub(super) struct Doc<'a> {
     pub imports_by_role: bool,
     pub encoding: Encoding,
     pub occurrences: Vec<Occ>,
-    /// The functions, and the terms code runs in, by the lines they span.
+    /// The functions, and the terms code runs in, by the lines they span,
+    /// but those inside another, whose code they are: a method of a type
+    /// is its type's, wherever that is.
     pub functions: Vec<Spanned>,
     pub types: Vec<Spanned>,
-    /// The lines of the namespaces that are tests', as `mod tests`.
+    /// The lines of the namespaces that are tests', as `mod tests`, and
+    /// of what is marked as tests'.
     pub tests: Vec<(usize, usize)>,
     /// The module most of its definitions are in.
     pub module: String,
@@ -455,6 +458,8 @@ impl<'a> Code<'a> {
                 document.lines.len() - 1
             };
             let (mut functions, mut types, mut tests) = (Vec::new(), Vec::new(), Vec::new());
+            // The functions whose lines the index gives, not a guess.
+            let mut told = Vec::new();
             for &(line, id, enclosing) in &definitions {
                 let sym = &self.symbols[id];
                 let (start, end) = match enclosing {
@@ -475,12 +480,18 @@ impl<'a> Code<'a> {
                     end,
                     symbol: id,
                 };
+                if let Some(before) = document.lines.get(start..=line)
+                    && conventions::marked_test(document.language, before)
+                {
+                    tests.push((start, end));
+                }
                 let last = sym.last().map(|last| last.suffix);
                 if enclosing.is_some() && last == Some(Suffix::Namespace) && sym.in_tests {
                     tests.push((start, end));
                 }
                 if sym.function_like() {
                     functions.push(spanned);
+                    told.extend(enclosing.map(|_| spanned));
                 } else if sym.is_type {
                     types.push(spanned);
                 } else if enclosing.is_some()
@@ -488,8 +499,10 @@ impl<'a> Code<'a> {
                     && conventions::runs_code(sym.kind, start, end)
                 {
                     functions.push(spanned);
+                    told.push(spanned);
                 }
             }
+            let functions = self.outermost(functions, &told);
             let module = most_common(
                 definitions
                     .iter()
@@ -517,6 +530,26 @@ impl<'a> Code<'a> {
             document.module = module;
             document.first_definition = first_definition;
         }
+    }
+
+    /// Those of `functions`, all of one document, that are in none of
+    /// `told`, those of them whose lines the index gives.
+    fn outermost(&self, mut functions: Vec<Spanned>, told: &[Spanned]) -> Vec<Spanned> {
+        let of_a_type = |spanned: &Spanned| {
+            let parsed = self.symbols[spanned.symbol].parsed.as_ref();
+            let before = parsed.and_then(|parsed| parsed.descriptors.iter().rev().nth(1));
+            before
+                .is_some_and(|before| matches!(before.suffix, Suffix::Type | Suffix::TypeParameter))
+        };
+        let inside = |one: &Spanned| {
+            told.iter().any(|around| {
+                around.start <= one.start
+                    && one.end <= around.end
+                    && one.end - one.start < around.end - around.start
+            })
+        };
+        functions.retain(|spanned| of_a_type(spanned) || !inside(spanned));
+        functions
     }
 
     /// The innermost of `spans` around `line`: the shortest, then the

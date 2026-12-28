@@ -3,9 +3,9 @@
 // those the open box's lines do not tie to faded. Opening a box grows it
 // into the edge of the level inside it, and then the level's boxes come
 // out of it; going up plays that back. A level of boxes has them where
-// the map places them; the level inside a box that owns code, its types,
-// laid out by the generator, grows out of where the box sits in the level
-// above.
+// the map places them; the level inside a box that owns code, its types
+// and its functions of no type, laid out by the generator, grows out of
+// where the box sits in the level above.
 //
 // A weak line is drawn only while one of its ends is chosen or pointed
 // at from a list.
@@ -22,8 +22,8 @@
 // that driver sets working, which the map gives laid out on its own; or,
 // with none chosen, the drivers alone, to choose from, each with a line
 // to the project, though it use it through a system not drawn then; or
-// all of it, whoever drives. What a slice ends at, as a type another driver starts
-// at, has a dashed edge.
+// all of it, whoever drives. What a slice ends at, as a type or a function
+// another driver starts at, has a dashed edge.
 //
 // A function chosen splits the level: the cards of what it relates to
 // inside the open box leave their places for an area at the top of the
@@ -38,13 +38,13 @@
 import { faintBeside, pulled, tiedTo } from "./area.js";
 import { APART, apart, around, faced, leftOfTop, shape } from "./beside.js";
 import { CLASSES } from "./found.js";
-import { ICON } from "./icons.js";
-import { hint, shownIn } from "./owned.js";
+import { ICON, iconOf } from "./icons.js";
+import { hint, ofCode, shownIn } from "./owned.js";
 import { EVERYTHING, contractBadge, driverLines, sameLine } from "./pick.js";
 import { levelsOf, sitting } from "./sits.js";
 import { narrow } from "./wide.js";
 
-// Sizes: an outside node's card, a part's or a type's card, whatever
+// Sizes: an outside node's card, a part's or a card of the code, whatever
 // its name is long, the gap between cards in
 // a column of the top, the top's center, how far the top's columns stand
 // from it, and how far the outside nodes stand from a level's edge.
@@ -167,7 +167,7 @@ export function setMap(map, changed, who = null) {
   whole = sitting(map);
   map = { ...map, top: drawn.top, levels: drawn.levels, shared: drawn.shared };
   top = { center: map.top.center, left: map.top.left, rows: map.top.rows ?? {}, right: map.top.right, wires: map.top.lines.map(wire) };
-  // A type on no card is in the level it is shown in, where that is
+  // Code on no card is in the level it is shown in, where that is
   // drawn, so that the page goes there for it and keeps it chosen.
   sit = sitting(map, cardless);
   states = Object.fromEntries((map.states ?? []).map((state) => [state.id, state]));
@@ -218,7 +218,6 @@ const textWidth = (text) => [...text].reduce((w, c) => w + (/[\x20-\x7e]/.test(c
 export const node = (id) => nodes[id] ?? { name: id, kind: "part" };
 const kindOf = (id) => node(id).kind;
 const inside = (id) => !around(kindOf(id));
-const iconOf = (id) => node(id).icon ?? (node(id).kind === "type" ? "braces" : "box");
 /// The ids of all of the map's nodes.
 export const nodeIds = () => Object.keys(nodes);
 /// The node of the project, in the middle of the top.
@@ -770,11 +769,11 @@ function card(id, r, op = 1, appearing = 0) {
   // Where the slice drawn ends.
   const ended = marks.ends.has(id);
   const end = ended
-    ? `<title>${p.kind === "type" ? "Another driver starts here: what happens from it is theirs" : "What this driver sets working ends here"}</title>`
+    ? `<title>${ofCode(p.kind) ? "Another driver starts here: what happens from it is theirs" : "What this driver sets working ends here"}</title>`
     : "";
   return `<g class="obj${inn ? " in" : ""}${p.kind === "person" ? " person" : ""}${marks.idle && top.left.includes(id) ? " pick" : ""}" data-id="${esc(id)}" ${pressable(p.name, id === view.sel)} opacity="${op}" transform="${tf}"><rect class="body" width="${w}" height="${h}" rx="${round}" fill="var(--raised)" stroke="${on ? "var(--accent)" : (tint(id) ?? (inn ? "color-mix(in srgb, var(--accent) 45%, transparent)" : "var(--border-strong)"))}" stroke-width="${on ? 1.8 : tint(id) ? 1.5 : 1}"${ended ? ' stroke-dasharray="5 4"' : ""}>${end}</rect>
   <rect class="face" x="11" y="${(h - 36) / 2}" width="36" height="36" rx="${face}" fill="${inn ? "var(--accent-ground)" : "var(--button)"}"/>
-  <g transform="translate(17,${(h - 36) / 2 + 6})" fill="none" stroke="${inn ? "var(--accent)" : "var(--dim)"}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${ICON[iconOf(id)] ?? ICON.box}</g>
+  <g transform="translate(17,${(h - 36) / 2 + 6})" fill="none" stroke="${inn ? "var(--accent)" : "var(--dim)"}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${iconOf(p)}</g>
   ${text}${open}${anim ? "" : changedTab(id, inset) + contractTab(id, w - inset / 2)}${foundBadges(id, w - inset / 4, inset / 4)}</g>`;
 }
 
@@ -815,7 +814,7 @@ const W = document.getElementById("w");
 const stepPill = document.getElementById("livestep");
 
 // How much of the drawing is in sight: on a narrow page, a drawer from
-// below is over the rest while a type is chosen.
+// below is over the rest while a type or a function is chosen.
 function room() {
   return { w: Math.max(1, cv.clientWidth), h: Math.max(1, narrow() ? innerHeight * 0.5 - cv.getBoundingClientRect().top : cv.clientHeight) };
 }

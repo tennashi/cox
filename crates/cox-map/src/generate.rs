@@ -5,15 +5,17 @@
 //! A box owns the code of the files it owns, and the map reads, from the
 //! index:
 //!
-//! - the types each box owns, with their fields and functions, where each
-//!   is used, and what each function calls;
-//! - inside each box that owns types and sits in a level, a level of
-//!   those types: a line between two of them where a field of one names
-//!   the other, and one to each box around, from the type that names it
-//!   most, or that it names most; and the lines of the box that no type
-//!   of it carries on, to its edge; of a box that several boxes hold, or
-//!   that is inside one, such a level under each holder, of the same
-//!   types with what is around the box there;
+//! - the types each box owns, with their fields and functions, and its
+//!   functions that are of no type, where each is used, and what each
+//!   function calls;
+//! - inside each box that owns types or such functions and sits in a
+//!   level, a level of those: a line between two of them where a field of
+//!   a type, or the function of no type, names the other, and one to each
+//!   box around, from the one that names it most, or that it names most;
+//!   and the lines of the box that none of them carries on, to its
+//!   edge; of a box that several boxes hold, or that is inside one, such
+//!   a level under each holder, of the same cards with what is around the
+//!   box there;
 //! - for each driver the top names, what it sets working (see
 //!   `slices.rs`): the map drawn again with only that, each level closed
 //!   up over what is left out, and the types of each box that shows some
@@ -41,7 +43,9 @@ pub use self::structure::{File, Reference, Structure};
 
 use self::code::{Code, SymbolId, under};
 use super::boxes::{self, Boxes, Opened, Sits};
-use super::generated::{By, Call, Level, Line, Node, NodeKind, Slice, Top, Type, Use};
+use super::generated::{
+    By, Call, FUNCTION, FreeFunction, Function, Level, Line, Node, NodeKind, Slice, Top, Type, Use,
+};
 use crate::scip::Index;
 use crate::scip::symbol::Suffix;
 
@@ -50,14 +54,16 @@ use crate::scip::symbol::Suffix;
 pub struct Found {
     /// The types of the boxes that own code, by id.
     pub types: BTreeMap<String, Type>,
-    /// A node for each of those types, by the type's id.
+    /// The functions of those boxes that are of no type, by id.
+    pub functions: BTreeMap<String, FreeFunction>,
+    /// A node for each of those types and functions, by its id.
     pub nodes: BTreeMap<String, Node>,
-    /// The level of types inside each box that owns some and sits in
+    /// The level inside each box that owns such code and sits in
     /// one level, by the box.
     pub levels: BTreeMap<String, Level>,
-    /// The levels of types inside each box that owns some and that
-    /// several boxes hold, or that is inside such a box, by the box, then
-    /// by the holder (see [`Boxes::shared`]): the same types under each,
+    /// The levels inside each box that owns such code and that several
+    /// boxes hold, or that is inside such a box, by the box, then
+    /// by the holder (see [`Boxes::shared`]): the same cards under each,
     /// placed and wired with what is around the box there. Such a box
     /// has none in `levels`.
     pub shared: BTreeMap<String, BTreeMap<String, Level>>,
@@ -80,24 +86,48 @@ pub fn generate(index: &Index, boxes: &Boxes, files_from: &str) -> Found {
     let mut map = Map::new(&code, boxes, files_from);
     map.find_types();
     map.attach_members();
+    map.find_free_functions();
     map.read_references();
     map.read_calls();
     map.find_field_targets();
     map.into_found()
 }
 
-/// A type of a box, as it is found.
-struct TypeRec<'c> {
+/// What has a card in the level inside its box, as it is found: a type,
+/// or a function of no type, which is its own one function, keyed by its
+/// id.
+struct CardRec<'c> {
     id: String,
     name: String,
     module: &'c str,
     owner: &'c str,
-    kind: &'static str,
+    what: What,
     document: usize,
     line: usize,
     doc: String,
     fields: Vec<FieldRec>,
     functions: Vec<FunctionRec>,
+    /// Of a function of no type, the symbols its code names.
+    names: BTreeSet<SymbolId>,
+}
+
+/// What a card is of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum What {
+    /// A type, by what kind of type it is.
+    Type(&'static str),
+    /// A function of no type.
+    Function,
+}
+
+impl CardRec<'_> {
+    /// What it and its members are named by, each once.
+    fn keys(&self) -> impl Iterator<Item = &str> {
+        let fields = self.fields.iter().map(|field| field.key.as_str());
+        let functions = self.functions.iter().map(|function| function.key.as_str());
+        let members = fields.chain(functions).filter(|key| *key != self.id);
+        std::iter::once(self.id.as_str()).chain(members)
+    }
 }
 
 struct FieldRec {
@@ -125,7 +155,6 @@ struct FunctionRec {
     doc: String,
     symbol: SymbolId,
     document: usize,
-    span: (usize, usize),
     calls: Vec<Call>,
 }
 
@@ -190,10 +219,11 @@ struct Map<'c, 'a> {
     files_from: &'c str,
     /// Where each box sits: in every level of boxes that places it.
     sits: Sits<'c>,
-    types: Vec<TypeRec<'c>>,
-    type_ids: HashMap<String, usize>,
+    cards: Vec<CardRec<'c>>,
+    card_ids: HashMap<String, usize>,
     type_symbols: HashMap<SymbolId, usize>,
-    /// The key of each member of a type of the map, by its symbol.
+    /// The key of each member of a type of the map, and of each function
+    /// of no type that has a card, by its symbol.
     member_keys: HashMap<SymbolId, String>,
     functions: HashMap<String, (usize, usize)>,
     fields: HashMap<String, (usize, usize)>,
@@ -201,7 +231,7 @@ struct Map<'c, 'a> {
     by_name: HashMap<(&'c str, &'c str, &'c str), Vec<usize>>,
     /// Where each type and member is named, by its key.
     uses: HashMap<String, Vec<Use>>,
-    /// The types drawn, by id, when not all are: those a driver reaches,
+    /// The cards drawn, by id, when not all are: those a driver reaches,
     /// as its slice of the map is drawn.
     only: Option<&'c BTreeSet<String>>,
 }
@@ -218,8 +248,8 @@ impl<'c, 'a> Map<'c, 'a> {
             owned: boxes.nodes.iter().flat_map(owned).collect(),
             files_from,
             sits: boxes.sits(),
-            types: Vec::new(),
-            type_ids: HashMap::new(),
+            cards: Vec::new(),
+            card_ids: HashMap::new(),
             type_symbols: HashMap::new(),
             member_keys: HashMap::new(),
             functions: HashMap::new(),
@@ -266,19 +296,37 @@ impl<'c, 'a> Map<'c, 'a> {
     fn key(&self, id: SymbolId) -> Option<&str> {
         self.type_symbols
             .get(&id)
-            .map(|&index| self.types[index].id.as_str())
+            .map(|&index| self.cards[index].id.as_str())
             .or_else(|| self.member_keys.get(&id).map(String::as_str))
     }
 
-    /// The type of the map a key is of: itself, or its member's type.
-    fn key_type(&self, key: &str) -> Option<String> {
-        if self.type_ids.contains_key(key) {
+    /// The card of the map a key is of: itself, or its member's type.
+    fn key_card(&self, key: &str) -> Option<String> {
+        if self.card_ids.contains_key(key) {
             return Some(key.to_owned());
         }
         self.functions
             .get(key)
             .or_else(|| self.fields.get(key))
-            .map(|&(index, _)| self.types[index].id.clone())
+            .map(|&(index, _)| self.cards[index].id.clone())
+    }
+
+    /// The card a symbol is on, by its place among the map's: a type, a
+    /// member of one, or a function of no type.
+    fn card_of(&self, id: SymbolId) -> Option<usize> {
+        let member = || {
+            let key = self.member_keys.get(&id)?;
+            let at = self.functions.get(key).or_else(|| self.fields.get(key));
+            at.map(|&(index, _)| index)
+        };
+        self.type_symbols.get(&id).copied().or_else(member)
+    }
+
+    /// The card a symbol itself names: a type, or a function of no type,
+    /// not a member.
+    fn card_named(&self, id: SymbolId) -> Option<usize> {
+        let key = self.key(id)?;
+        self.card_of(id).filter(|&card| self.cards[card].id == key)
     }
 
     /// The type of the map a member is of, and the trait it implements, if
@@ -321,7 +369,7 @@ impl<'c, 'a> Map<'c, 'a> {
             .into_iter()
             .flatten()
             .copied()
-            .filter(|&index| under(&sym.module, self.types[index].module))
+            .filter(|&index| under(&sym.module, self.cards[index].module))
             .collect();
         match candidates[..] {
             [index] => Some((index, trait_.map(str::to_owned))),
@@ -336,8 +384,9 @@ impl<'c, 'a> Map<'c, 'a> {
             .member_keys
             .get(&id)
             .and_then(|key| self.functions.get(key))
+            .filter(|&&(index, _)| self.cards[index].what != What::Function)
         {
-            let ty = &self.types[index];
+            let ty = &self.cards[index];
             return format!("{}::{}", ty.name, ty.functions[function].name);
         }
         let sym = &self.code.symbols[id];
@@ -348,7 +397,7 @@ impl<'c, 'a> Map<'c, 'a> {
         if sym.function_like()
             && let Some((index, _)) = self.owner(id)
         {
-            return format!("{}::{name}", self.types[index].name);
+            return format!("{}::{name}", self.cards[index].name);
         }
         let before = &parsed.descriptors[..parsed.descriptors.len().saturating_sub(1)];
         match conventions::type_named(before) {
@@ -361,20 +410,20 @@ impl<'c, 'a> Map<'c, 'a> {
         }
     }
 
-    /// Whether the type at `index` of the map's is drawn.
+    /// Whether the card at `index` of the map's is drawn.
     fn shows(&self, index: usize) -> bool {
         self.only
-            .is_none_or(|only| only.contains(&self.types[index].id))
+            .is_none_or(|only| only.contains(&self.cards[index].id))
     }
 
     /// The map as it is drawn: the top's lines, and the levels, those of
-    /// boxes and, for each box that owns types, one in each level it sits
-    /// in, with the lines a box keeps as it opens. The types of a box
+    /// boxes and, for each box that owns code, one in each level it sits
+    /// in, with the lines a box keeps as it opens. The cards of a box
     /// that shows as many of them as its level of `whole` has sit as they
     /// do there.
     fn drawn(&self, whole: Option<&Levels>) -> Drawn {
         let mut levels = layout::place(self);
-        for (at, level) in self.type_levels(&levels, whole) {
+        for (at, level) in self.code_levels(&levels, whole) {
             levels.insert(at, level);
         }
         let top: Vec<Line> = self.boxes.top.lines.iter().map(hand_line).collect();
@@ -384,8 +433,8 @@ impl<'c, 'a> Map<'c, 'a> {
 
     /// The slice of the map each driver sets working, placed: the map
     /// drawn again of the boxes with what the driver does not reach left
-    /// out, of the types those it reaches alone. A box all of whose
-    /// types it reaches keeps them where `whole`, the levels of the map
+    /// out, of the cards those it reaches alone. A box all of whose
+    /// cards it reaches keeps them where `whole`, the levels of the map
     /// drawn whole, has them: the same box reads the same whoever
     /// drives, and is placed once.
     ///
@@ -411,11 +460,14 @@ impl<'c, 'a> Map<'c, 'a> {
                 .map(|(_, part)| part)
                 .chain(cut.top.around().map(String::as_str))
                 .collect();
-            let types: Vec<&String> = one
+            let cards: Vec<(&String, What)> = one
                 .shown
                 .iter()
-                .filter(|id| map.type_ids.contains_key(*id) && placed.contains(id.as_str()))
+                .filter(|id| placed.contains(id.as_str()))
+                .filter_map(|id| Some((id, map.cards[*map.card_ids.get(id)?].what)))
                 .collect();
+            let functions = cards.iter().filter(|(_, what)| *what == What::Function);
+            let functions = functions.count();
             // The boxes it shows, and the people and systems around,
             // itself not counted.
             let count = |outside: bool| {
@@ -428,15 +480,16 @@ impl<'c, 'a> Map<'c, 'a> {
             };
             slices.push(Slice {
                 driver: one.driver.clone(),
-                own: types
+                own: cards
                     .iter()
+                    .map(|(id, _)| *id)
                     .filter(|id| {
                         driven
                             .iter()
                             .enumerate()
-                            .all(|(other, theirs)| other == at || !theirs.shown.contains(**id))
+                            .all(|(other, theirs)| other == at || !theirs.shown.contains(*id))
                     })
-                    .map(|id| (*id).clone())
+                    .cloned()
                     .collect(),
                 ends: one
                     .ends
@@ -445,7 +498,8 @@ impl<'c, 'a> Map<'c, 'a> {
                     .cloned()
                     .collect(),
                 boxes: count(false),
-                types: types.len(),
+                types: cards.len() - functions,
+                functions,
                 outside: count(true),
                 top: Top {
                     center: cut.top.center.clone(),
@@ -462,9 +516,9 @@ impl<'c, 'a> Map<'c, 'a> {
         slices
     }
 
-    /// What the code gives of the map: its types, each with a node, the
-    /// levels of types of each box that has some, and what each driver
-    /// sets working.
+    /// What the code gives of the map: its types and its functions of no
+    /// type, each with a node, the levels of those of each box that has
+    /// some, and what each driver sets working.
     fn into_found(self) -> Found {
         let whole = self.drawn(None);
         let boxes = self.boxes;
@@ -476,6 +530,7 @@ impl<'c, 'a> Map<'c, 'a> {
         let slices = map.slices(&driven, &cuts, &whole.levels);
         let mut found = Found {
             types: BTreeMap::new(),
+            functions: BTreeMap::new(),
             nodes: BTreeMap::new(),
             levels: whole.levels.levels,
             shared: whole.levels.shared,
@@ -487,27 +542,52 @@ impl<'c, 'a> Map<'c, 'a> {
             under.retain(|_, level| level.size.is_some());
         }
         found.shared.retain(|_, under| !under.is_empty());
-        for ty in std::mem::take(&mut map.types) {
-            found.nodes.insert(
-                ty.id.clone(),
-                Node {
-                    name: ty.name.clone(),
-                    icon: None,
-                    kind: NodeKind::Type,
-                    place: None,
-                    code: Some(ty.kind.to_owned()),
-                    owns: Vec::new(),
-                },
-            );
-            let output = map.output_type(ty);
-            found.types.insert(output.id.clone(), output);
+        for card in std::mem::take(&mut map.cards) {
+            let (kind, code) = match card.what {
+                What::Type(kind) => (NodeKind::Type, kind),
+                What::Function => (NodeKind::Function, FUNCTION),
+            };
+            let node = Node {
+                name: card.name.clone(),
+                icon: None,
+                kind,
+                place: None,
+                code: Some(code.to_owned()),
+                owns: Vec::new(),
+            };
+            found.nodes.insert(card.id.clone(), node);
+            map.output(card, &mut found);
         }
         found
     }
 
-    fn output_type(&mut self, ty: TypeRec<'c>) -> Type {
+    /// Puts `card` into `found`, as a type or a function of no type.
+    fn output(&mut self, card: CardRec<'c>, found: &mut Found) {
         let mut uses = |key: &str| self.uses.remove(key).unwrap_or_default();
-        let fields = ty
+        let functions = card.functions.into_iter().map(|function| Function {
+            uses: uses(&function.key),
+            key: function.key,
+            name: function.name,
+            implements: function.implements,
+            sig: function.sig,
+            file: self.code.documents[function.document].path.to_owned(),
+            line: function.line,
+            doc: function.doc,
+            calls: function.calls,
+        });
+        let What::Type(kind) = card.what else {
+            for function in functions {
+                let free = FreeFunction {
+                    module: card.module.to_owned(),
+                    owner: card.owner.to_owned(),
+                    function,
+                };
+                found.functions.insert(card.id.clone(), free);
+            }
+            return;
+        };
+        let functions = functions.collect();
+        let fields = card
             .fields
             .into_iter()
             .map(|field| super::generated::Field {
@@ -520,34 +600,20 @@ impl<'c, 'a> Map<'c, 'a> {
                 to: field.to,
             })
             .collect();
-        let functions = ty
-            .functions
-            .into_iter()
-            .map(|function| super::generated::Function {
-                uses: uses(&function.key),
-                key: function.key,
-                name: function.name,
-                implements: function.implements,
-                sig: function.sig,
-                file: self.code.documents[function.document].path.to_owned(),
-                line: function.line,
-                doc: function.doc,
-                calls: function.calls,
-            })
-            .collect();
-        Type {
-            uses: uses(&ty.id),
-            id: ty.id,
-            name: ty.name,
-            module: ty.module.to_owned(),
-            owner: ty.owner.to_owned(),
-            kind: ty.kind.to_owned(),
-            file: self.code.documents[ty.document].path.to_owned(),
-            line: ty.line,
-            doc: ty.doc,
+        let ty = Type {
+            uses: uses(&card.id),
+            id: card.id,
+            name: card.name,
+            module: card.module.to_owned(),
+            owner: card.owner.to_owned(),
+            kind: kind.to_owned(),
+            file: self.code.documents[card.document].path.to_owned(),
+            line: card.line,
+            doc: card.doc,
             fields,
             functions,
-        }
+        };
+        found.types.insert(ty.id.clone(), ty);
     }
 }
 

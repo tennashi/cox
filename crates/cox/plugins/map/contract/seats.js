@@ -1,9 +1,10 @@
 // Where a contract stands on the map: the nodes, the states and the lines
 // its pairs, its settings and its mutations are of, and those the parts
 // of its model are. A pair says them; of what says none, it is the box
-// that owns the file, as the map's types have it.
+// that owns the file, as the map's types and functions have it.
 
 import { inBox, insideOf, node as nodeAt, nodeIds, nodeOf, parentOf, stateOf } from "../canvas.js";
+import { cardsOf } from "../owned.js";
 import { own, parsed } from "../place.js";
 import { resultOf } from "./model.js";
 import { partsAt, partsOf, propertiesAt, structured, targetOf } from "./parts.js";
@@ -15,7 +16,7 @@ let ids = new Set();
 
 /// Takes what `map` has, once it is read for drawing, or nothing.
 export function setSeats(map) {
-  boxes = new Map(Object.values(map?.types ?? {}).map((type) => [type.file, type.box]));
+  boxes = new Map(Object.values(map ? cardsOf(map) : {}).map((card) => [card.file, card.box]));
   ids = new Set(map ? nodeIds() : []);
 }
 const boxOf = (file) => boxes.get(file) ?? null;

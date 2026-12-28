@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { EVERYTHING, byDriver, contractBadge, contractsOf, driverLines, keepsDrawn, keepsWhole, listOf, sameLine, sliceAt, startsSlice, tally } from "../../../plugins/map/pick.js";
+import { EVERYTHING, byDriver, contractBadge, contractsOf, driverLines, keepsDrawn, keepsWhole, listOf, sameLine, sliceAt, sliceSays, startsSlice, tally } from "../../../plugins/map/pick.js";
 
 const DRIVERS = ["staff", "customer"];
 const from = (driver, whole = false) => ({ driver, drivers: DRIVERS, whole });
@@ -166,4 +166,12 @@ test("the drivers alone are drawn each with a line to the project, one that stan
   const chained = { center: "oes", drivers: ["owner", "staff"], lines: [{ from: "owner", to: "staff" }, { from: "staff", to: "oes" }] };
   assert.deepEqual(driverLines(chained), chained.lines);
   assert.deepEqual(driverLines({ center: "oes", lines: [{ from: "oes", to: "mail" }] }), []);
+});
+
+test("the bar says how much of the map a driver sets working, of functions only where the map has some", () => {
+  const some = (n) => Object.fromEntries(Array.from({ length: n }, (_, at) => [`shop/${at}`, {}]));
+  const slice = { boxes: 3, types: 40, functions: 60, own: Array(12).fill("shop/own"), outside: 2 };
+  assert.equal(sliceSays(slice, { types: some(120), functions: some(300) }), "3 boxes · 40 of 120 types, 60 of 300 functions, 12 its own · 2 systems around");
+  assert.equal(sliceSays({ ...slice, functions: 0 }, { types: some(120) }), "3 boxes · 40 of 120 types, 12 its own · 2 systems around");
+  assert.equal(sliceSays({ boxes: 1, types: 0, functions: 1, own: [], outside: 1 }, { types: {}, functions: some(1) }), "1 box · 0 of 0 types, 1 of 1 function, 0 its own · 1 system around");
 });

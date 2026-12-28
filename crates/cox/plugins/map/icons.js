@@ -34,6 +34,8 @@ export const ICON = {
     '<path d="M9 3.5v4M15 3.5v4M6.5 7.5h11v3a5.5 5.5 0 0 1-11 0zM12 16v4.5"/>',
   store:
     '<ellipse cx="12" cy="6.5" rx="7" ry="2.8"/><path d="M5 6.5v11c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8v-11M5 12c0 1.5 3.1 2.8 7 2.8s7-1.3 7-2.8"/>',
+  function:
+    '<path d="M17 5.2c-2.7-1.1-4.3.1-4.8 2.6l-1.9 8.6c-.5 2.4-1.9 3.4-4.3 2.4M8 11h8"/>',
   braces:
     '<path d="M9 4.5c-2 0-2.5 1-2.5 2.5v2c0 1.5-.8 2.5-2 3 1.2.5 2 1.5 2 3v2c0 1.5.5 2.5 2.5 2.5M15 4.5c2 0 2.5 1 2.5 2.5v2c0 1.5.8 2.5 2 3-1.2.5-2 1.5-2 3v2c0 1.5-.5 2.5-2.5 2.5"/>',
   terminal:
@@ -61,3 +63,10 @@ export const ICON = {
   socket:
     '<path d="M5 12h4M15 12h4M9 8.5h6v7H9z"/>',
 };
+
+// The icon of what is of the code, by the kind of its node.
+const OF = { type: "braces", function: "function" };
+
+/// The icon the node `p` is drawn with: the one the map gives it, or
+/// else that of its kind.
+export const iconOf = (p) => ICON[p.icon] ?? ICON[OF[p.kind]] ?? ICON.box;

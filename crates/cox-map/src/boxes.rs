@@ -6,7 +6,7 @@
 //! each sits; and the lines between them.
 //!
 //! A box opens on a level of boxes, or owns files and opens on the types
-//! of their code, not both. A line goes from the end that starts what it
+//! and the functions of their code, not both. A line goes from the end that starts what it
 //! stands for, as from the one that asks to the one that answers; drawn
 //! both ways, it still starts nothing from its far end.
 //!
@@ -37,7 +37,7 @@ pub struct Boxes {
     /// Such a box has no level in `levels`, and a box inside one is a
     /// part of these levels alone, of each holder's. A box that several
     /// hold and that owns files has none here: it is a part of each
-    /// holder's level, and opens on its types under each.
+    /// holder's level, and opens on its code under each.
     pub shared: BTreeMap<String, BTreeMap<String, Level>>,
 }
 

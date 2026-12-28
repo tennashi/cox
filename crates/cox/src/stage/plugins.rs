@@ -18,8 +18,8 @@
 //!   [`crate::stage::plugins::map::told`]); `cox://api/map`, its first map; and
 //!   `cox://api/map/again/<name>`, the map, making again the indexes that
 //!   failed, which only a plugin's own `fetch` has done. The map comes
-//!   without its types' details: asked with `?detail=<id>`, it tells
-//!   the detail of the type of that id alone. Asked with `?seen=<tag>`,
+//!   without the details of its types and functions: asked with
+//!   `?detail=<id>`, it tells the detail of the one of that id alone. Asked with `?seen=<tag>`,
 //!   the tag of the map the page has, it leaves the map out while it is
 //!   the same (see [`coxd::map::Part`]).
 //! - `cox://api/trace/<name>`: a trace of the project, read and drawn, or
@@ -456,7 +456,7 @@ impl Plugins {
     /// The map `cox://api/map/<rest>` asks for, as coxd draws it (see
     /// [`map::told`]), without the map itself when `query` gives the tag
     /// of the map the page has, `seen=<tag>`, and it is the same; or the
-    /// detail of the type `query` names, `detail=<id>` (see
+    /// detail of the type or the function `query` names, `detail=<id>` (see
     /// [`coxd::map::Part`]).
     fn map(&self, rest: &str, query: &str) -> Option<Resource> {
         let (again, name) = match rest.strip_prefix("again/") {

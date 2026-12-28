@@ -256,7 +256,34 @@ pub(super) fn test_namespace(name: &str) -> bool {
         || name
             .split(['/', '.', ':'])
             .filter(|part| !part.is_empty())
-            .any(|part| tests_folder(part) || part.starts_with("test_"))
+            .any(|part| {
+                tests_folder(part)
+                    || part.starts_with("test_")
+                    || part.ends_with("_test")
+                    || part.ends_with("_tests")
+            })
+}
+
+/// Whether a definition is tests' by the lines `before` its name, from
+/// the first it spans: by an attribute of Rust, as `#[test]`,
+/// `#[tokio::test(start_paused = true)]` or `#[cfg(test)]`.
+pub(super) fn marked_test(language: Option<Language>, before: &[String]) -> bool {
+    let marks = |line: &String| {
+        line.trim_start()
+            .strip_prefix("#[")
+            .is_some_and(|attribute| {
+                let name = attribute.split(['(', ']']).next().unwrap_or("");
+                name == "test" || name.ends_with("::test") || attribute.starts_with("cfg(test)")
+            })
+    };
+    language == Some(Language::Rust) && before.iter().any(marks)
+}
+
+/// Whether a function whose definition ends in the line `last` is only
+/// declared there, its code being elsewhere, as one of Rust's `extern`
+/// blocks.
+pub(super) fn only_declared(language: Option<Language>, last: &str) -> bool {
+    language == Some(Language::Rust) && last.trim_end().ends_with(';')
 }
 
 /// The type a method is of, by name, to show it: the type of its

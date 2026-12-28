@@ -17,7 +17,7 @@ use cox_map::EVERYTHING;
 use cox_map::generated::Effect;
 use cox_map::generated::found::{Drift, DriftKind, Finding};
 use cox_map::generated::{
-    CallKind, Function, Generated, Level, Line, NodeKind, Slice, Top, Type, Use, Writer,
+    CallKind, Card, Function, Generated, Level, Line, Slice, Top, Type, Use, Writer,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
@@ -130,13 +130,13 @@ pub(super) fn tool() -> Value {
         "description": "Shows the human a map of the project on a tab of the stage beside \
             the conversation: its parts as boxes, from the few things it is among at the top, \
             through what is inside each, down to the types of the code each box owns, with \
-            their fields and functions, where each is used and what each calls, and what \
-            changed since the last commit on the boxes it falls in. The map is the C4 map a \
+            their fields and functions, and the functions of no type beside them, where each \
+            is used and what each calls, and what changed since the last commit on the boxes it falls in. The map is the C4 map a \
             repository of the project declares: its components, interfaces and states in \
             `.ael/`, and what each is in C4's words in `.cox/` beside it; Cox reads the types \
-            from an index of the code of each commit. Use it to show the human where what you \
+            and functions from an index of the code of each commit. Use it to show the human where what you \
             talk of is in the project, before you talk it through or show the diff: open it \
-            at the box or the type you talk of. Answers what the map shows there, how the \
+            at the box, the type or the function you talk of. Answers what the map shows there, how the \
             indexes of the code stand, and the drift, where the specification and the code \
             disagree: what `ael check` found of the specification, and where the indexes show \
             the code laid out otherwise than it tells, as modules no box shows and \
@@ -177,8 +177,9 @@ pub(super) fn tool() -> Value {
                     "description": "Where to open the map, by the ids the map gives its \
                         nodes: the boxes to open, from the top down, as [\"app\", \
                         \"server\"], and last, if you will, a type to choose, as \
-                        \"app/server/Server\", or a function of one, as \
-                        \"app/server/Server::run\", whose detail the page shows. The last \
+                        \"app/server/Server\", or a function, of one, as \
+                        \"app/server/Server::run\", or of none, by its module, as \
+                        \"app/server::serve\", whose detail the page shows. The last \
                         alone will do: the boxes above it open for it. A box that opens is \
                         opened, one that does not is chosen. The top when empty or not \
                         given.",
@@ -369,11 +370,10 @@ fn drivers_told(map: &Generated) -> String {
             .map_or(slice.driver.as_str(), |node| node.name.as_str());
         let _ = write!(
             text,
-            "\n`{}` {name}: {}, {} of {}, {} of them its own",
+            "\n`{}` {name}: {}, {}, {} of them its own",
             slice.driver,
             boxes(slice.boxes),
-            slice.types,
-            counted(map.types.len(), "type"),
+            code_told(map, slice),
             slice.own.len()
         );
     }
@@ -381,16 +381,26 @@ fn drivers_told(map: &Generated) -> String {
     text
 }
 
+/// How much of the code of `map` is in `slice`: of its types, and, where
+/// it has any, of its functions of no type.
+fn code_told(map: &Generated, slice: &Slice) -> String {
+    let types = format!("{} of {}", slice.types, counted(map.types.len(), "type"));
+    if map.functions.is_empty() {
+        return types;
+    }
+    let functions = counted(map.functions.len(), "function");
+    format!("{types} and {} of {functions} of no type", slice.functions)
+}
+
 /// Whose slice of `map` is shown, as the agent is told it: how much of
 /// the map the driver sets working, and the map's other drivers.
 fn slice_told(map: &Generated, slice: &Slice) -> String {
     format!(
-        "\nIt is shown as `{}` sets it working: {}, {} of {}, {} of them its own. The map's \
+        "\nIt is shown as `{}` sets it working: {}, {}, {} of them its own. The map's \
          other drivers: {}; `{EVERYTHING}` is all of it.",
         slice.driver,
         boxes(slice.boxes),
-        slice.types,
-        counted(map.types.len(), "type"),
+        code_told(map, slice),
         slice.own.len(),
         map.slices
             .iter()
@@ -454,7 +464,10 @@ fn told_at(
             if told.state == State::Ready {
                 why
             } else {
-                format!("{why}; not all the code is indexed yet, so its types may be missing")
+                format!(
+                    "{why}; not all the code is indexed yet, so its types and functions may be \
+                     missing"
+                )
             }
         })?,
         None => Vec::new(),
@@ -545,11 +558,11 @@ fn ways(
     found
 }
 
-/// The level the type `ty` is shown in, by the node that opens it, as
-/// the page shows it: the one inside the box that owns it, or of a box
-/// that does not open, the one that box is in; none at the top.
-fn level_of<'a>(view: View<'a>, ty: &'a Type) -> Option<String> {
-    let owner = ty.owner.as_str();
+/// The level `card` is shown in, by the node that opens it, as the page
+/// shows it: the one inside the box that owns it, or of a box that does
+/// not open, the one that box is in; none at the top.
+fn level_of(view: View<'_>, card: Card<'_>) -> Option<String> {
+    let owner = card.owner();
     if view.opens(owner) {
         return Some(owner.to_owned());
     }
@@ -582,7 +595,7 @@ fn opened(map: &Generated, view: View<'_>, at: &[String]) -> Result<Vec<String>,
         let boxes: Vec<&str> = map
             .nodes
             .iter()
-            .filter(|(id, _)| !map.types.contains_key(*id))
+            .filter(|(_, node)| !node.kind.is_code())
             .map(|(id, _)| id.as_str())
             .collect();
         return Err(format!(
@@ -613,9 +626,9 @@ fn opened(map: &Generated, view: View<'_>, at: &[String]) -> Result<Vec<String>,
         ));
     }
     let mut all = ways(view, node, None, &mut Vec::new());
-    // A type in no level is on the way through the level it is shown in.
+    // What is in no level is on the way through the level it is shown in.
     if all[0].len() == 1
-        && let Some(level) = map.types.get(node).and_then(|ty| level_of(view, ty))
+        && let Some(level) = map.card(node).and_then(|card| level_of(view, card))
     {
         all = ways(view, &level, None, &mut Vec::new());
         for way in &mut all {
@@ -658,10 +671,11 @@ fn shown<'a>(map: &'a Generated, view: View<'a>, at: &'a [String]) -> BTreeSet<&
             .map(String::as_str)
             .collect();
     };
-    let ty = map.types.get(last).or_else(|| type_of_function(map, last));
+    let of_function = || type_of_function(map, last).map(Card::Type);
+    let card = map.card(last).or_else(of_function);
     // The level it is in is on the way to it, which `at` is.
-    let level = match ty {
-        Some(ty) => level_of(view, ty).and_then(|level| at.iter().find(|on| **on == level)),
+    let level = match card {
+        Some(card) => level_of(view, card).and_then(|level| at.iter().find(|on| **on == level)),
         None if view.opens(last) => Some(last),
         None => at.len().checked_sub(2).map(|parent| &at[parent]),
     };
@@ -676,7 +690,7 @@ fn shown<'a>(map: &'a Generated, view: View<'a>, at: &'a [String]) -> BTreeSet<&
         None => [top.center.as_str()].into(),
     };
     shown.insert(last);
-    shown.extend(ty.map(|ty| ty.id.as_str()));
+    shown.extend(card.map(Card::id));
     shown
 }
 
@@ -730,7 +744,7 @@ fn index_line(indexed: &Indexed) -> Option<String> {
         IndexState::Indexing { .. } => {
             let meanwhile = match &indexed.drawn {
                 Some(drawn) => format!("the map is drawn from {} meanwhile", short(drawn)),
-                None => "its boxes show no types until it is done".to_owned(),
+                None => "its boxes show no types or functions until it is done".to_owned(),
             };
             format!("{code} at {commit} is being indexed by {tool}: {meanwhile}.")
         }
@@ -797,17 +811,19 @@ fn there(
     let Some(last) = at.last() else {
         return top_told(map, view, changed);
     };
-    let around = |ty: &Type| match level_of(view, ty) {
+    let around = |card: Card| match level_of(view, card) {
         Some(level) => level_told(map, view, changed, &level, at),
         None => top_told(map, view, changed),
     };
-    if let Some(ty) = map.types.get(last) {
-        let mut text = around(ty);
-        let _ = write!(text, "\nChosen: {}", type_told(ty));
-        return text;
+    if let Some(card) = map.card(last) {
+        let chosen = match card {
+            Card::Type(ty) => type_told(ty),
+            Card::Function(free) => function_told(map, &free.function),
+        };
+        return format!("{}\nChosen: {chosen}", around(card));
     }
     if let Some(ty) = type_of_function(map, last) {
-        let mut text = around(ty);
+        let mut text = around(Card::Type(ty));
         let _ = write!(text, "\nChosen: {}", type_told(ty));
         if let Some(function) = ty.functions.iter().find(|function| function.key == *last) {
             let _ = write!(text, "\n{}", function_told(map, function));
@@ -876,29 +892,43 @@ fn level_told(
     // As the page draws them, from the top left.
     parts.sort_by_key(|(_, [x, y])| (*y, *x));
     for (id, _) in parts {
-        match map.types.get(id) {
-            Some(ty) => {
-                let _ = write!(
-                    text,
-                    "\n`{id}` {} {}: {}, {}",
-                    ty.kind,
-                    ty.name,
-                    counted(ty.fields.len(), "field"),
-                    counted(ty.functions.len(), "function")
-                );
-                if !ty.doc.is_empty() {
-                    let _ = write!(text, "; {}", ty.doc);
-                }
-                if ends(id) {
-                    text.push_str("; another driver starts here, and the slice goes no further");
-                }
-                text.push_str(&changed_told(changed.get(id.as_str())));
-            }
-            None => text.push_str(&node_line(map, view, changed, id, way)),
+        let Some(card) = map.card(id) else {
+            text.push_str(&node_line(map, view, changed, id, way));
+            continue;
+        };
+        text.push_str(&card_line(card));
+        if ends(id) {
+            text.push_str("; another driver starts here, and the slice goes no further");
         }
+        text.push_str(&changed_told(changed.get(id.as_str())));
     }
     text.push_str(&lines_told(&level.lines));
     text
+}
+
+/// A type or a function, on a line of its own, as its card is told.
+fn card_line(card: Card<'_>) -> String {
+    let (mut line, doc) = match card {
+        Card::Type(ty) => {
+            let fields = counted(ty.fields.len(), "field");
+            let functions = counted(ty.functions.len(), "function");
+            let line = format!(
+                "\n`{}` {} {}: {fields}, {functions}",
+                ty.id, ty.kind, ty.name
+            );
+            (line, &ty.doc)
+        }
+        Card::Function(free) => {
+            let Function { key, name, doc, .. } = &free.function;
+            let used = free.function.uses.iter().filter(|used| !used.test);
+            let used = counted(used.count(), "place");
+            (format!("\n`{key}` function {name}: used in {used}"), doc)
+        }
+    };
+    if !doc.is_empty() {
+        let _ = write!(line, "; {doc}");
+    }
+    line
 }
 
 /// A node of `map`, on a line of its own, as `view` shows it on `way`,
@@ -928,13 +958,16 @@ fn node_line(
         );
     }
     if let Some(level) = view.level(id, way) {
-        let types = level
-            .parts
-            .keys()
-            .filter(|part| map.types.contains_key(*part))
-            .count();
         if level.size.is_some() {
-            let _ = write!(line, "; opens on its {}", counted(types, "type"));
+            let parts = level.parts.keys();
+            let types = parts.filter(|part| map.types.contains_key(*part)).count();
+            let functions = level.parts.len() - types;
+            let on: Vec<String> = [(types, "type"), (functions, "function")]
+                .into_iter()
+                .filter(|(count, _)| *count > 0)
+                .map(|(count, what)| counted(count, what))
+                .collect();
+            let _ = write!(line, "; opens on its {}", on.join(" and "));
         } else {
             line.push_str("; opens");
         }
@@ -1048,7 +1081,7 @@ fn places_told(map: &Generated) -> String {
             .nodes
             .iter()
             .filter(|(node, drawn)| {
-                drawn.kind != NodeKind::Type
+                !drawn.kind.is_code()
                     && drawn.place.as_deref() == Some(id.as_str())
                     && inside
                         .get(node.as_str())
@@ -1071,7 +1104,7 @@ fn places_told(map: &Generated) -> String {
 }
 
 /// The lines of `map` with an effect, as the agent is told them: those
-/// of the top and of the levels a person placed, each with the types a
+/// of the top and of the levels a person placed, each with the cards a
 /// rule draws it on to.
 fn effects_told(map: &Generated) -> String {
     // A library's level has the same lines under each box that holds
@@ -1119,9 +1152,9 @@ fn effects_told(map: &Generated) -> String {
             .flat_map(|(_, _, level)| &level.lines)
             .filter(|on| on.effect == Some(effect))
             .filter_map(|on| {
-                if on.to == line.to && map.types.contains_key(&on.from) {
+                if on.to == line.to && map.card(&on.from).is_some() {
                     Some(on.from.as_str())
-                } else if on.from == line.from && map.types.contains_key(&on.to) {
+                } else if on.from == line.from && map.card(&on.to).is_some() {
                     Some(on.to.as_str())
                 } else {
                     None
@@ -1341,7 +1374,7 @@ fn function_told(map: &Generated, function: &Function) -> String {
                 let on = call
                     .node
                     .as_ref()
-                    .filter(|node| !map.types.contains_key(*node))
+                    .filter(|node| map.card(node).is_none())
                     .map_or_else(String::new, |node| format!(" in `{node}`"));
                 let writes = if call.writes { ", writes" } else { "" };
                 format!("{}{on}{writes}", call.name)
