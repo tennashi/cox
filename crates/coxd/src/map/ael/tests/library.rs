@@ -521,6 +521,7 @@ fn slice(map: &Generated, levels: &[(&str, &[&str])], under: &[(&str, &[&str])])
         ends: Vec::new(),
         boxes: 0,
         types: 0,
+        functions: 0,
         outside: 0,
     }
 }

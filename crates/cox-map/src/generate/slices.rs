@@ -9,8 +9,9 @@
 //! parts, whose line it then is. The code is followed the way it goes,
 //! each reference of the index once, outside tests: from a type to what
 //! its functions call and name and to what its fields hold, and on
-//! through the functions that are no type's, each on its own, so that
-//! one helper called does not bring in all its box's helpers name.
+//! through the functions that are of no type, each on its own, so that
+//! one helper called does not bring in its box's others, nor all they
+//! name.
 //!
 //! The walk goes twice. First along the lines alone, from the driver,
 //! through the people and systems around, and on from a box only once it
@@ -70,9 +71,9 @@ struct Wire<'m> {
 /// A box that several boxes hold, and one that holds it.
 type Held<'m> = (&'m str, &'m str);
 
-/// What a walk comes to: a node of the map, as a type, a box, or a
-/// person or a system around; or a function of no type of the map, which
-/// the code calls on its way from one type to another.
+/// What a walk comes to: a node of the map, as a type, a function, a box, or a
+/// person or a system around; or a function that has no card of its own, as
+/// one inside another, which the code calls on its way.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum At<'m> {
     Node(&'m str),
@@ -92,10 +93,10 @@ struct Ground<'m> {
     leaving: HashMap<&'m str, Vec<usize>>,
     /// The wires each level draws.
     drawn: HashMap<Opened<'m>, Vec<usize>>,
-    /// What the code of each type, and of each function of no type,
-    /// calls, names and holds.
+    /// What the code of each card, of each function that has none, and of
+    /// each box's modules themselves, calls, names and holds.
     code: HashMap<At<'m>, BTreeSet<At<'m>>>,
-    /// The box that owns each function of no type, and each box's.
+    /// The box that owns each function that has no card, and each box's.
     owner: HashMap<SymbolId, &'m str>,
     functions: HashMap<&'m str, Vec<SymbolId>>,
     /// The code that comes into a box that several boxes hold, from
@@ -217,26 +218,17 @@ impl<'m> Ground<'m> {
         around
     }
 
-    /// Reads the code between the types of `map`, each reference once,
-    /// outside tests and imports: from the type whose function or
-    /// declaration names something, or the function of no type that does,
-    /// to the type it names, or a member of, or the function of no type
-    /// it calls.
+    /// Reads the code between the cards of `map`, each reference once,
+    /// outside tests and imports: from the card whose function or
+    /// declaration names something, or the function without a card that
+    /// does, or the box whose module calls it, to the card it names, or a member of, or the function
+    /// without one that it calls.
     fn read_code(&mut self, map: &'m Map<'_, '_>) {
         let code = map.code;
         // What a symbol is to the walk.
         let node = |id: SymbolId| -> Option<At<'m>> {
-            let member = || {
-                let key = map.member_keys.get(&id)?;
-                map.functions.get(key).or_else(|| map.fields.get(key))
-            };
-            if let Some(ty) = map
-                .type_symbols
-                .get(&id)
-                .copied()
-                .or_else(|| member().map(|&(ty, _)| ty))
-            {
-                return Some(At::Node(map.types[ty].id.as_str()));
+            if let Some(card) = map.card_of(id) {
+                return Some(At::Node(map.cards[card].id.as_str()));
             }
             (code.symbols[id].role == Some(Role::Function)).then_some(At::Function(id))
         };
@@ -269,12 +261,21 @@ impl<'m> Ground<'m> {
                 {
                     continue;
                 }
-                let from = match function {
-                    Some(function) => node(function),
-                    None => map
-                        .inner(&doc.types, line)
-                        .and_then(|ty| map.type_symbols.get(&ty))
-                        .map(|&ty| At::Node(map.types[ty].id.as_str())),
+                // What a module's own code calls, or hands on, as it is
+                // loaded, is its box's.
+                let module = || {
+                    let calls = code.symbols[id].role == Some(Role::Function);
+                    let owner = map.box_of_file(doc.path).filter(|_| calls)?;
+                    let (owner, _) = map.boxes.nodes.get_key_value(owner)?;
+                    Some(At::Node(owner.as_str()))
+                };
+                let from = match (function, map.inner(&doc.types, line)) {
+                    (Some(function), _) => node(function),
+                    (None, Some(ty)) => map
+                        .type_symbols
+                        .get(&ty)
+                        .map(|&ty| At::Node(map.cards[ty].id.as_str())),
+                    (None, None) => module(),
                 };
                 if let Some((from, to)) = from.zip(node(id))
                     && from != to
@@ -532,8 +533,8 @@ impl<'m> Walk<'_, 'm> {
     }
 
     /// Comes to all of the box `id`, whose level is `opened` where the
-    /// walk comes to it: every type inside it, and every function of no
-    /// type that it owns.
+    /// walk comes to it: every card inside it, and every function without
+    /// one that it owns.
     fn all(&mut self, id: &'m str, opened: Opened<'m>) {
         let ground = self.ground;
         self.come(opened);
@@ -559,8 +560,8 @@ impl Map<'_, '_> {
         }
         let ground = Ground::new(self, levels, top);
         let none = BTreeSet::new();
-        // Each driver's way in: the types, and the functions of no type,
-        // that the lines alone bring it to.
+        // Each driver's way in: the types and the functions that the lines
+        // alone bring it to.
         let ways_in: Vec<BTreeSet<At>> = drivers
             .iter()
             .map(|driver| {
@@ -568,7 +569,7 @@ impl Map<'_, '_> {
                 walk.reached
                     .into_iter()
                     .filter(|at| match at {
-                        At::Node(id) => self.type_ids.contains_key(*id),
+                        At::Node(id) => self.card_ids.contains_key(*id),
                         At::Function(_) => true,
                     })
                     .collect()

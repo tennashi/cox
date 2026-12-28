@@ -4,7 +4,11 @@
 use crate::scip::SymbolInformation;
 
 /// The most letters of a sentence or a signature the map keeps.
-const LONGEST: usize = 200;
+pub(super) const LONGEST: usize = 200;
+/// The same of a function of no type, whose detail shows it whole: more
+/// than what one written by hand has, and less than a type TypeScript
+/// works out can come to.
+pub(super) const LONGEST_ALONE: usize = 2000;
 
 /// The first sentence of a symbol's documentation, without the blocks of
 /// code some indexers put its signature in.
@@ -55,8 +59,14 @@ fn without_code(text: &str) -> String {
 }
 
 /// A symbol's signature: as the index has it, in its own field or in a
-/// block of code in its documentation, or else its definition's line.
-pub(super) fn sig_of(info: Option<&SymbolInformation>, lines: &[String], line: usize) -> String {
+/// block of code in its documentation, or else its definition's line, as
+/// many characters of it as `longest`.
+pub(super) fn sig_of(
+    info: Option<&SymbolInformation>,
+    lines: &[String],
+    line: usize,
+    longest: usize,
+) -> String {
     let signature = info
         .and_then(|info| info.signature_documentation.as_ref())
         .map(|signature| signature.text.as_str())
@@ -75,7 +85,7 @@ pub(super) fn sig_of(info: Option<&SymbolInformation>, lines: &[String], line: u
         .collect::<Vec<_>>()
         .join(" ")
         .chars()
-        .take(LONGEST)
+        .take(longest)
         .collect()
 }
 

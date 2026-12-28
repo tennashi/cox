@@ -1,6 +1,8 @@
 //! What is generated from small indexes, built here as an indexer would
 //! write them, each file's text in it, and boxes placed here.
 
+mod functions;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use prost::Message;
@@ -341,6 +343,7 @@ fn generated_from(boxes: &Boxes, index: &Index, files_from: &str) -> Generated {
         },
         levels: found.levels,
         types: found.types,
+        functions: found.functions,
         drift: Vec::new(),
         grain: Vec::new(),
         files: BTreeMap::new(),
@@ -864,7 +867,10 @@ fn a_types_detail_is_the_type_and_what_the_other_types_fields_it_uses_name() {
     let map = generated(&app_boxes(), &index(&[server, store]));
 
     let detail = map.detail("app/server/Server").unwrap();
-    assert_eq!(detail.ty, &map.types["app/server/Server"]);
+    assert_eq!(
+        detail.card,
+        crate::generated::Card::Type(&map.types["app/server/Server"])
+    );
     // Its own field tells what it names itself.
     let named: Vec<(&str, &[String])> = detail.to.into_iter().collect();
     assert_eq!(
@@ -967,8 +973,11 @@ fn a_documentation_reads_to_its_first_sentence_and_a_signature_to_its_code() {
         ..SymbolInformation::default()
     };
     assert_eq!(doc_of(Some(&info)), "Runs the server:");
-    assert_eq!(sig_of(Some(&info), &[], 0), "pub fn run(&mut self)");
-    assert_eq!(sig_of(None, &["  fn  a() {".to_owned()], 0), "fn a() {");
+    assert_eq!(sig_of(Some(&info), &[], 0, 200), "pub fn run(&mut self)");
+    assert_eq!(
+        sig_of(None, &["  fn  a() {".to_owned()], 0, 200),
+        "fn a() {"
+    );
     assert_eq!(doc_of(None), "");
 }
 
@@ -1414,7 +1423,7 @@ fn types_end_where_no_trade_of_cells_shortens_their_lines() {
             .map(|id| super::layout::Card { id, name: id })
             .collect();
         let (_, parts) =
-            super::layout::types(&cards, &lines, &BTreeSet::new(), &BTreeMap::new(), [0, 0]);
+            super::layout::cards(&cards, &lines, &BTreeSet::new(), &BTreeMap::new(), [0, 0]);
         let length = |parts: &BTreeMap<String, [i32; 2]>| -> f64 {
             lines
                 .iter()
@@ -1504,7 +1513,7 @@ fn types_wired_to_nothing_follow_the_others_apart_in_name_order() {
 
 #[test]
 fn a_type_wired_to_nothing_leaves_those_wired_where_they_were() {
-    use super::layout::{Card, types};
+    use super::layout::{self, Card};
     let card = |id: &'static str| Card { id, name: id };
     let wired = ["A", "B", "C", "D", "E", "F", "G"];
     let lines: BTreeSet<(String, String)> = [
@@ -1521,7 +1530,7 @@ fn a_type_wired_to_nothing_leaves_those_wired_where_they_were() {
     .collect();
     let around = BTreeMap::from([("west", [-800, 0]), ("mid", [0, 0]), ("east", [800, 0])]);
     let cards: Vec<Card> = wired.into_iter().map(card).collect();
-    let (_, alone) = types(&cards, &lines, &BTreeSet::new(), &around, [0, 0]);
+    let (_, alone) = layout::cards(&cards, &lines, &BTreeSet::new(), &around, [0, 0]);
     // However many come, wherever their names sort, until the level is
     // as wide as it grows.
     let mut cards = cards;
@@ -1529,16 +1538,16 @@ fn a_type_wired_to_nothing_leaves_those_wired_where_they_were() {
         "0", "Ca", "Zz", "1", "Ab", "Y", "2", "Fa", "X", "3", "W", "4",
     ] {
         cards.push(card(name));
-        let (_, with) = types(&cards, &lines, &BTreeSet::new(), &around, [0, 0]);
+        let (_, with) = layout::cards(&cards, &lines, &BTreeSet::new(), &around, [0, 0]);
         for id in wired {
             assert_eq!(with[id], alone[id], "{id} with {name}");
         }
     }
     // The cards' order does not matter.
-    let forth = types(&cards, &lines, &BTreeSet::new(), &around, [0, 0]);
+    let forth = layout::cards(&cards, &lines, &BTreeSet::new(), &around, [0, 0]);
     cards.reverse();
     assert_eq!(
-        types(&cards, &lines, &BTreeSet::new(), &around, [0, 0]),
+        layout::cards(&cards, &lines, &BTreeSet::new(), &around, [0, 0]),
         forth
     );
 }
@@ -1642,7 +1651,7 @@ fn cells(parts: &BTreeMap<String, [i32; 2]>) -> BTreeMap<&str, (i32, i32)> {
 
 #[test]
 fn the_type_most_lines_end_on_sits_in_the_middle_of_those_it_names() {
-    use super::layout::{Card, types};
+    use super::layout::{self, Card};
     let card = |id: &'static str| Card { id, name: id };
     // `Hub` names fourteen types in its functions, and comes last by
     // name; `Kept` it holds in a field.
@@ -1657,7 +1666,7 @@ fn the_type_most_lines_end_on_sits_in_the_middle_of_those_it_names() {
         .collect();
     let lines = BTreeSet::from([("Zz Hub".to_owned(), "Kept".to_owned())]);
     let around = BTreeMap::new();
-    let (_, parts) = types(&cards, &lines, &weak, &around, [0, 0]);
+    let (_, parts) = layout::cards(&cards, &lines, &weak, &around, [0, 0]);
     let at = cells(&parts);
     let (columns, rows) = (
         at.values().map(|cell| cell.0).max().unwrap() + 1,
@@ -1680,12 +1689,15 @@ fn the_type_most_lines_end_on_sits_in_the_middle_of_those_it_names() {
     assert_eq!((kept.0, (kept.1 - hub.1).abs()), (hub.0, 1));
     // The cards' order does not matter.
     cards.reverse();
-    assert_eq!(types(&cards, &lines, &weak, &around, [0, 0]).1, parts);
+    assert_eq!(
+        layout::cards(&cards, &lines, &weak, &around, [0, 0]).1,
+        parts
+    );
 }
 
 #[test]
 fn two_types_many_lines_end_on_each_keep_what_they_name_on_their_side() {
-    use super::layout::{Card, types};
+    use super::layout::{self, Card};
     let card = |id: &'static str| Card { id, name: id };
     // Two hubs, one holding the other, each naming five types of its own,
     // whose names sort between each other's.
@@ -1706,7 +1718,7 @@ fn two_types_many_lines_end_on_each_keep_what_they_name_on_their_side() {
         .map(|(hub, name)| (hub.to_owned(), name.to_owned()))
         .collect();
     let lines = BTreeSet::from([("One".to_owned(), "Two".to_owned())]);
-    let (_, parts) = types(&cards, &lines, &weak, &BTreeMap::new(), [0, 0]);
+    let (_, parts) = layout::cards(&cards, &lines, &weak, &BTreeMap::new(), [0, 0]);
     let far = |a: &str, b: &str| {
         let (a, b) = (parts[a], parts[b]);
         f64::from((a[0] - b[0]).pow(2) + (a[1] - b[1]).pow(2)).sqrt()
@@ -1945,7 +1957,7 @@ fn a_driver_sets_working_what_its_lines_and_the_code_reach_from_it() {
 
     // The user comes in at the screen, whose view the code leads on from:
     // to the core and what it holds, and, through the one helper the view
-    // calls, to the type that names. The line a person drew from the core
+    // calls, which is shown beside it, to the type that names. The line a person drew from the core
     // is followed once the code comes there.
     let user = slice(&map, "user");
     assert_eq!(user.top.left, ["user"]);
@@ -1954,13 +1966,13 @@ fn a_driver_sets_working_what_its_lines_and_the_code_reach_from_it() {
     assert_eq!(shown_in(user, "app"), ["core", "ui", "util"]);
     assert_eq!(shown_in(user, "ui"), ["app/ui/View"]);
     assert_eq!(shown_in(user, "core"), ["app/core/Core", "app/core/Data"]);
-    // Not what the helper nothing calls names, though it is in the box.
-    assert_eq!(shown_in(user, "util"), ["app/util/Aux"]);
+    // Not the helper nothing calls, nor what it names, though in the box.
+    assert_eq!(shown_in(user, "util"), ["app/util/Aux", "app/util::helper"]);
     assert_eq!(shown_in(&map.slices[0], "tool"), Vec::<&str>::new());
     assert_eq!(
-        (user.boxes, user.types, user.outside),
-        (3, 4, 1),
-        "the screen, the core and the helpers; four types; the database"
+        (user.boxes, user.types, user.functions, user.outside),
+        (3, 4, 1, 1),
+        "the screen, the core and the helpers; four types; a helper; the database"
     );
 
     // The admin comes in at the tool, which runs the core and draws the
@@ -1980,7 +1992,7 @@ fn a_driver_sets_working_what_its_lines_and_the_code_reach_from_it() {
 
     // A type several drivers reach is in each one's slice, and is no
     // one's own.
-    assert_eq!(user.own, ["app/util/Aux"]);
+    assert_eq!(user.own, ["app/util/Aux", "app/util::helper"]);
     assert_eq!(admin.own, ["app/tool/Tool"]);
 
     // The whole map is as it is with no drivers named.
@@ -2017,11 +2029,11 @@ fn a_line_is_followed_from_the_end_that_starts_it() {
 fn the_types_of_a_slice_are_placed_alone_where_it_leaves_some_out() {
     let map = generated(&driven_boxes(), &driven());
     let (user, admin) = (slice(&map, "user"), slice(&map, "admin"));
-    // Inside a box, the types a driver reaches are laid out alone.
+    // Inside a box, what a driver reaches is laid out alone.
     let whole = &map.levels["util"];
     let cut = &user.levels["util"];
-    assert_eq!(whole.parts.len(), 2);
-    assert_eq!(cut.parts.len(), 1);
+    assert_eq!(whole.parts.len(), 4);
+    assert_eq!(cut.parts.len(), 2);
     assert!(
         cut.size.unwrap()[0] < whole.size.unwrap()[0]
             || cut.size.unwrap()[1] < whole.size.unwrap()[1]
@@ -2136,20 +2148,23 @@ fn the_types_of_a_slice_sit_toward_the_boxes_where_the_slice_places_them() {
     );
     driven_by(&mut boxes, "user", 80, "door");
     let map = generated(&boxes, &index(&[desk, stock, door, attic]));
-    let x = |level: &Level, name: &str| level.parts[&format!("app/desk/{name}")][0];
+    let x = |level: &Level, name: &str| level.parts[&format!("app/desk{name}")][0];
     // Drawn whole, the stock is right of the desk: the back, which names
-    // it, sits right of the front.
+    // it, sits right of the function the door above opens by.
     let whole = &map.levels["desk"];
-    assert_eq!(whole.parts.len(), 3);
-    assert!(x(whole, "Front") < x(whole, "Back"));
+    assert_eq!(whole.parts.len(), 4);
+    assert!(x(whole, "::enter") < x(whole, "/Back"));
     // The user's slice leaves the attic out, and the spare: its boxes
     // close up, the desk beside the door and the stock below, left of
-    // it, and the desk's two types, placed alone, sit toward that.
+    // it, and what of the desk is left, placed alone, sits toward that.
     let user = slice(&map, "user");
     assert_eq!(shown_in(user, "app"), ["desk", "door", "stock"]);
     let cut = &user.levels["desk"];
-    assert_eq!(shown_in(user, "desk"), ["app/desk/Back", "app/desk/Front"]);
-    assert!(x(cut, "Back") < x(cut, "Front"));
+    assert_eq!(
+        shown_in(user, "desk"),
+        ["app/desk/Back", "app/desk/Front", "app/desk::enter"]
+    );
+    assert!(x(cut, "/Back") < x(cut, "/Front"));
 }
 
 /// Has `driver`, a node outside, drive `boxes`, left of the center's
@@ -2271,15 +2286,19 @@ fn the_types_of_a_node_no_level_places_have_no_level_and_are_found_from_what_use
     assert!(!placed(&admin.levels));
     assert_eq!(admin.levels["inner"].size, None);
     assert_eq!(shown_in(admin, "inner"), ["core", "util"]);
-    assert_eq!(shown_in(admin, "util"), ["app/util/Aux"]);
-    assert_eq!((admin.boxes, admin.types), (4, 4));
+    assert_eq!(
+        shown_in(admin, "util"),
+        ["app/util/Aux", "app/util::helper"]
+    );
+    assert_eq!((admin.boxes, admin.types, admin.functions), (4, 4, 1));
     assert_eq!(
         admin.own,
         [
             "app/core/Core",
             "app/core/Data",
             "app/tool/Tool",
-            "app/util/Aux"
+            "app/util/Aux",
+            "app/util::helper"
         ]
     );
 }
@@ -2353,12 +2372,23 @@ fn a_constant_whose_value_is_a_function_is_a_function_of_no_type() {
     driven_by(&mut boxes, "staff", 0, "kernel");
     let map = generated(&boxes, &ts_shop());
     // The staff come in at the kernel, which has no type, only a
-    // constant: a function of its box, which the walk goes on from,
-    // through the log's two, the one that calls and the one that writes,
-    // to the type the log keeps.
+    // constant: a function, which its box opens on and the walk goes on
+    // from, through the log's two, the one that calls and the one that
+    // writes, to the type the log keeps.
     let staff = slice(&map, "staff");
     assert_eq!(shown_in(staff, "shop"), ["kernel", "log"]);
-    assert_eq!(shown_in(staff, "log"), ["shop/src/log/store.ts/Log"]);
+    assert_eq!(
+        shown_in(staff, "kernel"),
+        ["shop/src/kernel/kernel.ts::run"]
+    );
+    assert_eq!(
+        shown_in(staff, "log"),
+        [
+            "shop/src/log/store.ts/Log",
+            "shop/src/log/store.ts::append",
+            "shop/src/log/store.ts::bump"
+        ]
+    );
     // The write is told of the constant it is in, as of a function.
     let head = &map.types["shop/src/log/store.ts/Log"].fields[0];
     assert_eq!(head.uses[0].within, "append");

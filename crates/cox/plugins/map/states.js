@@ -2,14 +2,15 @@
 // the map is drawn from declares each, and who writes it. The list is
 // behind the button in the bar. A state opens on where it is kept, who
 // is listed as its writers, and every node that writes it, box by box: a
-// type, or a box's functions that are no type's, with whether it is
-// listed, the drivers that reach it, and the places in the code. A
+// type, a function of no type, or the rest of a box's code, with whether
+// it is listed, the drivers that reach it, and the places in the code. A
 // writer that is not listed is marked, and counted on the button. A
 // state opened lights the box it is kept in and the boxes that write it;
 // a writer pointed at lights its own, and pressed, the page goes to it.
 
 import { canOpen, center, draw, esc, fitAbove, fitAll, goTo, node, parentOf, placed, render, view } from "./canvas.js";
-import { showType } from "./detail.js";
+import { showCard } from "./detail.js";
+import { cardsOf } from "./owned.js";
 
 const button = document.getElementById("stb");
 const st = document.getElementById("st");
@@ -17,7 +18,7 @@ const st = document.getElementById("st");
 const FIRST = 3;
 
 let states = [];
-let types = {};
+let cards = {};
 // The state opened, by id, and the writers whose places are all told, as
 // "state|node".
 let chosen = null;
@@ -37,7 +38,7 @@ const wrong = (state) => unlisted(state).length + state.writers.filter((writer) 
 /// of the project in `root` open on the stage when `link` says they can.
 export function setStates(map, file, root, link) {
   states = map.states ?? [];
-  types = map.types;
+  cards = cardsOf(map);
   opens = link ? (path, line) => `cox://open${root}/${path}#L${line}` : null;
   if (!states.some((state) => state.id === chosen)) chosen = null;
   const off = states.reduce((sum, state) => sum + wrong(state), 0);
@@ -67,10 +68,10 @@ function place(file, line) {
 // An end as it is declared: a box, or what a rule picks in it.
 const end = (at) => `${esc(node(at.node).name)}${at.rule ? ` <span class="k">(${esc(at.rule)})</span>` : ""}`;
 
-// What a writer is called: its type; its box's functions that are no
-// type's; or, of code no box owns, its module.
+// What a writer is called: its type or its function; what is on no card
+// of its box's, functions of no type; or, of code no box owns, its module.
 const called = (writer) =>
-  types[writer.node] ? types[writer.node].name : writer.box ? "Functions of no type" : writer.node;
+  cards[writer.node] ? cards[writer.node].name : writer.box ? "Functions of no type" : writer.node;
 
 function writerHTML(state, writer) {
   const key = `${state.id}|${writer.node}`;
@@ -88,7 +89,7 @@ function writerHTML(state, writer) {
         .map((driver) => `<span${others.includes(driver) ? ' class="bad" title="Not among the drivers the state lists"' : ""}>${esc(node(driver).name)}</span>`)
         .join(", ")}</div>`
     : "";
-  return `<div class="sw${writer.listed ? "" : " off"}" data-writer="${esc(writer.node)}"><div class="row"><span class="nm${types[writer.node] ? "" : " plain"}">${esc(called(writer))}</span><span class="tag ${writer.listed ? "listed" : "unlisted"}">${writer.listed ? "listed" : "not listed"}</span><span class="n">${count(writer.sites.length, "place")}</span></div>${reached}${sites}${more}</div>`;
+  return `<div class="sw${writer.listed ? "" : " off"}" data-writer="${esc(writer.node)}"><div class="row"><span class="nm${cards[writer.node] ? "" : " plain"}">${esc(called(writer))}</span><span class="tag ${writer.listed ? "listed" : "unlisted"}">${writer.listed ? "listed" : "not listed"}</span><span class="n">${count(writer.sites.length, "place")}</span></div>${reached}${sites}${more}</div>`;
 }
 
 function stateHTML(state) {
@@ -163,12 +164,12 @@ export function show(on) {
   }
 }
 
-// Goes to the node `id`: a type, in the level of the box that owns it,
-// chosen; a box, in the level it is in.
+// Goes to the node `id`: a type or a function, in the level of the box
+// that owns it, chosen; a box, in the level it is in.
 function go(id) {
-  if (types[id]) {
+  if (cards[id]) {
     show(false);
-    showType(id);
+    showCard(id);
     return;
   }
   // Code no box owns is on no card.

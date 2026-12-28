@@ -15,8 +15,8 @@ export const levelsOf = (map) => [...Object.values(map.levels ?? {}), ...Object.
 
 /// Reads where the nodes of `map` sit: `map` is what is drawn, its `top`,
 /// `levels` and `shared`, with its `nodes` and `places`. `cardless` gives,
-/// by id, the level each type on no card is shown in (see `shownIn` of
-/// owned.js): such a type sits there, where that level is drawn.
+/// by id, the level each type and function on no card is shown in (see
+/// `shownIn` of owned.js): it sits there, where that level is drawn.
 export function sitting(map, cardless = {}) {
   const top = map.top ?? {};
   const levels = map.levels ?? {};

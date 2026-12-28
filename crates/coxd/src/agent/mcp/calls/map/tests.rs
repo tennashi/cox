@@ -9,7 +9,7 @@ use cox_map::boxes::{self, Boxes};
 use cox_map::generate::generate;
 use cox_map::generated::found::{Counted, Drift, DriftKind, Grain, GrainKind, Site};
 use cox_map::generated::{
-    Allowed, Level, Node, NodeKind, Outer, Place, Side, Top, Use, Write, Writer,
+    Allowed, FreeFunction, Level, Node, NodeKind, Outer, Place, Side, Top, Use, Write, Writer,
 };
 use cox_map::scip::Index;
 use prost::Message as _;
@@ -86,6 +86,7 @@ fn shop() -> Generated {
         levels: BTreeMap::from([("shop".to_owned(), inside)]),
         shared: BTreeMap::new(),
         types: BTreeMap::new(),
+        functions: BTreeMap::new(),
         drift: vec![Drift {
             id: "claim-gone:shop/gone".to_owned(),
             kind: DriftKind::Spec,
@@ -171,6 +172,7 @@ fn told_of(mut map: Generated, others: &[&str]) -> Told {
     map.nodes.extend(found.nodes);
     map.levels.extend(found.levels);
     map.types = found.types;
+    map.functions = found.functions;
     map.slices = found.slices;
     told_as(map, others)
 }
@@ -586,7 +588,7 @@ async fn what_the_check_found_of_a_declared_map_is_told_whatever_its_indexes() {
     assert!(
         answered.contains(
             "\nThe Rust code at 0123456 is being indexed by rust-analyzer: its boxes show no \
-             types until it is done.\n"
+             types or functions until it is done.\n"
         ),
         "{answered}"
     );
@@ -620,7 +622,7 @@ async fn a_type_not_there_while_the_code_is_indexed_is_said_to_wait() {
     assert_eq!(
         answered.unwrap_err(),
         "the map has no node or function `shop/Basket`; its boxes are: buyer, cart, gone, shop; \
-         not all the code is indexed yet, so its types may be missing"
+         not all the code is indexed yet, so its types and functions may be missing"
     );
     assert!(asked.is_empty(), "the stage is asked nothing");
 }
@@ -1500,6 +1502,80 @@ async fn a_type_of_a_library_opens_through_a_box_that_holds_it() {
     assert!(
         answered
             .contains("put one of them before it in `at` to open it there; opens on its 1 type\n"),
+        "{answered}"
+    );
+}
+
+/// The shop driven, whose cart has beside its type the function `pay`, of
+/// no type, that `Cart` is named in, and which the buyer reaches.
+fn with_a_function() -> Told {
+    let pay = "shop::pay";
+    let mut map = std::sync::Arc::unwrap_or_clone(driven().map.unwrap());
+    let function = Function {
+        key: pay.to_owned(),
+        name: "pay".to_owned(),
+        implements: None,
+        sig: "pub fn pay(cart: &Cart)".to_owned(),
+        file: "src/lib.rs".to_owned(),
+        line: 40,
+        doc: "Pays for the cart.".to_owned(),
+        uses: Vec::new(),
+        calls: Vec::new(),
+    };
+    let free = FreeFunction {
+        module: "shop".to_owned(),
+        owner: "cart".to_owned(),
+        function,
+    };
+    map.functions.insert(pay.to_owned(), free);
+    let node = Node {
+        name: "pay".to_owned(),
+        icon: None,
+        kind: NodeKind::Function,
+        place: None,
+        code: Some("function".to_owned()),
+        owns: Vec::new(),
+    };
+    map.nodes.insert(pay.to_owned(), node);
+    let buyers = &mut map.slices[0];
+    buyers.functions = 1;
+    for levels in [&mut map.levels, &mut buyers.levels] {
+        let cart = levels.get_mut("cart").unwrap();
+        cart.parts.insert(pay.to_owned(), [400, 56]);
+    }
+    told_as(map, &[])
+}
+
+#[tokio::test]
+async fn a_function_of_no_type_is_told_and_opened_as_a_type_is() {
+    let (answered, _) = shown(json!({}), with_a_function()).await;
+    let answered = answered.unwrap();
+    assert!(
+        answered.contains("`buyer` Buyer: 1 box, 1 of 1 type and 1 of 1 function of no type, "),
+        "{answered}"
+    );
+    let (answered, _) = shown(json!({ "at": ["shop"] }), with_a_function()).await;
+    let answered = answered.unwrap();
+    assert!(
+        answered.contains("`cart` Cart (shop); opens on its 1 type and 1 function"),
+        "{answered}"
+    );
+
+    let (answered, asked) = shown(json!({ "at": ["shop::pay"] }), with_a_function()).await;
+    assert_eq!(
+        opened_at(&asked).unwrap().1,
+        ["buyer", "shop", "cart", "shop::pay"]
+    );
+    let answered = answered.unwrap();
+    assert!(
+        answered.contains("\n`shop::pay` function pay: used in 0 places; Pays for the cart."),
+        "{answered}"
+    );
+    assert!(
+        answered.contains(
+            "\nChosen: The function `shop::pay`: pub fn pay(cart: &Cart), at src/lib.rs:40; \
+             Pays for the cart.\nCalled from: nowhere\n"
+        ),
         "{answered}"
     );
 }

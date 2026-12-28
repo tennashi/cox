@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { hint, ownedBy, shownIn } from "../../../plugins/map/owned.js";
+import { besideRow, cardsOf, hint, ofCode, ownedBy, ownerIn, shownIn } from "../../../plugins/map/owned.js";
 
 const hub = { name: "Hub", kind: "part", code: "Bun service", owns: ["apps/hub", "packages/hub-kit"] };
 const auth = { name: "Auth", kind: "part", code: "features/auth", owns: ["apps/admin/src/features/auth"] };
@@ -42,4 +42,55 @@ test("a type no level places is shown in the level of the box that owns it, or t
   };
   assert.deepEqual(shownIn(map), { "shop/Entry": "core", "shop/Driver": "shop", "shop/Till": "root" });
   assert.deepEqual(shownIn({ levels: {} }), {});
+});
+
+test("a function no level places is shown where a type of its box is", () => {
+  const map = {
+    levels: { shop: { parts: { core: [0, 0] } }, core: { parts: { orders: [0, 0] } }, orders: { parts: { "shop/cart::total": [0, 0] } } },
+    types: { "shop/Entry": { id: "shop/Entry", box: "core" } },
+    functions: { "shop/cart::total": { id: "shop/cart::total", box: "orders" }, "shop::open": { id: "shop::open", box: "core" } },
+  };
+  assert.deepEqual(shownIn(map), { "shop/Entry": "core", "shop::open": "core" });
+});
+
+const head = (id, box) => [id, { id, box }];
+const chat = {
+  types: Object.fromEntries([head("app/chat/Chat", "chat"), head("app/chat/Outer", "chat"), head("app/chat/Outer.Inner", "chat")]),
+  functions: Object.fromEntries([head("app/chat::spawn", "chat"), head("app/chat::spawn(+1)", "chat"), head("app/wire::send", "wire")]),
+};
+
+test("types and functions have cards; a map with no functions has its types' alone", () => {
+  assert.deepEqual(Object.keys(cardsOf(chat)).length, 6);
+  assert.deepEqual(cardsOf({ types: chat.types }), chat.types);
+  assert.deepEqual(["type", "function", "part", "outside", "person"].map(ofCode), [true, true, false, false, false]);
+});
+
+test("a function of no type is told on its own card, and a type's member on the type's", () => {
+  assert.equal(ownerIn(chat, "app/chat::spawn"), "app/chat::spawn");
+  assert.equal(ownerIn(chat, "app/chat::spawn(+1)"), "app/chat::spawn(+1)");
+  assert.equal(ownerIn(chat, "app/chat/Chat::attach"), "app/chat/Chat");
+  assert.equal(ownerIn(chat, "app/chat/Chat.agent"), "app/chat/Chat");
+  assert.equal(ownerIn(chat, "app/chat/Outer.Inner::new"), "app/chat/Outer.Inner");
+  assert.equal(ownerIn(chat, "app/chat::gone"), null);
+  assert.equal(ownerIn({ types: chat.types }, "app/chat::spawn"), null);
+});
+
+test("a field called as a type inside its own is told on its own type's card", () => {
+  assert.equal(ownerIn(chat, "app/chat/Outer.Inner"), "app/chat/Outer");
+});
+
+test("a row names the node it is of, but of a function of no type, the box that owns it where that is another", () => {
+  const cards = cardsOf(chat);
+  const beside = (id, key, self) => besideRow(id, key, self, cards);
+  // The type of a type's function, from another type and from a function.
+  assert.equal(beside("app/chat/Chat", "app/chat/Chat::attach", "app/chat/Outer"), "app/chat/Chat");
+  assert.equal(beside("app/chat/Chat", "app/chat/Chat::attach", "app/chat::spawn"), "app/chat/Chat");
+  assert.equal(beside("app/chat/Chat", "app/chat/Chat::attach", "app/chat/Chat"), null);
+  // A function of no type, from its own box and from another.
+  assert.equal(beside("app/chat::spawn", "app/chat::spawn", "app/chat/Chat"), null);
+  assert.equal(beside("app/chat::spawn", "app/chat::spawn", "app/chat::spawn"), null);
+  assert.equal(beside("app/wire::send", "app/wire::send", "app/chat/Chat"), "wire");
+  // Code on no card is of its box.
+  assert.equal(beside("wire", undefined, "app/chat::spawn"), "wire");
+  assert.equal(beside(undefined, undefined, "app/chat::spawn"), null);
 });

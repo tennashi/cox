@@ -63,7 +63,7 @@ pub(super) fn keep(boxes: &Boxes, sits: &Sits<'_>, top_lines: &[Line], levels: &
 /// The nodes the level `opened`, of `levels`, shows around it, where
 /// its box sits in the level `within`, or is the top's center.
 ///
-/// A level of types grows out of the level above, which it shows all of
+/// A level of code grows out of the level above, which it shows all of
 /// around it, but the box opened and the one whose edge it is; a level
 /// of boxes shows what it places.
 fn around<'l>(

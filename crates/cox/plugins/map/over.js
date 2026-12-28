@@ -30,6 +30,7 @@ import * as quint from "./contract/quint.js";
 import * as plain from "./plain/contract.js";
 import * as folds from "./plain/folds.js";
 import * as trace from "./plain/trace.js";
+import { ofCode } from "./owned.js";
 import { EVERYTHING, byDriver, contractsOf, keepsWhole as keepsWholeAt, listOf, tally } from "./pick.js";
 import { LIST, hashOf, parsed, settle } from "./place.js";
 import * as states from "./states.js";
@@ -367,7 +368,7 @@ function side() {
   }
   const other = elsewhere();
   const read = all.filter(Boolean);
-  const typed = target?.kind === "node" && canvas.node(target.id).kind === "type";
+  const coded = target?.kind === "node" && ofCode(canvas.node(target.id).kind);
   const who = listing();
   at("ls").classList.toggle("on", Boolean(who));
   if (who && listed) fill(at("ls"), listFor(who));
@@ -384,7 +385,7 @@ function side() {
   let body = null;
   if (other || who) body = null;
   else if (part) body = inspector.draw(x, part, verify.stepOfRun(x), { close: target ? letGo : wanted ? unask : null, toProperty, press, toSpot, toQuint });
-  else if (target && !(typed && !component.told(target, read)))
+  else if (target && !(coded && !component.told(target, read)))
     body = component.draw(target, x, read, {
       open: openContract,
       close: letGo,

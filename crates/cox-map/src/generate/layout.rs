@@ -4,7 +4,7 @@
 //! opens where the box sits in the level above, which stays around it.
 //! Around another, what its lines reach and it places nowhere, the map
 //! places beside the box, on the side it lies on in the level above.
-//! The types inside a box are placed on a grid, the one most lines end on
+//! The cards inside a box are placed on a grid, the one most lines end on
 //! in the middle and each near what it is wired to, pulled toward the
 //! side of the box that the boxes it is wired to are on; those wired to
 //! nothing after them, in name order.
@@ -28,7 +28,7 @@ const ABOVE: i32 = 90;
 /// The room between two cards the map places around a level's box, and
 /// between them and what the level places there.
 const BETWEEN: i32 = 18;
-/// The grid the types of a box are placed on.
+/// The grid the cards of a box are placed on.
 const COLUMN: i32 = 280;
 const ROW: i32 = 110;
 /// The room a generated level leaves around its types: at the sides, at
@@ -507,7 +507,7 @@ fn on_the_left(parts: &BTreeMap<String, [i32; 2]>, ways_in: &[&str]) -> BTreeMap
     first.chain(then).collect()
 }
 
-/// A type, as its card shows it.
+/// A type, or a function of no type, as its card shows it.
 pub(super) struct Card<'t> {
     pub id: &'t str,
     pub name: &'t str,
@@ -521,7 +521,7 @@ pub(super) struct Card<'t> {
 /// cards would be, in name order, so that they read as a list and leave
 /// the others where they are. Gives the level's size, and where each
 /// card sits, from its top left.
-pub(super) fn types(
+pub(super) fn cards(
     cards: &[Card<'_>],
     lines: &BTreeSet<(String, String)>,
     weak: &BTreeSet<(String, String)>,

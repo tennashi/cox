@@ -180,8 +180,8 @@ pub enum Part {
     /// the same, so that a page that reads the map every few seconds, as
     /// what changed in the code changes, is not sent it again each time.
     Outline { seen: Option<String> },
-    /// The detail of the type of this id (see
-    /// [`cox_map::generated::Detail`]).
+    /// The detail of the type, or the function of no type, of this id
+    /// (see [`cox_map::generated::Detail`]).
     Type(String),
 }
 
@@ -1075,6 +1075,11 @@ fn changed(map: &Generated, files: &BTreeMap<String, (usize, usize)>) -> BTreeMa
             of.entry(ty.id.as_str()).or_default().push(&ty.file);
         }
     }
+    for (id, free) in &map.functions {
+        if files.contains_key(&free.function.file) {
+            of.entry(id).or_default().push(&free.function.file);
+        }
+    }
     of.into_iter()
         .map(|(node, changed)| {
             let lines = changed.iter().filter_map(|file| files.get(*file));
@@ -1130,9 +1135,9 @@ impl Told {
 
     /// The `part` of it a page asks for, as JSON: how the map stands,
     /// then the map's tag, as `"tag"`, and its outline, as `"map"`,
-    /// unless the page has the map so tagged; or the detail of a type,
-    /// as `"type"` and `"to"`, after the tag of the map it is of, with no
-    /// `"type"` for a type the map has none of.
+    /// unless the page has the map so tagged; or the detail of a type or
+    /// a function, as `"type"` or `"function"`, and `"to"`, after the tag
+    /// of the map it is of, with none of them for what the map has not.
     #[must_use]
     pub fn json(&self, part: &Part) -> String {
         let failed = |error: serde_json::Error| {

@@ -1,10 +1,11 @@
-//! The types of an AEL map, and what each of its drivers sets working:
+//! The types of an AEL map and its functions of no type, and what each
+//! of its drivers sets working:
 //! what the indexes of the repository's code say below the boxes that own
 //! code, put on the map `.ael/` tells (see [`super::map`]).
 //!
 //! The map's boxes, as it places them, each with the files it owns, are
 //! what the code is read against (see [`Boxes`] and
-//! [`cox_map::generate`]): that gives the types, the level each
+//! [`cox_map::generate`]): that gives those, the level each
 //! box that owns code opens on, and each driver's slice, which the lines
 //! alone give while there is no index, with its levels of components
 //! placed as the map's are, of those it shows. The rest of the map stays
@@ -14,17 +15,18 @@
 //!
 //! A library, which sits in the level of each box that holds it, and a
 //! box inside one open on a level under each holder: of boxes as the
-//! map has them, and of types as the code gives them, the same types
-//! under each (see [`Generated::shared`]).
+//! map has them, and of types and functions as the code gives them, the
+//! same under each (see [`Generated::shared`]).
 //!
 //! A box that opens on the boxes inside it and owns code itself, as
-//! what those share, keeps its level: the types of that code are its
-//! own, on the map and in no level, found from the types that use them.
+//! what those share, keeps its level: the types and the functions of
+//! that code are its own, on the map and in no level, found from what
+//! uses them.
 
 use std::collections::BTreeMap;
 
 use cox_map::boxes::{self, Boxes, Outer, Side};
-use cox_map::generated::{Generated, Level, Line, NodeKind, Slice, Type, Use};
+use cox_map::generated::{Function, Generated, Level, Line, NodeKind, Slice, Type, Use};
 use cox_map::scip::Index;
 
 use super::read::Bundle;
@@ -34,8 +36,8 @@ use super::read::Bundle;
 /// component's id has a `:`.
 const CODE: &str = ":code";
 
-/// `map`, the map `bundle` tells of an AEL repository, with the types
-/// `index` has of the code its boxes own, and what each of its drivers
+/// `map`, the map `bundle` tells of an AEL repository, with the types and
+/// the functions of no type `index` has of the code its boxes own, and what each of its drivers
 /// sets working, by its lines and that code, placed as the map is:
 /// `files` are the repository's, each by its path
 /// from its folder, and `files_from` is that folder from the project's,
@@ -90,6 +92,12 @@ pub(crate) fn typed(
         owned_by_the_boxes(&mut ty, &stands);
         typed.types.insert(id, ty);
     }
+    for (id, mut free) in found.functions {
+        let own = |node: &mut String| named_by_its_box(node, &stands);
+        own(&mut free.owner);
+        function_owned_by_the_boxes(&mut free.function, &own);
+        typed.functions.insert(id, free);
+    }
     for writer in typed.states.iter_mut().flat_map(|state| &mut state.writers) {
         let reach = found.slices.iter();
         let reach = reach.filter(|slice| shows(slice, &writer.node));
@@ -125,26 +133,35 @@ fn shows(slice: &Slice, id: &str) -> bool {
 /// owns the code of: as who owns it, where it and its members are used,
 /// and what its fields and its functions go to.
 fn owned_by_the_boxes(ty: &mut Type, stands: &BTreeMap<String, &str>) {
-    let own = |node: &mut String| {
-        if let Some(owner) = stands.get(node.as_str()) {
-            *node = (*owner).to_owned();
-        }
-    };
-    let used = |uses: &mut Vec<Use>| {
-        uses.iter_mut()
-            .filter_map(|used| used.node.as_mut())
-            .for_each(own);
-    };
+    let own = |node: &mut String| named_by_its_box(node, stands);
     own(&mut ty.owner);
-    used(&mut ty.uses);
+    used_by_the_boxes(&mut ty.uses, &own);
     for field in &mut ty.fields {
-        used(&mut field.uses);
+        used_by_the_boxes(&mut field.uses, &own);
         field.to.iter_mut().for_each(own);
     }
     for function in &mut ty.functions {
-        used(&mut function.uses);
-        let calls = function.calls.iter_mut();
-        calls.filter_map(|call| call.node.as_mut()).for_each(own);
+        function_owned_by_the_boxes(function, &own);
+    }
+}
+
+/// The same of a function, a type's or of none, where `own` names a node
+/// so.
+fn function_owned_by_the_boxes(function: &mut Function, own: &impl Fn(&mut String)) {
+    used_by_the_boxes(&mut function.uses, own);
+    let calls = function.calls.iter_mut();
+    calls.filter_map(|call| call.node.as_mut()).for_each(own);
+}
+
+fn used_by_the_boxes(uses: &mut [Use], own: &impl Fn(&mut String)) {
+    let nodes = uses.iter_mut().filter_map(|used| used.node.as_mut());
+    nodes.for_each(own);
+}
+
+/// Has `node`, where it is one of `stands`, be the box it stands for.
+fn named_by_its_box(node: &mut String, stands: &BTreeMap<String, &str>) {
+    if let Some(owner) = stands.get(node.as_str()) {
+        *node = (*owner).to_owned();
     }
 }
 

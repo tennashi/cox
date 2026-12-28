@@ -39,6 +39,16 @@ export function sliceAt(at, { driver, drivers, whole }) {
 /// drawn, and a driver's card there is a box as any other.
 export const startsSlice = (id, { driver, drivers, whole }) => !whole && id !== driver && drivers.includes(id);
 
+/// How much of `map` its `slice` is, as the bar of the drivers says it:
+/// of the functions of no type only where the map has some.
+export function sliceSays(slice, map) {
+  const count = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const functions = Object.keys(map.functions ?? {}).length;
+  const code = [`${slice.types} of ${count(Object.keys(map.types).length, "type")}`];
+  if (functions) code.push(`${slice.functions} of ${count(functions, "function")}`);
+  return `${count(slice.boxes, "box", "boxes")} · ${code.join(", ")}, ${slice.own.length} its own · ${count(slice.outside, "system")} around`;
+}
+
 /// The lines of `top` drawn while its drivers alone are, around the
 /// `center`: those between the nodes drawn, and, for each driver none of
 /// them ties to the center, one that stands for the way there through

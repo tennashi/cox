@@ -8,8 +8,8 @@ import { canOpen, inBox, node, partsOf, placeOf, placesDrawn, stateOf, statesDra
 import { h } from "../dom.js";
 import { foundIn, rowOf } from "../drift.js";
 import { CLASSES } from "../found.js";
-import { ICON } from "../icons.js";
-import { ownedBy } from "../owned.js";
+import { iconOf } from "../icons.js";
+import { isFunction, ofCode, ownedBy } from "../owned.js";
 import { row as fold } from "../plain/folds.js";
 import { place } from "./chips.js";
 import { coded } from "./figure.js";
@@ -21,17 +21,17 @@ import { row as settingRow } from "./settings.js";
 import { toScene } from "./state.js";
 import { statusOf } from "./words.js";
 
-// Whether `id` is made of other boxes: what opens on its types alone is
-// told of as what does not open.
-const composed = (id) => canOpen(id) && partsOf(id).some((inner) => node(inner).kind !== "type");
+// Whether `id` is made of other boxes: what opens on its types and its
+// functions alone is told of as what does not open.
+const composed = (id) => canOpen(id) && partsOf(id).some((inner) => !ofCode(node(inner).kind));
 
 const aNode = (id) => ({ kind: "node", id });
 const named = (id) => place(aNode(id), node(id).name);
 const aState = (state) => place({ kind: "state", id: state.id }, state.name);
 
-function iconOf(id) {
+function icon(id) {
   const made = h("span.ic");
-  made.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round">${ICON[node(id).icon] ?? ICON[node(id).kind === "type" ? "braces" : "box"] ?? ""}</svg>`;
+  made.innerHTML = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round">${iconOf(node(id))}</svg>`;
   return made;
 }
 
@@ -39,6 +39,16 @@ const part = (name, ...body) => {
   const kept = body.flat(9).filter(Boolean);
   return kept.length ? h("section.part", h("h3", name), kept) : null;
 };
+
+// What is inside the box `id`, with no contract to tell of it: the boxes
+// it is made of, or the types and the functions of its code.
+function insides(id) {
+  const all = partsOf(id);
+  const listed = (name, ids) => part(name, ids.length ? h("p.refs", ids.map(named)) : null);
+  if (composed(id)) return listed("Components", all);
+  const functions = all.filter((inner) => isFunction(node(inner).kind));
+  return [listed("Types", all.filter((inner) => !functions.includes(inner))), listed("Functions", functions)];
+}
 
 // The card of a contract: its title on top, and in it what is of it here.
 function card(x, open, ...body) {
@@ -188,7 +198,7 @@ function head(target, close) {
   const where = id && placeOf(id);
   return h(
     "div.hd",
-    h("div.ttl", id ? iconOf(id) : null, h("b", name), id ? null : h("span.tag", target.kind === "state" ? "Shared state" : "Connection"), where ? h("span.tag", placesDrawn().find((one) => one.id === where)?.name) : null, h("span.grow"), h("button.close", { "aria-label": "Close details", onclick: close }, "×")),
+    h("div.ttl", id ? icon(id) : null, h("b", name), id ? null : h("span.tag", target.kind === "state" ? "Shared state" : "Connection"), where ? h("span.tag", placesDrawn().find((one) => one.id === where)?.name) : null, h("span.grow"), h("button.close", { "aria-label": "Close details", onclick: close }, "×")),
     id && node(id).says ? h("p.doc", node(id).says) : null,
     id ? ownedBy(node(id)).map((path) => h("p.k.where", path)) : null,
   );
@@ -218,7 +228,7 @@ export function draw(target, x, all, { open, close }) {
       mine && box ? fold(`rested-${keyOf(target)}`, [h("b", "Settings"), h("small", mine.at.settings.length)], mine.at.settings.map((one) => settingRow(x, one))) : null,
       rest.length ? fold(`rest-${keyOf(target)}`, [h("b", "Components with no part in this contract"), h("small", rest.length)], h("p.refs", rest.map(named))) : null,
       others.length ? (x ? fold(`others-${keyOf(target)}`, [h("b", "Other contracts"), h("small", others.length)], others.map(of)) : others.map(of)) : x ? null : h("p.dim", "No contracts"),
-      target.kind === "node" && !x && !there.length ? part(box ? "Components" : "Types", partsOf(target.id).length ? h("p.refs", partsOf(target.id).map(named)) : null) : null,
+      target.kind === "node" && !x && !there.length ? insides(target.id) : null,
       x ? here : null,
       tied(target),
     ),
@@ -226,5 +236,5 @@ export function draw(target, x, all, { open, close }) {
 }
 
 /// Whether anything is told at `target` besides what the map's own pane
-/// has of a type.
+/// has of a type or a function.
 export const told = (target, all) => all.some((one) => standing(one, target).any);
