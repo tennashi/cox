@@ -497,7 +497,7 @@ mod tests {
 
     #[test]
     fn a_character_is_counted_as_the_document_counts_it() {
-        let line = "let 地図 = x;";
+        let line = "let \u{5730}\u{56f3} = x;";
         assert_eq!(Encoding::Utf8.byte(line, 11), 11);
         assert_eq!(Encoding::Utf16.byte(line, 7), 11);
         assert_eq!(Encoding::Utf32.byte(line, 7), 11);

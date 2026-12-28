@@ -2193,7 +2193,7 @@ mod tests {
             "https://www.google.com/search?q=rust+%26+gpui"
         );
         assert_eq!(
-            engine.url("検索"),
+            engine.url("\u{691c}\u{7d22}"),
             "https://www.google.com/search?q=%E6%A4%9C%E7%B4%A2"
         );
         assert_eq!(

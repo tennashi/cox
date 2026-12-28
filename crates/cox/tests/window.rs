@@ -266,24 +266,27 @@ async fn sends_what_the_input_method_commits(cx: &mut TestAppContext) {
 
     cx.simulate_input("ab");
     compose(cx, "k");
-    compose(cx, "こんにちは");
-    assert_eq!(input_text(cx, &view), "abこんにちは");
+    compose(cx, "\u{3053}\u{3093}\u{306b}\u{3061}\u{306f}");
+    assert_eq!(
+        input_text(cx, &view),
+        "ab\u{3053}\u{3093}\u{306b}\u{3061}\u{306f}"
+    );
     assert!(input.read_with(cx, |input, _| input.is_composing()));
     // Enter while composing is for the input method, not for Cox.
     cx.simulate_keystrokes("enter");
     assert_eq!(agent.prompts(), Vec::<String>::new());
 
     input.update_in(cx, |input, window, cx| {
-        input.replace_text_in_range(None, "今日は", window, cx);
+        input.replace_text_in_range(None, "\u{4eca}\u{65e5}\u{306f}", window, cx);
     });
-    assert_eq!(input_text(cx, &view), "ab今日は");
+    assert_eq!(input_text(cx, &view), "ab\u{4eca}\u{65e5}\u{306f}");
     assert!(!input.read_with(cx, |input, _| input.is_composing()));
     cx.simulate_keystrokes("backspace");
-    assert_eq!(input_text(cx, &view), "ab今日");
+    assert_eq!(input_text(cx, &view), "ab\u{4eca}\u{65e5}");
     cx.simulate_keystrokes("enter");
     wait_for(cx, &view, State::Idle).await;
 
-    assert_eq!(agent.prompts(), ["ab今日"]);
+    assert_eq!(agent.prompts(), ["ab\u{4eca}\u{65e5}"]);
 }
 
 #[gpui::test]

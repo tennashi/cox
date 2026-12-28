@@ -6,6 +6,37 @@ use cox_core::store::{Habit, Wrote};
 use super::wire::HabitEdit;
 use super::*;
 
+/// "Do it again with poteto-mode. Always do so from now on", as the human says it in Japanese.
+const REDO_AND_ALWAYS: &str = "poteto-mode \u{3067}\u{3084}\u{308a}\u{76f4}\u{3057}\u{3066}\u{3002}\u{4eca}\u{5f8c}\u{306f}\u{5fc5}\u{305a}\u{305d}\u{3046}\u{3057}\u{3066}";
+
+/// "Report in Japanese. And no need to confirm."
+const TWO_ASKS: &str = "\u{5831}\u{544a}\u{306f}\u{65e5}\u{672c}\u{8a9e}\u{306b}\u{3057}\u{3066}\u{3002}\u{305d}\u{308c}\u{3068}\u{78ba}\u{8a8d}\u{306f}\u{8981}\u{3089}\u{306a}\u{3044}";
+
+/// A habit in Japanese: "Write reports in Japanese."
+const REPORTS: &str =
+    "\u{5831}\u{544a}\u{306f}\u{65e5}\u{672c}\u{8a9e}\u{3067}\u{66f8}\u{304f}\u{3002}";
+
+/// "Reports always in Japanese", the words it was learned from.
+const ALWAYS_JAPANESE: &str =
+    "\u{5831}\u{544a}\u{306f}\u{5fc5}\u{305a}\u{65e5}\u{672c}\u{8a9e}\u{3067}";
+
+/// "Always do so from now on."
+const ALWAYS_SO: &str = "\u{4eca}\u{5f8c}\u{306f}\u{5fc5}\u{305a}\u{305d}\u{3046}\u{3057}\u{3066}";
+
+/// "Kept as a habit.", an agent's answer.
+const KEPT_IT: &str =
+    "\u{7656}\u{3068}\u{3057}\u{3066}\u{6b8b}\u{3057}\u{307e}\u{3057}\u{305f}\u{3002}";
+
+/// "Report in Japanese."
+const IN_JAPANESE: &str =
+    "\u{5831}\u{544a}\u{306f}\u{65e5}\u{672c}\u{8a9e}\u{306b}\u{3057}\u{3066}";
+
+/// "No need to confirm."
+const NO_CONFIRMING: &str = "\u{78ba}\u{8a8d}\u{306f}\u{8981}\u{3089}\u{306a}\u{3044}";
+
+/// "The shop is fine.", an agent's answer.
+const SHOP_IS_FINE: &str = "\u{30b7}\u{30e7}\u{30c3}\u{30d7}\u{306f}\u{554f}\u{984c}\u{3042}\u{308a}\u{307e}\u{305b}\u{3093}\u{3002}";
+
 /// Has the agent of the chat `key` do `edit` to the human's habits, as
 /// `keep_habit` and `drop_habit` do, from the human's words `said`.
 fn edits(daemon: &mut Daemon, key: u64, edit: HabitEdit, said: &str) -> Result<String, String> {
@@ -87,11 +118,9 @@ fn the_habits_the_store_keeps_are_told_with_the_first_line_after_coxd_starts() {
             .keep_habit("Confirm before a merge.", &Wrote::Human, 0)
             .unwrap();
         let learned = Wrote::Thread {
-            said: "報告は必ず日本語で".to_owned(),
+            said: ALWAYS_JAPANESE.to_owned(),
         };
-        store
-            .keep_habit("報告は日本語で書く。", &learned, 0)
-            .unwrap();
+        store.keep_habit(REPORTS, &learned, 0).unwrap();
         let agents = Rc::new(PlayedAgents::default());
         let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
         let thread = float_opens(&mut daemon);
@@ -105,9 +134,9 @@ fn the_habits_the_store_keeps_are_told_with_the_first_line_after_coxd_starts() {
         };
         assert!(
             line.contains(WHOLE)
-                && line.contains(
-                    "\n\n- habit 1: Confirm before a merge.\n- habit 2: 報告は日本語で書く。\n\n"
-                )
+                && line.contains(&format!(
+                    "\n\n- habit 1: Confirm before a merge.\n- habit 2: {REPORTS}\n\n"
+                ))
                 && !line.contains(NONE_YET),
             "{line}"
         );
@@ -127,15 +156,11 @@ fn the_standing_thread_keeps_changes_and_drops_a_habit_on_the_human_s_words() {
         let thread = float_opens(&mut daemon);
         let rule = "When you hand work to a project's chat, start its prompt with \
                     /pstack:poteto-mode.";
-        says(
-            &mut daemon,
-            thread,
-            "poteto-mode でやり直して。今後は必ずそうして",
-        );
+        says(&mut daemon, thread, REDO_AND_ALWAYS);
         pump(&mut daemon, &mut heard).await;
         thread_prompts(&agents);
 
-        let kept = edits(&mut daemon, thread, keep(rule), "今後は必ずそうして").unwrap();
+        let kept = edits(&mut daemon, thread, keep(rule), ALWAYS_SO).unwrap();
 
         assert_eq!(
             kept,
@@ -157,56 +182,49 @@ fn the_standing_thread_keeps_changes_and_drops_a_habit_on_the_human_s_words() {
         assert_eq!(
             by,
             &Wrote::Thread {
-                said: "今後は必ずそうして".to_owned()
+                said: ALWAYS_SO.to_owned()
             }
         );
         assert_eq!(noted(&mut daemon, thread), [format!("Habit kept: {rule}")]);
         // Called again, it keeps nothing new and notes nothing.
-        let again = edits(&mut daemon, thread, keep(rule), "今後は必ずそうして").unwrap();
+        let again = edits(&mut daemon, thread, keep(rule), ALWAYS_SO).unwrap();
         assert!(again.starts_with("Habit 1 holds already"), "{again}");
         assert_eq!(daemon.store.habits().unwrap().len(), 1);
         assert_eq!(noted(&mut daemon, thread).len(), 1);
 
         // Its agent has the habits as the answer listed them: the next
         // line tells nothing.
-        thread_ends(&agents, "癖として残しました。");
+        thread_ends(&agents, KEPT_IT);
         pump(&mut daemon, &mut heard).await;
-        says(
-            &mut daemon,
-            thread,
-            "報告は日本語にして。それと確認は要らない",
-        );
+        says(&mut daemon, thread, TWO_ASKS);
         pump(&mut daemon, &mut heard).await;
-        assert_eq!(
-            thread_prompts(&agents),
-            ["報告は日本語にして。それと確認は要らない"]
-        );
+        assert_eq!(thread_prompts(&agents), [TWO_ASKS]);
 
         let change = HabitEdit::Change {
             habit: 1,
-            text: "報告は日本語で書く。".to_owned(),
+            text: REPORTS.to_owned(),
         };
-        let changed = edits(&mut daemon, thread, change, "報告は日本語にして").unwrap();
+        let changed = edits(&mut daemon, thread, change, IN_JAPANESE).unwrap();
         assert!(
-            changed.starts_with("Habit 1 now reads: 報告は日本語で書く。\n\n"),
+            changed.starts_with(&format!("Habit 1 now reads: {REPORTS}\n\n")),
             "{changed}"
         );
         let remove = HabitEdit::Remove { habit: 1 };
-        let dropped = edits(&mut daemon, thread, remove.clone(), "確認は要らない").unwrap();
+        let dropped = edits(&mut daemon, thread, remove.clone(), NO_CONFIRMING).unwrap();
         assert_eq!(
             dropped,
-            "Dropped habit 1: 報告は日本語で書く。\n\nNo habit holds now."
+            format!("Dropped habit 1: {REPORTS}\n\nNo habit holds now.")
         );
         assert_eq!(daemon.store.habits().unwrap(), []);
         assert_eq!(
             noted(&mut daemon, thread),
             [
                 format!("Habit kept: {rule}"),
-                "Habit changed: 報告は日本語で書く。".to_owned(),
-                "Habit removed: 報告は日本語で書く。".to_owned(),
+                format!("Habit changed: {REPORTS}"),
+                format!("Habit removed: {REPORTS}"),
             ]
         );
-        let gone = edits(&mut daemon, thread, remove, "確認は要らない").unwrap_err();
+        let gone = edits(&mut daemon, thread, remove, NO_CONFIRMING).unwrap_err();
         assert!(gone.starts_with("No habit of that number holds"), "{gone}");
     });
 }
@@ -249,7 +267,7 @@ fn a_habit_is_kept_only_with_words_the_human_wrote_in_the_thread() {
         );
 
         // Their own words, however spaced and quoted, keep it.
-        let said = "「Always  confirm with me」";
+        let said = "\u{300c}Always  confirm with me\u{300d}";
         edits(&mut daemon, thread, keep("Confirm before a merge."), said).unwrap();
         assert_eq!(daemon.store.habits().unwrap().len(), 1);
     });
@@ -437,12 +455,12 @@ fn the_human_s_edits_hold_and_the_thread_is_told_the_list_with_its_next_line() {
         daemon.act(ToDaemon::Habit(keep("Confirm before a merge.")));
         daemon.act(ToDaemon::Habit(HabitEdit::Change {
             habit: 1,
-            text: "報告は日本語で書く。".to_owned(),
+            text: REPORTS.to_owned(),
         }));
         assert_eq!(
             listed(&mut daemon),
             [
-                (1, "報告は日本語で書く。".to_owned(), false),
+                (1, REPORTS.to_owned(), false),
                 (2, "Confirm before a merge.".to_owned(), false),
             ]
         );
@@ -454,10 +472,7 @@ fn the_human_s_edits_hold_and_the_thread_is_told_the_list_with_its_next_line() {
             habit: 7,
             text: "Nothing.".to_owned(),
         }));
-        assert_eq!(
-            listed(&mut daemon),
-            [(1, "報告は日本語で書く。".to_owned(), false)]
-        );
+        assert_eq!(listed(&mut daemon), [(1, REPORTS.to_owned(), false)]);
         // Cox notes only what the thread wrote.
         assert_eq!(
             noted(&mut daemon, thread),
@@ -477,7 +492,7 @@ fn the_human_s_edits_hold_and_the_thread_is_told_the_list_with_its_next_line() {
                 "hello\n\n[Cox tells you with this line: The human's habits, as Cox keeps them \
                  for you: "
             ) && line.contains(WHOLE)
-                && line.contains("\n\n- habit 1: 報告は日本語で書く。\n\n")
+                && line.contains(&format!("\n\n- habit 1: {REPORTS}\n\n"))
                 && !line.contains("merge"),
             "{line}"
         );
@@ -614,7 +629,7 @@ fn a_report_tells_the_thread_the_habits_the_human_changed_since_and_none_that_st
         pump(&mut daemon, &mut heard).await;
         thread_prompts(&agents);
 
-        daemon.act(ToDaemon::Habit(keep("報告は日本語で書く。")));
+        daemon.act(ToDaemon::Habit(keep(REPORTS)));
         ends(&agents, 1, "Found it.");
         pump(&mut daemon, &mut heard).await;
         talk_rested(&mut daemon);
@@ -626,7 +641,7 @@ fn a_report_tells_the_thread_the_habits_the_human_changed_since_and_none_that_st
         assert!(
             line.starts_with(FOUND_IT)
                 && line.contains(WHOLE)
-                && line.contains("\n\n- habit 1: 報告は日本語で書く。\n\n"),
+                && line.contains(&format!("\n\n- habit 1: {REPORTS}\n\n")),
             "{line}"
         );
         assert_eq!(
@@ -634,7 +649,7 @@ fn a_report_tells_the_thread_the_habits_the_human_changed_since_and_none_that_st
             [[look_found_it()]]
         );
 
-        ends(&agents, 0, "ショップは問題ありません。");
+        ends(&agents, 0, SHOP_IS_FINE);
         pump(&mut daemon, &mut heard).await;
         ends(&agents, 2, "Found it.");
         pump(&mut daemon, &mut heard).await;

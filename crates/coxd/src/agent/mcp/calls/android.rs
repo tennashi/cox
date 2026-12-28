@@ -447,12 +447,12 @@ mod tests {
         let held = act(
             ANDROID_TAP,
             &json!({
-                "device": "Pixel_9", "text": "保存", "times": 2, "interval_ms": 30,
+                "device": "Pixel_9", "text": "\u{4fdd}\u{5b58}", "times": 2, "interval_ms": 30,
                 "hold_ms": 800, "settle_ms": 0,
             }),
         );
         let twice = DeviceAct::Tap {
-            at: Spot::On(Element::Text("保存".to_owned())),
+            at: Spot::On(Element::Text("\u{4fdd}\u{5b58}".to_owned())),
             times: 2,
             interval_ms: 30,
             hold_ms: 800,

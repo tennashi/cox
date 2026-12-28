@@ -339,7 +339,7 @@ mod tests {
         let save = &nodes[4];
         assert_eq!(
             (save.text.as_str(), save.short_id(), save.depth),
-            ("保存", "save", 2)
+            ("\u{4fdd}\u{5b58}", "save", 2)
         );
         assert_eq!(
             save.bounds,
@@ -365,7 +365,7 @@ mod tests {
     fn the_displays_pixels_go_to_the_pictures() {
         assert_eq!(SCALE.to_picture((0, 0)), (0, 0));
         assert_eq!(SCALE.to_picture((1080, 2424)), (570, 1280));
-        // 838.5 and 146 of the display: the middle of 保存.
+        // 838.5 and 146 of the display: the middle of the button.
         assert_eq!(SCALE.to_picture((838, 146)), (442, 77));
     }
 
@@ -376,7 +376,7 @@ mod tests {
 ViewGroup id=toolbar at 285,77 [0,39 570,116]
   ImageButton desc=\"Cancel\" at 39,77 [0,39 78,116] clickable
   TextView \"Tables & seats\" at 187,77 [83,55 291,100]
-  Button \"保存\" id=save at 442,77 [382,44 504,110] clickable
+  Button \"\u{4fdd}\u{5b58}\" id=save at 442,77 [382,44 504,110] clickable
 RecyclerView id=tables at 285,586 [0,116 570,1056] scrollable
   LinearLayout at 285,169 [0,116 570,222] clickable long-clickable
     TextView \"Table 3\\n2 guests\" id=name at 195,169 [21,127 369,211]
@@ -389,7 +389,7 @@ EditText \"••••\" id=password at 282,1217 [72,1178 492,1257] clickable l
     #[test]
     fn an_element_is_found_by_its_whole_text_before_a_part() {
         let nodes = nodes();
-        let found = Find::Text("保存".to_owned()).in_nodes(&nodes, SCALE);
+        let found = Find::Text("\u{4fdd}\u{5b58}".to_owned()).in_nodes(&nodes, SCALE);
         assert_eq!(found.map(Node::short_id), Ok("save"));
         let found = Find::Text("Table 3".to_owned()).in_nodes(&nodes, SCALE);
         assert_eq!(found.map(Node::short_id), Ok("name"));

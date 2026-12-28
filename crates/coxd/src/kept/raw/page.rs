@@ -600,11 +600,15 @@ mod tests {
 
     #[test]
     fn a_page_is_read_in_the_charset_it_names() {
-        let (body, _, _) = encoding_rs::SHIFT_JIS.encode("<p>日本語の本文</p>");
+        let (body, _, _) = encoding_rs::SHIFT_JIS
+            .encode("<p>\u{65e5}\u{672c}\u{8a9e}\u{306e}\u{672c}\u{6587}</p>");
         let mut page = b"<html><head><meta charset=\"Shift_JIS\"></head><body>".to_vec();
         page.extend_from_slice(&body);
-        assert!(decoded(&page, None).contains("日本語の本文"));
-        assert!(decoded(&body, Some("shift_jis")).contains("日本語の本文"));
+        assert!(decoded(&page, None).contains("\u{65e5}\u{672c}\u{8a9e}\u{306e}\u{672c}\u{6587}"));
+        assert!(
+            decoded(&body, Some("shift_jis"))
+                .contains("\u{65e5}\u{672c}\u{8a9e}\u{306e}\u{672c}\u{6587}")
+        );
     }
 
     #[test]

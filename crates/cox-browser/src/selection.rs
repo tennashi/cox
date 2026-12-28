@@ -945,7 +945,10 @@ mod tests {
             "close",
         ]);
         assert_eq!(
-            read("Now 37\n𝑥\n+\n𝑞\n=37x+q and more", Some(listed)),
+            read(
+                "Now 37\n\u{1d465}\n+\n\u{1d45e}\n=37x+q and more",
+                Some(listed)
+            ),
             Selection {
                 plain: "Now 37x+q=37x+q and more\n\nlast\n\nrfl".to_owned(),
                 markdown: Some(

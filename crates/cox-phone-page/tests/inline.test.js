@@ -31,12 +31,12 @@ test("an address keeps the brackets that close ones of its own, and no others", 
   assert.deepEqual(spansOf("(see https://example.com)."), ["(see ", web("https://example.com"), ")."]);
 });
 
-test("an address ends where a space, a quote or Japanese starts", () => {
-  assert.deepEqual(spansOf("https://github.com/tennashi/cox/pull/26を見て"), [
-    web("https://github.com/tennashi/cox/pull/26"), "を見て",
+test("an address ends where a space, a quote or East Asian text starts", () => {
+  assert.deepEqual(spansOf("https://github.com/tennashi/cox/pull/26\u3092\u898b\u3066"), [
+    web("https://github.com/tennashi/cox/pull/26"), "\u3092\u898b\u3066",
   ]);
-  assert.deepEqual(spansOf("「https://example.com/a」と <https://x.test/b> \"https://x.test/c\""), [
-    "「", web("https://example.com/a"), "」と <", web("https://x.test/b"), "> \"", web("https://x.test/c"), "\"",
+  assert.deepEqual(spansOf("\u300chttps://example.com/a\u300d\u3068 <https://x.test/b> \"https://x.test/c\""), [
+    "\u300c", web("https://example.com/a"), "\u300d\u3068 <", web("https://x.test/b"), "> \"", web("https://x.test/c"), "\"",
   ]);
 });
 

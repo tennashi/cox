@@ -702,12 +702,12 @@ mod tests {
     #[test]
     fn visual_mode_selects_characters_both_ends_in_or_whole_pieces() {
         let text = |id: TextId| match id.part {
-            0 => Some("héllo"),
+            0 => Some("h\u{e9}llo"),
             _ => Some("world"),
         };
         let selection = visual(spot(0, 1, 2), spot(0, 0, 1), Selects::Characters, text);
         assert_eq!(
-            selection.range_in(TextId { entry: 0, part: 0 }, "héllo"),
+            selection.range_in(TextId { entry: 0, part: 0 }, "h\u{e9}llo"),
             Some(1..6)
         );
         assert_eq!(
@@ -716,13 +716,13 @@ mod tests {
         );
         let one = visual(spot(0, 0, 1), spot(0, 0, 1), Selects::Characters, text);
         assert_eq!(
-            one.range_in(TextId { entry: 0, part: 0 }, "héllo"),
+            one.range_in(TextId { entry: 0, part: 0 }, "h\u{e9}llo"),
             Some(1..3),
             "the character under the cursor, whole"
         );
         let pieces = visual(spot(0, 0, 3), spot(0, 1, 1), Selects::Lines, text);
         assert_eq!(
-            pieces.range_in(TextId { entry: 0, part: 0 }, "héllo"),
+            pieces.range_in(TextId { entry: 0, part: 0 }, "h\u{e9}llo"),
             Some(0..6)
         );
         assert_eq!(

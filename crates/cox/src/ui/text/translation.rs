@@ -467,19 +467,23 @@ mod tests {
 
     #[gpui::test]
     fn the_translation_of_markdown_is_drawn_without_its_marks(cx: &mut TestAppContext) {
-        let translated = "**太字** と `37x+q=37x+q`\n\n- 一つ目";
+        let translated =
+            "**\u{592a}\u{5b57}** \u{3068} `37x+q=37x+q`\n\n- \u{4e00}\u{3064}\u{76ee}";
         let done = Arriving::Done(Ok(translated.to_owned()));
         assert_eq!(
             drawn(Written::Markdown, done, cx),
-            "太字 と 37x+q=37x+q\n一つ目"
+            "\u{592a}\u{5b57} \u{3068} 37x+q=37x+q\n\u{4e00}\u{3064}\u{76ee}"
         );
-        let so_far = Arriving::SoFar("**太字** と".to_owned());
-        assert_eq!(drawn(Written::Markdown, so_far, cx), "太字 と");
+        let so_far = Arriving::SoFar("**\u{592a}\u{5b57}** \u{3068}".to_owned());
+        assert_eq!(
+            drawn(Written::Markdown, so_far, cx),
+            "\u{592a}\u{5b57} \u{3068}"
+        );
     }
 
     #[gpui::test]
     fn the_translation_of_plain_text_is_drawn_as_it_arrived(cx: &mut TestAppContext) {
-        let done = Arriving::Done(Ok("**太字** と `x`".to_owned()));
+        let done = Arriving::Done(Ok("**\u{592a}\u{5b57}** \u{3068} `x`".to_owned()));
         assert_eq!(drawn(Written::Plain, done, cx), "");
     }
 

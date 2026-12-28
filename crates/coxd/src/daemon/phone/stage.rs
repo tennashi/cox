@@ -1646,7 +1646,7 @@ mod tests {
         assert_eq!(within(&long, early).0, 1);
 
         // One long line is cut too, between two characters.
-        let wide = "é".repeat(MOST_TEXT);
+        let wide = "\u{e9}".repeat(MOST_TEXT);
         let (from, text, cut) = within(&wide, None);
         assert_eq!((from, cut), (1, true));
         assert!(text.len() <= MOST_TEXT && text.len() >= MOST_TEXT - 1);

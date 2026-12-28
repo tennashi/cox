@@ -1009,7 +1009,7 @@ mod tests {
         let lines = lines(&collector);
 
         saying(lines, || {
-            let long = "é".repeat(MOST_SAID);
+            let long = "\u{e9}".repeat(MOST_SAID);
             tracing::error!(backtrace = long, "{long}");
         });
 

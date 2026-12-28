@@ -360,7 +360,7 @@ mod tests {
             assert_eq!(body, "# GPUI\n\nSee [[errors]].");
             Some(Translated {
                 language: "Japanese".to_owned(),
-                markdown: "# GPUI\n\n[[errors]] を見る。".to_owned(),
+                markdown: "# GPUI\n\n[[errors]] \u{3092}\u{898b}\u{308b}\u{3002}".to_owned(),
                 done: 1,
                 of: 2,
                 error: None,
@@ -371,7 +371,7 @@ mod tests {
         assert_eq!(translation["language"], "Japanese");
         assert_eq!(
             translation["html"],
-            "<h1>GPUI</h1>\n<p><a href=\"#rust/errors\">errors</a> を見る。</p>\n"
+            "<h1>GPUI</h1>\n<p><a href=\"#rust/errors\">errors</a> \u{3092}\u{898b}\u{308b}\u{3002}</p>\n"
         );
         assert_eq!(
             (translation["done"].clone(), translation["of"].clone()),

@@ -455,7 +455,7 @@ fn a_worktree_is_drafted_under_the_name_of_its_repositorys_own_folder() {
 #[test]
 fn a_folder_whose_name_makes_no_id_is_drafted_as_the_system() {
     let folder = crate::testing::TempDir::new();
-    let own = folder.path().join("受注");
+    let own = folder.path().join("\u{53d7}\u{6ce8}");
     super::module().put(&own);
     let drafted =
         crate::map::ael::draft::drafted(&Workspace::beside(&own), &json!({}), true).unwrap();

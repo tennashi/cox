@@ -2056,7 +2056,7 @@ mod tests {
             read.ends_with("[human]\nAdd a cart.\n\n[you]\nAdded it."),
             "{read}"
         );
-        let long = "あ".repeat(READ_LENGTH);
+        let long = "\u{3042}".repeat(READ_LENGTH);
         let read = read_out(
             3,
             "Cart",
@@ -2069,7 +2069,7 @@ mod tests {
 
     #[test]
     fn a_long_conversation_is_told_from_its_end() {
-        let long = "あ".repeat(RETOLD_LENGTH);
+        let long = "\u{3042}".repeat(RETOLD_LENGTH);
         let told = retold(
             &[Entry::Human("first".to_owned()), Entry::Reply(long.clone())],
             false,

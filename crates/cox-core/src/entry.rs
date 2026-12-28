@@ -1355,9 +1355,12 @@ mod tests {
         );
         assert_eq!(booked.label(), "Booked · look at the review");
         let long = WokenBy::Booked {
-            why: "é".repeat(WHY_SHOWN + 1),
+            why: "\u{e9}".repeat(WHY_SHOWN + 1),
         };
-        assert_eq!(long.label(), format!("Booked · {}…", "é".repeat(WHY_SHOWN)));
+        assert_eq!(
+            long.label(),
+            format!("Booked · {}…", "\u{e9}".repeat(WHY_SHOWN))
+        );
         let chats = WokenBy::Chats {
             chats: 2,
             ended: 1,

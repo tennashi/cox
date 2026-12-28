@@ -176,11 +176,11 @@ mod tests {
         };
 
         assert_eq!(
-            selection.range_in(TextId { entry: 0, part: 0 }, "aあ"),
+            selection.range_in(TextId { entry: 0, part: 0 }, "a\u{3042}"),
             Some(1..4)
         );
         assert_eq!(
-            selection.range_in(TextId { entry: 0, part: 0 }, "aあb"),
+            selection.range_in(TextId { entry: 0, part: 0 }, "a\u{3042}b"),
             Some(1..5)
         );
         let inside = Selection {
@@ -188,7 +188,7 @@ mod tests {
             head: spot(0, 0, 2),
         };
         assert_eq!(
-            inside.range_in(TextId { entry: 0, part: 0 }, "aあ"),
+            inside.range_in(TextId { entry: 0, part: 0 }, "a\u{3042}"),
             Some(0..1)
         );
     }

@@ -569,7 +569,10 @@ mod tests {
 
     #[test]
     fn a_title_names_a_source() {
-        assert_eq!(slug("Rust 1.92: ネバー型!"), "rust-1-92-ネバー型");
+        assert_eq!(
+            slug("Rust 1.92: \u{30cd}\u{30d0}\u{30fc}\u{578b}!"),
+            "rust-1-92-\u{30cd}\u{30d0}\u{30fc}\u{578b}"
+        );
         assert_eq!(slug("!!!"), "source");
         assert_eq!(slug(&"a".repeat(100)).len(), NAME_LENGTH);
     }

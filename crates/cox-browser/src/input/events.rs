@@ -316,7 +316,7 @@ mod tests {
     fn unknown_keys_have_no_code() {
         assert_eq!(virtual_key("f0"), 0);
         assert_eq!(virtual_key("fn"), 0);
-        assert_eq!(virtual_key("ä"), 0);
+        assert_eq!(virtual_key("\u{e4}"), 0);
     }
 
     #[cfg(target_os = "macos")]
@@ -326,7 +326,7 @@ mod tests {
         assert_eq!(native_key("a"), 0x00);
         assert_eq!(native_key("enter"), 0x24);
         assert_eq!(native_key("backspace"), 0x33);
-        assert_eq!(native_key("ä"), 0xFFFF);
+        assert_eq!(native_key("\u{e4}"), 0xFFFF);
         assert_eq!(key_character("enter"), 0x0D);
         assert_eq!(key_character("backspace"), 0x7F);
         assert_eq!(key_character("a"), u16::from(b'a'));

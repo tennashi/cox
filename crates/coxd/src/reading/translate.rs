@@ -818,7 +818,10 @@ mod tests {
         assert_eq!(key(&japanese, "a"), key(&Way::into("japanese"), "a"));
         assert_ne!(key(&japanese, "a"), key(&japanese, "b"));
         assert_ne!(key(&japanese, "a"), key(&Way::into("French"), "a"));
-        assert_ne!(key(&japanese, "a"), key(&Way::of("あ", "Japanese"), "a"));
+        assert_ne!(
+            key(&japanese, "a"),
+            key(&Way::of("\u{3042}", "Japanese"), "a")
+        );
         let local = server("http://127.0.0.1:{port}");
         let start = |idle| Start {
             command: vec!["llama-server".to_owned()],
@@ -903,7 +906,7 @@ mod tests {
     fn english_goes_into_the_humans_language_and_the_rest_into_english() {
         assert_eq!(Way::of("Hello, world.", "Japanese"), Way::into("Japanese"));
         assert_eq!(
-            Way::of("`div` を縮める", "Japanese"),
+            Way::of("`div` \u{3092}\u{7e2e}\u{3081}\u{308b}", "Japanese"),
             Way {
                 from: "Japanese".to_owned(),
                 to: ENGLISH.to_owned(),
@@ -916,10 +919,16 @@ mod tests {
     #[test]
     fn a_fence_around_a_reply_goes() {
         assert_eq!(
-            unfenced("```markdown\nこんにちは\n```", "Hello"),
-            "こんにちは"
+            unfenced(
+                "```markdown\n\u{3053}\u{3093}\u{306b}\u{3061}\u{306f}\n```",
+                "Hello"
+            ),
+            "\u{3053}\u{3093}\u{306b}\u{3061}\u{306f}"
         );
-        assert_eq!(unfenced(" こんにちは \n", "Hello"), "こんにちは");
+        assert_eq!(
+            unfenced(" \u{3053}\u{3093}\u{306b}\u{3061}\u{306f} \n", "Hello"),
+            "\u{3053}\u{3093}\u{306b}\u{3061}\u{306f}"
+        );
         assert_eq!(unfenced("```\nx\n```", "```\nx\n```"), "```\nx\n```");
     }
 
@@ -1165,7 +1174,7 @@ mod tests {
         let silent = Fake::start(|asked, stream| {
             streams(stream);
             if asked["messages"][1]["content"] == "Fail." {
-                delta(stream, "失");
+                delta(stream, "\u{5931}");
                 event(stream, &json!({"error": {"message": "out of memory"}}));
             }
             ends(stream);
@@ -1188,10 +1197,13 @@ mod tests {
         let fake = Fake::shouting();
         let translator = Translator::start(folder.to_path_buf(), None, GIVES_UP_AFTER);
         let by = translation("Japanese", By::Server(server(&fake.url)));
-        let text = "縮める。\n\nok。";
+        let text = "\u{7e2e}\u{3081}\u{308b}\u{3002}\n\nok\u{3002}";
         let way = Way::of(text, &by.language);
         let answer = translator.text(text, way.clone(), by.clone());
-        assert_eq!(done(answer), Ok("縮める。\n\nOK。".to_owned()));
+        assert_eq!(
+            done(answer),
+            Ok("\u{7e2e}\u{3081}\u{308b}\u{3002}\n\nOK\u{3002}".to_owned())
+        );
         let told = fake.asked()[0]["messages"][0]["content"].clone();
         let told = told.as_str().unwrap();
         assert!(told.starts_with("Translate this text from Japanese into English."));
@@ -1199,7 +1211,9 @@ mod tests {
         let mut again = translator.text(text, way, by);
         assert_eq!(
             again.try_recv(),
-            Ok(Arriving::Done(Ok("縮める。\n\nOK。".to_owned())))
+            Ok(Arriving::Done(Ok(
+                "\u{7e2e}\u{3081}\u{308b}\u{3002}\n\nOK\u{3002}".to_owned()
+            )))
         );
         assert_eq!(fake.asked().len(), 1);
     }
@@ -1433,7 +1447,7 @@ mod tests {
         let (go_on, waits_for) = std::sync::mpsc::channel::<()>();
         let stalled = Fake::start(move |_, stream| {
             streams(stream);
-            delta(stream, "縮");
+            delta(stream, "\u{7e2e}");
             let _ = waits_for.recv();
         });
         let translator = Translator::start(folder.to_path_buf(), None, Duration::from_secs(1));
@@ -1485,9 +1499,9 @@ mod tests {
         let (go_on, waits_for) = std::sync::mpsc::channel::<()>();
         let slow = Fake::start(move |_, stream| {
             streams(stream);
-            delta(stream, "縮");
+            delta(stream, "\u{7e2e}");
             let _ = waits_for.recv();
-            delta(stream, "める");
+            delta(stream, "\u{3081}\u{308b}");
             ends(stream);
         });
         let translator = Translator::start(folder.to_path_buf(), None, GIVES_UP_AFTER);
@@ -1495,16 +1509,16 @@ mod tests {
         let mut answer = translator.text("Shrink.", Way::into("Japanese"), by);
         assert_eq!(
             answer.blocking_recv(),
-            Some(Arriving::SoFar("縮".to_owned()))
+            Some(Arriving::SoFar("\u{7e2e}".to_owned()))
         );
         go_on.send(()).unwrap();
         assert_eq!(
             answer.blocking_recv(),
-            Some(Arriving::SoFar("縮める".to_owned()))
+            Some(Arriving::SoFar("\u{7e2e}\u{3081}\u{308b}".to_owned()))
         );
         assert_eq!(
             answer.blocking_recv(),
-            Some(Arriving::Done(Ok("縮める".to_owned())))
+            Some(Arriving::Done(Ok("\u{7e2e}\u{3081}\u{308b}".to_owned())))
         );
     }
 }

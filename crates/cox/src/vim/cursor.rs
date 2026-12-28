@@ -318,7 +318,7 @@ mod tests {
 
     #[test]
     fn they_count_characters_not_bytes() {
-        let text = "aあい";
+        let text = "a\u{3042}\u{3044}";
         assert_eq!(go(text, (0, 0), Across::Right, 1), (0, 1));
         assert_eq!(go(text, (0, 1), Across::Right, 1), (0, 4));
         assert_eq!(go(text, (0, 4), Across::Left, 1), (0, 1));

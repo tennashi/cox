@@ -90,8 +90,8 @@ mod tests {
 
     #[test]
     fn counts_a_line_as_the_server_does() {
-        let buffer = Buffer::new("let 日本 = \"😀\";\n");
-        let after_emoji = Point::new(0, "let 日本 = \"😀".len());
+        let buffer = Buffer::new("let \u{65e5}\u{672c} = \"😀\";\n");
+        let after_emoji = Point::new(0, "let \u{65e5}\u{672c} = \"😀".len());
         for (encoding, character) in [
             (Encoding::Utf8, 18),
             (Encoding::Utf16, 12),

@@ -2914,13 +2914,13 @@ mod tests {
         );
         // Of a table, the first row under its head.
         assert_eq!(
-            gist("| 項目 | 内容 |\n|---|---|\n| cox #556 | CI 7/7 通過 |\n| その他 | 変化なし |")
+            gist("| \u{9805}\u{76ee} | \u{5185}\u{5bb9} |\n|---|---|\n| cox #556 | CI 7/7 \u{901a}\u{904e} |\n| \u{305d}\u{306e}\u{4ed6} | \u{5909}\u{5316}\u{306a}\u{3057} |")
                 .as_deref(),
-            Some("cox #556 · CI 7/7 通過")
+            Some("cox #556 · CI 7/7 \u{901a}\u{904e}")
         );
         assert_eq!(
-            gist(&"é".repeat(GIST_MOST + 5)),
-            Some(format!("{}…", "é".repeat(GIST_MOST)))
+            gist(&"\u{e9}".repeat(GIST_MOST + 5)),
+            Some(format!("{}…", "\u{e9}".repeat(GIST_MOST)))
         );
         assert_eq!(gist("\n---\n```\n"), None);
         assert_eq!(gist("Nothing to tell"), None, "the quiet line says nothing");

@@ -1852,7 +1852,7 @@ mod tests {
 
     #[test]
     fn typed_text_and_tabs_stay() {
-        assert_eq!(typed("かな\tkana"), "かな\tkana");
+        assert_eq!(typed("\u{304b}\u{306a}\tkana"), "\u{304b}\u{306a}\tkana");
     }
 
     #[test]
