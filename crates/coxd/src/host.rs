@@ -5,6 +5,7 @@
 pub mod awake;
 pub mod home;
 pub mod hosting;
+pub mod idle;
 pub mod login;
 pub mod logs;
 pub mod paths;

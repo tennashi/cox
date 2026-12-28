@@ -57,8 +57,6 @@ const DAEMON: &[&str] = &[
     "../cox-editor/Cargo.toml",
     "../cox-git/src",
     "../cox-git/Cargo.toml",
-    "../cox-mac/src",
-    "../cox-mac/Cargo.toml",
     "../cox-map/src",
     "../cox-map/Cargo.toml",
     "../cox-phone-page/src",

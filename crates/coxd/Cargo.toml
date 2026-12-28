@@ -24,7 +24,6 @@ cox-editor.workspace = true
 tree-sitter = "0.27.1"
 tree-sitter-bash = "0.25.1"
 cox-git.workspace = true
-cox-mac.workspace = true
 cox-map.workspace = true
 cox-phone-page.workspace = true
 # Which files changed, of those a trigger's `changed` names: see
@@ -109,6 +108,11 @@ async-trait = "0.1.92"
 # The window's tests read what its telemetry sent, as coxd's do: see
 # `telemetry::testing`.
 opentelemetry-proto = { version = "0.33.1", default-features = false, features = ["gen-tonic-messages", "metrics", "logs", "trace"], optional = true }
+
+# How long the human has left the Mac alone, as Core Graphics says: see
+# `src/host/idle.rs`.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-graphics = "0.3.2"
 
 [dev-dependencies]
 # coxd's own integration tests share `testing` with the window's.
