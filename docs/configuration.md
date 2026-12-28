@@ -1744,14 +1744,19 @@ each component owns, their fields and functions, and the functions that
 are of no type, where each is used and what each calls. A box that owns
 code and has no components inside it opens on a level of its types and,
 beside them, the functions of no type that its modules hold, tests left
-out; one inside another function is told as part of that. There, a line
-goes from a function of no type to each type and function it names, and
-between types where a field of one names the other; one that only a
-function of a type naming the other makes is drawn while one of the two
-is chosen. The types and functions of the files a component owns beside
-the components inside it are on the map and in no level. What changed in the code
-shows on the boxes it falls in. Until the code is indexed, the map has
-its boxes and no types or functions.
+out; one inside another function is told as part of that. A route that a
+program registers with [Hono](https://hono.dev) is such a function too,
+named by its method and its path, as `GET /brands`, wherever it is
+registered: what its handlers call is its own, and the function that
+registers it is where it is used. One whose method or path the code
+works out as it runs is told as part of the function that registers it.
+There, a line goes from a function of no type to each type and function
+it names, and between types where a field of one names the other; one
+that only a function of a type naming the other makes is drawn while one
+of the two is chosen. The types and functions of the files a component
+owns beside the components inside it are on the map and in no level.
+What changed in the code shows on the boxes it falls in. Until the code
+is indexed, the map has its boxes and no types or functions.
 
 A map is told from whoever starts the system working: its drivers. A
 person who starts a line at the top is one, and so is a system around

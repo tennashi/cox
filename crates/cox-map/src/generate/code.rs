@@ -7,8 +7,9 @@ use std::collections::{HashMap, HashSet};
 use prost::Message;
 
 use super::conventions::{self, Language};
+use super::routes::Registered;
 use crate::scip::symbol::{self, Descriptor, Suffix, Symbol};
-use crate::scip::{Document, Encoding, Index, Span, SymbolInformation, kind, role};
+use crate::scip::{Document, Encoding, Index, Span, SymbolInformation, innermost, kind, role};
 
 /// A symbol, by its place in [`Code::symbols`].
 pub(super) type SymbolId = usize;
@@ -43,6 +44,12 @@ pub(super) struct Doc<'a> {
     /// but those inside another, whose code they are: a method of a type
     /// is its type's, wherever that is.
     pub functions: Vec<Spanned>,
+    /// The routes it registers, each by the lines from where it is
+    /// registered to the end of its code.
+    pub routes: Vec<Spanned>,
+    /// The code of the routes, and of the functions they share, which is
+    /// theirs, whatever function its lines are in.
+    parts: Vec<Part>,
     pub types: Vec<Spanned>,
     /// The lines of the namespaces that are tests', as `mod tests`, and
     /// of what is marked as tests'.
@@ -52,6 +59,14 @@ pub(super) struct Doc<'a> {
     /// The line of its first definition of a thing, before which every
     /// reference is taken for an import.
     pub first_definition: Option<usize>,
+}
+
+impl Doc<'_> {
+    /// Whether `id` is a route it registers, which has its own part of the
+    /// function it is in, not lines.
+    fn is_route(&self, id: SymbolId) -> bool {
+        self.routes.iter().any(|route| route.symbol == id)
+    }
 }
 
 /// An occurrence that reads.
@@ -69,6 +84,13 @@ pub(super) struct Spanned {
     pub start: usize,
     pub end: usize,
     pub symbol: SymbolId,
+}
+
+/// A part of a file whose code its lines alone do not tell whose it is.
+struct Part {
+    code: Span,
+    /// Whose it is, none being the code of the file's own.
+    owners: Vec<Option<SymbolId>>,
 }
 
 pub(super) struct Sym<'a> {
@@ -230,11 +252,16 @@ fn naming_targets<'s>(symbols: &'s [Sym<'_>]) -> HashSet<(&'s str, &'s str, &'s 
 }
 
 impl<'a> Code<'a> {
-    pub fn read(index: &'a Index) -> Self {
-        let mut documents: Vec<&Document> = index.documents.iter().collect();
+    /// The code `index` has, with the routes each of its documents
+    /// registers, of `registered`, in the order of the documents: each a
+    /// function defined where it is registered, and named there, so that
+    /// what registers it calls it.
+    pub fn read(index: &'a Index, registered: &'a [Registered]) -> Self {
+        let mut documents: Vec<(&Document, &Registered)> =
+            index.documents.iter().zip(registered).collect();
         // By path, and two of one path by all they hold, so that the order
         // the indexer wrote them in makes no difference.
-        documents.sort_by(|a, b| {
+        documents.sort_by(|(a, _), (b, _)| {
             a.relative_path
                 .cmp(&b.relative_path)
                 .then_with(|| a.encode_to_vec().cmp(&b.encode_to_vec()))
@@ -244,23 +271,24 @@ impl<'a> Code<'a> {
             symbols: Vec::new(),
             ids: HashMap::new(),
         };
-        for document in &documents {
-            for information in &document.symbols {
+        for (document, registered) in &documents {
+            let routes = registered.routes.iter().map(|route| &route.information);
+            for information in document.symbols.iter().chain(routes) {
                 let id = code.intern(&information.symbol);
                 code.symbols[id].info.get_or_insert(information);
             }
         }
         // What a type implements may be named nowhere else, as an
         // interface of Go's a type satisfies.
-        for document in &documents {
+        for (document, _) in &documents {
             for information in &document.symbols {
                 for relationship in &information.relationships {
                     code.intern(&relationship.symbol);
                 }
             }
         }
-        for document in &documents {
-            let occurrences = document
+        for (document, registered) in &documents {
+            let mut occurrences: Vec<Occ> = document
                 .occurrences
                 .iter()
                 .filter_map(|occurrence| {
@@ -273,6 +301,21 @@ impl<'a> Code<'a> {
                     })
                 })
                 .collect();
+            let mut routes = Vec::new();
+            for route in &registered.routes {
+                let symbol = code.intern(&route.symbol);
+                routes.push(Spanned {
+                    start: route.registered.start_line,
+                    end: route.code.end_line,
+                    symbol,
+                });
+                occurrences.extend([role::DEFINITION, 0].map(|roles| Occ {
+                    symbol: Some(symbol),
+                    span: route.registered,
+                    enclosing: None,
+                    roles,
+                }));
+            }
             code.documents.push(Doc {
                 path: &document.relative_path,
                 lines: lines(document),
@@ -282,6 +325,8 @@ impl<'a> Code<'a> {
                 encoding: document.encoding(),
                 occurrences,
                 functions: Vec::new(),
+                routes,
+                parts: Vec::new(),
                 types: Vec::new(),
                 tests: Vec::new(),
                 module: String::new(),
@@ -292,12 +337,37 @@ impl<'a> Code<'a> {
         code.know_indexers(&documents);
         code.know_function_values();
         code.span_documents();
+        code.part_documents(&documents);
         code
+    }
+
+    /// Tells in each document whose the code of its routes is, and of the
+    /// functions they share.
+    fn part_documents(&mut self, documents: &[(&Document, &Registered)]) {
+        for (at, (_, registered)) in documents.iter().enumerate() {
+            let document = &self.documents[at];
+            let route = |route: usize| Some(document.routes[route].symbol);
+            let routes = registered.routes.iter().enumerate();
+            let routes = routes.map(|(at, registered)| Part {
+                code: registered.code,
+                owners: vec![route(at)],
+            });
+            let shared = registered.shared.iter().map(|shared| {
+                let around = || self.inner(&document.functions, shared.code.start_line);
+                let routes = shared.routes.iter().map(|&at| route(at));
+                Part {
+                    code: shared.code,
+                    owners: routes.chain(shared.around.then(around)).collect(),
+                }
+            });
+            let parts = routes.chain(shared).collect();
+            self.documents[at].parts = parts;
+        }
     }
 
     /// Finds each document's language, and whether the indexer that wrote
     /// it, by the scheme of its symbols, marks writes and imports.
-    fn know_indexers(&mut self, documents: &[&Document]) {
+    fn know_indexers(&mut self, documents: &[(&Document, &Registered)]) {
         let schemes: Vec<Option<&str>> = self
             .documents
             .iter()
@@ -319,7 +389,9 @@ impl<'a> Code<'a> {
         let known: Vec<(Option<Language>, i32)> = documents
             .iter()
             .zip(&schemes)
-            .map(|(document, &scheme)| (Language::of(&document.language, scheme), roles[&scheme]))
+            .map(|((document, _), &scheme)| {
+                (Language::of(&document.language, scheme), roles[&scheme])
+            })
             .collect();
         for (document, (language, roles)) in self.documents.iter_mut().zip(known) {
             document.language = language;
@@ -446,6 +518,7 @@ impl<'a> Code<'a> {
             let marks: Vec<usize> = definitions
                 .iter()
                 .filter(|&&(_, id, _)| self.symbols[id].function_like() || self.symbols[id].is_type)
+                .filter(|&&(_, id, _)| !document.is_route(id))
                 .map(|&(line, _, _)| line)
                 .collect();
             let last_line = if document.lines.is_empty() {
@@ -489,7 +562,7 @@ impl<'a> Code<'a> {
                 if enclosing.is_some() && last == Some(Suffix::Namespace) && sym.in_tests {
                     tests.push((start, end));
                 }
-                if sym.function_like() {
+                if sym.function_like() && !document.is_route(id) {
                     functions.push(spanned);
                     told.extend(enclosing.map(|_| spanned));
                 } else if sym.is_type {
@@ -550,6 +623,26 @@ impl<'a> Code<'a> {
         };
         functions.retain(|spanned| of_a_type(spanned) || !inside(spanned));
         functions
+    }
+
+    /// Whose code the place `at` of `document` is: a route's, where it is
+    /// in what the route is given; in a function that routes reach and
+    /// that is inside another, each of those routes', and that other's
+    /// too, where that reaches it itself; or else the function's whose
+    /// lines it is in. None, once, where it is no function's.
+    pub fn owners(
+        &self,
+        document: usize,
+        at: &Span,
+    ) -> impl Iterator<Item = Option<SymbolId>> + use<'_, 'a> {
+        let document = &self.documents[document];
+        let part = innermost(document.parts.iter().map(|part| &part.code), at);
+        let part = part.map(|part| &document.parts[part].owners);
+        let line = at.start_line;
+        let by_line = part
+            .is_none()
+            .then(|| self.inner(&document.functions, line));
+        part.into_iter().flatten().copied().chain(by_line)
     }
 
     /// The innermost of `spans` around `line`: the shortest, then the

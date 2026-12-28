@@ -1509,11 +1509,17 @@ async fn a_type_of_a_library_opens_through_a_box_that_holds_it() {
 /// The shop driven, whose cart has beside its type the function `pay`, of
 /// no type, that `Cart` is named in, and which the buyer reaches.
 fn with_a_function() -> Told {
-    let pay = "shop::pay";
+    with_one("pay", "function")
+}
+
+/// The same, the function being named `name` and its card saying that it is
+/// `what`.
+fn with_one(name: &str, what: &str) -> Told {
+    let pay = format!("shop::{name}");
     let mut map = std::sync::Arc::unwrap_or_clone(driven().map.unwrap());
     let function = Function {
-        key: pay.to_owned(),
-        name: "pay".to_owned(),
+        key: pay.clone(),
+        name: name.to_owned(),
         implements: None,
         sig: "pub fn pay(cart: &Cart)".to_owned(),
         file: "src/lib.rs".to_owned(),
@@ -1527,21 +1533,21 @@ fn with_a_function() -> Told {
         owner: "cart".to_owned(),
         function,
     };
-    map.functions.insert(pay.to_owned(), free);
+    map.functions.insert(pay.clone(), free);
     let node = Node {
-        name: "pay".to_owned(),
+        name: name.to_owned(),
         icon: None,
         kind: NodeKind::Function,
         place: None,
-        code: Some("function".to_owned()),
+        code: Some(what.to_owned()),
         owns: Vec::new(),
     };
-    map.nodes.insert(pay.to_owned(), node);
+    map.nodes.insert(pay.clone(), node);
     let buyers = &mut map.slices[0];
     buyers.functions = 1;
     for levels in [&mut map.levels, &mut buyers.levels] {
         let cart = levels.get_mut("cart").unwrap();
-        cart.parts.insert(pay.to_owned(), [400, 56]);
+        cart.parts.insert(pay.clone(), [400, 56]);
     }
     told_as(map, &[])
 }
@@ -1578,4 +1584,27 @@ async fn a_function_of_no_type_is_told_and_opened_as_a_type_is() {
         ),
         "{answered}"
     );
+}
+
+#[tokio::test]
+async fn a_route_is_told_as_one_and_opened_by_its_id_whatever_its_path_is_written_with() {
+    for name in [
+        "GET /brands",
+        "GET|POST /brands/:id{[0-9]+}/*",
+        "ALL ${base}/v1.0/a::b",
+    ] {
+        let id = format!("shop::{name}");
+        let (answered, asked) = shown(json!({ "at": [id] }), with_one(name, "route")).await;
+        assert_eq!(
+            opened_at(&asked).unwrap().1,
+            ["buyer", "shop", "cart", id.as_str()]
+        );
+        let answered = answered.unwrap();
+        for told in [
+            format!("\n`{id}` route {name}: used in 0 places; Pays for the cart."),
+            format!("\nChosen: The route `{id}`: pub fn pay(cart: &Cart), at src/lib.rs:40; "),
+        ] {
+            assert!(answered.contains(&told), "{answered}");
+        }
+    }
 }

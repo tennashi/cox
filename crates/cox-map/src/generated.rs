@@ -18,7 +18,8 @@
 //! as `cox/daemon/chat/Chat`; a field is its type's id, `.` and its
 //! name; a function is its type's id, `::` and its name, as
 //! `cox/daemon/chat/Chat::attach`, and a function of no type its module's,
-//! as `cox/daemon/chat::spawn`.
+//! as `cox/daemon/chat::spawn`, as is a route a program registers, as
+//! `shop/src/main.ts::GET /brands`.
 
 pub mod found;
 
@@ -129,13 +130,14 @@ impl Type {
 }
 
 impl FreeFunction {
-    fn head(&self) -> Head<'_> {
+    /// It as the map draws it, `kind` being what its card says it is.
+    fn head<'m>(&'m self, kind: &'m str) -> Head<'m> {
         Head {
             id: &self.function.key,
             name: &self.function.name,
             module: &self.module,
             owner: &self.owner,
-            kind: FUNCTION,
+            kind,
             file: &self.function.file,
             line: self.function.line,
         }
@@ -209,7 +211,7 @@ impl Generated {
             functions: self
                 .functions
                 .iter()
-                .map(|(id, free)| (id.as_str(), free.head()))
+                .map(|(id, free)| (id.as_str(), free.head(self.function_kind(id))))
                 .collect(),
             drift: &self.drift,
             grain: &self.grain,
@@ -223,6 +225,15 @@ impl Generated {
     pub fn card(&self, id: &str) -> Option<Card<'_>> {
         let free = || self.functions.get(id).map(Card::Function);
         self.types.get(id).map(Card::Type).or_else(free)
+    }
+
+    /// What the function `key` is, as its card says it: a `function`, or a
+    /// `route` the program registers. One of a type is on no card, and is
+    /// a function.
+    #[must_use]
+    pub fn function_kind(&self, key: &str) -> &str {
+        let code = self.nodes.get(key).and_then(|node| node.code.as_deref());
+        code.unwrap_or(FUNCTION)
     }
 
     /// The detail of the type or the function `id`, if the map has it.
@@ -304,7 +315,8 @@ pub struct Node {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
     /// What it is to the code, drawn under its name: for a type, what
-    /// kind of type, as `struct`, and for a function, `function`.
+    /// kind of type, as `struct`, and for a function, `function`, or
+    /// `route` for an HTTP route.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
     /// The folders and files it owns, told where it is chosen or
@@ -343,6 +355,8 @@ impl NodeKind {
 
 /// What a function's card says it is, as a type's says `struct`.
 pub(crate) const FUNCTION: &str = "function";
+/// The same of a route a program registers, as `GET /brands`.
+pub(crate) const ROUTE: &str = "route";
 
 /// The top level: the project in the middle, and what is around it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

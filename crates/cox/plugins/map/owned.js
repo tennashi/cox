@@ -10,6 +10,10 @@
 /// Whether a node of `kind` is a function of no type.
 export const isFunction = (kind) => kind === "function";
 
+/// Whether the node `p` is a function that is a route: what a request for
+/// a method and a path runs, by which it is named.
+export const isRoute = (p) => isFunction(p.kind) && p.code === "route";
+
 /// Whether a node of `kind` is of the code a box owns, not a box or
 /// around one.
 export const ofCode = (kind) => kind === "type" || isFunction(kind);

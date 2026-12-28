@@ -130,7 +130,8 @@ pub(super) fn tool() -> Value {
         "description": "Shows the human a map of the project on a tab of the stage beside \
             the conversation: its parts as boxes, from the few things it is among at the top, \
             through what is inside each, down to the types of the code each box owns, with \
-            their fields and functions, and the functions of no type beside them, where each \
+            their fields and functions, and the functions of no type beside them, each HTTP route \
+            registered with Hono by itself, as `GET /brands`, where each \
             is used and what each calls, and what changed since the last commit on the boxes it falls in. The map is the C4 map a \
             repository of the project declares: its components, interfaces and states in \
             `.ael/`, and what each is in C4's words in `.cox/` beside it; Cox reads the types \
@@ -179,7 +180,8 @@ pub(super) fn tool() -> Value {
                         \"server\"], and last, if you will, a type to choose, as \
                         \"app/server/Server\", or a function, of one, as \
                         \"app/server/Server::run\", or of none, by its module, as \
-                        \"app/server::serve\", whose detail the page shows. The last \
+                        \"app/server::serve\", or a route, as \
+                        \"app/server::GET /brands\", whose detail the page shows. The last \
                         alone will do: the boxes above it open for it. A box that opens is \
                         opened, one that does not is chosen. The top when empty or not \
                         given.",
@@ -896,7 +898,7 @@ fn level_told(
             text.push_str(&node_line(map, view, changed, id, way));
             continue;
         };
-        text.push_str(&card_line(card));
+        text.push_str(&card_line(map, card));
         if ends(id) {
             text.push_str("; another driver starts here, and the slice goes no further");
         }
@@ -906,8 +908,9 @@ fn level_told(
     text
 }
 
-/// A type or a function, on a line of its own, as its card is told.
-fn card_line(card: Card<'_>) -> String {
+/// A type or a function of `map`, on a line of its own, as its card is
+/// told.
+fn card_line(map: &Generated, card: Card<'_>) -> String {
     let (mut line, doc) = match card {
         Card::Type(ty) => {
             let fields = counted(ty.fields.len(), "field");
@@ -922,7 +925,8 @@ fn card_line(card: Card<'_>) -> String {
             let Function { key, name, doc, .. } = &free.function;
             let used = free.function.uses.iter().filter(|used| !used.test);
             let used = counted(used.count(), "place");
-            (format!("\n`{key}` function {name}: used in {used}"), doc)
+            let kind = map.function_kind(key);
+            (format!("\n`{key}` {kind} {name}: used in {used}"), doc)
         }
     };
     if !doc.is_empty() {
@@ -1349,8 +1353,12 @@ fn type_told(ty: &Type) -> String {
 /// from, what it calls, and the fields it uses.
 fn function_told(map: &Generated, function: &Function) -> String {
     let mut text = format!(
-        "The function `{}`: {}, at {}:{}",
-        function.key, function.sig, function.file, function.line
+        "The {} `{}`: {}, at {}:{}",
+        map.function_kind(&function.key),
+        function.key,
+        function.sig,
+        function.file,
+        function.line
     );
     if !function.doc.is_empty() {
         let _ = write!(text, "; {}", function.doc);

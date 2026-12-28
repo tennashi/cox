@@ -1,0 +1,28 @@
+import { type Context, Hono as Server, type MiddlewareHandler } from "hono";
+import { ITEMS } from "./paths";
+import { add, allowed, list, remove } from "./store";
+
+const BASE = "/api";
+const guard: MiddlewareHandler = async (_c, next) => { if (allowed()) await next(); };
+const named = (c: Context) => c.json(list());
+
+export const app = new Server().basePath(BASE)
+  .get("/", (c) => c.json(list()))
+  .post(ITEMS, guard, async (c) => c.json(add(1)))
+  .get(`${ITEMS}/:id`, named).delete(`${ITEMS}/:id`, (c) => c.json(remove(1)));
+
+const cache = new Map<string, () => number>();
+cache.get("/not-a-route");
+export const client = { get: (_url: string, done: () => void) => done() };
+client.get("/url", () => { list(); });
+
+export function routes(app: Server) {
+  const held = () => list();
+  const twice = () => { held(); return add(2); };
+  app.get("/a", (c) => c.json(held())).get("/b", (c) => c.json(twice()));
+  app.on(["PUT", "DELETE"], "/lock", (c) => c.json(remove(1)));
+  app.use("*", async (c, next) => { c.get("user" as never); await next(); });
+  const v2 = app.basePath("/v2");
+  v2.all("/any/*", (c) => c.text("x"));
+}
+export default app;

@@ -12,6 +12,8 @@
 
 pub mod symbol;
 
+use std::cmp::Reverse;
+
 use prost::Message;
 
 /// What an indexer wrote: the files of the project it indexed, each with
@@ -248,6 +250,35 @@ impl Span {
             _ => None,
         }
     }
+
+    /// From one place to another, each a line and a character.
+    pub(crate) fn between(start: (usize, usize), end: (usize, usize)) -> Self {
+        Self {
+            start_line: start.0,
+            start_character: start.1,
+            end_line: end.0,
+            end_character: end.1,
+            one_line: start.0 == end.0,
+        }
+    }
+
+    fn start(&self) -> (usize, usize) {
+        (self.start_line, self.start_character)
+    }
+
+    fn end(&self) -> (usize, usize) {
+        (self.end_line, self.end_character)
+    }
+}
+
+/// The innermost of `spans`, each inside another or apart from it, around
+/// where `at` starts: by its place among them.
+pub(crate) fn innermost<'s>(spans: impl Iterator<Item = &'s Span>, at: &Span) -> Option<usize> {
+    spans
+        .enumerate()
+        .filter(|(_, span)| span.start() <= at.start() && at.start() < span.end())
+        .max_by_key(|(_, span)| (span.start(), Reverse(span.end())))
+        .map(|(place, _)| place)
 }
 
 impl Occurrence {
@@ -320,20 +351,35 @@ impl Encoding {
             if counted >= character {
                 return at;
             }
-            counted += match self {
-                Self::Utf8 => c.len_utf8(),
-                Self::Utf16 => c.len_utf16(),
-                Self::Utf32 => 1,
-            };
+            counted += self.length(c);
         }
         line.len()
+    }
+
+    /// The character of `line` that starts at its byte `byte`, as this
+    /// encoding counts them: what [`Self::byte`] is given for it.
+    pub(crate) fn character(self, line: &str, byte: usize) -> usize {
+        let before = line.char_indices().take_while(|&(at, _)| at < byte);
+        before.map(|(_, c)| self.length(c)).sum()
+    }
+
+    /// How many characters this encoding counts `c` as.
+    fn length(self, c: char) -> usize {
+        match self {
+            Self::Utf8 => c.len_utf8(),
+            Self::Utf16 => c.len_utf16(),
+            Self::Utf32 => 1,
+        }
     }
 }
 
 /// Indexes real indexers wrote, of a small file each, and the file:
 /// `scip-go --output=cart-go.scip`, scip-go 0.2.10, in a module
 /// `example.com/shop` of `cart.go`; and `rust-analyzer scip .`,
-/// rust-analyzer 1.99.1, in a crate `shop` of `src/lib.rs`.
+/// rust-analyzer 1.99.1, in a crate `shop` of `src/lib.rs`. And those of
+/// scip-typescript 0.6.2 of the three files of `src` of a server of Hono
+/// 4.11.1, one with Hono installed and one without, where none of its
+/// types resolved.
 #[cfg(test)]
 pub(crate) mod fixtures {
     pub(crate) const GO_INDEX: &[u8] = include_bytes!("scip/fixtures/cart-go.scip");
@@ -341,6 +387,13 @@ pub(crate) mod fixtures {
     pub(crate) const RUST_INDEX: &[u8] = include_bytes!("scip/fixtures/cart-rust.scip");
     pub(crate) const RUST_FILE: (&str, &str) =
         ("src/lib.rs", include_str!("scip/fixtures/cart-rust.txt"));
+    pub(crate) const HONO_INDEX: &[u8] = include_bytes!("scip/fixtures/shop-hono.scip");
+    pub(crate) const NO_HONO_INDEX: &[u8] = include_bytes!("scip/fixtures/shop-no-hono.scip");
+    pub(crate) const HONO_FILES: [(&str, &str); 3] = [
+        ("src/main.ts", include_str!("scip/fixtures/shop-main.txt")),
+        ("src/paths.ts", include_str!("scip/fixtures/shop-paths.txt")),
+        ("src/store.ts", include_str!("scip/fixtures/shop-store.txt")),
+    ];
 }
 
 #[cfg(test)]
@@ -502,5 +555,10 @@ mod tests {
         assert_eq!(Encoding::Utf16.byte(line, 7), 11);
         assert_eq!(Encoding::Utf32.byte(line, 7), 11);
         assert_eq!(Encoding::Utf32.byte(line, 99), line.len());
+        for encoding in [Encoding::Utf8, Encoding::Utf16, Encoding::Utf32] {
+            let character = encoding.character(line, 11);
+            assert_eq!(encoding.byte(line, character), 11, "{encoding:?}");
+        }
+        assert_eq!(Encoding::Utf16.character(line, 11), 7);
     }
 }
