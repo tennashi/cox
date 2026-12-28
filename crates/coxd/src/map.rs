@@ -91,6 +91,7 @@ pub const PAGE: &[(&str, &[u8])] = of_the_page![
     "dom.js",
     "drawer.js",
     "drift.js",
+    "found.js",
     "icons.js",
     "index.html",
     "map.css",

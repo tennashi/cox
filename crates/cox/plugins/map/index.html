@@ -68,6 +68,7 @@
     <link rel="modulepreload" href="./dom.js" />
     <link rel="modulepreload" href="./drawer.js" />
     <link rel="modulepreload" href="./drift.js" />
+    <link rel="modulepreload" href="./found.js" />
     <link rel="modulepreload" href="./icons.js" />
     <link rel="modulepreload" href="./over.js" />
     <link rel="modulepreload" href="./place.js" />
@@ -95,7 +96,8 @@
       <span class="grow"></span>
       <span class="stale" id="stale" hidden>Cox does not answer</span>
       <button id="stb" class="states-button" hidden></button>
-      <button id="dfb" class="drift-button" hidden></button>
+      <button id="grain-button" class="drift-button c-grain" hidden></button>
+      <button id="drift-button" class="drift-button c-drift" hidden></button>
     </header>
     <div id="drv" class="drivers" hidden></div>
     <div id="plc" class="places" hidden></div>
@@ -120,6 +122,7 @@
               <defs>
                 <marker id="h" viewBox="0 0 10 10" refX="8.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="var(--dim)" /></marker>
                 <marker id="hl" viewBox="0 0 10 10" refX="8.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="var(--accent)" /></marker>
+                <marker id="hd" viewBox="0 0 10 10" refX="8.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="var(--drift)" /></marker>
                 <marker id="ht" viewBox="0 0 10 10" refX="8.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="context-stroke" /></marker>
               </defs>
               <g id="w"></g>

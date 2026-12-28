@@ -1789,14 +1789,27 @@ with the component that keeps it, the components whose operations write
 it, and the drivers whose slices show each of those. Choosing a state
 lights the box it is kept in.
 
-What `ael check` finds wrong with the specification is the map's drift,
-for you and the agent to talk through, then fix the specification or
-change the code. The Map counts it on the box of the component each is
-of, and lists it behind **Drift** in the bar. The agent's `show_map`
-tool opens the Map at a box or a type, and answers what is there, with
-the drift. The conversation keeps a row for each map the agent showed,
-which opens it there again: on the stage, or on the phone, over the
-chat.
+The Map tells two things apart. Drift is where the specification and
+the code disagree: what `ael check` finds wrong with the specification,
+and where the indexes show the code laid out otherwise than the
+specification tells, as a module no box shows, or a dependency no line
+says. It is for you and the agent to talk through, then fix the
+specification or change the code. The code's grain is where they agree,
+and the code itself is flat or large: a level of more components than
+are read at a glance, or a component whose one module has more types
+than a box shows. That is no drift: the code is to change first, if you
+want it finer, and the specification with it.
+
+The Map counts each on the box of the component it is of, and a closed
+box counts what is inside it too. A box chosen lists what is found of
+it, each with its places in the code, by file and line. A dependency no
+line says is drawn as a dashed line. Both are listed in the bar, behind
+**Drift** and **Grain**.
+
+The agent's `show_map` tool opens the Map at a box or a type, and
+answers what is there, with the drift, and the code's grain apart from
+it. The conversation keeps a row for each map the agent showed, which
+opens it there again: on the stage, or on the phone, over the chat.
 
 For a repository whose components own files, `coxd` indexes the commit
 the repository has checked out, not what is not committed, by the files

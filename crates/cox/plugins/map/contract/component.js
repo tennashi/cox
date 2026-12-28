@@ -6,7 +6,8 @@
 
 import { canOpen, inBox, node, partsOf, placeOf, placesDrawn, stateOf, statesDrawn, tiesOf } from "../canvas.js";
 import { h } from "../dom.js";
-import { driftIn } from "../drift.js";
+import { foundIn, rowOf } from "../drift.js";
+import { CLASSES } from "../found.js";
 import { ICON } from "../icons.js";
 import { ownedBy } from "../owned.js";
 import { row as fold } from "../plain/folds.js";
@@ -168,6 +169,19 @@ function tied(target) {
   return [part("共有状態", held.length ? h("p.refs", held.map(aState)) : null), part("書き込み先", wrote.length ? h("p.refs", wrote.map(aState)) : null), part("接続", ties.length ? h("p.refs", ties.map(named)) : null)];
 }
 
+// What was found at the box `id` or inside it, class by class under what
+// the class is: each finding with what it tells, what settles it and its
+// places in the code, and over it the other boxes it is on, to go to.
+function found(id) {
+  const all = foundIn(id);
+  return CLASSES.map(({ id: of, label, says }) => {
+    const rows = all.filter((x) => x.class === of);
+    if (!rows.length) return null;
+    const on = (x) => x.nodes.filter((at) => at !== id).map(named);
+    return h(`section.part.finds.c-${of}`, h("h3", h("b", label), " ", h("small", `${rows.length} 件`)), h("p.fd-s", says), rows.map((x) => rowOf(x, on(x))));
+  });
+}
+
 function head(target, close) {
   const id = target.kind === "node" ? target.id : null;
   const name = id ? node(id).name : target.kind === "state" ? (stateOf(target.id)?.name ?? target.id) : (target.name ?? `${node(target.from).name} → ${node(target.to).name}`);
@@ -191,12 +205,13 @@ export function draw(target, x, all, { open, close }) {
   const summed = box && (x ? !partsAlone(x) : counted.length > 0 || !there.length);
   const mine = x && there.find((one) => one.x.name === x.name);
   const others = there.filter((one) => one !== mine);
-  const drift = target.kind === "node" ? driftIn(target.id) : 0;
+  const here = target.kind === "node" ? found(target.id) : null;
   const rest = box && x ? partsOf(box).filter((id) => !standing(x, aNode(id)).any) : [];
   return [
     head(target, close),
     h(
       "div.body",
+      x ? null : here,
       summed ? sums(x, counted, box) : null,
       mine && !box ? rested(x, mine.at) : null,
       mine ? of(mine) : x ? h("p.dim", "この契約には関わりません") : null,
@@ -204,7 +219,7 @@ export function draw(target, x, all, { open, close }) {
       rest.length ? fold(`rest-${keyOf(target)}`, [h("b", "この契約に関わらない構成要素"), h("small", `${rest.length} 件`)], h("p.refs", rest.map(named))) : null,
       others.length ? (x ? fold(`others-${keyOf(target)}`, [h("b", "ほかの契約"), h("small", `${others.length} 件`)], others.map(of)) : others.map(of)) : x ? null : h("p.dim", "契約なし"),
       target.kind === "node" && !x && !there.length ? part(box ? "構成要素" : "型", partsOf(target.id).length ? h("p.refs", partsOf(target.id).map(named)) : null) : null,
-      drift ? part("Drift", h("p.warnp", `${drift} 件`)) : null,
+      x ? here : null,
       tied(target),
     ),
   ];
