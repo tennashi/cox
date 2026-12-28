@@ -1,11 +1,12 @@
-//! The drift of small systems, told as `ael` would answer of them,
-//! against code laid out here as an index would tell it.
+//! The drift of small systems, and the grain of their code, told as
+//! `ael` would answer of them, against code laid out here as an index
+//! would tell it.
 
 use cox_editor::map::generate::{File, Reference, Structure};
-use cox_editor::map::generated::{Drift, DriftKind, Generated, Type};
+use cox_editor::map::generated::{Counted, Drift, DriftKind, Generated, Grain, GrainKind, Type};
 use serde_json::{Value, json};
 
-use super::{PARTS_MOST, TYPES_MOST, declared, drift};
+use super::{PARTS_MOST, TYPES_MOST, declared, found};
 use crate::map::ael::Shown;
 use crate::map::ael::read::Bundle;
 
@@ -21,21 +22,33 @@ fn component(id: &str, parent: Option<&str>, uses: &[&str], owns: &[&str]) -> Va
     json!({
         "entity": {
             "key": key(id),
-            "title": id,
+            "title": titled(id),
             "body": { "Component": { "parent": parent.map(key), "external": false, "uses": uses } },
         },
         "impl_binding": { "owns": owns },
     })
 }
 
-/// A system as it is said, and the code of its repository.
+/// The title of the component `id`: its id, but of the jobs, which have
+/// a title of their own.
+fn titled(id: &str) -> &str {
+    match id {
+        "jobs" => "Jobs",
+        id => id,
+    }
+}
+
+/// A system as it is said, and the code of its repository: its files,
+/// what they name, and its types, each with who owns it, its module and
+/// its file.
+
 #[derive(Default)]
 struct Said {
     components: Vec<Value>,
     inserted: Value,
     files: Vec<File>,
     references: Vec<Reference>,
-    types: Vec<(&'static str, &'static str)>,
+    types: Vec<(&'static str, &'static str, &'static str)>,
 }
 
 impl Said {
@@ -106,13 +119,13 @@ impl Said {
     }
 
     /// The drift of the map, but what the check of the specification
-    /// found.
-    fn drift(&self) -> Vec<Drift> {
+    /// found, and the grain of its code.
+    fn found(&self) -> (Vec<Drift>, Vec<Grain>) {
         let bundle = self.bundle();
         let files: Vec<String> = self.files.iter().map(|file| file.path.clone()).collect();
         let mut map: Generated =
             crate::map::ael::map::generated(&bundle, &files, &Shown::default());
-        for (at, (owner, module)) in self.types.iter().enumerate() {
+        for (at, (owner, module, file)) in self.types.iter().enumerate() {
             let id = format!("{module}/T{at}");
             let ty = Type {
                 id: id.clone(),
@@ -120,8 +133,8 @@ impl Said {
                 module: (*module).to_owned(),
                 owner: (*owner).to_owned(),
                 kind: "struct".to_owned(),
-                file: String::new(),
-                line: 1,
+                file: (*file).to_owned(),
+                line: at + 1,
                 doc: String::new(),
                 fields: Vec::new(),
                 functions: Vec::new(),
@@ -133,11 +146,24 @@ impl Said {
             files: self.files.clone(),
             references: self.references.clone(),
         };
-        drift(&bundle, &map, &structure)
+        found(&bundle, &map, &structure)
     }
 
+    fn drift(&self) -> Vec<Drift> {
+        self.found().0
+    }
+
+    fn grain(&self) -> Vec<Grain> {
+        self.found().1
+    }
+
+    /// The ids of all that is found, the drift first.
     fn ids(&self) -> Vec<String> {
-        self.drift().into_iter().map(|drift| drift.id).collect()
+        let (drift, grain) = self.found();
+        let drift = drift.into_iter().map(|drift| drift.id);
+        drift
+            .chain(grain.into_iter().map(|grain| grain.id))
+            .collect()
     }
 }
 
@@ -164,13 +190,23 @@ fn a_module_a_box_with_components_owns_itself_is_in_no_box() {
     let found = said.drift();
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].id, "unmapped-submodule:server");
-    assert_eq!(found[0].kind, DriftKind::UnmappedSubmodule);
+    let counted = |name: &str, count| Counted {
+        name: name.to_owned(),
+        count,
+    };
+    assert_eq!(
+        found[0].kind,
+        DriftKind::UnmappedSubmodule {
+            modules: vec![counted("server/clock", 1), counted("server/util", 2)],
+        }
+    );
     assert_eq!(found[0].nodes, ["server"]);
     let text = &found[0].text;
-    assert!(text.contains("2 modules"), "{text}");
-    assert!(
-        text.contains("`server/clock`, `server/util` (2 files)"),
-        "{text}"
+    assert_eq!(
+        text,
+        "`server` owns 2 modules itself that no component inside it owns, so its level shows \
+         them in no box: `server/clock`, `server/util` (2 files). Declare a component inside \
+         `server` for each, or have one that is there own it"
     );
     let at: Vec<&str> = found[0].at.iter().map(|at| at.file.as_str()).collect();
     assert_eq!(
@@ -196,8 +232,12 @@ fn a_package_no_component_inside_a_box_owns_code_of_is_in_no_box_whole() {
     let found = said.drift();
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].id, "unmapped-submodule:desk");
-    assert!(found[0].text.contains("1 module"), "{}", found[0].text);
-    assert!(found[0].text.contains("`gl`. A box"), "{}", found[0].text);
+    assert_eq!(
+        found[0].text,
+        "`desk` owns 1 module itself that no component inside it owns, so its level shows it \
+         in no box: `gl`. Declare a component inside `desk` for it, or have one that is \
+         there own it"
+    );
     let at: Vec<&str> = found[0].at.iter().map(|at| at.file.as_str()).collect();
     assert_eq!(at, ["crates/gl/src/draw.rs"]);
 }
@@ -226,7 +266,7 @@ fn an_entry_point_is_told_by_where_it_is_and_not_by_its_name_alone() {
     assert!(
         found[0]
             .text
-            .contains("2 modules itself, which none of them owns, so no box of its level shows it: `server/bin/server/cli`, `server/main`."),
+            .contains("shows them in no box: `server/bin/server/cli`, `server/main`."),
         "{}",
         found[0].text
     );
@@ -275,12 +315,25 @@ fn a_component_of_several_trees_of_modules_is_mixed() {
     let found = said.drift();
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].id, "mixed-modules:work");
-    assert_eq!(found[0].kind, DriftKind::MixedModules);
-    let text = &found[0].text;
-    assert!(text.contains("2 trees"), "{text}");
-    assert!(
-        text.contains("`server/clock`, `server/queue` (2 files)"),
-        "{text}"
+    let counted = |name: &str, count| Counted {
+        name: name.to_owned(),
+        count,
+    };
+    assert_eq!(
+        found[0].kind,
+        DriftKind::MixedModules {
+            trees: vec![counted("server/clock", 1), counted("server/queue", 2)],
+        }
+    );
+    assert_eq!(
+        found[0].text,
+        "`work` owns 2 module trees that are apart: `server/clock`, `server/queue` (2 files). \
+         Declare a component for each, or gather them under one module in the code"
+    );
+    let at: Vec<&str> = found[0].at.iter().map(|at| at.file.as_str()).collect();
+    assert_eq!(
+        at,
+        ["crates/server/src/clock.rs", "crates/server/src/queue.rs"]
     );
 }
 
@@ -306,7 +359,7 @@ fn a_root_beside_modules_others_own_modules_beside_is_no_tree_of_its_own() {
     assert!(
         found[0]
             .text
-            .contains("2 trees of modules that are apart: `desk/keys`, `desk/panes`."),
+            .contains("2 module trees that are apart: `desk/keys`, `desk/panes`."),
         "{}",
         found[0].text
     );
@@ -341,7 +394,7 @@ fn a_component_mixed_in_two_languages_is_told_once() {
     assert!(
         found[0]
             .text
-            .contains("4 trees of modules that are apart: `a`, `b`, `web/a`, `web/b`."),
+            .contains("4 module trees that are apart: `a`, `b`, `web/a`, `web/b`."),
         "{}",
         found[0].text
     );
@@ -412,7 +465,7 @@ fn a_component_of_several_packages_of_one_language_is_mixed() {
 }
 
 #[test]
-fn a_level_of_more_components_than_are_read_at_a_glance_is_crowded() {
+fn a_level_of_more_components_than_are_read_at_a_glance_is_grain_and_no_drift() {
     let mut said = Said::app();
     let ids: Vec<String> = (0..PARTS_MOST - 2).map(|at| format!("part_{at}")).collect();
     for id in &ids {
@@ -420,11 +473,50 @@ fn a_level_of_more_components_than_are_read_at_a_glance_is_crowded() {
     }
     assert_eq!(said.ids(), Vec::<String>::new(), "as many as are read");
     said.say("one_more", Some("server"), &[], &[]);
-    let found = said.drift();
+    let (drift, found) = said.found();
+    assert_eq!(drift, [], "`.ael/` shows the code as it is");
     assert_eq!(found.len(), 1, "{found:?}");
     assert_eq!(found[0].id, "crowded-level:server");
-    assert_eq!(found[0].kind, DriftKind::CrowdedLevel);
-    assert!(found[0].text.contains("opens on 16 components"));
+    assert_eq!(
+        found[0].kind,
+        GrainKind::CrowdedLevel {
+            parts: 16,
+            most: PARTS_MOST
+        }
+    );
+    assert_eq!(found[0].nodes, ["server"]);
+    assert_eq!(
+        found[0].text,
+        "`server` shows 16 components on one level, more than the 15 read at a glance. \
+         `.ael/` shows the code as it is: the modules right under it are flat. Gather some \
+         under a module of their own in the code, then declare that module as a component \
+         around theirs"
+    );
+    // The root and the entry point of the box, which the modules are
+    // right under.
+    let at: Vec<(&str, usize)> = (found[0].at.iter())
+        .map(|at| (at.file.as_str(), at.line))
+        .collect();
+    assert_eq!(
+        at,
+        [
+            ("crates/server/src/lib.rs", 1),
+            ("crates/server/src/main.rs", 1)
+        ]
+    );
+}
+
+#[test]
+fn a_crowded_level_of_a_box_that_owns_no_code_itself_has_no_place() {
+    let mut said = Said::app();
+    said.say("desk", Some("app"), &[], &[]);
+    for at in 0..=PARTS_MOST {
+        said.say(&format!("pane_{at}"), Some("desk"), &[], &[]);
+    }
+    let found = said.grain();
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].id, "crowded-level:desk");
+    assert_eq!(found[0].at, []);
 }
 
 #[test]
@@ -443,28 +535,82 @@ fn a_library_counts_in_the_level_of_each_box_that_holds_it() {
     said.components.remove(1);
     said.say("server", Some("app"), &[], &["crates/server/**"]);
     assert_eq!(said.ids(), ["crowded-level:server"]);
-    assert!(said.drift()[0].text.contains("opens on 17 components"));
+    assert!(said.grain()[0].text.contains("shows 17 components"));
+}
+
+const RUN: &str = "crates/server/src/jobs/run.rs";
+const RETRY: &str = "crates/server/src/jobs/run/retry.rs";
+
+#[test]
+fn a_leaf_of_more_types_than_are_read_all_in_one_module_is_grain_and_no_drift() {
+    let mut said = Said::app();
+    said.types = vec![("jobs", "server/jobs/run", RUN); TYPES_MOST];
+    // A box with components inside it opens on those, not on its types.
+    let own = ("server", "server", "crates/server/src/lib.rs");
+    said.types.extend(vec![own; TYPES_MOST + 5]);
+    assert_eq!(said.ids(), Vec::<String>::new());
+    // One module in two files, as where a file is no module.
+    said.types.extend([("jobs", "server/jobs/run", RETRY); 3]);
+    let (drift, found) = said.found();
+    assert_eq!(drift, [], "there is nothing for `.ael/` to follow");
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!(found[0].id, "large-module:jobs");
+    assert_eq!(
+        found[0].kind,
+        GrainKind::LargeModule {
+            types: 28,
+            most: TYPES_MOST,
+            module: "server/jobs/run".to_owned(),
+        }
+    );
+    assert_eq!(found[0].nodes, ["jobs"]);
+    assert_eq!(
+        found[0].text,
+        "Jobs (`jobs`) has 28 types in one module, `server/jobs/run`, more than the 25 a box \
+         shows at a glance. `.ael/` shows the code as it is: the module is large. Split it \
+         into submodules in the code, then declare a component for each"
+    );
+    // The file with most of the types first, each at its first type.
+    let at: Vec<(&str, usize)> = (found[0].at.iter())
+        .map(|at| (at.file.as_str(), at.line))
+        .collect();
+    assert_eq!(at, [(RUN, 1), (RETRY, 2 * TYPES_MOST + 6)]);
 }
 
 #[test]
-fn a_component_with_none_inside_it_of_more_types_than_are_read_is_large() {
+fn a_leaf_of_more_types_than_are_read_over_several_modules_is_unsplit() {
     let mut said = Said::app();
-    said.types = vec![("jobs", "server/jobs/run"); TYPES_MOST];
-    // A box with components inside it opens on those, not on its types.
+    said.types = vec![("jobs", "server/jobs", "crates/server/src/jobs/mod.rs"); 3];
     said.types
-        .extend(vec![("server", "server"); TYPES_MOST + 5]);
-    assert_eq!(said.ids(), Vec::<String>::new());
-    said.types.extend([("jobs", "server/jobs"); 3]);
-    let found = said.drift();
+        .extend(vec![("jobs", "server/jobs/run", RUN); TYPES_MOST]);
+    let (found, grain) = said.found();
+    assert_eq!(grain, [], "the code is split, and `.ael/` does not follow");
     assert_eq!(found.len(), 1, "{found:?}");
-    assert_eq!(found[0].id, "large-leaf:jobs");
-    assert_eq!(found[0].kind, DriftKind::LargeLeaf);
-    let text = &found[0].text;
-    assert!(text.contains("opens on 28 types"), "{text}");
-    assert!(
-        text.contains("`server/jobs/run` (25), `server/jobs` (3)"),
-        "{text}"
+    assert_eq!(found[0].id, "unsplit-submodules:jobs");
+    let counted = |name: &str, count| Counted {
+        name: name.to_owned(),
+        count,
+    };
+    assert_eq!(
+        found[0].kind,
+        DriftKind::UnsplitSubmodules {
+            types: 28,
+            most: TYPES_MOST,
+            modules: vec![counted("server/jobs/run", 25), counted("server/jobs", 3)],
+        }
     );
+    assert_eq!(found[0].nodes, ["jobs"]);
+    assert_eq!(
+        found[0].text,
+        "Jobs (`jobs`) has 28 types over 2 modules, more than the 25 a box shows at a \
+         glance, and no components inside it: `server/jobs/run` (25), `server/jobs` (3). \
+         Declare a component inside `jobs` for each module"
+    );
+    // Each module at its first type, the module with most first.
+    let at: Vec<(&str, usize)> = (found[0].at.iter())
+        .map(|at| (at.file.as_str(), at.line))
+        .collect();
+    assert_eq!(at, [(RUN, 4), ("crates/server/src/jobs/mod.rs", 1)]);
 }
 
 #[test]
@@ -490,11 +636,23 @@ fn code_that_names_the_code_of_a_component_no_line_is_said_to_is_a_dependency() 
             "undeclared-dependency:site->jobs"
         ]
     );
-    assert_eq!(found[0].kind, DriftKind::UndeclaredDependency);
+    assert_eq!(
+        found[0].kind,
+        DriftKind::UndeclaredDependency {
+            from: "jobs".to_owned(),
+            to: "api".to_owned(),
+            times: 4,
+            files: 1,
+            first: "Queue".to_owned(),
+        }
+    );
     assert_eq!(found[0].nodes, ["jobs", "api"]);
-    let text = &found[0].text;
-    assert!(text.contains("4 times in 1 file, first `Queue`"), "{text}");
-    assert!(text.contains("Say `uses` of `api` in `jobs`"), "{text}");
+    assert_eq!(
+        found[0].text,
+        "the code of Jobs (`jobs`) uses the code of `api`, 4 times in 1 file, first `Queue`, \
+         and `.ael/` has no line from `jobs` to `api`. Add `uses` of `api` to `jobs`, or take \
+         the dependency out of the code"
+    );
     let site = &found[0].at[0];
     assert_eq!(
         (site.file.as_str(), site.line, site.within.as_str()),
@@ -587,4 +745,34 @@ fn a_line_said_to_the_box_a_component_is_inside_of_is_none_to_the_others_there()
     said.say("jobs", Some("server"), &["server"], &jobs);
     assert_eq!(said.ids(), ["undeclared-dependency:jobs->api"]);
     assert_eq!(declared(&said.bundle()), [("api", "jobs")]);
+}
+
+#[test]
+fn a_shell_is_told_the_drift_and_the_grain_each_under_its_head() {
+    let mut said = Said::app();
+    said.rust("site/src/lib.rs", "site");
+    said.names("site/src/lib.rs", "crates/server/src/jobs/mod.rs");
+    said.types = vec![("jobs", "server/jobs/run", RUN); TYPES_MOST + 1];
+    let (drift, grain) = said.found();
+    assert_eq!(
+        super::shell::told(&drift, &grain),
+        "Drift: 1\n\
+         undeclared-dependency: 1\n\
+         \n\
+         undeclared-dependency:site->jobs\n  \
+         the code of `site` uses the code of Jobs (`jobs`), 2 times in 1 file, first `Queue`, \
+         and `.ael/` has no line from `site` to `jobs`. Add `uses` of `jobs` to `site`, or \
+         take the dependency out of the code\n  \
+         site/src/lib.rs:7 run\n\
+         \n\
+         Code grain: 1\n\
+         large-module: 1\n\
+         \n\
+         large-module:jobs\n  \
+         Jobs (`jobs`) has 26 types in one module, `server/jobs/run`, more than the 25 a box \
+         shows at a glance. `.ael/` shows the code as it is: the module is large. Split it \
+         into submodules in the code, then declare a component for each\n  \
+         crates/server/src/jobs/run.rs:1"
+    );
+    assert_eq!(super::shell::told(&[], &[]), "Drift: 0\n\nCode grain: 0");
 }

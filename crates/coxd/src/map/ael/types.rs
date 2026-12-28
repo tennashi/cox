@@ -8,7 +8,9 @@
 //! box that owns code opens on, and each driver's slice, which the lines
 //! alone give while there is no index, with its levels of components
 //! placed as the map's are, of those it shows. The rest of the map stays
-//! as `.ael/` tells it, its drift too.
+//! as `.ael/` tells it, its drift too, which what the indexes show of
+//! how the code is laid out follows, beside the code's grain (see
+//! [`super::structure`]).
 //!
 //! A library, which sits in the level of each box that holds it, and a
 //! box inside one open on a level under each holder: of boxes as the
@@ -97,8 +99,9 @@ pub(crate) fn typed(
     for slice in &mut typed.slices {
         bundle.place(slice);
     }
-    let laid = super::structure::drift(bundle, &typed, &structure);
-    typed.drift.extend(laid);
+    let (drift, grain) = super::structure::found(bundle, &typed, &structure);
+    typed.drift.extend(drift);
+    typed.grain = grain;
     Ok(typed)
 }
 

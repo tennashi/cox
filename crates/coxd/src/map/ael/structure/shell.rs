@@ -1,12 +1,13 @@
-//! The drift of a map told from a shell, with no running Cox: what the
-//! Map tab's Drift lists of a specification, a checkout and the indexes
-//! of its code.
+//! The drift of a map, and the grain of its code, told apart from a
+//! shell, with no running Cox: what the Map tab's Drift and Grain list
+//! of a specification, a checkout and the indexes of its code.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::io::Read as _;
 use std::path::Path;
 
+use cox_editor::map::generated::{Drift, Finding, Grain};
 use cox_editor::scip::Index;
 use prost::Message as _;
 
@@ -15,7 +16,9 @@ use crate::map::ael::{Shown, Workspace, map, types};
 const USAGE: &str = "usage: map_drift beside <checkout> <index>... | \
                      apart <project> <repository> <checkout> <index>...";
 
-/// The drift of the map of a checkout, as `arguments` say: `beside
+/// The drift of the map of a checkout, then the grain of its code, each
+/// under its head with how many there are of each kind, as `arguments`
+/// say: `beside
 /// <checkout> <index>...` where the checkout keeps its own `.ael/`, or
 /// `apart <project> <repository> <checkout> <index>...` where the
 /// project keeps it, in `ael/<repository>`. Each index is a SCIP index
@@ -49,23 +52,39 @@ pub fn in_shell(arguments: &[String]) -> Result<String, String> {
         documents.extend(index_at(Path::new(index))?.documents);
     }
     let typed = types::typed(bundle, &declared, &files, "", &Index { documents })?;
-    let mut kinds: BTreeMap<String, usize> = BTreeMap::new();
+    Ok(told(&typed.drift, &typed.grain))
+}
+
+/// `drift`, then `grain`, each under its head.
+pub(super) fn told(drift: &[Drift], grain: &[Grain]) -> String {
+    format!(
+        "{}\n\n{}",
+        section("Drift", drift),
+        section("Code grain", grain)
+    )
+}
+
+/// `found` under `head`, with how many there are: how many of each
+/// kind, as their ids start, then each with its text and its places.
+fn section<K>(head: &str, found: &[Finding<K>]) -> String {
+    let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
     let mut told = String::new();
-    for drift in &typed.drift {
-        let kind = serde_json::to_value(drift.kind).map_err(|error| error.to_string())?;
-        *kinds
-            .entry(kind.as_str().unwrap_or_default().to_owned())
-            .or_default() += 1;
-        let _ = write!(told, "\n\n{}\n  {}", drift.id, drift.text);
-        for site in &drift.at {
-            let _ = write!(told, "\n  {}:{} {}", site.file, site.line, site.within);
+    for found in found {
+        let kind = found.id.split(':').next().unwrap_or_default();
+        *kinds.entry(kind).or_default() += 1;
+        let _ = write!(told, "\n\n{}\n  {}", found.id, found.text);
+        for site in &found.at {
+            let _ = write!(told, "\n  {}:{}", site.file, site.line);
+            if !site.within.is_empty() {
+                let _ = write!(told, " {}", site.within);
+            }
         }
     }
-    let kinds: Vec<String> = kinds
-        .iter()
-        .map(|(kind, count)| format!("{kind}: {count}"))
-        .collect();
-    Ok(format!("{}{told}", kinds.join("\n")))
+    let mut text = format!("{head}: {}", found.len());
+    for (kind, count) in kinds {
+        let _ = write!(text, "\n{kind}: {count}");
+    }
+    text + &told
 }
 
 /// The index kept in `file`.

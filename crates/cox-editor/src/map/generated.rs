@@ -1,9 +1,10 @@
 //! A map as generated: its nodes and levels, with what the code's index
 //! says below the boxes that own code (see [`super::generate`]), and
-//! what was found wrong in what tells the map. It is all a page needs to
-//! draw the map. A page is told it in parts: its [`Outline`] first, which
-//! the map is drawn from, then the [`Detail`] of each type the human
-//! chooses.
+//! what was found of it: its drift, where what tells the map and the
+//! code disagree, and the code's grain, where they agree and the code
+//! itself is flat or large. It is all a page needs to draw the map. A
+//! page is told it in parts: its [`Outline`] first, which the map is
+//! drawn from, then the [`Detail`] of each type the human chooses.
 //!
 //! Where the boxes run, and what they share, comes with it: each node's
 //! place, each line's effect, and for each state a [`State`], with who
@@ -44,8 +45,10 @@ pub struct Generated {
     pub shared: BTreeMap<String, BTreeMap<String, Level>>,
     /// The types of the boxes that open, by id.
     pub types: BTreeMap<String, Type>,
-    /// What was found wrong in what tells the map.
+    /// Where what tells the map and the code disagree.
     pub drift: Vec<Drift>,
+    /// Where they agree, and the code itself is flat or large.
+    pub grain: Vec<Grain>,
     /// The box that owns each file of the code, by its path from the
     /// project's folder, of the files some box owns: for what changed in
     /// a file to fall on its box. It stays with whoever drew the map, not
@@ -78,6 +81,7 @@ pub struct Outline<'m> {
     shared: &'m BTreeMap<String, BTreeMap<String, Level>>,
     types: BTreeMap<&'m str, Head<'m>>,
     drift: &'m [Drift],
+    grain: &'m [Grain],
     #[serde(skip_serializing_if = "<[Slice]>::is_empty")]
     slices: &'m [Slice],
     #[serde(skip_serializing_if = "<[State]>::is_empty")]
@@ -138,6 +142,7 @@ impl Generated {
                 .map(|(id, ty)| (id.as_str(), ty.head()))
                 .collect(),
             drift: &self.drift,
+            grain: &self.grain,
             slices: &self.slices,
             states: &self.states,
         }
@@ -518,13 +523,16 @@ pub struct Write {
     pub key: Option<String>,
 }
 
-/// Something found wrong in what tells the map, to talk through.
+/// Something found of the map, of kind `K`, to talk through.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct Drift {
+pub struct Finding<K> {
     /// What it is about, stable from one generation to the next: its
     /// kind, `:`, and what it is of.
     pub id: String,
-    pub kind: DriftKind,
+    /// Its kind, with what a page tells it by: in the JSON, `kind` and
+    /// the kind's own fields beside the others.
+    #[serde(flatten)]
+    pub kind: K,
     /// The nodes it is on.
     pub nodes: Vec<String>,
     pub text: String,
@@ -533,26 +541,68 @@ pub struct Drift {
     pub at: Vec<Site>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
+/// Where what tells the map and the code disagree: one of them is to
+/// change.
+pub type Drift = Finding<DriftKind>;
+
+/// Where what tells the map shows the code as it is, and the code itself
+/// is flat or large: no drift, and nothing for what tells the map to
+/// follow until the code changes.
+pub type Grain = Finding<GrainKind>;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
 pub enum DriftKind {
     /// What the checker of what tells the map found wrong, as `ael
     /// check` of an AEL repository's.
     Spec,
     /// A box with boxes inside it owns the code of modules itself that
-    /// none of them owns, beside its root and its entry points.
-    UnmappedSubmodule,
+    /// none of them owns, beside its root and its entry points: the
+    /// modules, each with how many files the box owns of it.
+    UnmappedSubmodule { modules: Vec<Counted> },
     /// A box with none inside it owns several trees of modules that are
-    /// apart.
-    MixedModules,
-    /// A level shows more boxes than are read at a glance.
-    CrowdedLevel,
-    /// A box with none inside it opens on more types than are read at a
-    /// glance.
-    LargeLeaf,
-    /// The code of one box names the code of another, and no line is
-    /// said from the one to the other.
-    UndeclaredDependency,
+    /// apart: the trees, each with how many files it has.
+    MixedModules { trees: Vec<Counted> },
+    /// A box with none inside it has more types than `most`, over
+    /// several modules: the modules, each with how many of the `types`
+    /// are in it, the one with most first.
+    UnsplitSubmodules {
+        types: usize,
+        most: usize,
+        modules: Vec<Counted>,
+    },
+    /// The code of the box `from` uses the code of the box `to`, `times`
+    /// times in `files` files, `first` being what it names first, and no
+    /// line is said from the one to the other.
+    UndeclaredDependency {
+        from: String,
+        to: String,
+        times: usize,
+        files: usize,
+        first: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum GrainKind {
+    /// A level shows `parts` boxes, more than the `most` read at a
+    /// glance: the modules right under its box are flat.
+    CrowdedLevel { parts: usize, most: usize },
+    /// A box with none inside it has `types` types, more than `most`,
+    /// all in the one module `module`.
+    LargeModule {
+        types: usize,
+        most: usize,
+        module: String,
+    },
+}
+
+/// Something named, with how many of what its list counts are of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Counted {
+    pub name: String,
+    pub count: usize,
 }
 
 /// A place in a file.
