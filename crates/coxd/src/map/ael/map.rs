@@ -32,7 +32,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use cox_editor::map::generated::{
+use cox_map::generated::{
     Allowed, By, Drift, DriftKind, Effect, Generated, Level, Line, Node, NodeKind, Outer, Place,
     Side, Site, Slice, State, Top, Writer,
 };

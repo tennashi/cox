@@ -1,0 +1,21 @@
+[package]
+name = "cox-map"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+# Reading a SCIP index, which an indexer writes of a project's code, for
+# its map: see `src/scip.rs`. The messages are written out by hand, the
+# few the map reads, so no build script compiles `scip.proto`.
+prost = "0.14.4"
+# Telling a page a map, as JSON: see `src/generated.rs`.
+serde = { version = "1.0.229", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1.0.154"

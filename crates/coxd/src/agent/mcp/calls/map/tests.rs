@@ -1,17 +1,17 @@
 //! `show_map`, on maps drawn from the index rust-analyzer wrote of a
-//! small crate `shop` (see `cox_editor::scip`), as coxd would tell them.
+//! small crate `shop` (see `cox_map::scip`), as coxd would tell them.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use cox_editor::map::Named;
-use cox_editor::map::boxes::{self, Boxes};
-use cox_editor::map::generate::generate;
-use cox_editor::map::generated::{
+use cox_map::Named;
+use cox_map::boxes::{self, Boxes};
+use cox_map::generate::generate;
+use cox_map::generated::{
     Allowed, Counted, Drift, DriftKind, Grain, GrainKind, Level, Node, NodeKind, Outer, Place,
     Side, Site, Top, Use, Write, Writer,
 };
-use cox_editor::scip::Index;
+use cox_map::scip::Index;
 use prost::Message as _;
 use serde_json::json;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -21,9 +21,8 @@ use crate::map::ael::tests::library::Kitted;
 
 /// The index rust-analyzer wrote of `src/lib.rs` of the crate `shop`, and
 /// that file.
-const FIXTURE: &[u8] =
-    include_bytes!("../../../../../../cox-editor/src/scip/fixtures/cart-rust.scip");
-const LIB: &str = include_str!("../../../../../../cox-editor/src/scip/fixtures/cart-rust.txt");
+const FIXTURE: &[u8] = include_bytes!("../../../../../../cox-map/src/scip/fixtures/cart-rust.scip");
+const LIB: &str = include_str!("../../../../../../cox-map/src/scip/fixtures/cart-rust.txt");
 
 const ROOT: &str = "/work/shop";
 
@@ -35,7 +34,7 @@ fn line(from: &str, to: &str) -> Line {
         both: false,
         weak: false,
         effect: None,
-        by: cox_editor::map::generated::By::Hand,
+        by: cox_map::generated::By::Hand,
     }
 }
 
@@ -1013,7 +1012,7 @@ fn shared() -> Told {
     map.nodes.get_mut("shop").unwrap().place = Some("cloud".to_owned());
     map.nodes.get_mut("buyer").unwrap().place = Some("home".to_owned());
     map.levels.get_mut("shop").unwrap().lines[0].effect = Some(Effect::Irreversible);
-    map.states = vec![cox_editor::map::generated::State {
+    map.states = vec![cox_map::generated::State {
         id: "items".to_owned(),
         name: "Items".to_owned(),
         node: "cart".to_owned(),

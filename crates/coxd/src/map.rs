@@ -37,9 +37,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use cox_editor::map::Named;
-use cox_editor::map::generated::Generated;
-use cox_editor::scip::Index;
+use cox_map::Named;
+use cox_map::generated::Generated;
+use cox_map::scip::Index;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
@@ -175,13 +175,13 @@ pub const PAGE: &[(&str, &[u8])] = of_the_page![
 #[serde(rename_all = "snake_case")]
 pub enum Part {
     /// What the map is drawn from (see
-    /// [`cox_editor::map::generated::Outline`]), with how it stands;
+    /// [`cox_map::generated::Outline`]), with how it stands;
     /// without the map when the page has the one tagged `seen` and it is
     /// the same, so that a page that reads the map every few seconds, as
     /// what changed in the code changes, is not sent it again each time.
     Outline { seen: Option<String> },
     /// The detail of the type of this id (see
-    /// [`cox_editor::map::generated::Detail`]).
+    /// [`cox_map::generated::Detail`]).
     Type(String),
 }
 
@@ -1174,7 +1174,7 @@ impl Told {
 struct Detail<'m> {
     tag: Option<&'m str>,
     #[serde(flatten)]
-    detail: Option<cox_editor::map::generated::Detail<'m>>,
+    detail: Option<cox_map::generated::Detail<'m>>,
 }
 
 #[cfg(test)]

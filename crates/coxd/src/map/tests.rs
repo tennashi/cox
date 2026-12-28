@@ -1,6 +1,6 @@
 //! The maps, drawn from the indexes a fake indexer writes: a script that
 //! counts its runs, writes the index rust-analyzer wrote of a small crate
-//! `shop` (see `cox_editor::scip`), and waits or fails as the test says.
+//! `shop` (see `cox_map::scip`), and waits or fails as the test says.
 //! The map is the one the shop's `.ael/` declares (see
 //! [`crate::map::ael::tests::Shop`]), whose component `orders` owns the
 //! crate's code.
@@ -20,9 +20,9 @@ const MAP: &str = "shop/ael";
 /// that file.
 const FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../cox-editor/src/scip/fixtures/cart-rust.scip"
+    "/../cox-map/src/scip/fixtures/cart-rust.scip"
 );
-const LIB: &str = include_str!("../../../cox-editor/src/scip/fixtures/cart-rust.txt");
+const LIB: &str = include_str!("../../../cox-map/src/scip/fixtures/cart-rust.txt");
 
 /// What a test's fake indexer does, and the maps that run it.
 struct Fake {

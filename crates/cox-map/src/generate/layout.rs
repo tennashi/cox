@@ -12,8 +12,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Levels, Map};
-use crate::map::boxes::{self, Boxes, Opened, Outer, Side};
-use crate::map::generated::{Level, Line};
+use crate::boxes::{self, Boxes, Opened, Outer, Side};
+use crate::generated::{Level, Line};
 
 /// A card's width and its height, as the page draws them, whatever its
 /// name is long: the page fits the name to the card.

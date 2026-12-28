@@ -13,9 +13,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
-use cox_editor::map::EVERYTHING;
-use cox_editor::map::generated::Effect;
-use cox_editor::map::generated::{
+use cox_map::EVERYTHING;
+use cox_map::generated::Effect;
+use cox_map::generated::{
     CallKind, Drift, DriftKind, Finding, Function, Generated, Level, Line, NodeKind, Slice, Top,
     Type, Use, Writer,
 };

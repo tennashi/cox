@@ -44,8 +44,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cox_editor::map::generate::{File, Structure};
-use cox_editor::map::generated::{
+use cox_map::generate::{File, Structure};
+use cox_map::generated::{
     Counted, Drift, DriftKind, Finding, Generated, Grain, GrainKind, NodeKind, Site, Type,
 };
 

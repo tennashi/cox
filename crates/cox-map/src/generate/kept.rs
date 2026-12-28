@@ -8,8 +8,8 @@
 use std::collections::BTreeSet;
 
 use super::Levels;
-use crate::map::boxes::{Boxes, Opened, Sits};
-use crate::map::generated::{Level, Line};
+use crate::boxes::{Boxes, Opened, Sits};
+use crate::generated::{Level, Line};
 
 /// Has each of `levels` keep the lines its box has where it is drawn
 /// closed, in the level it sits in as it opens there, which `sits`

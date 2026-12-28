@@ -17,7 +17,7 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use cox_editor::scip::Index;
+use cox_map::scip::Index;
 use prost::Message as _;
 
 use super::indexers::{self, Indexer};

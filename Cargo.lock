@@ -1638,7 +1638,6 @@ version = "0.2.0"
 dependencies = [
  "cox-git",
  "ignore",
- "prost",
  "ropey",
  "serde",
  "serde_json",
@@ -1701,6 +1700,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cox-map"
+version = "0.2.0"
+dependencies = [
+ "prost",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "cox-phone-page"
 version = "0.2.0"
 dependencies = [
@@ -1723,6 +1731,7 @@ dependencies = [
  "cox-editor",
  "cox-git",
  "cox-mac",
+ "cox-map",
  "cox-phone-page",
  "coxd",
  "dom_query",

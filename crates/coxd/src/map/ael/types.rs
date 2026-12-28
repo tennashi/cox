@@ -4,7 +4,7 @@
 //!
 //! The map's boxes, as it places them, each with the files it owns, are
 //! what the code is read against (see [`Boxes`] and
-//! [`cox_editor::map::generate`]): that gives the types, the level each
+//! [`cox_map::generate`]): that gives the types, the level each
 //! box that owns code opens on, and each driver's slice, which the lines
 //! alone give while there is no index, with its levels of components
 //! placed as the map's are, of those it shows. The rest of the map stays
@@ -23,9 +23,9 @@
 
 use std::collections::BTreeMap;
 
-use cox_editor::map::boxes::{self, Boxes, Outer, Side};
-use cox_editor::map::generated::{Generated, Level, Line, NodeKind, Slice, Type, Use};
-use cox_editor::scip::Index;
+use cox_map::boxes::{self, Boxes, Outer, Side};
+use cox_map::generated::{Generated, Level, Line, NodeKind, Slice, Type, Use};
+use cox_map::scip::Index;
 
 use super::read::Bundle;
 
@@ -73,7 +73,7 @@ pub(crate) fn typed(
         .collect();
     let boxes = boxes(map, &claimed, &stands);
     boxes.check().map_err(|problems| problems.join("; "))?;
-    let found = cox_editor::map::generate::generate(index, &boxes, files_from);
+    let found = cox_map::generate::generate(index, &boxes, files_from);
     let structure = found.structure;
     let mut typed = map.clone();
     for (owner, level) in found.levels {

@@ -2,8 +2,8 @@
 //! `ael` would answer of them, against code laid out here as an index
 //! would tell it.
 
-use cox_editor::map::generate::{File, Reference, Structure};
-use cox_editor::map::generated::{Counted, Drift, DriftKind, Generated, Grain, GrainKind, Type};
+use cox_map::generate::{File, Reference, Structure};
+use cox_map::generated::{Counted, Drift, DriftKind, Generated, Grain, GrainKind, Type};
 use serde_json::{Value, json};
 
 use super::{PARTS_MOST, TYPES_MOST, declared, found};
