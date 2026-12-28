@@ -15,7 +15,8 @@
 //! heard, changes it, and what changed goes to the window.
 //!
 //! - [`chat`] runs one chat: its conversation, its agent, and the triggers
-//!   that run in it.
+//!   that run in it, and [`subagents`] the chats a chat's agent opens: whose
+//!   each is, and how that agent hears what it came to.
 //! - [`wire`] says what the window and the daemon say to each other.
 //! - [`process::main`] starts coxd, and [`process`] runs it as a process of its
 //!   own, which a window reaches on a socket, and [`client`] is how the
@@ -40,6 +41,7 @@ mod pulls;
 mod resolve;
 mod resume;
 mod standing;
+mod subagents;
 pub mod wire;
 
 pub use launcher::{Launcher, hands_off, session_meta};
@@ -61,11 +63,8 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 
 use crate::agent::instructions::Instructions;
-use crate::agent::mcp::{
-    ChatRequest, OpenedChat, Ran, Seen, Stopped, Subagent, Took, ToolRequest, Waited, Went,
-    Whereabouts, Within,
-};
-use crate::agent::setup::{Policy, Seat, Setup, StageUse, Withheld, keeps_in_wiki};
+use crate::agent::mcp::{ChatRequest, Ran, Seen, ToolRequest, Waited, Whereabouts, Within};
+use crate::agent::setup::{Policy, Seat, Setup, StageUse, keeps_in_wiki};
 use crate::agent::{Agent, AgentEvent, Start};
 use crate::chats::chat::conversation::{Content, Conversation, Entry, Gathered, Patch, State};
 use crate::chats::chat::handover::{Line, Role, Top};
@@ -82,10 +81,12 @@ use crate::programs::terminal::run_unseen;
 use crate::project::worktrees;
 use crate::settings::Subagents;
 use chat::{Again, Chat, Sent, Task, spawn};
-use made::making::{Child, Making, Worktree};
+use made::making::{Child, Making};
 use phone::chosen::{Choosing, Unchosen};
 use resolve::Reopens;
 use standing::Standing;
+use standing::gathered::happened_in;
+use subagents::{Behind, Report, Whose};
 use wire::{
     AgentRow, ChatRow, FromDaemon, Hello, Listing, Looked, ProjectRow, StageAsk, ToDaemon, Unlooked,
 };
@@ -314,7 +315,7 @@ pub enum Internal {
     /// of itself was read, for the standing thread's agent.
     Glanced {
         folder: PathBuf,
-        glance: standing::Glance,
+        glance: standing::glance::Glance,
     },
     /// A phone came, as the connection `id`, to hear on `phone` the
     /// projects and chats, and how the conversation it watches changes
@@ -476,7 +477,7 @@ pub enum Internal {
         made: Result<PathBuf, String>,
     },
     /// What happened in the chats was gathered for long enough, for the
-    /// standing thread to be woken on it (see [`standing::Gathered`]).
+    /// standing thread to be woken on it (see [`standing::gathered::Gathered`]).
     ChatsGathered,
     /// How the MCP servers of `mcp.json` stand now, for the window to be
     /// told (see [`crate::programs::mcp`]).
@@ -562,22 +563,6 @@ const FROM_MACHINE: &str = "machine";
 /// most, the last the list shows.
 const CHATS_TOLD: usize = 20;
 
-/// What a chat an agent opens on this machine is to be, ready to open once
-/// its folder is there (see [`Daemon::ready_here`]).
-struct Ready {
-    /// The project it opens in, by its place in the projects.
-    project: usize,
-    /// How it is set up, but for the folder that is yet to be made.
-    setup: Setup,
-    /// What it is not given of the setup asked for it.
-    withheld: Withheld,
-    /// The agent it talks to, unless that is its opener's.
-    agent: Option<Known>,
-    /// The worktree to make for it, unless it works in a folder that is
-    /// there.
-    worktree: Option<Worktree>,
-}
-
 /// A project: a folder the human opened, whose chats work there.
 struct Project {
     /// How it is kept, or `None` for Cox's own.
@@ -598,156 +583,6 @@ struct Project {
     /// The chat of it the window showed last, by its key, as kept past a
     /// restart.
     last: Option<u64>,
-}
-
-/// Whose a chat is: who reads what it comes to once its turn ends.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Whose {
-    /// The human's: a turn that ends waits for them, until they look.
-    Human,
-    /// The agent's of the chat `parent`, which opened it and hears how it
-    /// stands, as `report` says. The human still hears of what it asks
-    /// them.
-    Agent { parent: u64, report: Report },
-}
-
-impl Whose {
-    /// Whose a chat opened from the chat `parent`, if one opened it, is:
-    /// the agent's that opened it.
-    fn opened(parent: Option<u64>) -> Self {
-        match parent {
-            Some(parent) => Self::Agent {
-                parent,
-                report: Report::Working,
-            },
-            None => Self::Human,
-        }
-    }
-
-    /// Whose a chat the chat `parent` opened, if one did, is, as kept:
-    /// the agent's that ran it, which heard of it as `report` says, or,
-    /// with none kept, the human's alone.
-    fn kept(parent: Option<u64>, report: Option<Report>) -> Self {
-        match (parent, report) {
-            (Some(parent), Some(report)) => Self::Agent { parent, report },
-            _ => Self::Human,
-        }
-    }
-
-    /// Whether the agent that opened the chat heard what it came to last,
-    /// unless the chat is the human's alone.
-    fn report(self) -> Option<Report> {
-        match self {
-            Self::Agent { report, .. } => Some(report),
-            Self::Human => None,
-        }
-    }
-
-    /// Whether a turn that ends waits for the human: the chat is theirs.
-    fn waits(self) -> bool {
-        self == Self::Human
-    }
-
-    /// The agent that opened the chat and hears its report, and the
-    /// report, unless the chat is the human's alone.
-    fn reports(&mut self) -> Option<(u64, &mut Report)> {
-        match self {
-            Self::Agent { parent, report } => Some((*parent, report)),
-            Self::Human => None,
-        }
-    }
-}
-
-/// Whether the agent that opened a chat heard what the chat came to last:
-/// its report, once it ended its turn, or what it asks the human.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Report {
-    /// It is at work, or has not come to anything yet.
-    Working,
-    /// It came to something the agent has not heard: Cox tells the agent
-    /// in the human's place once the agent's own turn is not running
-    /// (see [`Daemon::tell_reports`]).
-    Pending,
-    /// The agent heard it, from Cox or from `agent_report`.
-    Heard,
-}
-
-impl Report {
-    /// How it is kept.
-    const fn word(self) -> &'static str {
-        match self {
-            Self::Working => "working",
-            Self::Pending => "pending",
-            Self::Heard => "heard",
-        }
-    }
-
-    /// What `word` keeps; one Cox does not know has come to nothing yet.
-    fn from_word(word: &str) -> Self {
-        match word {
-            "pending" => Self::Pending,
-            "heard" => Self::Heard,
-            _ => Self::Working,
-        }
-    }
-
-    /// The report of a chat that stood as `was` and stands as `now`: one
-    /// that goes back to work has none, and one that stops working has
-    /// one pending.
-    /// What the agent heard of what the chat runs in the background goes
-    /// as `behind` does: back at work, it heard nothing of what it runs
-    /// now, and once what it heard of ended, and the background
-    /// `settled`, it hears so.
-    fn as_it_goes(self, was: State, now: State, behind: Behind, settled: bool) -> (Self, Behind) {
-        let report = match (at_work(was), at_work(now)) {
-            (_, true) => return (Self::Working, Behind::Untold),
-            (true, false) => Self::Pending,
-            (false, false) => self,
-        };
-        if behind == Behind::Told && settled {
-            let report = if report == Self::Heard {
-                Self::Pending
-            } else {
-                report
-            };
-            return (report, Behind::Ended);
-        }
-        (report, behind)
-    }
-
-    /// The report of a chat one of whose pull requests' CI ended: the agent
-    /// that heard its last report hears it again, with how CI ended;
-    /// otherwise it hears so with the report it has yet to hear.
-    fn ci_ended(&mut self) {
-        if *self == Self::Heard {
-            *self = Self::Pending;
-        }
-    }
-}
-
-/// What the agent that opened a chat heard of what the chat's agent runs
-/// in the background, apart from its turns: once it heard its report
-/// while something ran, it hears again once all of that ended.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Behind {
-    /// It heard nothing of it.
-    Untold,
-    /// Its report said the chat works in the background.
-    Told,
-    /// What ran in the background ended since: its report says so.
-    Ended,
-}
-
-/// When the agent of the chat that opened subagents can hear their
-/// reports.
-enum Hears {
-    /// Now: it waits for a line, or its closed chat starts again on one.
-    Now,
-    /// Once its turn ends.
-    Later,
-    /// Never: its chat is archived, gone, or closed for good, so that the
-    /// subagents are the human's.
-    Never,
 }
 
 /// Who opens a chat, which says how it is kept, and whose it is.
@@ -829,8 +664,8 @@ struct Slot {
     cut_off: Option<TurnEnd>,
     /// What the human did in it last directly, not through the standing
     /// thread, which its agent is told with its next line (see
-    /// [`standing::direct_told`]). Not kept.
-    direct: Option<standing::Direct>,
+    /// [`standing::direct::direct_told`]). Not kept.
+    direct: Option<standing::direct::Direct>,
     /// The chat, once it was read or opened in this run.
     chat: Option<Chat>,
 }
@@ -984,12 +819,12 @@ pub struct Daemon {
     /// chats, so that it is in no list of them (see [`standing`]).
     standing: Option<Standing>,
     /// What was read of the projects that do not say what they are, for
-    /// the standing thread's agent (see [`standing::Glances`]).
-    glances: standing::Glances,
+    /// the standing thread's agent (see [`standing::glance::Glances`]).
+    glances: standing::glance::Glances,
     /// What happened in the chats that the standing thread is to be told
     /// of, until it is woken on all of it (see
     /// [`Self::note_for_standing`]).
-    gathered: standing::Gathered,
+    gathered: standing::gathered::Gathered,
     /// What the standing thread is yet to be told of this start of coxd,
     /// in a coxd that wakes it on its start, until the wake went (see
     /// [`standing::start`]).
@@ -1272,8 +1107,8 @@ impl Daemon {
             chats: Vec::new(),
             archived: Vec::new(),
             standing: None,
-            glances: standing::Glances::default(),
-            gathered: standing::Gathered::default(),
+            glances: standing::glance::Glances::default(),
+            gathered: standing::gathered::Gathered::default(),
             starting: None,
             last_key: 0,
             home_given,
@@ -2817,63 +2652,6 @@ impl Daemon {
         self.did(did);
     }
 
-    /// What `message` has the human do in a chat directly, not through
-    /// the standing thread, as the chat stands before it is done (see
-    /// [`standing::directly`]).
-    fn directly(&self, message: &ToDaemon) -> Option<(u64, standing::Did)> {
-        let thread = self.standing.as_ref().map(Standing::key);
-        standing::directly(message, thread, |key| {
-            let listed = self.chats.iter().map(|slot| (slot, false));
-            let archived = self.archived.iter().map(|slot| (slot, true));
-            listed.chain(archived).find(|(slot, _)| slot.key == key)
-        })
-    }
-
-    /// The human did `did` in a chat directly, now: it is held on the
-    /// chat's slot for the standing thread's next line, and what was
-    /// gathered of the chat to wake the thread on is settled by it.
-    fn did(&mut self, did: Option<(u64, standing::Did)>) {
-        let Some((key, did)) = did else {
-            return;
-        };
-        self.gathered.forget(key);
-        if let Some(slot) = self.slot_mut(key) {
-            slot.direct = Some(standing::Direct {
-                at: jiff::Timestamp::now(),
-                did,
-            });
-        }
-    }
-
-    /// The wakes of the standing thread from `from` until before `to`,
-    /// for its ruler, at `now` (see [`Standing::pulse`]), and the
-    /// stretches of that span in which the chats worked (see [`standing::busy`]):
-    /// none while there is no thread.
-    fn pulse(&self, from: i64, to: i64, now: &jiff::Zoned) -> wire::Pulse {
-        let Some(standing) = &self.standing else {
-            return wire::Pulse {
-                from,
-                to,
-                ..wire::Pulse::default()
-            };
-        };
-        let mut pulse = standing.pulse(&self.store, from, to, now);
-        let at_work = || {
-            let chats = self.chats.iter().chain(&self.archived);
-            chats.filter(|slot| working(slot.state))
-        };
-        let running: Vec<ChatId> = at_work().filter_map(|slot| slot.kept).collect();
-        let asking: Vec<ChatId> = at_work()
-            .filter(|slot| slot.state == State::Asking)
-            .filter_map(|slot| slot.kept)
-            .collect();
-        match self.store.worked(pulse.from, pulse.to, &running) {
-            Ok(turns) => pulse.busy = standing::busy::stretches(turns, &asking),
-            Err(error) => tracing::error!("when the chats worked cannot be read: {error:#}"),
-        }
-        pulse
-    }
-
     /// Tells the window the `part` it asked for, as `id`, of the map of
     /// the project in `folder` named `name`, once it is drawn, apart from
     /// the daemon's loop, as drawing it reads the indexes and asks Git
@@ -2947,180 +2725,6 @@ impl Daemon {
         }
         let index = self.slot(key).map_or(0, |slot| slot.project);
         self.instructions(index, cwd, Some(key))
-    }
-
-    /// What the standing thread, whose chat goes by `key`, tells its agent
-    /// of the projects with a line that goes now (see
-    /// [`Standing::projects`]), if there is a thread.
-    fn standing_projects(&mut self, key: u64) -> Option<standing::Projects> {
-        self.glance_projects();
-        let zone = jiff::tz::TimeZone::system();
-        let brief = self.standing_brief(key, &zone);
-        Some(self.standing.as_ref()?.projects(&brief, &zone))
-    }
-
-    /// What there is to tell the standing thread's agent, whose chat goes
-    /// by `key`, now, in the time of `zone`: the projects (see
-    /// [`standing::brief`]), and what the human did in the chats directly
-    /// since a line last told it (see [`standing::direct_told`]).
-    fn standing_brief(&self, key: u64, zone: &jiff::tz::TimeZone) -> standing::Brief {
-        let now = Instant::now();
-        standing::Brief {
-            projects: standing::brief(
-                &self.projects,
-                &self.chats,
-                &self.project_pulls(),
-                &self.glances,
-                key,
-                now,
-            ),
-            direct: self.standing_direct(key, zone),
-            held: None,
-            screen: None,
-        }
-    }
-
-    /// As [`Self::standing_projects`], with a line of the human's: the
-    /// chats whose word is held behind their talk with the thread are
-    /// named with it too (see [`standing::held_told`]), and what the
-    /// window shows them is told (see [`standing::screen`]).
-    fn standing_projects_talking(&mut self, key: u64) -> Option<standing::Projects> {
-        self.glance_projects();
-        let zone = jiff::tz::TimeZone::system();
-        let mut brief = self.standing_brief(key, &zone);
-        brief.held = standing::held_told(&self.standing_held(&zone));
-        brief.screen = Some(self.before());
-        Some(self.standing.as_ref()?.projects(&brief, &zone))
-    }
-
-    /// The chats whose word for the standing thread is held until the
-    /// human's talk with it has settled, in the time of `zone` (see
-    /// [`standing::held`]): none while there is no thread.
-    fn standing_held(&self, zone: &jiff::tz::TimeZone) -> Vec<standing::Held<'_>> {
-        let Some(standing) = &self.standing else {
-            return Vec::new();
-        };
-        standing::held(
-            &self.projects,
-            &self.chats,
-            &self.archived,
-            &self.gathered,
-            standing.key(),
-            zone,
-        )
-    }
-
-    /// Answers the agent of the standing thread, whose chat goes by
-    /// `key`, what Cox holds of the chats kept as `chats`, or of every
-    /// chat held, as it asks with `held_reports`: of each all that a
-    /// report's line or a wake would have told of it, which is told by
-    /// that, so that neither tells it again: a chat the thread opened
-    /// heard (see [`Self::heard`]), another forgotten of what was
-    /// gathered. Then the chats held still, which its agent knows from
-    /// there. Only the thread is held anything.
-    fn held_reports(&mut self, key: u64, chats: Option<&[i64]>) -> Result<String, String> {
-        if !self.standing_is(key) {
-            return Err("only the human's standing thread is held reports".to_owned());
-        }
-        let zone = jiff::tz::TimeZone::system();
-        let held: Vec<(i64, u64, Option<String>)> = self
-            .standing_held(&zone)
-            .iter()
-            .filter_map(|held| {
-                let told = match &held.holds {
-                    standing::Holds::Report => None,
-                    standing::Holds::Happened { told, .. } => Some(told.clone()),
-                };
-                Some((held.slot.kept?.number(), held.slot.key, told))
-            })
-            .collect();
-        let mut asked: Vec<i64> = match chats {
-            Some(chats) => chats.to_vec(),
-            None => held.iter().map(|(number, ..)| *number).collect(),
-        };
-        let mut seen = HashSet::new();
-        asked.retain(|number| seen.insert(*number));
-        let mut told: Vec<String> = Vec::new();
-        for number in asked {
-            let report = match held.iter().find(|(held, ..)| *held == number) {
-                Some((_, chat, Some(happened))) => {
-                    self.gathered.forget(*chat);
-                    Some(happened.clone())
-                }
-                Some((_, child, None)) => self.report_of(*child, number).inspect(|_| {
-                    self.heard(*child);
-                }),
-                None => None,
-            };
-            told.push(report.unwrap_or_else(|| {
-                format!(
-                    "Chat {number} is not held: Cox holds nothing of it that you were not told. \
-                     Read what it talked through with read_chat."
-                )
-            }));
-        }
-        let rest = standing::held_told(&self.standing_held(&zone));
-        told.push(match &rest {
-            Some((rest, _)) => {
-                let names = rest.strip_prefix(standing::HELD).unwrap_or(rest);
-                format!("Held still:{names}")
-            }
-            None => "Nothing is held now.".to_owned(),
-        });
-        if let Some(standing) = &mut self.standing {
-            standing.knows_held(rest.map(|(_, mark)| mark));
-        }
-        Ok(told.join("\n\n"))
-    }
-
-    /// The report of the chat `child`, kept as `number`, as the agent
-    /// that opened it is told it in a line of reports (see
-    /// [`workflow::subagent_report`]), if the chat is there.
-    fn report_of(&mut self, child: u64, number: i64) -> Option<String> {
-        let slot = self.slot(child)?;
-        let (name, ended) = (slot.name.clone(), slot.behind == Behind::Ended);
-        let stands = self.stands(child)?;
-        Some(workflow::subagent_report(number, &name, &stands, ended))
-    }
-
-    /// What the standing thread's agent, whose chat goes by `key`, is told
-    /// of what the human did in the chats directly since a line last told
-    /// it, in the time of `zone`, and when the last of it was (see
-    /// [`standing::direct_told`]).
-    fn standing_direct(
-        &self,
-        key: u64,
-        zone: &jiff::tz::TimeZone,
-    ) -> Option<(String, jiff::Timestamp)> {
-        standing::direct_told(
-            &self.projects,
-            &self.chats,
-            &self.archived,
-            key,
-            self.standing.as_ref()?.heard(),
-            zone,
-            Instant::now(),
-        )
-    }
-
-    /// Sets out to read, apart from the daemon's loop, what each project
-    /// that does not say what it is shows of itself, for the standing
-    /// thread's agent, unless it was read a moment ago (see
-    /// [`standing::Glances::due`]). What a line tells is what was read by
-    /// then: this runs as the thread is needed, as its float opens or a
-    /// phone shows it, which is before the human's line.
-    fn glance_projects(&mut self) {
-        for folder in self.glances.due(&self.projects, Instant::now()) {
-            let internal = self.internal.clone();
-            tokio::task::spawn_local(async move {
-                let read = folder.clone();
-                if let Ok(glance) =
-                    tokio::task::spawn_blocking(move || standing::glance(&read)).await
-                {
-                    let _ = internal.send(Internal::Glanced { folder, glance });
-                }
-            });
-        }
     }
 
     /// The chats of the project at `index` but the chat `except`, as its
@@ -3233,25 +2837,6 @@ impl Daemon {
                 slot.name
             ),
             None => format!("No chat {number} is kept, in any project."),
-        }
-    }
-
-    /// The project a chat the chat `key` opens is of, by its place: its
-    /// own, or, for the standing thread, which is in none, the one it
-    /// names as `named` (see [`standing::project_named`]); or why it
-    /// opens in none. No other chat names one: its subagents work in its
-    /// own project, so that each is listed under it.
-    fn opens_in(&self, key: u64, named: Option<&str>) -> Result<usize, String> {
-        if self.standing_is(key) {
-            return standing::project_named(&self.projects, named);
-        }
-        match named {
-            None => Ok(self.slot(key).ok_or("the chat is gone")?.project),
-            Some(_) => Err(
-                "a subagent works in this chat's project: only the human's standing thread \
-                 names another"
-                    .to_owned(),
-            ),
         }
     }
 
@@ -3422,39 +3007,6 @@ impl Daemon {
         let went = self.chat(key).is_some_and(|chat| chat.told(text));
         if reopened && !went {
             self.reopened_untold(key, why);
-        }
-        went
-    }
-
-    /// Sends `reports`, of the chats the agent of the chat `key` opened,
-    /// to that agent, as [`Self::go_on`] sends a line. The standing
-    /// thread's agent is told after them what any line that starts a turn
-    /// of it tells (see [`Standing::projects`]), which the human, who
-    /// reads the reports themselves, does not see.
-    fn go_on_reports(&mut self, key: u64, mut reports: entry::Reports) -> bool {
-        let reopened = self.reopen(key, Reopens::Reports);
-        let _ = self.start_again(key);
-        let projects = self
-            .standing_is(key)
-            .then(|| self.standing_projects(key))
-            .flatten();
-        if let Some(says) = projects
-            .as_ref()
-            .and_then(|projects| projects.says.as_ref())
-        {
-            reports.line.push_str("\n\n");
-            reports.line.push_str(says);
-        }
-        let went = self.chat(key).is_some_and(|chat| chat.reported(reports));
-        if reopened && !went {
-            self.reopened_untold(key, Reopens::Reports);
-        }
-        if went
-            && let Some(projects) = &projects
-            && let Some(standing) = &mut self.standing
-        {
-            standing.told(projects);
-            standing.told_what_was_held();
         }
         went
     }
@@ -3879,138 +3431,6 @@ impl Daemon {
         self.ran = Some(ran);
     }
 
-    /// Wakes the standing thread, made now if there was none, on
-    /// `trigger`, a schedule of `cron` that is due `now` as `ran` keeps
-    /// its last run, when the thread neither works nor asks. The run is
-    /// kept as run only once the line went: a wake that came due while
-    /// the thread was at work or asking stays due, and goes once when it
-    /// is free, however many of its times passed, as a run Cox missed
-    /// while the machine slept does.
-    fn wake_standing(
-        &mut self,
-        trigger: &crate::chats::trigger::Trigger,
-        cron: &crate::chats::schedule::Cron,
-        ran: &mut crate::chats::schedule::Ran,
-        now: &jiff::Zoned,
-    ) {
-        let id = trigger.file.display().to_string();
-        let last = ran.last(&id);
-        if !cron.due(last, now) {
-            return;
-        }
-        let Some(key) = self.standing_made() else {
-            return;
-        };
-        if !self
-            .standing
-            .as_ref()
-            .is_some_and(|standing| standing.wakeable(Instant::now()))
-        {
-            tracing::debug!(
-                schedule = id,
-                "a wake waits: the standing thread is not free"
-            );
-            self.wake_due(
-                measured::stock::Wakes::Schedule,
-                &id,
-                measured::stock::Due::Waits,
-            );
-            return;
-        }
-        // Its agent starts first: one that starts is told the projects
-        // whether they changed or not.
-        let _ = self.start_again(key);
-        let brief = self.standing_brief(key, now.time_zone());
-        let Some(standing) = &self.standing else {
-            return;
-        };
-        let waking = standing.wake(&trigger.name, &trigger.text, now, last, &brief);
-        let went = self
-            .chat(key)
-            .is_some_and(|chat| chat.woken(waking.wake.clone()));
-        if !went {
-            tracing::warn!(
-                schedule = id,
-                "a wake did not go: the standing thread's agent takes no line"
-            );
-            self.wake_due(
-                measured::stock::Wakes::Schedule,
-                &id,
-                measured::stock::Due::Failed,
-            );
-            return;
-        }
-        tracing::info!(schedule = id, "a schedule wakes the standing thread");
-        self.wake_due(
-            measured::stock::Wakes::Schedule,
-            &id,
-            measured::stock::Due::Went,
-        );
-        ran.ran(&id, now.timestamp());
-        if let Some(standing) = &mut self.standing {
-            standing.told(&waking.projects);
-        }
-    }
-
-    /// Wakes the standing thread on the wake it booked that is due `now`,
-    /// the one due first, when it neither works nor asks: as a schedule
-    /// wakes it (see [`Self::wake_standing`]), once, the wake booked no
-    /// more once its line went. One due while the thread was not free, or
-    /// while coxd did not run, stays due, and goes on a later pass.
-    fn wake_booked(&mut self, now: &jiff::Zoned) {
-        let Some(standing) = &self.standing else {
-            return;
-        };
-        let Some(due) = standing.due_wake(now.timestamp()).cloned() else {
-            return;
-        };
-        if !standing.wakeable(Instant::now()) {
-            tracing::debug!(
-                wake = due.id,
-                "a booked wake waits: the standing thread is not free"
-            );
-            self.wake_due(
-                measured::stock::Wakes::Booked,
-                &due.id.to_string(),
-                measured::stock::Due::Waits,
-            );
-            return;
-        }
-        let key = standing.key();
-        // Its agent starts first, as for a schedule's wake.
-        let _ = self.start_again(key);
-        let brief = self.standing_brief(key, now.time_zone());
-        let Some(standing) = &self.standing else {
-            return;
-        };
-        let waking = standing.wake_booked(&due, now, &brief);
-        let went = self
-            .chat(key)
-            .is_some_and(|chat| chat.woken(waking.wake.clone()));
-        if !went {
-            tracing::warn!(
-                wake = due.id,
-                "a booked wake did not go: the standing thread's agent takes no line"
-            );
-            self.wake_due(
-                measured::stock::Wakes::Booked,
-                &due.id.to_string(),
-                measured::stock::Due::Failed,
-            );
-            return;
-        }
-        tracing::info!(wake = due.id, "a wake it booked wakes the standing thread");
-        self.wake_due(
-            measured::stock::Wakes::Booked,
-            &due.id.to_string(),
-            measured::stock::Due::Went,
-        );
-        if let Some(standing) = &mut self.standing {
-            standing.unbook(&self.store, due.id);
-            standing.told(&waking.projects);
-        }
-    }
-
     /// Whether the human looks at the chat `key` now: the window shows
     /// it, or a phone's page does. A window that went shows none.
     fn looked_at(&self, key: u64) -> bool {
@@ -4019,187 +3439,6 @@ impl Daemon {
                 .viewers
                 .values()
                 .any(|viewer| viewer.watches == Some(key))
-    }
-
-    /// Notes `what`, which happened in the chat `key`, for the standing
-    /// thread to be told of, with no trigger asking for it, unless the
-    /// human turned that off in `settings.json` (see
-    /// [`crate::settings::Standing`]) or looks at the chat: gathered with
-    /// what happens in the chats within [`standing::GATHERS`] of the
-    /// first, and told in one wake (see [`Self::wake_on_chats`]).
-    fn note_for_standing(&mut self, key: u64, what: standing::What) {
-        if !crate::settings::standing().chats {
-            return;
-        }
-        if self.looked_at(key) {
-            tracing::debug!(
-                chat = key,
-                "not noted for the standing thread: the human looks"
-            );
-            return;
-        }
-        tracing::info!(chat = key, ?what, "noted for the standing thread");
-        let happened = standing::Happened {
-            chat: key,
-            what,
-            at: jiff::Timestamp::now(),
-        };
-        if self.gathered.note(happened, Instant::now()) {
-            let internal = self.internal.clone();
-            tokio::task::spawn_local(async move {
-                tokio::time::sleep(standing::GATHERS).await;
-                let _ = internal.send(Internal::ChatsGathered);
-            });
-        }
-    }
-
-    /// Wakes the standing thread, made now if there was none, on what
-    /// happened in the chats, once it was gathered for long enough at
-    /// `now`, when the thread neither works nor asks, and the human's
-    /// talk with it has settled (see [`standing::Talk`]): one wake for all
-    /// of it, which names each chat and what happened in it, as it
-    /// holds still (see [`standing::happened_told`]). What was gathered while the
-    /// thread was not free, or the human talked with it, stays, with what is noted meanwhile, and goes
-    /// on a later pass, as a booked wake does; once none of it holds, or
-    /// the human turned it off meanwhile, it is forgotten, and nothing
-    /// wakes the thread.
-    fn wake_on_chats(&mut self, now: Instant, at: &jiff::Zoned) {
-        if !self.gathered.due(now) {
-            return;
-        }
-        if !crate::settings::standing().chats {
-            self.gathered.clear();
-            return;
-        }
-        let zone = at.time_zone();
-        let told: Vec<(String, String, &standing::Happened)> = self
-            .gathered
-            .happened()
-            .iter()
-            .filter_map(|happened| {
-                let slot = self.slot(happened.chat)?;
-                let project = self
-                    .projects
-                    .get(slot.project)
-                    .filter(|project| project.id.is_some())
-                    .map(|project| project.name.as_str());
-                Some((
-                    standing::happened_told(slot, project, happened, zone)?,
-                    cox_core::entry::chat_named(&slot.name, project),
-                    happened,
-                ))
-            })
-            .collect();
-        let Some(since) = told.iter().map(|(_, _, happened)| happened.at).min() else {
-            tracing::debug!("nothing gathered of the chats holds: the standing thread sleeps");
-            self.gathered.clear();
-            return;
-        };
-        let ended = told
-            .iter()
-            .filter(|(_, _, happened)| happened.what == standing::What::Ended)
-            .count();
-        let (told, named): (Vec<String>, Vec<String>) = told
-            .into_iter()
-            .map(|(told, named, _)| (told, named))
-            .unzip();
-        let Some(key) = self.standing_made() else {
-            return;
-        };
-        if !self
-            .standing
-            .as_ref()
-            .is_some_and(|standing| standing.wakeable(Instant::now()))
-        {
-            tracing::debug!("what the chats came to waits: the standing thread is not free");
-            self.wake_due(
-                measured::stock::Wakes::Chats,
-                "",
-                measured::stock::Due::Waits,
-            );
-            return;
-        }
-        if !self
-            .standing
-            .as_ref()
-            .is_some_and(|standing| standing.talk_settled(now))
-        {
-            tracing::debug!("what the chats came to waits: the human talks with the thread");
-            self.wake_due(
-                measured::stock::Wakes::Chats,
-                "",
-                measured::stock::Due::Waits,
-            );
-            return;
-        }
-        // Its agent starts first, as for a schedule's wake.
-        let _ = self.start_again(key);
-        let brief = self.standing_brief(key, at.time_zone());
-        let Some(standing) = &self.standing else {
-            return;
-        };
-        let waking = standing.wake_on_chats(&told, named, ended, since, at, &brief);
-        let went = self
-            .chat(key)
-            .is_some_and(|chat| chat.woken(waking.wake.clone()));
-        if !went {
-            tracing::warn!(
-                "what the chats came to did not go: the standing thread's agent takes no line"
-            );
-            self.wake_due(
-                measured::stock::Wakes::Chats,
-                "",
-                measured::stock::Due::Failed,
-            );
-            return;
-        }
-        tracing::info!(chats = told.len(), "the chats wake the standing thread");
-        self.wake_due(
-            measured::stock::Wakes::Chats,
-            "",
-            measured::stock::Due::Went,
-        );
-        self.gathered.clear();
-        if let Some(standing) = &mut self.standing {
-            standing.told(&waking.projects);
-            standing.told_what_was_held();
-        }
-    }
-
-    /// Books a wake of the standing thread, whose chat goes by `key`, as
-    /// its agent asks with `wake_me`: once, due `when`, counted from
-    /// `now`, to look at `why` (see [`Standing::book`]). Answers what its
-    /// agent is told. Only the thread books one: a chat of a project ends
-    /// its turn, and nothing of Cox's wakes it but the human's schedules.
-    fn book_wake(
-        &mut self,
-        key: u64,
-        when: &crate::agent::mcp::When,
-        why: &str,
-        now: &jiff::Zoned,
-    ) -> Result<String, String> {
-        match &mut self.standing {
-            Some(standing) if standing.key() == key => {
-                let booked = standing.book(&self.store, when, why, now);
-                if booked.is_ok() {
-                    tracing::info!("the standing thread booked a wake");
-                }
-                booked
-            }
-            _ => Err("only the human's standing thread books a wake".to_owned()),
-        }
-    }
-
-    /// Takes back the wake `wake` of the standing thread, whose chat goes
-    /// by `key`, as its agent asks with `cancel_wake`, and answers what
-    /// its agent is told (see [`Standing::cancel`]).
-    fn cancel_wake(&mut self, key: u64, wake: i64) -> Result<String, String> {
-        match &mut self.standing {
-            Some(standing) if standing.key() == key => {
-                standing.cancel(&self.store, wake, &jiff::tz::TimeZone::system())
-            }
-            _ => Err("only the human's standing thread books a wake".to_owned()),
-        }
     }
 
     /// Takes the window of the connection `id`, which says `hello`, to
@@ -4755,765 +3994,12 @@ impl Daemon {
         true
     }
 
-    /// Answers `answer` with how the chat kept as `number`, of the
-    /// project of the chat `asking`, stands once it is not at work, nor
-    /// holds a line it has yet to take, or at
-    /// once when it is not. Asking sends the chat nothing, so one marked
-    /// done stays done, as its agent heard its report already.
-    fn wait_chat(
-        &mut self,
-        asking: u64,
-        number: i64,
-        answer: oneshot::Sender<Result<Waited, String>>,
-    ) {
-        let Some(key) = self.numbered(asking, number) else {
-            answer.send(Err(self.no_chat(asking, number))).ok();
-            return;
-        };
-        let Some(chat) = self.chat(key) else {
-            answer.send(Ok(Waited::default())).ok();
-            return;
-        };
-        let (state, holds) = (chat.conversation().state(), chat.holds());
-        let last = self.slot(key).map_or(state, |slot| slot.state);
-        let state = self
-            .mirrors
-            .get(&key)
-            .map_or(state, |mirror| mirror.state(last));
-        if at_work(state) || holds {
-            self.waiting.retain(|(_, answer)| !answer.is_closed());
-            self.waiting.push((key, answer));
-            self.wait_away(key);
-        } else {
-            answer.send(Ok(self.stands(key).unwrap_or_default())).ok();
-            self.heard(key);
-        }
-    }
-
-    /// Sends `text`, in the place of the chat `asking`, to the subagent it
-    /// names as `subagent`, one it opened, as its next line: brought back
-    /// to the list if archived, and its agent started again on its session
-    /// first if it is closed, as one cut off by a stop, or by coxd going,
-    /// is. The chat `asking` hears its report once it ends, as it heard
-    /// the first, even if the human took the chat meanwhile.
-    ///
-    /// A subagent at work is not cut off: the line goes into the turn it
-    /// takes, when its agent takes lines so, or else is held until it
-    /// waits for one (see [`Chat::told_at_work`]), and one report comes,
-    /// of the turn that took it. One waiting for the human is sent
-    /// nothing, as their answer comes first. Answers its number and
-    /// title, and how it took the line, or why it cannot go on.
-    ///
-    /// The standing thread sends a chat it did not open a line too, which
-    /// is how it passes word (see [`Self::pass_word`]).
-    fn continue_chat(
-        &mut self,
-        asking: u64,
-        subagent: &Subagent,
-        text: &str,
-    ) -> Result<(u64, String, Went), String> {
-        if text.trim().is_empty() {
-            return Err("no prompt: say what the subagent is to do next as `prompt`".to_owned());
-        }
-        let standing = self.standing_is(asking);
-        let (child, name) = match subagent {
-            // The thread names any chat it reads by its number.
-            Subagent::Number(number) if standing => self
-                .read_by(asking)
-                .and_then(|mut read| {
-                    read.find(|slot| slot.kept.is_some_and(|kept| kept.number() == *number))
-                })
-                .map(|slot| (slot.key, slot.name.clone()))
-                .ok_or_else(|| format!("No chat {number} is kept, in any project."))?,
-            _ => self.find_subagent(asking, subagent).map_err(|why| {
-                let why = why.replace("agent_report", "agent_continue");
-                if standing {
-                    format!("{why} A chat you did not open goes by its number, as `chat`.")
-                } else {
-                    why
-                }
-            })?,
-        };
-        let slot = self.slot(child).ok_or_else(|| format!("no chat {child}"))?;
-        if slot.parent != Some(asking) {
-            if standing {
-                return self.pass_word(asking, child, name, text);
-            }
-            return Err(format!(
-                "The chat \"{name}\" is not a subagent this chat ran with agent: only those go \
-                 on with agent_continue."
-            ));
-        }
-        if slot.state == State::Asking {
-            return Err(waits_for_human(&name));
-        }
-        let now = Instant::now();
-        let at_work = slot.at_work(now);
-        if self.archived.iter().any(|slot| slot.key == child) {
-            self.archive(child, false);
-            // Back under the chat that opened it, as a subagent opened anew
-            // is, without taking the human's eye.
-            self.reveals.retain(|key| *key != child);
-        }
-        self.reopen(child, Reopens::Continued);
-        let line = cox_core::peer::Order::Line {
-            text: text.to_owned(),
-            attached: Vec::new(),
-            from: cox_core::peer::Speaker::Parent,
-        };
-        let took = if let Some(owed) = self.order_away(child, &line) {
-            took_away(owed, at_work)
-        } else {
-            self.start_again(child).map_err(|why| {
-                format!(
-                    "The subagent \"{name}\" cannot start again: the worktree it works in is \
-                     gone, and Cox cannot make it again: {why}."
-                )
-            })?;
-            let chat = self.chat(child).ok_or_else(|| format!("no chat {child}"))?;
-            match chat.conversation().state() {
-                State::Asking => return Err(waits_for_human(&name)),
-                State::Closed => {
-                    return Err(format!(
-                        "The subagent \"{name}\" is closed and cannot start again, as when the \
-                         folder it worked in is gone: run the work anew with agent."
-                    ));
-                }
-                _ => chat.told_at_work(text, now),
-            }
-        };
-        // Whose it is goes back to what it was opened as.
-        if let Some(slot) = self.slot_mut(child) {
-            slot.whose = Whose::opened(Some(asking));
-        }
-        Line::Parent.record(&self.telemetry, self.role(child));
-        Ok((child, name, Went::Sent(took)))
-    }
-
-    /// Sends `text`, from the standing thread, whose chat goes by
-    /// `thread`, to the chat `to`, titled `name`, which the thread did not
-    /// open, as its next line, marked as the thread's (see
-    /// [`standing::word`]): brought back to the list if archived, reopened
-    /// if marked done, and its agent started again first if it is closed,
-    /// as a line of the human's does; one with no line yet is named after
-    /// `text`. The chat stays whose it was: its
-    /// report goes where it went, and none comes to the thread, which
-    /// reads it. A chat at work takes the line as a subagent does (see
-    /// [`Self::continue_chat`]). Answers the chat, its project and how it
-    /// took the line, or why the line did not go: a chat waiting for the
-    /// human is sent nothing.
-    fn pass_word(
-        &mut self,
-        thread: u64,
-        to: u64,
-        name: String,
-        text: &str,
-    ) -> Result<(u64, String, Went), String> {
-        let slot = self.slot(to).ok_or_else(|| format!("no chat {to}"))?;
-        let project = self.projects[slot.project].name.clone();
-        let chat = format!(
-            "The chat \"{name}\" (chat {}), of the project \"{project}\",",
-            self.number_of(to)?
-        );
-        let asks = format!(
-            "{chat} waits for the human to answer it, so nothing is sent to it: your line did \
-             not go. Tell the human so; it takes a line once they answered."
-        );
-        if slot.state == State::Asking {
-            return Err(asks);
-        }
-        let now = Instant::now();
-        let at_work = slot.at_work(now);
-        if self.archived.iter().any(|slot| slot.key == to) {
-            self.archive(to, false);
-        }
-        self.reopen(to, Reopens::Word);
-        // A chat with no line yet is named after its first: after the
-        // word itself, not the mark the line starts with.
-        let store = Rc::clone(&self.store);
-        let first = text.lines().map(str::trim).find(|line| !line.is_empty());
-        let name = self.slot_mut(to).map_or(name, |slot| {
-            slot.name_after(None, first, &store);
-            slot.name.clone()
-        });
-        let thread = self.slot(thread).map_or_default(|slot| slot.name.clone());
-        let text = standing::word(&thread, text);
-        let line = cox_core::peer::Order::Line {
-            text: text.clone(),
-            attached: Vec::new(),
-            from: cox_core::peer::Speaker::Parent,
-        };
-        if let Some(owed) = self.order_away(to, &line) {
-            let took = took_away(owed, at_work);
-            return Ok((to, name, Went::Passed { project, took }));
-        }
-        self.start_again(to).map_err(|why| {
-            format!(
-                "{chat} cannot start again: the worktree it works in is gone, and Cox cannot \
-                 make it again: {why}."
-            )
-        })?;
-        let took = self
-            .chat(to)
-            .and_then(|to| match to.conversation().state() {
-                State::Closed => None,
-                State::Asking => Some(Err(asks)),
-                _ => Some(Ok(to.told_at_work(&text, now))),
-            });
-        let Some(took) = took else {
-            return Err(format!(
-                "{chat} is closed and cannot start again, so your line did not go: tell the \
-                 human so."
-            ));
-        };
-        let took = took?;
-        Ok((to, name, Went::Passed { project, took }))
-    }
-
-    /// Stops, in the place of the chat `asking`, the subagent it names as
-    /// `subagent`, one it opened, as the human stops a chat: its turn, as
-    /// it waits for the human too, whose question goes; or, once its turn
-    /// ended, what its agent runs in the background, by ending the agent,
-    /// which the next line starts again on its session. Its chat stays
-    /// open, and shows that the agent of `asking` stopped it, for `reason`
-    /// if given. Answers its number and title, and what was stopped, or why
-    /// it cannot be stopped: one the human took over is theirs.
-    fn stop_subagent(
-        &mut self,
-        asking: u64,
-        subagent: &Subagent,
-        reason: Option<&str>,
-    ) -> Result<(u64, String, Stopped), String> {
-        let (child, name) = self
-            .find_subagent(asking, subagent)
-            .map_err(|why| why.replace("agent_report", "agent_stop"))?;
-        let slot = self.slot(child).ok_or_else(|| format!("no chat {child}"))?;
-        if slot.parent != Some(asking) {
-            return Err(format!(
-                "The chat \"{name}\" is not a subagent this chat ran with agent: only those are \
-                 stopped with agent_stop. Ask the human to stop it."
-            ));
-        }
-        if slot.whose == Whose::Human {
-            return Err(format!(
-                "The human took the subagent \"{name}\" over, so it is theirs to stop: ask \
-                 them to."
-            ));
-        }
-        let background = slot.at_work(Instant::now());
-        if self.mirrors.contains_key(&child) {
-            if !background {
-                return Ok((child, name, Stopped::Nothing));
-            }
-            let stopped = match self.order_away(child, &cox_core::peer::Order::Stop) {
-                Some(peers::mirrors::Owed::Waits(_)) => Stopped::Queued,
-                _ => Stopped::Turn,
-            };
-            return Ok((child, name, stopped));
-        }
-        let opener = self.slot(asking).map_or_default(|slot| slot.name.clone());
-        let Some(chat) = self.chat(child) else {
-            return Ok((child, name, Stopped::Nothing));
-        };
-        let stopped = if working(chat.conversation().state()) {
-            Stopped::Turn
-        } else if background {
-            Stopped::Background
-        } else {
-            return Ok((child, name, Stopped::Nothing));
-        };
-        chat.note(
-            match reason.map(str::trim).filter(|reason| !reason.is_empty()) {
-                Some(reason) => format!("The agent of \"{opener}\" stopped this chat: {reason}"),
-                None => format!("The agent of \"{opener}\" stopped this chat."),
-            },
-        );
-        match stopped {
-            Stopped::Turn => chat.stop(),
-            Stopped::Background | Stopped::Nothing | Stopped::Queued => chat.end_background(),
-        }
-        Ok((child, name, stopped))
-    }
-
-    /// The key of the chat kept as `number`, among those the agent of the
-    /// chat `asking` may ask about: the number `agent` answered, the one
-    /// `read_chat` and `resolve_chat` take, which stays the chat's when
-    /// Cox starts again, as its key does not.
-    fn numbered(&self, asking: u64, number: i64) -> Option<u64> {
-        self.seen_by(asking)?
-            .find(|slot| slot.kept.is_some_and(|kept| kept.number() == number))
-            .map(|slot| slot.key)
-    }
-
-    /// The number the chat `key` is kept by, which its agent's tools name
-    /// it by, or why it has none.
-    fn number_of(&self, key: u64) -> Result<i64, String> {
-        self.slot(key)
-            .and_then(|slot| slot.kept)
-            .map(ChatId::number)
-            .ok_or_else(|| "the chat is not kept, so it has no number".to_owned())
-    }
-
-    /// The key and the title of the chat the agent of the chat `asking`
-    /// names as `subagent`: by the number it is kept by, among the chats
-    /// it may see, or by its title, among those it opened; or why there
-    /// is none, or, when several have the title, which they are, by
-    /// their numbers.
-    fn find_subagent(&self, asking: u64, subagent: &Subagent) -> Result<(u64, String), String> {
-        let title = match subagent {
-            Subagent::Number(number) => {
-                return self
-                    .numbered(asking, *number)
-                    .and_then(|key| self.slot(key))
-                    .map(|slot| (slot.key, slot.name.clone()))
-                    .ok_or_else(|| self.no_chat(asking, *number));
-            }
-            Subagent::Title(title) => title,
-        };
-        let own: Vec<&Slot> = self
-            .chats
-            .iter()
-            .chain(&self.archived)
-            .filter(|slot| slot.parent == Some(asking))
-            .collect();
-        let titled: Vec<&Slot> = own
-            .iter()
-            .copied()
-            .filter(|slot| slot.name == *title)
-            .collect();
-        match titled[..] {
-            [slot] => Ok((slot.key, slot.name.clone())),
-            [] if own.is_empty() => Err(format!(
-                "No subagent of this chat is titled \"{title}\": this chat opened none."
-            )),
-            // A subagent's agent may title its chat anew: the human sees
-            // it by that title now.
-            [] => Err(format!(
-                "No subagent of this chat is titled \"{title}\". Its subagents go by {} now: \
-                 give agent_report one of those, and name it so to the human.",
-                own.iter()
-                    .map(|slot| format!("\"{}\"", slot.name))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )),
-            _ => Err(format!(
-                "Several subagents of this chat are titled \"{title}\", with the numbers {}: \
-                 give agent_report the number of the one you mean as `chat`.",
-                titled
-                    .iter()
-                    .filter_map(|slot| Some(slot.kept?.number().to_string()))
-                    .collect::<Vec<_>>()
-                    .join(" and ")
-            )),
-        }
-    }
-
-    /// Marks the report of the chat `key` heard by the agent that opened
-    /// it, so that Cox does not tell it again; the chat is done once it
-    /// rests (see [`Self::rest_heard`]).
-    /// What it heard of what the chat runs in the background, it hears
-    /// again once that ended (see [`Behind`]).
-    fn heard(&mut self, key: u64) {
-        let behind = if self
-            .chat(key)
-            .is_some_and(|chat| !chat.background().is_empty())
-        {
-            Behind::Told
-        } else {
-            Behind::Untold
-        };
-        if let Some(slot) = self.slot_mut(key) {
-            if let Some((_, report)) = slot.whose.reports() {
-                if *report == Report::Pending {
-                    *report = Report::Heard;
-                }
-                slot.behind = behind;
-            }
-            if let Whose::Agent { .. } = slot.whose {
-                slot.pulls.told.clear();
-            }
-        }
-    }
-
-    /// Marks done each chat an agent opened whose report reached that
-    /// agent and nothing of which runs at `now`: the pull requests it opened do not hold it
-    /// open, as its project holds them (see [`pulls`]). Cox looks each
-    /// time it settles, as a report may be heard while its
-    /// chat still counts as at work, which only time ends (see
-    /// [`Chat::goes_on`]). One the human reopens is theirs, and one sent
-    /// a line is at work, so neither is marked again. One that has
-    /// something for the human to look at stays open for them (see
-    /// [`resolve::Shows`]).
-    fn rest_heard(&mut self, now: Instant) {
-        let rest: Vec<u64> = self
-            .chats
-            .iter()
-            .chain(&self.archived)
-            .filter(|slot| {
-                let heard = matches!(
-                    slot.whose,
-                    Whose::Agent {
-                        report: Report::Heard,
-                        ..
-                    }
-                );
-                // A line sent since Cox last looked started a turn its
-                // slot does not say yet.
-                let turn = slot
-                    .chat
-                    .as_ref()
-                    .is_some_and(|chat| working(chat.conversation().state()));
-                heard
-                    && slot.behind == Behind::Untold
-                    && slot.resolved.is_none()
-                    && !turn
-                    && !slot.at_work(now)
-                    && !self.shows(slot).any()
-            })
-            .map(|slot| slot.key)
-            .collect();
-        for key in rest {
-            self.resolve(key, ResolvedBy::Agent);
-        }
-    }
-
-    /// Tells the agent of each chat that opened subagents, in the human's
-    /// place, the reports it has not heard, in one line once its turn is
-    /// not running at `now`, and the standing thread's once the human's
-    /// talk with it has settled besides (see [`Self::hears_reports`]), and
-    /// gives the human the subagents of a chat whose agent never hears
-    /// them. A report is heard once its line went: while
-    /// a closed agent does not start again to take it, it stays pending,
-    /// for when the chat is open again or Cox next starts. Answers whether
-    /// it told any agent.
-    fn tell_reports(&mut self, now: Instant) -> bool {
-        let mut pending: Vec<(u64, Vec<u64>)> = Vec::new();
-        for slot in self.chats.iter().chain(&self.archived) {
-            if let Whose::Agent {
-                parent,
-                report: Report::Pending,
-            } = slot.whose
-            {
-                match pending.iter_mut().find(|(of, _)| *of == parent) {
-                    Some((_, children)) => children.push(slot.key),
-                    None => pending.push((parent, vec![slot.key])),
-                }
-            }
-        }
-        let mut told = false;
-        for (parent, children) in pending {
-            match self.hears_reports(parent, now) {
-                Hears::Now => {
-                    // A closed agent that did not start again is not tried
-                    // on each look, which would tell its chat why each time.
-                    let closed = self
-                        .chat(parent)
-                        .is_some_and(|chat| chat.conversation().state() == State::Closed);
-                    if !closed {
-                        self.deaf.remove(&parent);
-                    } else if self.deaf.contains(&parent) {
-                        continue;
-                    }
-                    let (of, lines): (Vec<entry::Report>, Vec<String>) = children
-                        .iter()
-                        .filter_map(|&child| {
-                            let slot = self.slot(child)?;
-                            let (name, ended) = (slot.name.clone(), slot.behind == Behind::Ended);
-                            let number = slot.kept?.number();
-                            let stands = self.stands(child)?;
-                            Some((
-                                workflow::subagent_reported(&name, &stands),
-                                workflow::subagent_report(number, &name, &stands, ended),
-                            ))
-                        })
-                        .unzip();
-                    let line = workflow::SUBAGENT_REPORTS.say(&[("reports", &lines.join("\n\n"))]);
-                    if self.go_on_reports(parent, entry::Reports { of, line }) {
-                        for child in children {
-                            self.heard(child);
-                        }
-                        told = true;
-                    } else {
-                        tracing::warn!(
-                            chat = parent,
-                            "the chat's agent did not take its subagents' reports, which stay \
-                             pending"
-                        );
-                        self.deaf.insert(parent);
-                    }
-                }
-                Hears::Later => {}
-                Hears::Never => self.orphan(parent),
-            }
-        }
-        told
-    }
-
-    /// When Cox tells the agent of the chat `key` the reports of the
-    /// subagents it opened, by itself, at `now`: when it can hear them
-    /// (see [`Self::hears`]), and, the standing thread's, later while the
-    /// human talks with it (see [`standing::Talk`]). The reports stay
-    /// pending meanwhile, which is kept.
-    fn hears_reports(&mut self, key: u64, now: Instant) -> Hears {
-        let talks = self
-            .standing
-            .as_ref()
-            .is_some_and(|standing| standing.key() == key && !standing.talk_settled(now));
-        match self.hears(key) {
-            Hears::Now if talks => Hears::Later,
-            hears => hears,
-        }
-    }
-
-    /// When the agent of the chat `key` can hear the reports of the
-    /// subagents it opened.
-    fn hears(&mut self, key: u64) -> Hears {
-        // The standing thread is in no list, and is not gone.
-        if !self.standing_is(key) && !self.chats.iter().any(|slot| slot.key == key) {
-            return Hears::Never;
-        }
-        let Some(chat) = self.chat(key) else {
-            return Hears::Never;
-        };
-        match chat.conversation().state() {
-            State::Idle => Hears::Now,
-            State::Closed if chat.starts_again() => Hears::Now,
-            State::Closed => Hears::Never,
-            State::Busy | State::Asking | State::Stopping | State::Checking => Hears::Later,
-        }
-    }
-
-    /// Gives the human the chats the agent of the chat `parent` opened,
-    /// as no agent is left to hear of them: one whose report it had not
-    /// heard waits for the human, as a turn of theirs that ended would.
-    fn orphan(&mut self, parent: u64) {
-        let shown = self.shown;
-        let mut news = Vec::new();
-        for slot in self.chats.iter_mut().chain(&mut self.archived) {
-            let Some((of, &mut report)) = slot.whose.reports() else {
-                continue;
-            };
-            if of != parent {
-                continue;
-            }
-            slot.whose = Whose::Human;
-            if report != Report::Pending || slot.resolved.is_some() {
-                continue;
-            }
-            if shown != Some(slot.key) {
-                slot.unread = true;
-            }
-            let said = slot
-                .chat
-                .as_ref()
-                .and_then(|chat| chat.conversation().last_said())
-                .unwrap_or("The turn ended.");
-            news.push(FromDaemon::News {
-                key: slot.key,
-                name: slot.name.clone(),
-                body: said.to_owned(),
-            });
-        }
-        for message in news {
-            self.tell_news(message);
-        }
-    }
-
     /// Tells the window, the phones, and, while the human is away, their
     /// phones' notifications, of what a chat came to.
     fn tell_news(&mut self, message: FromDaemon) {
         self.push(&message);
         self.tell_phones(&message);
         self.tell(message);
-    }
-
-    /// What a chat that the agent of the chat `key` opens under it, on
-    /// this machine, is to be. It opens in the chat's project, or, for the
-    /// standing thread, in the one `within` names (see
-    /// [`Self::opens_in`]), set up as `setup` says, kept to what the chat
-    /// `key` may do (see [`Setup::opened_by`]). It works where the chat
-    /// that opened it does, or in the folder of the project the standing
-    /// thread named, unless `within` asks for a worktree, which Cox makes
-    /// for it. It talks to the agent `agent` names, or the settings do
-    /// (see [`Self::subagent_agent`]).
-    ///
-    /// # Errors
-    ///
-    /// When it cannot open, with why.
-    fn ready_here(
-        &self,
-        key: u64,
-        setup: Setup,
-        agent: Option<&str>,
-        within: Within,
-    ) -> Result<Ready, String> {
-        let agent = self.subagent_agent(agent)?;
-        let Within::Here { project, worktree } = within else {
-            return Err("a chat on another machine opens there".to_owned());
-        };
-        let project = self.opens_in(key, project.as_deref())?;
-        let slot = self.slot(key).ok_or("the chat is gone")?;
-        let (mut setup, withheld) = setup.opened_by(slot.setup.as_ref());
-        // The folder the opener works in is of its own project.
-        let works = slot
-            .setup
-            .as_ref()
-            .filter(|_| slot.project == project)
-            .and_then(|setup| setup.folder.clone());
-        let worktree = match worktree {
-            Some(_) if project == 0 => {
-                return Err(
-                    "this chat is in no project, so it has no directories to make a worktree of"
-                        .to_owned(),
-                );
-            }
-            Some(asked) => Some(Worktree {
-                project: self.projects[project].folder.clone(),
-                asked,
-            }),
-            None => {
-                setup.folder = works;
-                None
-            }
-        };
-        Ok(Ready {
-            project,
-            setup,
-            withheld,
-            agent,
-            worktree,
-        })
-    }
-
-    /// Opens the chat `child` under the chat `key`, in the project at
-    /// `project`, set up as `setup`, once the folder it works in is there,
-    /// marked as its own when it is the `worktree` Cox made for it, and
-    /// tells the agent that asked for it how it goes by, or why it did not
-    /// open.
-    fn open_child(
-        &mut self,
-        key: u64,
-        project: usize,
-        setup: Setup,
-        child: Child,
-        worktree: Option<&Path>,
-    ) {
-        let Child {
-            text,
-            title,
-            agent,
-            model,
-            withheld,
-            asked,
-            answer,
-        } = child;
-        let opened = self.open_under(key, project, &text, setup, agent.as_ref(), model.as_deref());
-        let opened = opened.map(|(child, mut opened)| {
-            if let Some(slot) = self.slot_mut(child) {
-                slot.whose = Whose::opened(Some(key));
-            }
-            if let Some(made) = worktree
-                && let Err(error) = worktrees::claim(made, opened.number)
-            {
-                tracing::error!("the worktree is not marked as the chat's: {error}");
-            }
-            let store = Rc::clone(&self.store);
-            if let Some(title) = title
-                && let Some(slot) = self.slot_mut(child)
-            {
-                let title: String = title.chars().take(NAME_LENGTH).collect();
-                slot.name_as(&title, Named::FirstLine, &store);
-                opened.name = title;
-            }
-            OpenedChat { withheld, ..opened }
-        });
-        self.child_opened(key, asked, answer, opened);
-    }
-
-    /// Tells the agent of the chat `key`, on `answer`, how the chat it
-    /// asked for as `asked` says opened, or why it did not.
-    fn child_opened(
-        &mut self,
-        key: u64,
-        asked: measured::stock::Asked,
-        answer: oneshot::Sender<Result<OpenedChat, String>>,
-        opened: Result<OpenedChat, String>,
-    ) {
-        let number = opened.as_ref().ok().map(|opened| opened.number);
-        self.subagent_asked(key, asked, number);
-        answer.send(opened).ok();
-    }
-
-    /// The agent a chat that an agent opens for a subagent talks to: the
-    /// one `asked` names, as the agent that opens it named it, or else
-    /// the one the settings name for subagents; none for it to talk to
-    /// the agent of the chat that opens it, as when the settings name one
-    /// Cox does not know.
-    ///
-    /// # Errors
-    ///
-    /// When Cox knows no agent `asked` names, with those it knows.
-    fn subagent_agent(&self, asked: Option<&str>) -> Result<Option<Known>, String> {
-        let agents = self.spawns.agents();
-        if let Some(asked) = asked {
-            return agents.named_as(asked).map(Some).map_err(|why| {
-                format!("{why}. Give one of those as `agent`, or leave it out. Nothing was opened.")
-            });
-        }
-        Ok(self.spawns.subagent_agent().and_then(|named| {
-            agents
-                .named_as(&named)
-                .inspect_err(|why| {
-                    tracing::error!(
-                        "the chat talks to its opener's agent, not the one \
-                         \"subagent_agent\" names in settings.json: {why}"
-                    );
-                })
-                .ok()
-        }))
-    }
-
-    /// Opens a chat under the chat `key`, in the project at `project`,
-    /// set up as `setup` says, talking to `agent`, or else to the agent
-    /// the chat `key` talks to, on `text`, its agent running with `model`
-    /// if given, and answers its key and how it goes by to the agent that
-    /// opened it: by the number it is kept by, so a chat that could not be
-    /// kept is not started.
-    fn open_under(
-        &mut self,
-        key: u64,
-        project: usize,
-        text: &str,
-        setup: Setup,
-        agent: Option<&Known>,
-        model: Option<&str>,
-    ) -> Result<(u64, OpenedChat), String> {
-        let slot = self.slot(key).ok_or("the chat is gone")?;
-        let (kept, opened_by) = (slot.kept, slot.name.clone());
-        let opened = self.open_in(
-            project,
-            OpenedBy::Chat { key, kept },
-            Some(setup),
-            agent.map(|agent| agent.id.as_str()),
-        );
-        let slot = self.slot(opened).ok_or("the chat did not open")?;
-        let number = slot
-            .kept
-            .ok_or("the chat it opened could not be kept, so it has no number to go by")?
-            .number();
-        let told = OpenedChat {
-            number,
-            name: slot.name.clone(),
-            withheld: Withheld::default(),
-            agent: agent.map(|agent| agent.name.clone()),
-        };
-        if let Some(chat) = self.chat(opened) {
-            if let Some(model) = model {
-                chat.run_with(model);
-            }
-            chat.tell(&opened_by, text);
-        }
-        Ok((opened, told))
     }
 
     /// Switches the chat `key` to the agent kept as `id`, unless the chat
@@ -5587,28 +4073,6 @@ impl Daemon {
             // Brought back, it is shown.
             self.add(slot);
             self.reveals.push(key);
-        }
-    }
-
-    /// Keeps whose each chat an agent opened is, where it changed: the
-    /// report that agent is owed, pending or heard, or that the chat is
-    /// the human's alone, so that a coxd that starts goes on from there
-    /// and tells the reports left pending.
-    fn keep_reports(&mut self) {
-        let store = Rc::clone(&self.store);
-        for slot in self.chats.iter_mut().chain(&mut self.archived) {
-            // A copy's is kept with how it stood (see [`Self::keep_mirrors`]).
-            if self.mirrors.contains_key(&slot.key) {
-                continue;
-            }
-            let report = slot.whose.report();
-            let Some(kept) = slot.kept.filter(|_| report != slot.kept_report) else {
-                continue;
-            };
-            match store.keep_report(kept, report.map(Report::word)) {
-                Ok(()) => slot.kept_report = report,
-                Err(error) => tracing::error!("whose the chat is is not kept: {error:#}"),
-            }
         }
     }
 
@@ -5834,7 +4298,7 @@ impl Daemon {
             pulls: self.project_pulls(),
             standing: self.standing.as_ref().and_then(|standing| {
                 let slot = standing.slot();
-                let queue = standing::queue(
+                let queue = standing::held::queue(
                     &self.projects,
                     &self.chats,
                     &self.archived,
@@ -5851,33 +4315,6 @@ impl Daemon {
             self.tell_phones(&told);
             self.tell(told);
             self.listed = Some(listing);
-        }
-    }
-
-    /// Follows what a turn of the standing thread that ended came to,
-    /// `came`, if one did: it is counted unless the human looks at the
-    /// thread, in the window's float or on a phone, and while they look
-    /// nothing of it is unseen. One a line of the human's started,
-    /// `talked`, moves their talk with the thread as it ends.
-    fn standing_reviewed(&mut self, came: Option<standing::Came>, talked: bool) {
-        let Some(standing) = &mut self.standing else {
-            return;
-        };
-        if talked {
-            standing.talked(Instant::now());
-        }
-        let phone = self
-            .viewers
-            .values()
-            .any(|viewer| viewer.watches == Some(standing.key()));
-        let looked_at = standing.looked_at(self.window.is_some(), phone);
-        if let Some(came) = came {
-            tracing::debug!(?came, looked_at, "a turn of the standing thread ended");
-            standing.ended(came, looked_at);
-            self.telemetry.count(Counter::StandingTurns, &[came.word()]);
-        }
-        if looked_at {
-            standing.seen();
         }
     }
 
@@ -5918,13 +4355,14 @@ impl Daemon {
             // What a turn of the standing thread came to: a wake that
             // found nothing tells the human nothing.
             if mine && ended {
-                came = Some(standing::came(
+                came = Some(standing::pulse::came(
                     conversation.turn_opener(),
                     conversation.turn_told(),
                 ));
                 talked = standing::turn_talks(conversation.turn_opener());
             }
-            let quiet = slot.resolved.is_some() || (mine && came == Some(standing::Came::Quiet));
+            let quiet =
+                slot.resolved.is_some() || (mine && came == Some(standing::pulse::Came::Quiet));
             if let Some((_, report)) = slot.whose.reports() {
                 let settled = away || chat.background_settled();
                 (*report, slot.behind) = report.as_it_goes(was, state, slot.behind, settled);
@@ -5989,33 +4427,6 @@ impl Daemon {
             }
         }
         self.tell_reports(Instant::now()) | self.tell_ci()
-    }
-}
-
-/// What happened in a chat that the standing thread, whose chat goes by
-/// `standing`, may be told of, as a turn of the human's `ended` in it or
-/// it `asked` them something, as its `conversation` stands: nothing of a
-/// chat the thread opened, whose it is as `whose` says, which reports to
-/// it. Its own turns are never asked of here.
-fn happened_in(
-    whose: Whose,
-    standing: Option<u64>,
-    conversation: &Conversation,
-    ended: bool,
-    asked: bool,
-) -> Option<standing::What> {
-    if let Whose::Agent { parent, .. } = whose
-        && standing == Some(parent)
-    {
-        return None;
-    }
-    if ended {
-        Some(standing::What::Ended)
-    } else if asked {
-        let ask = conversation.asks_now().map(|(ask, _)| ask);
-        Some(standing::What::Asks { ask })
-    } else {
-        None
     }
 }
 
@@ -6117,24 +4528,6 @@ pub fn works_in_project(setup: Option<&Setup>) -> bool {
 #[must_use]
 pub fn saves_to_wiki(state: State, setup: Option<&Setup>) -> bool {
     !working(state) && keeps_in_wiki(setup)
-}
-
-/// Why a subagent titled `name` that waits for the human is sent nothing.
-fn waits_for_human(name: &str) -> String {
-    format!(
-        "The subagent \"{name}\" waits for the human to answer: it goes on once they do. Get \
-         its report with agent_report, giving its title, then continue it."
-    )
-}
-
-/// How a chat that works on another machine took a line owed it as `owed`
-/// says, being `at_work` there or not.
-fn took_away(owed: peers::mirrors::Owed, at_work: bool) -> Took {
-    match owed {
-        peers::mirrors::Owed::Sent if at_work => Took::Away,
-        peers::mirrors::Owed::Sent => Took::Started,
-        peers::mirrors::Owed::Waits(why) => Took::Owed(why),
-    }
 }
 
 /// Whether an agent that stands as `state` is at work.
