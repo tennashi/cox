@@ -18,7 +18,8 @@ use coxd::chats::chat::bubbles::{self, Row};
 use coxd::chats::chat::conversation::{self, Entry, State};
 
 use super::ChatView;
-use super::entries::{Fold, INDENT};
+use super::entries::INDENT;
+use super::entries::folds::Fold;
 use crate::ui::clock::clock;
 use crate::ui::markdown::{self, Kind};
 use crate::ui::text::ellipsis::ellipsis;
