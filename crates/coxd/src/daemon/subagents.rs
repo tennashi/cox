@@ -230,12 +230,12 @@ pub(super) fn took_away(owed: peers::mirrors::Owed, at_work: bool) -> Took {
 impl Daemon {
     /// The project a chat the chat `key` opens is of, by its place: its
     /// own, or, for the standing thread, which is in none, the one it
-    /// names as `named` (see [`standing::project_named`]); or why it
+    /// names as `named` (see [`standing::brief::project_named`]); or why it
     /// opens in none. No other chat names one: its subagents work in its
     /// own project, so that each is listed under it.
     fn opens_in(&self, key: u64, named: Option<&str>) -> Result<usize, String> {
         if self.standing_is(key) {
-            return standing::project_named(&self.projects, named);
+            return standing::brief::project_named(&self.projects, named);
         }
         match named {
             None => Ok(self.slot(key).ok_or("the chat is gone")?.project),

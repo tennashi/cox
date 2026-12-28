@@ -85,6 +85,7 @@ use made::making::{Child, Making};
 use phone::chosen::{Choosing, Unchosen};
 use resolve::Reopens;
 use standing::Standing;
+use standing::gathered::happened_in;
 use subagents::{Behind, Report, Whose};
 use wire::{
     AgentRow, ChatRow, FromDaemon, Hello, Listing, Looked, ProjectRow, StageAsk, ToDaemon, Unlooked,
@@ -314,7 +315,7 @@ pub enum Internal {
     /// of itself was read, for the standing thread's agent.
     Glanced {
         folder: PathBuf,
-        glance: standing::Glance,
+        glance: standing::glance::Glance,
     },
     /// A phone came, as the connection `id`, to hear on `phone` the
     /// projects and chats, and how the conversation it watches changes
@@ -476,7 +477,7 @@ pub enum Internal {
         made: Result<PathBuf, String>,
     },
     /// What happened in the chats was gathered for long enough, for the
-    /// standing thread to be woken on it (see [`standing::Gathered`]).
+    /// standing thread to be woken on it (see [`standing::gathered::Gathered`]).
     ChatsGathered,
     /// How the MCP servers of `mcp.json` stand now, for the window to be
     /// told (see [`crate::programs::mcp`]).
@@ -663,8 +664,8 @@ struct Slot {
     cut_off: Option<TurnEnd>,
     /// What the human did in it last directly, not through the standing
     /// thread, which its agent is told with its next line (see
-    /// [`standing::direct_told`]). Not kept.
-    direct: Option<standing::Direct>,
+    /// [`standing::direct::direct_told`]). Not kept.
+    direct: Option<standing::direct::Direct>,
     /// The chat, once it was read or opened in this run.
     chat: Option<Chat>,
 }
@@ -818,12 +819,12 @@ pub struct Daemon {
     /// chats, so that it is in no list of them (see [`standing`]).
     standing: Option<Standing>,
     /// What was read of the projects that do not say what they are, for
-    /// the standing thread's agent (see [`standing::Glances`]).
-    glances: standing::Glances,
+    /// the standing thread's agent (see [`standing::glance::Glances`]).
+    glances: standing::glance::Glances,
     /// What happened in the chats that the standing thread is to be told
     /// of, until it is woken on all of it (see
     /// [`Self::note_for_standing`]).
-    gathered: standing::Gathered,
+    gathered: standing::gathered::Gathered,
     /// What the standing thread is yet to be told of this start of coxd,
     /// in a coxd that wakes it on its start, until the wake went (see
     /// [`standing::start`]).
@@ -1106,8 +1107,8 @@ impl Daemon {
             chats: Vec::new(),
             archived: Vec::new(),
             standing: None,
-            glances: standing::Glances::default(),
-            gathered: standing::Gathered::default(),
+            glances: standing::glance::Glances::default(),
+            gathered: standing::gathered::Gathered::default(),
             starting: None,
             last_key: 0,
             home_given,
@@ -2651,63 +2652,6 @@ impl Daemon {
         self.did(did);
     }
 
-    /// What `message` has the human do in a chat directly, not through
-    /// the standing thread, as the chat stands before it is done (see
-    /// [`standing::directly`]).
-    fn directly(&self, message: &ToDaemon) -> Option<(u64, standing::Did)> {
-        let thread = self.standing.as_ref().map(Standing::key);
-        standing::directly(message, thread, |key| {
-            let listed = self.chats.iter().map(|slot| (slot, false));
-            let archived = self.archived.iter().map(|slot| (slot, true));
-            listed.chain(archived).find(|(slot, _)| slot.key == key)
-        })
-    }
-
-    /// The human did `did` in a chat directly, now: it is held on the
-    /// chat's slot for the standing thread's next line, and what was
-    /// gathered of the chat to wake the thread on is settled by it.
-    fn did(&mut self, did: Option<(u64, standing::Did)>) {
-        let Some((key, did)) = did else {
-            return;
-        };
-        self.gathered.forget(key);
-        if let Some(slot) = self.slot_mut(key) {
-            slot.direct = Some(standing::Direct {
-                at: jiff::Timestamp::now(),
-                did,
-            });
-        }
-    }
-
-    /// The wakes of the standing thread from `from` until before `to`,
-    /// for its ruler, at `now` (see [`Standing::pulse`]), and the
-    /// stretches of that span in which the chats worked (see [`standing::busy`]):
-    /// none while there is no thread.
-    fn pulse(&self, from: i64, to: i64, now: &jiff::Zoned) -> wire::Pulse {
-        let Some(standing) = &self.standing else {
-            return wire::Pulse {
-                from,
-                to,
-                ..wire::Pulse::default()
-            };
-        };
-        let mut pulse = standing.pulse(&self.store, from, to, now);
-        let at_work = || {
-            let chats = self.chats.iter().chain(&self.archived);
-            chats.filter(|slot| working(slot.state))
-        };
-        let running: Vec<ChatId> = at_work().filter_map(|slot| slot.kept).collect();
-        let asking: Vec<ChatId> = at_work()
-            .filter(|slot| slot.state == State::Asking)
-            .filter_map(|slot| slot.kept)
-            .collect();
-        match self.store.worked(pulse.from, pulse.to, &running) {
-            Ok(turns) => pulse.busy = standing::busy::stretches(turns, &asking),
-            Err(error) => tracing::error!("when the chats worked cannot be read: {error:#}"),
-        }
-        pulse
-    }
-
     /// Tells the window the `part` it asked for, as `id`, of the map of
     /// the project in `folder` named `name`, once it is drawn, apart from
     /// the daemon's loop, as drawing it reads the indexes and asks Git
@@ -2781,180 +2725,6 @@ impl Daemon {
         }
         let index = self.slot(key).map_or(0, |slot| slot.project);
         self.instructions(index, cwd, Some(key))
-    }
-
-    /// What the standing thread, whose chat goes by `key`, tells its agent
-    /// of the projects with a line that goes now (see
-    /// [`Standing::projects`]), if there is a thread.
-    fn standing_projects(&mut self, key: u64) -> Option<standing::Projects> {
-        self.glance_projects();
-        let zone = jiff::tz::TimeZone::system();
-        let brief = self.standing_brief(key, &zone);
-        Some(self.standing.as_ref()?.projects(&brief, &zone))
-    }
-
-    /// What there is to tell the standing thread's agent, whose chat goes
-    /// by `key`, now, in the time of `zone`: the projects (see
-    /// [`standing::brief`]), and what the human did in the chats directly
-    /// since a line last told it (see [`standing::direct_told`]).
-    fn standing_brief(&self, key: u64, zone: &jiff::tz::TimeZone) -> standing::Brief {
-        let now = Instant::now();
-        standing::Brief {
-            projects: standing::brief(
-                &self.projects,
-                &self.chats,
-                &self.project_pulls(),
-                &self.glances,
-                key,
-                now,
-            ),
-            direct: self.standing_direct(key, zone),
-            held: None,
-            screen: None,
-        }
-    }
-
-    /// As [`Self::standing_projects`], with a line of the human's: the
-    /// chats whose word is held behind their talk with the thread are
-    /// named with it too (see [`standing::held_told`]), and what the
-    /// window shows them is told (see [`standing::screen`]).
-    fn standing_projects_talking(&mut self, key: u64) -> Option<standing::Projects> {
-        self.glance_projects();
-        let zone = jiff::tz::TimeZone::system();
-        let mut brief = self.standing_brief(key, &zone);
-        brief.held = standing::held_told(&self.standing_held(&zone));
-        brief.screen = Some(self.before());
-        Some(self.standing.as_ref()?.projects(&brief, &zone))
-    }
-
-    /// The chats whose word for the standing thread is held until the
-    /// human's talk with it has settled, in the time of `zone` (see
-    /// [`standing::held`]): none while there is no thread.
-    fn standing_held(&self, zone: &jiff::tz::TimeZone) -> Vec<standing::Held<'_>> {
-        let Some(standing) = &self.standing else {
-            return Vec::new();
-        };
-        standing::held(
-            &self.projects,
-            &self.chats,
-            &self.archived,
-            &self.gathered,
-            standing.key(),
-            zone,
-        )
-    }
-
-    /// Answers the agent of the standing thread, whose chat goes by
-    /// `key`, what Cox holds of the chats kept as `chats`, or of every
-    /// chat held, as it asks with `held_reports`: of each all that a
-    /// report's line or a wake would have told of it, which is told by
-    /// that, so that neither tells it again: a chat the thread opened
-    /// heard (see [`Self::heard`]), another forgotten of what was
-    /// gathered. Then the chats held still, which its agent knows from
-    /// there. Only the thread is held anything.
-    fn held_reports(&mut self, key: u64, chats: Option<&[i64]>) -> Result<String, String> {
-        if !self.standing_is(key) {
-            return Err("only the human's standing thread is held reports".to_owned());
-        }
-        let zone = jiff::tz::TimeZone::system();
-        let held: Vec<(i64, u64, Option<String>)> = self
-            .standing_held(&zone)
-            .iter()
-            .filter_map(|held| {
-                let told = match &held.holds {
-                    standing::Holds::Report => None,
-                    standing::Holds::Happened { told, .. } => Some(told.clone()),
-                };
-                Some((held.slot.kept?.number(), held.slot.key, told))
-            })
-            .collect();
-        let mut asked: Vec<i64> = match chats {
-            Some(chats) => chats.to_vec(),
-            None => held.iter().map(|(number, ..)| *number).collect(),
-        };
-        let mut seen = HashSet::new();
-        asked.retain(|number| seen.insert(*number));
-        let mut told: Vec<String> = Vec::new();
-        for number in asked {
-            let report = match held.iter().find(|(held, ..)| *held == number) {
-                Some((_, chat, Some(happened))) => {
-                    self.gathered.forget(*chat);
-                    Some(happened.clone())
-                }
-                Some((_, child, None)) => self.report_of(*child, number).inspect(|_| {
-                    self.heard(*child);
-                }),
-                None => None,
-            };
-            told.push(report.unwrap_or_else(|| {
-                format!(
-                    "Chat {number} is not held: Cox holds nothing of it that you were not told. \
-                     Read what it talked through with read_chat."
-                )
-            }));
-        }
-        let rest = standing::held_told(&self.standing_held(&zone));
-        told.push(match &rest {
-            Some((rest, _)) => {
-                let names = rest.strip_prefix(standing::HELD).unwrap_or(rest);
-                format!("Held still:{names}")
-            }
-            None => "Nothing is held now.".to_owned(),
-        });
-        if let Some(standing) = &mut self.standing {
-            standing.knows_held(rest.map(|(_, mark)| mark));
-        }
-        Ok(told.join("\n\n"))
-    }
-
-    /// The report of the chat `child`, kept as `number`, as the agent
-    /// that opened it is told it in a line of reports (see
-    /// [`workflow::subagent_report`]), if the chat is there.
-    fn report_of(&mut self, child: u64, number: i64) -> Option<String> {
-        let slot = self.slot(child)?;
-        let (name, ended) = (slot.name.clone(), slot.behind == Behind::Ended);
-        let stands = self.stands(child)?;
-        Some(workflow::subagent_report(number, &name, &stands, ended))
-    }
-
-    /// What the standing thread's agent, whose chat goes by `key`, is told
-    /// of what the human did in the chats directly since a line last told
-    /// it, in the time of `zone`, and when the last of it was (see
-    /// [`standing::direct_told`]).
-    fn standing_direct(
-        &self,
-        key: u64,
-        zone: &jiff::tz::TimeZone,
-    ) -> Option<(String, jiff::Timestamp)> {
-        standing::direct_told(
-            &self.projects,
-            &self.chats,
-            &self.archived,
-            key,
-            self.standing.as_ref()?.heard(),
-            zone,
-            Instant::now(),
-        )
-    }
-
-    /// Sets out to read, apart from the daemon's loop, what each project
-    /// that does not say what it is shows of itself, for the standing
-    /// thread's agent, unless it was read a moment ago (see
-    /// [`standing::Glances::due`]). What a line tells is what was read by
-    /// then: this runs as the thread is needed, as its float opens or a
-    /// phone shows it, which is before the human's line.
-    fn glance_projects(&mut self) {
-        for folder in self.glances.due(&self.projects, Instant::now()) {
-            let internal = self.internal.clone();
-            tokio::task::spawn_local(async move {
-                let read = folder.clone();
-                if let Ok(glance) =
-                    tokio::task::spawn_blocking(move || standing::glance(&read)).await
-                {
-                    let _ = internal.send(Internal::Glanced { folder, glance });
-                }
-            });
-        }
     }
 
     /// The chats of the project at `index` but the chat `except`, as its
@@ -3661,138 +3431,6 @@ impl Daemon {
         self.ran = Some(ran);
     }
 
-    /// Wakes the standing thread, made now if there was none, on
-    /// `trigger`, a schedule of `cron` that is due `now` as `ran` keeps
-    /// its last run, when the thread neither works nor asks. The run is
-    /// kept as run only once the line went: a wake that came due while
-    /// the thread was at work or asking stays due, and goes once when it
-    /// is free, however many of its times passed, as a run Cox missed
-    /// while the machine slept does.
-    fn wake_standing(
-        &mut self,
-        trigger: &crate::chats::trigger::Trigger,
-        cron: &crate::chats::schedule::Cron,
-        ran: &mut crate::chats::schedule::Ran,
-        now: &jiff::Zoned,
-    ) {
-        let id = trigger.file.display().to_string();
-        let last = ran.last(&id);
-        if !cron.due(last, now) {
-            return;
-        }
-        let Some(key) = self.standing_made() else {
-            return;
-        };
-        if !self
-            .standing
-            .as_ref()
-            .is_some_and(|standing| standing.wakeable(Instant::now()))
-        {
-            tracing::debug!(
-                schedule = id,
-                "a wake waits: the standing thread is not free"
-            );
-            self.wake_due(
-                measured::stock::Wakes::Schedule,
-                &id,
-                measured::stock::Due::Waits,
-            );
-            return;
-        }
-        // Its agent starts first: one that starts is told the projects
-        // whether they changed or not.
-        let _ = self.start_again(key);
-        let brief = self.standing_brief(key, now.time_zone());
-        let Some(standing) = &self.standing else {
-            return;
-        };
-        let waking = standing.wake(&trigger.name, &trigger.text, now, last, &brief);
-        let went = self
-            .chat(key)
-            .is_some_and(|chat| chat.woken(waking.wake.clone()));
-        if !went {
-            tracing::warn!(
-                schedule = id,
-                "a wake did not go: the standing thread's agent takes no line"
-            );
-            self.wake_due(
-                measured::stock::Wakes::Schedule,
-                &id,
-                measured::stock::Due::Failed,
-            );
-            return;
-        }
-        tracing::info!(schedule = id, "a schedule wakes the standing thread");
-        self.wake_due(
-            measured::stock::Wakes::Schedule,
-            &id,
-            measured::stock::Due::Went,
-        );
-        ran.ran(&id, now.timestamp());
-        if let Some(standing) = &mut self.standing {
-            standing.told(&waking.projects);
-        }
-    }
-
-    /// Wakes the standing thread on the wake it booked that is due `now`,
-    /// the one due first, when it neither works nor asks: as a schedule
-    /// wakes it (see [`Self::wake_standing`]), once, the wake booked no
-    /// more once its line went. One due while the thread was not free, or
-    /// while coxd did not run, stays due, and goes on a later pass.
-    fn wake_booked(&mut self, now: &jiff::Zoned) {
-        let Some(standing) = &self.standing else {
-            return;
-        };
-        let Some(due) = standing.due_wake(now.timestamp()).cloned() else {
-            return;
-        };
-        if !standing.wakeable(Instant::now()) {
-            tracing::debug!(
-                wake = due.id,
-                "a booked wake waits: the standing thread is not free"
-            );
-            self.wake_due(
-                measured::stock::Wakes::Booked,
-                &due.id.to_string(),
-                measured::stock::Due::Waits,
-            );
-            return;
-        }
-        let key = standing.key();
-        // Its agent starts first, as for a schedule's wake.
-        let _ = self.start_again(key);
-        let brief = self.standing_brief(key, now.time_zone());
-        let Some(standing) = &self.standing else {
-            return;
-        };
-        let waking = standing.wake_booked(&due, now, &brief);
-        let went = self
-            .chat(key)
-            .is_some_and(|chat| chat.woken(waking.wake.clone()));
-        if !went {
-            tracing::warn!(
-                wake = due.id,
-                "a booked wake did not go: the standing thread's agent takes no line"
-            );
-            self.wake_due(
-                measured::stock::Wakes::Booked,
-                &due.id.to_string(),
-                measured::stock::Due::Failed,
-            );
-            return;
-        }
-        tracing::info!(wake = due.id, "a wake it booked wakes the standing thread");
-        self.wake_due(
-            measured::stock::Wakes::Booked,
-            &due.id.to_string(),
-            measured::stock::Due::Went,
-        );
-        if let Some(standing) = &mut self.standing {
-            standing.unbook(&self.store, due.id);
-            standing.told(&waking.projects);
-        }
-    }
-
     /// Whether the human looks at the chat `key` now: the window shows
     /// it, or a phone's page does. A window that went shows none.
     fn looked_at(&self, key: u64) -> bool {
@@ -3801,187 +3439,6 @@ impl Daemon {
                 .viewers
                 .values()
                 .any(|viewer| viewer.watches == Some(key))
-    }
-
-    /// Notes `what`, which happened in the chat `key`, for the standing
-    /// thread to be told of, with no trigger asking for it, unless the
-    /// human turned that off in `settings.json` (see
-    /// [`crate::settings::Standing`]) or looks at the chat: gathered with
-    /// what happens in the chats within [`standing::GATHERS`] of the
-    /// first, and told in one wake (see [`Self::wake_on_chats`]).
-    fn note_for_standing(&mut self, key: u64, what: standing::What) {
-        if !crate::settings::standing().chats {
-            return;
-        }
-        if self.looked_at(key) {
-            tracing::debug!(
-                chat = key,
-                "not noted for the standing thread: the human looks"
-            );
-            return;
-        }
-        tracing::info!(chat = key, ?what, "noted for the standing thread");
-        let happened = standing::Happened {
-            chat: key,
-            what,
-            at: jiff::Timestamp::now(),
-        };
-        if self.gathered.note(happened, Instant::now()) {
-            let internal = self.internal.clone();
-            tokio::task::spawn_local(async move {
-                tokio::time::sleep(standing::GATHERS).await;
-                let _ = internal.send(Internal::ChatsGathered);
-            });
-        }
-    }
-
-    /// Wakes the standing thread, made now if there was none, on what
-    /// happened in the chats, once it was gathered for long enough at
-    /// `now`, when the thread neither works nor asks, and the human's
-    /// talk with it has settled (see [`standing::Talk`]): one wake for all
-    /// of it, which names each chat and what happened in it, as it
-    /// holds still (see [`standing::happened_told`]). What was gathered while the
-    /// thread was not free, or the human talked with it, stays, with what is noted meanwhile, and goes
-    /// on a later pass, as a booked wake does; once none of it holds, or
-    /// the human turned it off meanwhile, it is forgotten, and nothing
-    /// wakes the thread.
-    fn wake_on_chats(&mut self, now: Instant, at: &jiff::Zoned) {
-        if !self.gathered.due(now) {
-            return;
-        }
-        if !crate::settings::standing().chats {
-            self.gathered.clear();
-            return;
-        }
-        let zone = at.time_zone();
-        let told: Vec<(String, String, &standing::Happened)> = self
-            .gathered
-            .happened()
-            .iter()
-            .filter_map(|happened| {
-                let slot = self.slot(happened.chat)?;
-                let project = self
-                    .projects
-                    .get(slot.project)
-                    .filter(|project| project.id.is_some())
-                    .map(|project| project.name.as_str());
-                Some((
-                    standing::happened_told(slot, project, happened, zone)?,
-                    cox_core::entry::chat_named(&slot.name, project),
-                    happened,
-                ))
-            })
-            .collect();
-        let Some(since) = told.iter().map(|(_, _, happened)| happened.at).min() else {
-            tracing::debug!("nothing gathered of the chats holds: the standing thread sleeps");
-            self.gathered.clear();
-            return;
-        };
-        let ended = told
-            .iter()
-            .filter(|(_, _, happened)| happened.what == standing::What::Ended)
-            .count();
-        let (told, named): (Vec<String>, Vec<String>) = told
-            .into_iter()
-            .map(|(told, named, _)| (told, named))
-            .unzip();
-        let Some(key) = self.standing_made() else {
-            return;
-        };
-        if !self
-            .standing
-            .as_ref()
-            .is_some_and(|standing| standing.wakeable(Instant::now()))
-        {
-            tracing::debug!("what the chats came to waits: the standing thread is not free");
-            self.wake_due(
-                measured::stock::Wakes::Chats,
-                "",
-                measured::stock::Due::Waits,
-            );
-            return;
-        }
-        if !self
-            .standing
-            .as_ref()
-            .is_some_and(|standing| standing.talk_settled(now))
-        {
-            tracing::debug!("what the chats came to waits: the human talks with the thread");
-            self.wake_due(
-                measured::stock::Wakes::Chats,
-                "",
-                measured::stock::Due::Waits,
-            );
-            return;
-        }
-        // Its agent starts first, as for a schedule's wake.
-        let _ = self.start_again(key);
-        let brief = self.standing_brief(key, at.time_zone());
-        let Some(standing) = &self.standing else {
-            return;
-        };
-        let waking = standing.wake_on_chats(&told, named, ended, since, at, &brief);
-        let went = self
-            .chat(key)
-            .is_some_and(|chat| chat.woken(waking.wake.clone()));
-        if !went {
-            tracing::warn!(
-                "what the chats came to did not go: the standing thread's agent takes no line"
-            );
-            self.wake_due(
-                measured::stock::Wakes::Chats,
-                "",
-                measured::stock::Due::Failed,
-            );
-            return;
-        }
-        tracing::info!(chats = told.len(), "the chats wake the standing thread");
-        self.wake_due(
-            measured::stock::Wakes::Chats,
-            "",
-            measured::stock::Due::Went,
-        );
-        self.gathered.clear();
-        if let Some(standing) = &mut self.standing {
-            standing.told(&waking.projects);
-            standing.told_what_was_held();
-        }
-    }
-
-    /// Books a wake of the standing thread, whose chat goes by `key`, as
-    /// its agent asks with `wake_me`: once, due `when`, counted from
-    /// `now`, to look at `why` (see [`Standing::book`]). Answers what its
-    /// agent is told. Only the thread books one: a chat of a project ends
-    /// its turn, and nothing of Cox's wakes it but the human's schedules.
-    fn book_wake(
-        &mut self,
-        key: u64,
-        when: &crate::agent::mcp::When,
-        why: &str,
-        now: &jiff::Zoned,
-    ) -> Result<String, String> {
-        match &mut self.standing {
-            Some(standing) if standing.key() == key => {
-                let booked = standing.book(&self.store, when, why, now);
-                if booked.is_ok() {
-                    tracing::info!("the standing thread booked a wake");
-                }
-                booked
-            }
-            _ => Err("only the human's standing thread books a wake".to_owned()),
-        }
-    }
-
-    /// Takes back the wake `wake` of the standing thread, whose chat goes
-    /// by `key`, as its agent asks with `cancel_wake`, and answers what
-    /// its agent is told (see [`Standing::cancel`]).
-    fn cancel_wake(&mut self, key: u64, wake: i64) -> Result<String, String> {
-        match &mut self.standing {
-            Some(standing) if standing.key() == key => {
-                standing.cancel(&self.store, wake, &jiff::tz::TimeZone::system())
-            }
-            _ => Err("only the human's standing thread books a wake".to_owned()),
-        }
     }
 
     /// Takes the window of the connection `id`, which says `hello`, to
@@ -4841,7 +4298,7 @@ impl Daemon {
             pulls: self.project_pulls(),
             standing: self.standing.as_ref().and_then(|standing| {
                 let slot = standing.slot();
-                let queue = standing::queue(
+                let queue = standing::held::queue(
                     &self.projects,
                     &self.chats,
                     &self.archived,
@@ -4858,33 +4315,6 @@ impl Daemon {
             self.tell_phones(&told);
             self.tell(told);
             self.listed = Some(listing);
-        }
-    }
-
-    /// Follows what a turn of the standing thread that ended came to,
-    /// `came`, if one did: it is counted unless the human looks at the
-    /// thread, in the window's float or on a phone, and while they look
-    /// nothing of it is unseen. One a line of the human's started,
-    /// `talked`, moves their talk with the thread as it ends.
-    fn standing_reviewed(&mut self, came: Option<standing::Came>, talked: bool) {
-        let Some(standing) = &mut self.standing else {
-            return;
-        };
-        if talked {
-            standing.talked(Instant::now());
-        }
-        let phone = self
-            .viewers
-            .values()
-            .any(|viewer| viewer.watches == Some(standing.key()));
-        let looked_at = standing.looked_at(self.window.is_some(), phone);
-        if let Some(came) = came {
-            tracing::debug!(?came, looked_at, "a turn of the standing thread ended");
-            standing.ended(came, looked_at);
-            self.telemetry.count(Counter::StandingTurns, &[came.word()]);
-        }
-        if looked_at {
-            standing.seen();
         }
     }
 
@@ -4925,13 +4355,14 @@ impl Daemon {
             // What a turn of the standing thread came to: a wake that
             // found nothing tells the human nothing.
             if mine && ended {
-                came = Some(standing::came(
+                came = Some(standing::pulse::came(
                     conversation.turn_opener(),
                     conversation.turn_told(),
                 ));
                 talked = standing::turn_talks(conversation.turn_opener());
             }
-            let quiet = slot.resolved.is_some() || (mine && came == Some(standing::Came::Quiet));
+            let quiet =
+                slot.resolved.is_some() || (mine && came == Some(standing::pulse::Came::Quiet));
             if let Some((_, report)) = slot.whose.reports() {
                 let settled = away || chat.background_settled();
                 (*report, slot.behind) = report.as_it_goes(was, state, slot.behind, settled);
@@ -4996,33 +4427,6 @@ impl Daemon {
             }
         }
         self.tell_reports(Instant::now()) | self.tell_ci()
-    }
-}
-
-/// What happened in a chat that the standing thread, whose chat goes by
-/// `standing`, may be told of, as a turn of the human's `ended` in it or
-/// it `asked` them something, as its `conversation` stands: nothing of a
-/// chat the thread opened, whose it is as `whose` says, which reports to
-/// it. Its own turns are never asked of here.
-fn happened_in(
-    whose: Whose,
-    standing: Option<u64>,
-    conversation: &Conversation,
-    ended: bool,
-    asked: bool,
-) -> Option<standing::What> {
-    if let Whose::Agent { parent, .. } = whose
-        && standing == Some(parent)
-    {
-        return None;
-    }
-    if ended {
-        Some(standing::What::Ended)
-    } else if asked {
-        let ask = conversation.asks_now().map(|(ask, _)| ask);
-        Some(standing::What::Asks { ask })
-    } else {
-        None
     }
 }
 

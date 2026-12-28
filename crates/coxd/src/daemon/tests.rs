@@ -8382,7 +8382,7 @@ fn last_ends(agents: &PlayedAgents, said: &str) {
 /// for long enough, whether to wake the standing thread on it, at
 /// `time` of the first of December 2026.
 fn gathered_enough(daemon: &mut Daemon, time: &str) {
-    daemon.wake_on_chats(Instant::now() + standing::GATHERS, &at(time));
+    daemon.wake_on_chats(Instant::now() + standing::gathered::GATHERS, &at(time));
 }
 
 /// Has the daemon look, once the human's talk with the standing
@@ -8878,7 +8878,7 @@ fn standing_ends(agents: &PlayedAgents, reply: &str) {
 }
 
 /// What the human did last in the chat `key` directly, if anything.
-fn did(daemon: &Daemon, key: u64) -> Option<standing::Did> {
+fn did(daemon: &Daemon, key: u64) -> Option<standing::direct::Did> {
     let direct = daemon.slot(key).unwrap().direct.as_ref();
     direct.map(|direct| direct.did.clone())
 }
@@ -8935,7 +8935,7 @@ fn what_the_human_answers_in_a_chat_itself_is_told_to_the_standing_thread_with_i
         };
         let told = format!(
             "\n\n{}\n- \"work\" (chat 1), in shop, at ",
-            standing::DIRECT
+            standing::direct::DIRECT
         );
         let did = format!(
             ": the human answered what it asked, to allow a tool call (ask {ask}), \"rm -rf \
@@ -8983,7 +8983,10 @@ fn what_the_human_does_in_a_chat_itself_neither_wakes_the_standing_thread_nor_co
         gathered_enough(&mut daemon, "09:03");
         pump(&mut daemon, &mut heard).await;
 
-        assert_eq!(did(&daemon, shop), Some(standing::Did::Answered { ask: 1 }));
+        assert_eq!(
+            did(&daemon, shop),
+            Some(standing::direct::Did::Answered { ask: 1 })
+        );
         assert_eq!(daemon.gathered.happened(), []);
         assert_eq!(wakes(&mut daemon), []);
         assert_eq!(news(&mut phone), [] as [String; 0]);
@@ -9025,7 +9028,7 @@ fn an_answer_the_standing_thread_passes_on_is_not_told_back_to_it() {
         assert!(went.is_ok(), "{went:?}");
         assert_eq!(
             did(&daemon, shop),
-            Some(standing::Did::Wrote {
+            Some(standing::direct::Did::Wrote {
                 said: "work".to_owned()
             }),
             "the answer is not held as done directly"
@@ -9039,7 +9042,7 @@ fn an_answer_the_standing_thread_passes_on_is_not_told_back_to_it() {
             panic!("one line went: {sent:?}");
         };
         assert!(
-            line.starts_with("thanks") && !line.contains(standing::DIRECT),
+            line.starts_with("thanks") && !line.contains(standing::direct::DIRECT),
             "{line}"
         );
     });
@@ -9088,7 +9091,7 @@ fn a_line_the_human_writes_in_a_chat_the_standing_thread_opened_is_told_with_its
         };
         let told = format!(
             "\n\n{}\n- \"Look\" (chat {in_shop}), in shop, at ",
-            standing::DIRECT
+            standing::direct::DIRECT
         );
         assert!(
             line.contains(&told)
@@ -9118,7 +9121,7 @@ fn a_line_the_human_writes_in_a_chat_the_standing_thread_opened_is_told_with_its
         pump(&mut daemon, &mut heard).await;
         let sent = thread_prompts(&agents);
         let last = sent.last().unwrap();
-        assert!(!last.contains(standing::DIRECT), "{last}");
+        assert!(!last.contains(standing::direct::DIRECT), "{last}");
     });
 }
 
@@ -9147,7 +9150,9 @@ fn a_chat_the_human_marks_done_or_archives_is_told_to_the_standing_thread_as_it_
         let [line] = &sent[..] else {
             panic!("one line went: {sent:?}");
         };
-        let (_, rows) = line.split_once(standing::DIRECT).expect("it is told");
+        let (_, rows) = line
+            .split_once(standing::direct::DIRECT)
+            .expect("it is told");
         let rows: Vec<&str> = rows.trim_start().lines().collect();
         let [archived, done] = &rows[..] else {
             panic!("the last first: {line}");
@@ -9742,7 +9747,7 @@ fn a_wake_is_booked_only_by_the_standing_thread_and_within_its_limits() {
         );
 
         // The most at once.
-        for _ in 2..standing::BOOKED_MOST {
+        for _ in 2..standing::booked::BOOKED_MOST {
             books(&mut daemon, 60, "Look.", &now).unwrap();
         }
         let over = books(&mut daemon, 60, "Look again.", &now).unwrap_err();
@@ -9751,7 +9756,7 @@ fn a_wake_is_booked_only_by_the_standing_thread_and_within_its_limits() {
                 && over.contains("- wake 1, due 2026-12-02 08:30: Look."),
             "{over}"
         );
-        assert_eq!(booked(&mut daemon).len(), standing::BOOKED_MOST);
+        assert_eq!(booked(&mut daemon).len(), standing::booked::BOOKED_MOST);
         // Once it took one back, there is room for one.
         assert!(
             daemon
@@ -9770,7 +9775,7 @@ fn a_wake_is_booked_only_by_the_standing_thread_and_within_its_limits() {
             Err(refused.to_owned())
         );
         assert_eq!(daemon.cancel_wake(shop, 2), Err(refused.to_owned()));
-        assert_eq!(booked(&mut daemon).len(), standing::BOOKED_MOST);
+        assert_eq!(booked(&mut daemon).len(), standing::booked::BOOKED_MOST);
     });
 }
 
