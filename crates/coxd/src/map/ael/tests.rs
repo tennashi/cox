@@ -484,6 +484,72 @@ fn each_component_with_components_inside_is_a_level_placed_as_its_lines_flow() {
 }
 
 #[test]
+fn a_box_opened_keeps_at_its_edge_the_lines_none_of_its_parts_draws_on() {
+    // The staff use the core and the core uses the printers, as is said
+    // of the core itself and of nothing inside it.
+    let uses = |target: &str| json!({ "target": { "kind": "component", "id": target } });
+    let inspected = inspected_with(|id, found| {
+        let component = &mut found["entity"]["body"]["Component"];
+        match id {
+            "staff" => component["uses"].as_array_mut().unwrap().push(uses("core")),
+            "core" => component["uses"] = json!([uses("printers")]),
+            _ => {}
+        }
+    });
+    let bundle = Bundle::of(&inspected, CHECKED, Some(COLLECTED)).unwrap();
+    let map = super::map::generated(&bundle, &[], &Shown::default());
+    let ends = |level: &str| -> Vec<(&str, &str)> {
+        let lines = map.levels[level].lines.iter();
+        lines
+            .map(|line| (line.from.as_str(), line.to.as_str()))
+            .collect()
+    };
+    assert!(ends("shop").contains(&("staff", "core")));
+    assert!(ends("shop").contains(&("core", "printers")));
+    // The handy's line goes on to the orders, and the core's to the
+    // printer's driver starts at the slips: neither stays at the edge.
+    assert_eq!(
+        ends("core"),
+        [
+            ("handy", "orders"),
+            ("orders", "slips"),
+            ("slips", "printer_driver"),
+            ("core", "printers"),
+            ("staff", "core"),
+        ]
+    );
+    // The parts are placed as the lines between them flow, whatever
+    // the box keeps.
+    let plain = super::map::generated(&self::bundle(), &[], &Shown::default());
+    assert_eq!(map.levels["core"].parts, plain.levels["core"].parts);
+    assert_eq!(map.levels["core"].area, plain.levels["core"].area);
+}
+
+#[test]
+fn a_box_in_no_level_has_beside_it_what_the_lines_it_keeps_reach() {
+    // The core is a system of its own, which the staff use, as is said
+    // of the core itself.
+    let uses = |target: &str| json!({ "target": { "kind": "component", "id": target } });
+    let inspected = inspected_with(|id, found| {
+        let component = found["entity"]["body"]["Component"].as_object_mut();
+        let component = component.unwrap();
+        match id {
+            "staff" => component["uses"].as_array_mut().unwrap().push(uses("core")),
+            "core" => drop(component.remove("parent")),
+            _ => {}
+        }
+    });
+    let bundle = Bundle::of(&inspected, CHECKED, Some(COLLECTED)).unwrap();
+    let map = super::map::generated(&bundle, &[], &Shown::default());
+    assert_eq!(map.top.center, "shop");
+    let core = &map.levels["core"];
+    assert!(core.at.is_empty());
+    assert_eq!(core.outer["staff"].0, Side::Left);
+    let kept = core.lines.iter().find(|line| line.to == "core").unwrap();
+    assert_eq!(kept.from, "staff");
+}
+
+#[test]
 fn a_component_that_crosses_an_interface_whose_boundary_is_between_others_has_its_own_line() {
     // The boundary of the handy's interface starts at the staff, so the
     // handy's own use of the orders through it is told by no boundary.

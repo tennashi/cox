@@ -181,7 +181,10 @@ pub(super) fn claims<'f>(
 /// The boxes of `map`, as it places them: its nodes, each with the files
 /// it owns, of `claimed`, its top, with its drivers, and its levels of
 /// components, each with its lines: those of a library and of a box
-/// inside one under each holder, as the map has them.
+/// inside one under each holder, as the map has them. Not the lines a
+/// box keeps as it opens, to its own edge, which the level above has:
+/// the boxes are told as placed, and the code is read against the lines
+/// that go on to a part.
 ///
 /// A box opens on a level or owns code, not both: each node of `stands`,
 /// by id, is in no level, and owns there what the box it stands for
@@ -229,11 +232,13 @@ fn boxes(
             .map(|end| (end.clone(), Outer(Side::Left, 0)))
             .collect()
     };
-    let placed = |level: &Level| -> Option<boxes::Level> {
+    let placed = |id: &str, level: &Level| -> Option<boxes::Level> {
+        let mut level = level.clone();
+        level.lines.retain(|line| line.from != id && line.to != id);
         let outer = if level.at.is_empty() {
             level.outer.clone()
         } else {
-            reached(level)
+            reached(&level)
         };
         Some(boxes::Level {
             area: level.area?,
@@ -243,10 +248,10 @@ fn boxes(
         })
     };
     let levels = map.levels.iter();
-    let levels = levels.filter_map(|(id, level)| Some((id.clone(), placed(level)?)));
+    let levels = levels.filter_map(|(id, level)| Some((id.clone(), placed(id, level)?)));
     let shared = map.shared.iter().map(|(id, under)| {
         let under = under.iter();
-        let under = under.filter_map(|(holder, level)| Some((holder.clone(), placed(level)?)));
+        let under = under.filter_map(|(holder, level)| Some((holder.clone(), placed(id, level)?)));
         (id.clone(), under.collect())
     });
     let driver = |id: &&String| map.top.drivers.contains(id);

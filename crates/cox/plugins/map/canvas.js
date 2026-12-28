@@ -447,9 +447,10 @@ const outline = (rects) => ({
   y1: Math.max(...rects.map((r) => r.y + r.h)) + 30,
 });
 
-// The parts of a level laid out, and the box opened, whose edge the
-// lines it had closed that reach none of its parts go to.
-const within = (g) => new Set(g.box ? [...g.parts, g.id] : g.parts);
+// The parts of a level laid out, the box opened, whose edge the lines
+// it had closed that reach none of its parts go to, and the boxes open
+// around it: a line one of those kept reaches all that is inside it.
+const within = (g) => new Set(g.box ? [...g.parts, g.id, ...Object.keys(g.frames)] : g.parts);
 
 // All of it, when it fits readably; when it does not, the open box and
 // what its lines reach, no farther from the box than a card's width or

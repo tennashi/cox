@@ -194,10 +194,16 @@ fn a_line_to_a_library_is_drawn_under_the_holder_whose_component_it_is_of() {
         ]
     );
     // The slips' line is the core's own: the kit the driver holds has
-    // none to the core.
+    // none to the core. The driver keeps at its edge the lines none of
+    // its components draws on.
     assert_eq!(
         lines(&map.levels["printer_driver"].lines),
-        ["kit → ledger", "spool → kit"]
+        [
+            "kit → ledger",
+            "spool → kit",
+            "printer_driver → printers",
+            "core → printer_driver"
+        ]
     );
 }
 
@@ -296,7 +302,7 @@ fn a_library_with_components_inside_opens_on_them_once_for_each_holder() {
     );
     // Closed, the kit stands for what is inside it.
     assert_eq!(
-        lines(&map.levels["printer_driver"].lines),
+        lines(&map.levels["printer_driver"].lines)[..2],
         ["kit → ledger", "spool → kit"]
     );
     assert_eq!(lines(&map.top.lines)[2], "shop → ledger");
@@ -409,7 +415,7 @@ fn what_links_a_library_links_the_libraries_that_one_has_a_line_to() {
     assert!(core.iter().all(|line| !line.contains("extras")), "{core:?}");
     let driver = lines(&map.levels["printer_driver"].lines);
     assert_eq!(
-        driver,
+        driver[..4],
         [
             "extras → kit",
             "kit → ledger",
@@ -542,9 +548,11 @@ fn a_slice_shows_a_library_under_the_holder_it_comes_into_it_from_alone() {
         map.levels["core"].parts["kit"]
     );
     assert_eq!(parts(&placed.levels["printer_driver"]), ["spool"]);
+    // Of the driver's lines the slice has those the driver keeps at
+    // its edge, and none of the kit's.
     assert_eq!(
         lines(&placed.levels["printer_driver"].lines),
-        Vec::<String>::new()
+        ["printer_driver → printers", "core → printer_driver"]
     );
     // The kit's level is placed as the map's is, of what the slice shows.
     let kit = &placed.shared["kit"];
