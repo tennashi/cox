@@ -245,6 +245,20 @@ set `COX_BLOCK_WINDOW_THREAD` to a number of seconds: a build for
 debugging blocks that thread for as long, ten seconds after the window
 opens.
 
+## Writing in English
+
+Write everything in this repository in English:
+
+- the code, its identifiers and its comments;
+- the words Cox shows, in the window and in its HTML and JavaScript
+  pages;
+- the prompts and the other text Cox gives an agent;
+- the tests, with the text they expect;
+- the documentation, commit messages and pull requests.
+
+Text in another language stays only as data that has to be in it, such
+as a test of how Cox handles Japanese input.
+
 ## Making a pull request
 
 1. Make a branch from `main`.
