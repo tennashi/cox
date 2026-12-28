@@ -271,7 +271,7 @@ impl<'f, 'a> Reader<'f, 'a> {
             let from = import.child_by_field_name("source");
             import.kind() == "import_statement"
                 && from.is_some_and(|from| {
-                    let from = file.text(from).trim_matches(['"', '\'']);
+                    let from = file.text_of(from).trim_matches(['"', '\'']);
                     let entry = from.strip_prefix(framework.package);
                     entry.is_some_and(|entry| entry.is_empty() || entry.starts_with('/'))
                 })
@@ -280,7 +280,7 @@ impl<'f, 'a> Reader<'f, 'a> {
         let imported = named.filter_map(|named| {
             let name = named.child_by_field_name("name")?;
             let alias = named.child_by_field_name("alias");
-            (file.text(name) == framework.router).then_some(alias.unwrap_or(name))
+            (file.text_of(name) == framework.router).then_some(alias.unwrap_or(name))
         });
         Self {
             files,
@@ -292,19 +292,30 @@ impl<'f, 'a> Reader<'f, 'a> {
 
     fn routes(&self) -> Vec<Found> {
         let mut found = Vec::new();
-        self.file.each(|node| {
-            if node.kind() == "call_expression" {
-                found.extend(Call::of(node).and_then(|call| self.route(node, call)));
+        // The statement last come to, and the calls of the chain it is.
+        let mut statement = None;
+        let mut chain = HashSet::new();
+        self.file.each(|node| match node.kind() {
+            "expression_statement" => {
+                statement = Some(node);
+                chain = chained(node);
             }
+            "call_expression" => {
+                let statement = statement.filter(|_| chain.contains(&node.id()));
+                let route = Call::of(node).and_then(|call| self.route(node, call, statement));
+                found.extend(route);
+            }
+            _ => {}
         });
         found
     }
 
     /// The route `node`, the call `call`, registers, if it is one: a call
     /// that registers what a table lists, whose path or method the code
-    /// alone gives, is of many, and none.
-    fn route(&self, node: Node<'f>, call: Call<'f>) -> Option<Found> {
-        let method = self.file.text(call.method);
+    /// alone gives, is of many, and none. `statement` is the one that is
+    /// the chain the call is of, if one is.
+    fn route(&self, node: Node<'f>, call: Call<'f>, statement: Option<Node<'f>>) -> Option<Found> {
+        let method = self.file.text_of(call.method);
         let mut verbs = self.framework.verbs.iter();
         let verb = verbs.find(|(verb, _)| *verb == method);
         if verb.is_none() && method != self.framework.on {
@@ -341,7 +352,7 @@ impl<'f, 'a> Reader<'f, 'a> {
         let handler = *handlers.last()?;
         let paths = paths.into_iter().map(|path| match &receiver.base {
             Some(base) => joined(base, &path),
-            None => path,
+            None => rooted(path),
         });
         let paths: Vec<String> = paths.collect();
         let name = format!("{} {}", methods.join("|"), paths.join("|"));
@@ -354,7 +365,7 @@ impl<'f, 'a> Reader<'f, 'a> {
         Some(Found {
             name: name.split_whitespace().collect::<Vec<_>>().join(" "),
             signature: self.signature(node, call, handler),
-            documentation: self.documentation(node),
+            documentation: statement.and_then(|statement| self.documentation(statement)),
             registered: self.file.span(call.method),
             code: Span::between((line, open + 1), (end, close.saturating_sub(1))),
         })
@@ -372,13 +383,13 @@ impl<'f, 'a> Reader<'f, 'a> {
     fn text_of(&self, file: &'f File<'a>, node: Node<'f>, left: usize) -> Vec<Piece> {
         let node = bare(node);
         let code = || {
-            let code = file.text(node).split_whitespace();
+            let code = file.text_of(node).split_whitespace();
             vec![Piece::Code(code.collect::<Vec<_>>().join(" "))]
         };
         let Some(left) = left.checked_sub(1) else {
             return code();
         };
-        let told = |from: usize, to: usize| Piece::Told(cooked(&file.document.text[from..to]));
+        let told = |from: usize, to: usize| Piece::Told(cooked(&file.text[from..to]));
         match node.kind() {
             "string" | "template_string" => {
                 let Some((mut from, end)) = between_quotes(node) else {
@@ -405,20 +416,17 @@ impl<'f, 'a> Reader<'f, 'a> {
                 let (Some(one), Some(other)) = (part("left"), part("right")) else {
                     return code();
                 };
-                if part("operator").is_none_or(|operator| file.text(operator) != "+") {
+                if part("operator").is_none_or(|operator| file.text_of(operator) != "+") {
                     return code();
                 }
                 let mut pieces = self.text_of(file, one, left);
                 pieces.extend(self.text_of(file, other, left));
                 pieces
             }
-            "identifier" => {
+            "identifier" | "member_expression" => {
                 let constant = || {
-                    let (home, declared) = self.files.declaration(file, node)?;
-                    let kind = declared.parent()?.child_by_field_name("kind")?;
-                    let value = declared.child_by_field_name("value")?;
-                    let pieces =
-                        (home.text(kind) == "const").then(|| self.text_of(home, value, left))?;
+                    let (home, value) = self.constant(file, node, left)?;
+                    let pieces = self.text_of(home, value, left);
                     pieces.iter().any(is_told).then_some(pieces)
                 };
                 constant().unwrap_or_else(code)
@@ -427,14 +435,54 @@ impl<'f, 'a> Reader<'f, 'a> {
         }
     }
 
+    /// What the constant `node` of `file` names is made of, and the file
+    /// that has it: the value of a `const`, or that of a member of one that
+    /// is an object, or of an enum, which it answers itself where `node`
+    /// names all of it.
+    fn constant(
+        &self,
+        file: &'f File<'a>,
+        node: Node<'f>,
+        left: usize,
+    ) -> Option<(&'f File<'a>, Node<'f>)> {
+        let left = left.checked_sub(1)?;
+        if node.kind() == "identifier" {
+            let (home, declared) = self.files.declaration(file, node)?;
+            if declared.kind() == "enum_declaration" {
+                return Some((home, declared.child_by_field_name("body")?));
+            }
+            let kind = declared.parent()?.child_by_field_name("kind")?;
+            let value = bare(declared.child_by_field_name("value")?);
+            return (home.text_of(kind) == "const").then_some((home, value));
+        }
+        let object = bare(node.child_by_field_name("object")?);
+        let name = file.text_of(node.child_by_field_name("property")?);
+        let (mut home, mut of) = self.constant(file, object, left)?;
+        if of.kind() == "identifier" {
+            (home, of) = self.constant(home, of, left)?;
+        }
+        let mut members = inside(of).into_iter().rev();
+        members.find_map(|member| {
+            let field = match member.kind() {
+                "pair" => "key",
+                "enum_assignment" => "name",
+                _ => return None,
+            };
+            let named = home.text_of(member.child_by_field_name(field)?);
+            let value = bare(member.child_by_field_name("value")?);
+            (named.trim_matches(['"', '\'']) == name).then_some((home, value))
+        })
+    }
+
     /// What the receiver `node` of a call is, following at most `left`
     /// names: down the calls the router answers itself from, to one made
-    /// there, or to a name this file declares as one.
+    /// there, or to what this file declares as one: a name, or what a
+    /// function of it answers.
     fn receiver(&self, node: Node<'f>, left: usize) -> Receiver {
         let mut node = bare(node);
         let mut bases = Vec::new();
         while let Some(call) = Call::of(node) {
-            let method = self.file.text(call.method);
+            let method = self.file.text_of(call.method);
             if !self.framework.answers(method) {
                 break;
             }
@@ -453,13 +501,16 @@ impl<'f, 'a> Reader<'f, 'a> {
             "identifier" => self.declared(node, left),
             "member_expression" => (node.child_by_field_name("property"))
                 .map_or_else(Receiver::default, |name| self.declared(name, left)),
+            "call_expression" => Receiver {
+                router: self.answers_router(node, left),
+                base: None,
+            },
             _ => Receiver::default(),
         };
         for base in bases.iter().rev() {
             receiver.base = Some(match &receiver.base {
                 Some(before) => joined(before, base),
-                None if base.starts_with('/') || base.starts_with("${") => base.clone(),
-                None => format!("/{base}"),
+                None => rooted(base.clone()),
             });
         }
         receiver
@@ -474,12 +525,45 @@ impl<'f, 'a> Reader<'f, 'a> {
         let value = declared.child_by_field_name("value");
         let value = value.map_or_else(Receiver::default, |value| self.receiver(value, left));
         let said = declared.child_by_field_name("type");
-        let said = said.and_then(|said| inside(said).first().copied());
-        let said = said.map(|said| said.child_by_field_name("name").unwrap_or(said));
         Receiver {
-            router: value.router || said.is_some_and(|said| self.is_router(said)),
+            router: value.router || said.is_some_and(|said| self.is_router_type(said, left)),
             base: value.base,
         }
+    }
+
+    /// Whether the call `node` is of a function this file declares to
+    /// answer the router.
+    fn answers_router(&self, node: Node<'f>, left: usize) -> bool {
+        let answered = || {
+            let function = bare(node.child_by_field_name("function")?);
+            let declared = self.file.declaration(function)?;
+            let value = declared.child_by_field_name("value");
+            let function = value.map_or(declared, bare);
+            function.child_by_field_name("return_type")
+        };
+        answered().is_some_and(|said| self.is_router_type(said, left))
+    }
+
+    /// Whether the type `said` is the router's, one of several it may be,
+    /// or another name this file gives it.
+    fn is_router_type(&self, said: Node<'f>, left: usize) -> bool {
+        let Some(left) = left.checked_sub(1) else {
+            return false;
+        };
+        if matches!(
+            said.kind(),
+            "type_annotation" | "union_type" | "intersection_type" | "parenthesized_type"
+        ) {
+            let mut said = inside(said).into_iter();
+            return said.any(|said| self.is_router_type(said, left));
+        }
+        let name = said.child_by_field_name("name").unwrap_or(said);
+        let alias = || {
+            let declared = self.file.declaration(name)?;
+            let is_alias = declared.kind() == "type_alias_declaration";
+            is_alias.then(|| declared.child_by_field_name("value"))?
+        };
+        self.is_router(name) || alias().is_some_and(|said| self.is_router_type(said, left))
     }
 
     /// Whether `name`, of a class or a type, is the framework's router: by
@@ -489,7 +573,7 @@ impl<'f, 'a> Reader<'f, 'a> {
         let symbols = self.file.symbols(name);
         if symbols.is_empty() {
             let mut imported = self.imported.iter();
-            return imported.any(|router| self.file.text(*router) == self.file.text(name));
+            return imported.any(|router| self.file.text_of(*router) == self.file.text_of(name));
         }
         let imported = |symbol| {
             let mut imported = self.imported.iter();
@@ -505,36 +589,46 @@ impl<'f, 'a> Reader<'f, 'a> {
     /// the last it is given, is given itself; all of it where that is no
     /// function written there.
     fn signature(&self, node: Node<'f>, call: Call<'f>, handler: Node<'f>) -> String {
-        let receiver = call.receiver;
-        let start = if bare(receiver).kind() == "call_expression" {
-            receiver.end_byte()
+        let receiver = if bare(call.receiver).kind() == "call_expression" {
+            ""
         } else {
-            node.start_byte()
+            self.file.text_of(call.receiver)
         };
+        // What is between the two may be a comment.
+        let dot = call.method.prev_sibling();
+        let start = dot.map_or(call.method.start_byte(), |dot| dot.start_byte());
         let end = given_to(handler).unwrap_or(node.end_byte());
-        self.file.document.text[start..end].trim().to_owned()
+        format!("{receiver}{}", self.file.text[start..end].trim_end())
     }
 
-    /// The `JSDoc` comment right above the statement that is the call `node`,
-    /// or that it is a part of the chain of, up to its tags.
-    fn documentation(&self, node: Node<'f>) -> Option<String> {
-        let mut around = node.parent()?;
-        while matches!(around.kind(), "member_expression" | "call_expression") {
-            around = around.parent()?;
-        }
-        let above = around.prev_sibling()?;
-        if around.kind() != "expression_statement"
-            || above.kind() != "comment"
-            || above.end_position().row + 1 != around.start_position().row
+    /// The `JSDoc` comment right above `statement`, up to its tags.
+    fn documentation(&self, statement: Node<'f>) -> Option<String> {
+        let above = statement.prev_sibling()?;
+        if above.kind() != "comment"
+            || above.end_position().row + 1 != statement.start_position().row
         {
             return None;
         }
-        let comment = self.file.text(above).strip_prefix("/**")?;
+        let comment = self.file.text_of(above).strip_prefix("/**")?;
         let lines = comment.trim_end_matches("*/").lines();
         let lines = lines.map(|line| line.trim_start().trim_start_matches('*').trim());
         let lines: Vec<&str> = lines.take_while(|line| !line.starts_with('@')).collect();
         Some(lines.join("\n"))
     }
+}
+
+/// The calls `statement` is a chain of, by their nodes' ids.
+fn chained(statement: Node<'_>) -> HashSet<usize> {
+    let mut calls = HashSet::new();
+    let mut next = inside(statement).first().copied();
+    while let Some(node) = next {
+        if node.kind() == "call_expression" {
+            calls.insert(node.id());
+        }
+        next =
+            (node.child_by_field_name("function")).or_else(|| node.child_by_field_name("object"));
+    }
+    calls
 }
 
 /// Where in its file's text what is between the quotes of the string or
@@ -572,6 +666,16 @@ fn is_function(node: Node<'_>) -> bool {
         node.kind(),
         "arrow_function" | "function_expression" | "generator_function"
     )
+}
+
+/// `path` from the root, as Hono puts it there, unless code gives how it
+/// starts.
+fn rooted(path: String) -> String {
+    if path.starts_with('/') || path.starts_with("${") {
+        path
+    } else {
+        format!("/{path}")
+    }
 }
 
 /// The path `path` after `base`, with one `/` between them, as Hono puts
@@ -641,6 +745,14 @@ fn shared(file: &File<'_>, routes: &[Route]) -> Vec<Shared> {
                 .entry(innermost(all(), &at))
                 .or_default()
                 .insert(local);
+        }
+    }
+    // One declared in the code of another is of its code, named or not.
+    let nowhere = Span::between((0, 0), (0, 0));
+    for (local, code) in codes.iter().enumerate() {
+        let others = all().map(|span| if span == code { &nowhere } else { span });
+        if let around @ Some(_) = innermost(others, code) {
+            names.entry(around).or_default().insert(local);
         }
     }
     let reached = |from: Vec<Option<usize>>| -> HashSet<usize> {

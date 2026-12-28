@@ -24,11 +24,20 @@ pub(super) struct Files<'a> {
 /// A file, parsed.
 pub(super) struct File<'a> {
     pub document: &'a Document,
+    /// Its text, without the mark of its encoding it may start with, which
+    /// an index counts no character for.
+    pub text: &'a str,
     pub tree: Tree,
-    lines: Vec<&'a str>,
+    lines: Vec<Line<'a>>,
     symbols: HashMap<At, Vec<&'a str>>,
     /// Where each symbol the file defines is.
     defined: HashMap<&'a str, At>,
+}
+
+struct Line<'a> {
+    text: &'a str,
+    /// Whether each of its bytes is a character, however they are counted.
+    plain: bool,
 }
 
 /// The grammar of the file at `path`, by its extension, if it is of
@@ -99,14 +108,16 @@ pub(super) fn is_local(symbol: &str) -> bool {
 
 impl<'a> File<'a> {
     fn parse(document: &'a Document) -> Option<Self> {
-        if document.text.is_empty() {
+        let text = &document.text;
+        let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+        if text.is_empty() {
             return None;
         }
         let mut parser = Parser::new();
         parser
             .set_language(&grammar(&document.relative_path)?)
             .ok()?;
-        let tree = parser.parse(&document.text, None)?;
+        let tree = parser.parse(text, None)?;
         let mut symbols: HashMap<At, Vec<&str>> = HashMap::new();
         let mut defined = HashMap::new();
         for occurrence in &document.occurrences {
@@ -125,22 +136,32 @@ impl<'a> File<'a> {
         }
         Some(Self {
             document,
+            text,
             tree,
-            lines: document.text.split('\n').collect(),
+            lines: (text.split('\n'))
+                .map(|text| Line {
+                    text,
+                    plain: text.is_ascii(),
+                })
+                .collect(),
             symbols,
             defined,
         })
     }
 
-    pub fn text(&self, node: Node<'_>) -> &'a str {
-        &self.document.text[node.byte_range()]
+    pub fn text_of(&self, node: Node<'_>) -> &'a str {
+        &self.text[node.byte_range()]
     }
 
     /// Where `point` of the tree is, as the index counts: its line and its
     /// character.
     pub fn place(&self, point: Point) -> (usize, usize) {
-        let line = self.lines.get(point.row).copied().unwrap_or("");
-        let character = self.document.encoding().character(line, point.column);
+        let character = match self.lines.get(point.row) {
+            Some(line) if !line.plain => {
+                (self.document.encoding()).character(line.text, point.column)
+            }
+            _ => point.column,
+        };
         (point.row, character)
     }
 
@@ -164,14 +185,14 @@ impl<'a> File<'a> {
         symbols.find_map(|symbol| self.declared(symbol))
     }
 
-    /// What declares `symbol` in this file: the variable, the parameter or
-    /// the field it is the name of.
+    /// What declares `symbol` in this file: what it is the name of, as a
+    /// variable, a parameter, a function or a type.
     fn declared(&self, symbol: &str) -> Option<Node<'_>> {
         let &(line, start, end) = self.defined.get(symbol)?;
-        let text = self.lines.get(line)?;
+        let line_of = self.lines.get(line)?;
         let point = |character| Point {
             row: line,
-            column: self.document.encoding().byte(text, character),
+            column: self.document.encoding().byte(line_of.text, character),
         };
         let root = self.tree.root_node();
         let name = root.descendant_for_point_range(point(start), point(end))?;

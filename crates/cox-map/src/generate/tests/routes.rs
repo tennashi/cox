@@ -493,6 +493,11 @@ fn routes_of_one_name_in_a_file_are_told_apart() {
     assert_eq!(routes(&map), ["GET /a"; 3]);
     let called = ids.map(|id| calls(&map, id));
     assert_eq!(called, [[("list", 1)], [("add", 1)], [("remove", 1)]]);
+    // In the order they are written in, not the one a chain is made in.
+    let text = on_its_own("app.get(\"/a\", list).get(\"/a\", add);");
+    let map = mapped(&text, app_names());
+    assert_eq!(calls(&map, "GET /a"), [("list", 1)]);
+    assert_eq!(calls(&map, "GET /a(+1)"), [("add", 1)]);
 }
 
 const SHARED: &str = "\
@@ -753,4 +758,154 @@ fn the_routes_of_a_real_program_are_the_same_whether_hono_resolved() {
         routes.map(|(_, free)| free.function.clone()).collect()
     };
     assert_eq!(routes_of(&with), routes_of(&without));
+}
+
+#[test]
+fn a_router_is_told_by_what_a_function_answers_or_a_type_stands_for() {
+    let text = "\
+import { Hono } from \"hono\";
+import { list } from \"./store\";
+type App = Hono<Env>;
+function wrap(app: App): Hono { return app; }
+const made = (): Hono | null => null;
+function plain(app: Hono): Other { return app; }
+export function setup(app: App, given: Hono | null, one: Other | string) {
+  app.get(\"/alias\", list);
+  given!.get(\"/union\", list);
+  (wrap(app) satisfies Hono).get(\"/answered\", list);
+  made().get(\"/made\", list);
+  plain(app).get(\"/other\", list);
+  one.get(\"/one\", list);
+  gone().get(\"/gone\", list);
+}
+class Server {
+  router = new Hono();
+  start() { this.router.get(\"/field\", list); }
+}";
+    let names = vec![
+        unresolved(),
+        defined("App", &own("`main.ts`/App#"), 2),
+        defined("wrap", &own("`main.ts`/wrap()."), 3),
+        defined("made", &own("`main.ts`/made."), 4),
+        defined("plain", &own("`main.ts`/plain()."), 5),
+        function("setup", &own("`main.ts`/setup()."), (6, 14)),
+        defined("app", &own("`main.ts`/setup().(app)"), 6),
+        defined("given", &own("`main.ts`/setup().(given)"), 6),
+        defined("one", &own("`main.ts`/setup().(one)"), 6),
+        defined("router", &own("`main.ts`/Server#router."), 16),
+    ];
+    let map = mapped_with(text, names, |index| {
+        // `indexed` has no member that is not called.
+        let line = text.lines().nth(17).unwrap();
+        let at = line.find("router").unwrap();
+        index.documents[0].occurrences.push(Occurrence {
+            range: [17, at, at + 6]
+                .map(|number| i32::try_from(number).unwrap())
+                .into(),
+            symbol: own("`main.ts`/Server#router."),
+            ..Occurrence::default()
+        });
+    });
+    assert_eq!(
+        routes(&map),
+        [
+            "GET /alias",
+            "GET /union",
+            "GET /answered",
+            "GET /made",
+            "GET /field"
+        ]
+    );
+}
+
+#[test]
+fn a_path_is_told_by_the_member_of_a_constant_object_or_an_enum() {
+    let text = on_its_own(
+        "const PATHS = { a: \"/a\", \"b\": { c: \"/c\" }, at: pathOf() } as const;\n\
+         enum P { D = \"/d\", E }\n\
+         let changed = { f: \"/f\" };\n\
+         app.get(PATHS.a, list);\n\
+         app.get(`${PATHS.b.c}/x`, list);\n\
+         app.get(P.D, list);\n\
+         app.get(P.E, list);\n\
+         app.get(PATHS.at, list);\n\
+         app.get(changed.f, list);",
+    );
+    let mut names = app_names();
+    names.extend([
+        defined("PATHS", &own("`main.ts`/PATHS."), 3),
+        defined("P", &own("`main.ts`/P#"), 4),
+        defined("changed", &own("`main.ts`/changed."), 5),
+    ]);
+    let map = mapped(&text, names);
+    assert_eq!(routes(&map), ["GET /a", "GET /c/x", "GET /d"]);
+}
+
+#[test]
+fn a_path_starts_at_the_root_whether_it_says_so() {
+    let text =
+        on_its_own("app.get(\"\", list);\napp.post(\"items\", list);\napp.all(\"*\", list);");
+    let map = mapped(&text, app_names());
+    assert_eq!(routes(&map), ["GET /", "POST /items", "ALL /*"]);
+}
+
+#[test]
+fn a_comment_in_a_chain_is_not_of_the_signature() {
+    let text = on_its_own(
+        "new Hono() // Lists them.\n  .get(\"/a\", (c) => list())\n  /** Adds one. */\n  .post(\"/b\", (c) => add());",
+    );
+    let map = mapped(&text, app_names());
+    let sig = |name: &str| {
+        let function = &map.functions[&format!("shop/src/main.ts::{name}")].function;
+        function.sig.clone()
+    };
+    assert_eq!(sig("GET /a"), "new Hono().get(\"/a\", (c) =>");
+    assert_eq!(sig("POST /b"), ".post(\"/b\", (c) =>");
+}
+
+#[test]
+fn a_file_that_starts_with_the_mark_of_its_encoding_reads_as_one_without() {
+    let text = on_its_own("app.get(\"/a\", () => list());");
+    let map = mapped_with(&text, app_names(), |index| {
+        index.documents[0].text.insert(0, '\u{feff}');
+    });
+    assert_eq!(routes(&map), ["GET /a"]);
+    assert_eq!(calls(&map, "GET /a"), [("list", 1)]);
+}
+
+#[test]
+fn a_function_declared_in_the_code_of_a_route_is_of_that_route_alone() {
+    let text = "\
+import { Hono } from \"hono\";
+import { list, add } from \"./store\";
+export function setup(app: Hono) {
+  function found() { return list(); }
+  async function saved() { found(); add(); }
+  app.get(\"/a\", () => {
+    const unused = () => found();
+    saved();
+  });
+}";
+    let names = vec![
+        unresolved(),
+        function("setup", &own("`main.ts`/setup()."), (2, 9)),
+        defined("app", &own("`main.ts`/setup().(app)"), 2),
+        defined("found", "local 2", 3),
+        defined("saved", "local 3", 4),
+        defined("unused", "local 4", 6),
+    ];
+    let map = mapped(text, names);
+    assert_eq!(calls(&map, "GET /a"), [("list", 1), ("add", 1)]);
+    assert_eq!(calls(&map, "setup"), [("GET /a", 1)]);
+}
+
+#[test]
+fn a_file_with_elements_registers_its_routes() {
+    let text = on_its_own("app.get(\"/a\", (c) => c.html(<Page items={list()} />));");
+    let of = |index: &Index| Structure::of(index).references[0].within.clone();
+    let names: Vec<Name> = app_names().into_iter().chain(stored()).collect();
+    assert_eq!(
+        of(&index(&[indexed("src/main.tsx", &text, &names), store()])),
+        "GET /a"
+    );
 }
