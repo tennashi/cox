@@ -3,7 +3,9 @@
 //! does not list, so that a tool added later reaches no guest until it
 //! is listed here.
 
-use super::{RAW_KEEP, RAW_READ, RAW_SEARCH, RUN_COMMAND, WIKI_READ, WIKI_SEARCH, WIKI_WRITE};
+use super::raw::{RAW_KEEP, RAW_READ, RAW_SEARCH};
+use super::show::RUN_COMMAND;
+use super::wiki::{WIKI_READ, WIKI_SEARCH, WIKI_WRITE};
 
 /// Where a tool of Cox's own is done for a guest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -624,7 +624,7 @@ pub(super) async fn agent(
     }
     let worktree = match arguments.get("worktree") {
         None | Some(Value::Null) => None,
-        Some(asked @ Value::Object(_)) => Some(super::asked_worktree(asked)?),
+        Some(asked @ Value::Object(_)) => Some(super::project::asked_worktree(asked)?),
         Some(_) => {
             return Err(
                 "`worktree` is not an object of `directory`, `branch` and `from`".to_owned(),
