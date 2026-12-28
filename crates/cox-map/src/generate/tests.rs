@@ -2,6 +2,7 @@
 //! write them, each file's text in it, and boxes placed here.
 
 mod functions;
+mod routes;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -620,7 +621,8 @@ fn people(outer: &[(&str, Outer)], lines: &[boxes::Line]) -> Boxes {
 #[test]
 fn a_level_that_says_nothing_beside_its_box_opens_where_the_box_sits_above() {
     let (boxes, index) = (people(&[], &[]), app());
-    let code = Code::read(&index);
+    let registered = super::routes::find(&index);
+    let code = Code::read(&index, &registered);
     let placed = layout::place(&Map::new(&code, &boxes, ""));
     let level = &placed.levels["group"];
     // The group's box grows from the middle of its card, at [300, 0] in

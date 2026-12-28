@@ -39,10 +39,11 @@ import { faintBeside, pulled, tiedTo } from "./area.js";
 import { APART, apart, around, faced, leftOfTop, shape } from "./beside.js";
 import { CLASSES } from "./found.js";
 import { ICON, iconOf } from "./icons.js";
-import { hint, ofCode, shownIn } from "./owned.js";
+import { hint, isRoute, ofCode, shownIn } from "./owned.js";
 import { EVERYTHING, contractBadge, driverLines, sameLine } from "./pick.js";
 import { levelsOf, sitting } from "./sits.js";
 import { narrow } from "./wide.js";
+import { wasCut, wrap, wrapRoute } from "./wrap.js";
 
 // Sizes: an outside node's card, a part's or a card of the code, whatever
 // its name is long, the gap between cards in
@@ -634,34 +635,13 @@ function lineMarks(x, y, a, b, op) {
 // A card's text is measured as the page draws it, to fit the card.
 const pen = document.createElement("canvas").getContext("2d");
 const fits = new Map();
-// `text` in the `font`, on `most` lines of `width` at most: broken
-// between words where it can be, and cut short, with an ellipsis, where
-// it is longer than that.
-function wrapped(text, font, width, most) {
-  const key = `${font}|${width}|${most}|${text}`;
+// `text` in the `font`, on `most` lines of `width` at most, broken as `by`
+// breaks it (see wrap.js).
+function wrapped(text, font, width, most, by = wrap) {
+  const key = `${by.name}|${font}|${width}|${most}|${text}`;
   if (fits.has(key)) return fits.get(key);
   pen.font = `${font} ${getComputedStyle(W).fontFamily}`;
-  const wide = (part) => pen.measureText(part).width;
-  const lines = [];
-  let rest = String(text ?? "").trim();
-  while (rest && lines.length < most) {
-    if (wide(rest) <= width) {
-      lines.push(rest);
-      break;
-    }
-    const last = lines.length === most - 1;
-    const room = last ? width - wide("…") : width;
-    let end = rest.length - 1;
-    while (end > 1 && wide(rest.slice(0, end).trimEnd()) > room) end--;
-    if (last) {
-      lines.push(`${rest.slice(0, end).trimEnd()}…`);
-      break;
-    }
-    const space = rest.slice(0, end + 1).lastIndexOf(" ");
-    const cut = space > 0 ? space : end;
-    lines.push(rest.slice(0, cut));
-    rest = rest.slice(cut).trim();
-  }
+  const lines = by(text, (part) => pen.measureText(part).width, width, most);
   fits.set(key, lines);
   return lines;
 }
@@ -672,10 +652,10 @@ const CODE = "400 11.5px";
 // where some was cut, all of it shows as the card is pointed at, as
 // does the code it owns.
 function label(p, x, room, h) {
-  const name = wrapped(p.name, NAME, room, 2);
+  const name = wrapped(p.name, NAME, room, 2, isRoute(p) ? wrapRoute : wrap);
   const code = p.code ? wrapped(p.code, CODE, room, 3 - name.length) : [];
   const from = (h - 17 * name.length - 14 * code.length - (code.length ? 2 : 0)) / 2;
-  const told = hint(p, [...name, ...code].some((line) => line.endsWith("…")));
+  const told = hint(p, wasCut([...name, ...code]));
   return (
     (told ? `<title>${esc(told)}</title>` : "") +
     name

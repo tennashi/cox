@@ -6,8 +6,9 @@
 //! index:
 //!
 //! - the types each box owns, with their fields and functions, and its
-//!   functions that are of no type, where each is used, and what each
-//!   function calls;
+//!   functions that are of no type, the routes a program registers among
+//!   them (see `routes.rs`), where each is used, and what each function
+//!   calls;
 //! - inside each box that owns types or such functions and sits in a
 //!   level, a level of those: a line between two of them where a field of
 //!   a type, or the function of no type, names the other, and one to each
@@ -33,6 +34,7 @@ mod kept;
 mod layout;
 mod members;
 mod references;
+mod routes;
 mod slices;
 mod structure;
 mod text;
@@ -44,7 +46,7 @@ pub use self::structure::{File, Reference, Structure};
 use self::code::{Code, SymbolId, under};
 use super::boxes::{self, Boxes, Opened, Sits};
 use super::generated::{
-    By, Call, FUNCTION, FreeFunction, Function, Level, Line, Node, NodeKind, Slice, Top, Type, Use,
+    By, Call, FreeFunction, Function, Level, Line, Node, NodeKind, Slice, Top, Type, Use,
 };
 use crate::scip::Index;
 use crate::scip::symbol::Suffix;
@@ -82,7 +84,8 @@ pub struct Found {
 /// `boxes` pass [`Boxes::check`]: no node of them is inside itself.
 #[must_use]
 pub fn generate(index: &Index, boxes: &Boxes, files_from: &str) -> Found {
-    let code = Code::read(index);
+    let routes = routes::find(index);
+    let code = Code::read(index, &routes);
     let mut map = Map::new(&code, boxes, files_from);
     map.find_types();
     map.attach_members();
@@ -116,8 +119,14 @@ struct CardRec<'c> {
 enum What {
     /// A type, by what kind of type it is.
     Type(&'static str),
-    /// A function of no type.
-    Function,
+    /// A function of no type, by what kind of function it is.
+    Function(&'static str),
+}
+
+impl What {
+    fn is_function(self) -> bool {
+        matches!(self, Self::Function(_))
+    }
 }
 
 impl CardRec<'_> {
@@ -384,7 +393,7 @@ impl<'c, 'a> Map<'c, 'a> {
             .member_keys
             .get(&id)
             .and_then(|key| self.functions.get(key))
-            .filter(|&&(index, _)| self.cards[index].what != What::Function)
+            .filter(|&&(index, _)| !self.cards[index].what.is_function())
         {
             let ty = &self.cards[index];
             return format!("{}::{}", ty.name, ty.functions[function].name);
@@ -466,7 +475,7 @@ impl<'c, 'a> Map<'c, 'a> {
                 .filter(|id| placed.contains(id.as_str()))
                 .filter_map(|id| Some((id, map.cards[*map.card_ids.get(id)?].what)))
                 .collect();
-            let functions = cards.iter().filter(|(_, what)| *what == What::Function);
+            let functions = cards.iter().filter(|(_, what)| what.is_function());
             let functions = functions.count();
             // The boxes it shows, and the people and systems around,
             // itself not counted.
@@ -545,7 +554,7 @@ impl<'c, 'a> Map<'c, 'a> {
         for card in std::mem::take(&mut map.cards) {
             let (kind, code) = match card.what {
                 What::Type(kind) => (NodeKind::Type, kind),
-                What::Function => (NodeKind::Function, FUNCTION),
+                What::Function(kind) => (NodeKind::Function, kind),
             };
             let node = Node {
                 name: card.name.clone(),

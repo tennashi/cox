@@ -108,7 +108,7 @@ fn shop_boxes() -> Boxes {
 }
 
 /// The cards inside the box `opened`, in id order.
-fn cards<'m>(map: &'m Generated, opened: &str) -> Vec<&'m str> {
+pub(super) fn cards<'m>(map: &'m Generated, opened: &str) -> Vec<&'m str> {
     map.levels[opened]
         .parts
         .keys()
@@ -118,7 +118,7 @@ fn cards<'m>(map: &'m Generated, opened: &str) -> Vec<&'m str> {
 
 /// The lines inside the box `opened`, each with whether it is drawn only
 /// while an end of it is chosen.
-fn lines<'m>(map: &'m Generated, opened: &str) -> Vec<(&'m str, &'m str, bool)> {
+pub(super) fn lines<'m>(map: &'m Generated, opened: &str) -> Vec<(&'m str, &'m str, bool)> {
     let mut lines: Vec<_> = map.levels[opened]
         .lines
         .iter()

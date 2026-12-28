@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::code::SymbolId;
-use super::{Levels, Map, What, layout};
+use super::{Levels, Map, layout};
 use crate::boxes::Opened;
 use crate::generated::{By, Level, Line};
 use crate::scip::role;
@@ -18,7 +18,7 @@ impl<'c> Map<'c, '_> {
     /// code of a function of no type does.
     fn declared_references(&self, index: usize) -> BTreeSet<SymbolId> {
         let card = &self.cards[index];
-        if card.what == What::Function {
+        if card.what.is_function() {
             return card.names.clone();
         }
         let occurrences = self.code.documents[card.document].occurrences.iter();
@@ -173,7 +173,7 @@ impl<'c> Map<'c, '_> {
             for id in named {
                 // A field's line tells of what it names itself; a function
                 // of no type calls a member with no name of its type.
-                let whole = card.what == What::Function || self.card_named(id).is_some();
+                let whole = card.what.is_function() || self.card_named(id).is_some();
                 let named = self.card_of(id).map(|other| &self.cards[other]);
                 if let Some(named) = named.filter(|named| whole && ids.contains(named.id.as_str()))
                 {

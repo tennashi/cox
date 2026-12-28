@@ -8,8 +8,13 @@ use super::code::{self, Role, SymbolId};
 use super::conventions;
 use super::text::{LONGEST, LONGEST_ALONE, doc_of, sig_of};
 use super::{CardRec, FieldRec, FunctionRec, Map, What};
+use crate::generated::{FUNCTION, ROUTE};
 use crate::scip::symbol::{self, Suffix};
 use crate::scip::{SymbolInformation, role};
+
+/// A function of no type found: its symbol, the box that owns it, what its
+/// card is of, and its document and line.
+type Free<'a> = (SymbolId, &'a str, What, (usize, usize));
 
 impl Map<'_, '_> {
     /// Finds the types of the boxes: those defined in a file a box owns.
@@ -157,17 +162,20 @@ impl Map<'_, '_> {
     }
 
     /// Finds the functions of the boxes that are of no type: those a
-    /// module itself holds, outside tests. One inside another function
-    /// stays that one's code (see [`code::Doc::functions`]), and one of an
-    /// `impl` of a type the map has not is no module's.
+    /// module itself holds, outside tests, and its routes. One inside
+    /// another function stays that one's code (see
+    /// [`code::Doc::functions`]), and one of an `impl` of a type the map
+    /// has not is no module's.
     pub(super) fn find_free_functions(&mut self) {
-        let mut found: BTreeMap<&str, (SymbolId, &str, (usize, usize))> = BTreeMap::new();
+        let mut found: BTreeMap<&str, Free> = BTreeMap::new();
         let mut lengths: HashMap<SymbolId, usize> = HashMap::new();
         for (document, doc) in self.code.documents.iter().enumerate() {
             let Some(owner) = self.box_of_file(doc.path) else {
                 continue;
             };
-            for spanned in &doc.functions {
+            let of = |kind| move |spanned| (spanned, What::Function(kind));
+            let functions = doc.functions.iter().map(of(FUNCTION));
+            for (spanned, what) in functions.chain(doc.routes.iter().map(of(ROUTE))) {
                 let id = spanned.symbol;
                 if !self.is_free(id) {
                     continue;
@@ -191,11 +199,11 @@ impl Map<'_, '_> {
                 if lengths.get(&id).is_none_or(|&longest| length > longest) {
                     lengths.insert(id, length);
                     let text = self.code.symbols[id].text;
-                    found.insert(text, (id, owner, (document, line)));
+                    found.insert(text, (id, owner, what, (document, line)));
                 }
             }
         }
-        for (id, owner, (document, line)) in found.into_values() {
+        for (id, owner, what, (document, line)) in found.into_values() {
             let sym = &self.code.symbols[id];
             let mut function = self.function(id, (document, line), None, LONGEST_ALONE);
             let mut key = format!("{}::{}", sym.module, function.name);
@@ -223,7 +231,7 @@ impl Map<'_, '_> {
                 name: function.name.clone(),
                 module: &sym.module,
                 owner,
-                what: What::Function,
+                what,
                 document,
                 line: line + 1,
                 doc: function.doc.clone(),

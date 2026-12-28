@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { besideRow, cardsOf, hint, ofCode, ownedBy, ownerIn, shownIn } from "../../../plugins/map/owned.js";
+import { ICON, iconOf } from "../../../plugins/map/icons.js";
+import { besideRow, cardsOf, hint, isRoute, ofCode, ownedBy, ownerIn, shownIn } from "../../../plugins/map/owned.js";
 
 const hub = { name: "Hub", kind: "part", code: "Bun service", owns: ["apps/hub", "packages/hub-kit"] };
 const auth = { name: "Auth", kind: "part", code: "features/auth", owns: ["apps/admin/src/features/auth"] };
@@ -93,4 +94,24 @@ test("a row names the node it is of, but of a function of no type, the box that 
   // Code on no card is of its box.
   assert.equal(beside("wire", undefined, "app/chat::spawn"), "wire");
   assert.equal(beside(undefined, undefined, "app/chat::spawn"), null);
+});
+
+const routes = ["GET /brands", "GET /brands(+1)", "GET|POST /brands/:id{[0-9]+}/*", "ALL $" + "{base}/v1.0/a::b"].map((name) => `app/http/index.ts::${name}`);
+
+test("a route is on a card of its own, whatever its path is written with", () => {
+  const map = { types: chat.types, functions: { ...chat.functions, ...Object.fromEntries(routes.map((id) => head(id, "http"))) } };
+  for (const id of routes) assert.equal(ownerIn(map, id), id);
+  // One the map has no card of is on none.
+  assert.equal(ownerIn(chat, routes[2]), null);
+});
+
+test("a route has an icon of its own, and is a function in all else", () => {
+  const route = { name: "GET /brands", kind: "function", code: "route" };
+  assert.equal(isRoute(route), true);
+  assert.equal(ofCode(route.kind), true);
+  assert.equal(iconOf(route), ICON.route);
+  assert.equal(iconOf({ ...route, code: "function" }), ICON.function);
+  // A box whose technology is said so is none.
+  assert.equal(isRoute({ name: "Roads", kind: "part", code: "route" }), false);
+  assert.equal(iconOf({ name: "Roads", kind: "part", code: "route" }), ICON.box);
 });

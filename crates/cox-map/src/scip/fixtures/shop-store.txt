@@ -1,0 +1,4 @@
+export const list = () => [1];
+export const add = (n: number) => n;
+export const remove = (n: number) => n;
+export const allowed = () => true;

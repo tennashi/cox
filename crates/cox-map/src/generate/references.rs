@@ -1,18 +1,19 @@
 //! Every reference the index has, read once: where each type and member
-//! is used, and what each function calls. A line is the code of one
-//! function, the innermost around it that is no other's code (see
-//! [`super::code::Doc::functions`]).
+//! is used, and what each function calls. A place is the code of one
+//! function, the innermost around it that is no other's code, but for
+//! what routes share, which is each one's (see
+//! [`super::code::Code::owners`]).
 
 use std::collections::{BTreeSet, HashMap};
 
+use super::Map;
 use super::code::{Role, SymbolId};
-use super::{Map, What};
 use crate::generated::{Call, CallKind, Use};
 use crate::scip::role;
 
 impl Map<'_, '_> {
-    /// Reads every reference once: where each type and member is used,
-    /// outside imports.
+    /// Reads every reference once for each whose code it is: where each
+    /// type and member is used, outside imports.
     pub(super) fn read_references(&mut self) {
         let code = self.code;
         for (document, doc) in code.documents.iter().enumerate() {
@@ -24,41 +25,42 @@ impl Map<'_, '_> {
                     continue;
                 }
                 let line = occurrence.span.start_line;
-                let function = self.inner(&doc.functions, line);
-                let module = function.map_or(doc.module.as_str(), |function| {
-                    code.symbols[function].module.as_str()
-                });
-                let test = code.is_test(document, function, Some(line))
-                    || occurrence.roles & role::TEST != 0;
-                if function.is_none() && code.is_import(document, occurrence) {
-                    continue;
-                }
                 let Some(key) = self.key(id).map(str::to_owned) else {
                     continue;
                 };
-                let within = self.within(document, line, function);
-                let Some((within, declaration, function)) =
-                    within.or_else(|| self.within_module(document, &key))
-                else {
-                    continue;
-                };
-                let writes =
-                    code.writes(document, occurrence, code.after(document, &occurrence.span));
-                let node = match &function {
-                    Some(function) => self.key_card(function),
-                    None => self.box_of_file(doc.path).map(str::to_owned),
-                };
-                self.uses.entry(key).or_default().push(Use {
-                    file: doc.path.to_owned(),
-                    line: line + 1,
-                    within,
-                    declaration,
-                    function,
-                    module: module.to_owned(),
-                    node,
-                    test,
-                    writes,
-                });
+                for function in code.owners(document, &occurrence.span) {
+                    let module = function.map_or(doc.module.as_str(), |function| {
+                        code.symbols[function].module.as_str()
+                    });
+                    let test = code.is_test(document, function, Some(line))
+                        || occurrence.roles & role::TEST != 0;
+                    if function.is_none() && code.is_import(document, occurrence) {
+                        continue;
+                    }
+                    let within = self.within(document, line, function);
+                    let Some((within, declaration, function)) =
+                        within.or_else(|| self.within_module(document, &key))
+                    else {
+                        continue;
+                    };
+                    let writes =
+                        code.writes(document, occurrence, code.after(document, &occurrence.span));
+                    let node = match &function {
+                        Some(function) => self.key_card(function),
+                        None => self.box_of_file(doc.path).map(str::to_owned),
+                    };
+                    self.uses.entry(key.clone()).or_default().push(Use {
+                        file: doc.path.to_owned(),
+                        line: line + 1,
+                        within,
+                        declaration,
+                        function,
+                        module: module.to_owned(),
+                        node,
+                        test,
+                        writes,
+                    });
+                }
             }
         }
     }
@@ -108,7 +110,7 @@ impl Map<'_, '_> {
         let card = *self.card_ids.get(key)?;
         let path = self.code.documents[document].path;
         let name = path.rsplit('/').next().unwrap_or(path);
-        (self.cards[card].what == What::Function).then(|| (name.to_owned(), false, None))
+        (self.cards[card].what.is_function()).then(|| (name.to_owned(), false, None))
     }
 
     /// Finds what each function of the map calls, and the fields it uses;
@@ -127,35 +129,34 @@ impl Map<'_, '_> {
                 if occurrence.roles & role::DEFINITION != 0 || !sym.own {
                     continue;
                 }
-                let function = self.inner(&doc.functions, line);
-                let Some(function) = function
+                let functions = code.owners(document, &occurrence.span).flatten();
+                for function in functions
                     .filter(|function| *function != id && self.member_keys.contains_key(function))
-                else {
-                    continue;
-                };
-                names.entry((document, function)).or_default().insert(id);
-                let is_function = sym.role == Some(Role::Function);
-                let owner = if sym.role == Some(Role::Field) {
-                    self.owner(id)
-                } else {
-                    None
-                };
-                if !is_function && owner.is_none() {
-                    continue;
-                }
-                let calls = calls.entry((document, function)).or_default();
-                let at = if let Some(at) = calls.iter().position(|(seen, _)| *seen == id) {
-                    at
-                } else {
-                    let owner = owner.map(|(index, _)| index);
-                    calls.push((id, self.call(id, is_function, owner, line)));
-                    calls.len() - 1
-                };
-                let call = &mut calls[at].1;
-                call.count += 1;
-                if !is_function && occurrence.span.one_line {
-                    let after = code.after(document, &occurrence.span);
-                    call.writes |= code.writes(document, occurrence, after);
+                {
+                    names.entry((document, function)).or_default().insert(id);
+                    let is_function = sym.role == Some(Role::Function);
+                    let owner = if sym.role == Some(Role::Field) {
+                        self.owner(id)
+                    } else {
+                        None
+                    };
+                    if !is_function && owner.is_none() {
+                        continue;
+                    }
+                    let calls = calls.entry((document, function)).or_default();
+                    let at = if let Some(at) = calls.iter().position(|(seen, _)| *seen == id) {
+                        at
+                    } else {
+                        let owner = owner.map(|(index, _)| index);
+                        calls.push((id, self.call(id, is_function, owner, line)));
+                        calls.len() - 1
+                    };
+                    let call = &mut calls[at].1;
+                    call.count += 1;
+                    if !is_function && occurrence.span.one_line {
+                        let after = code.after(document, &occurrence.span);
+                        call.writes |= code.writes(document, occurrence, after);
+                    }
                 }
             }
         }
@@ -166,7 +167,7 @@ impl Map<'_, '_> {
                 let mut calls: Vec<Call> = calls.into_iter().map(|(_, call)| call).collect();
                 calls.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
                 function.calls = calls;
-                if card.what == What::Function {
+                if card.what.is_function() {
                     card.names = names.remove(&at).unwrap_or_default();
                 }
             }

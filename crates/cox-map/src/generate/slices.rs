@@ -254,13 +254,6 @@ impl<'m> Ground<'m> {
                     continue;
                 }
                 let line = occurrence.span.start_line;
-                let function = map.inner(&doc.functions, line);
-                if code.is_test(document, function, Some(line))
-                    || occurrence.roles & role::TEST != 0
-                    || (function.is_none() && code.is_import(document, occurrence))
-                {
-                    continue;
-                }
                 // What a module's own code calls, or hands on, as it is
                 // loaded, is its box's.
                 let module = || {
@@ -269,18 +262,26 @@ impl<'m> Ground<'m> {
                     let (owner, _) = map.boxes.nodes.get_key_value(owner)?;
                     Some(At::Node(owner.as_str()))
                 };
-                let from = match (function, map.inner(&doc.types, line)) {
-                    (Some(function), _) => node(function),
-                    (None, Some(ty)) => map
-                        .type_symbols
-                        .get(&ty)
-                        .map(|&ty| At::Node(map.cards[ty].id.as_str())),
-                    (None, None) => module(),
-                };
-                if let Some((from, to)) = from.zip(node(id))
-                    && from != to
-                {
-                    self.code.entry(from).or_default().insert(to);
+                for function in code.owners(document, &occurrence.span) {
+                    if code.is_test(document, function, Some(line))
+                        || occurrence.roles & role::TEST != 0
+                        || (function.is_none() && code.is_import(document, occurrence))
+                    {
+                        continue;
+                    }
+                    let from = match (function, map.inner(&doc.types, line)) {
+                        (Some(function), _) => node(function),
+                        (None, Some(ty)) => map
+                            .type_symbols
+                            .get(&ty)
+                            .map(|&ty| At::Node(map.cards[ty].id.as_str())),
+                        (None, None) => module(),
+                    };
+                    if let Some((from, to)) = from.zip(node(id))
+                        && from != to
+                    {
+                        self.code.entry(from).or_default().insert(to);
+                    }
                 }
             }
         }
