@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use cox_map::generated::Side;
-use cox_map::generated::{DriftKind, Generated, Level, NodeKind, Type};
+use cox_map::generated::found::DriftKind;
+use cox_map::generated::{Generated, Level, NodeKind, Type};
 use cox_map::scip::{Document, Index, Occurrence, SymbolInformation, kind, role};
 use prost::Message as _;
 use serde_json::Value;

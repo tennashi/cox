@@ -32,9 +32,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+use cox_map::generated::found::{Drift, DriftKind, Site};
 use cox_map::generated::{
-    Allowed, By, Drift, DriftKind, Effect, Generated, Level, Line, Node, NodeKind, Outer, Place,
-    Side, Site, Slice, State, Top, Writer,
+    Allowed, By, Effect, Generated, Level, Line, Node, NodeKind, Outer, Place, Side, Slice, State,
+    Top, Writer,
 };
 use globset::{GlobBuilder, GlobMatcher};
 

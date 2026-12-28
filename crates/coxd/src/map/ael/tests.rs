@@ -6,8 +6,9 @@
 
 use std::path::{Path, PathBuf};
 
-use cox_map::generated::{DriftKind, Generated, NodeKind};
+use cox_map::generated::found::DriftKind;
 use cox_map::generated::{Effect, Outer, Side};
+use cox_map::generated::{Generated, NodeKind};
 use serde_json::{Value, json};
 
 use super::contract::Written;

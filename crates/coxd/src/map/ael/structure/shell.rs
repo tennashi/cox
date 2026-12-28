@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use std::io::Read as _;
 use std::path::Path;
 
-use cox_map::generated::{Drift, Finding, Grain};
+use cox_map::generated::found::{Drift, Finding, Grain};
 use cox_map::scip::Index;
 use prost::Message as _;
 

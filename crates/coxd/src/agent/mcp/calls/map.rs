@@ -15,9 +15,9 @@ use std::path::Path;
 
 use cox_map::EVERYTHING;
 use cox_map::generated::Effect;
+use cox_map::generated::found::{Drift, DriftKind, Finding};
 use cox_map::generated::{
-    CallKind, Drift, DriftKind, Finding, Function, Generated, Level, Line, NodeKind, Slice, Top,
-    Type, Use, Writer,
+    CallKind, Function, Generated, Level, Line, NodeKind, Slice, Top, Type, Use, Writer,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;

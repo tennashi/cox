@@ -45,9 +45,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cox_map::generate::{File, Structure};
-use cox_map::generated::{
-    Counted, Drift, DriftKind, Finding, Generated, Grain, GrainKind, NodeKind, Site, Type,
-};
+use cox_map::generated::found::{Counted, Drift, DriftKind, Finding, Grain, GrainKind, Site};
+use cox_map::generated::{Generated, NodeKind, Type};
 
 use super::held::Held;
 use super::read::Bundle;

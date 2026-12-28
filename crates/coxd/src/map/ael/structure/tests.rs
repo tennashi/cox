@@ -3,7 +3,8 @@
 //! would tell it.
 
 use cox_map::generate::{File, Reference, Structure};
-use cox_map::generated::{Counted, Drift, DriftKind, Generated, Grain, GrainKind, Type};
+use cox_map::generated::found::{Counted, Drift, DriftKind, Grain, GrainKind};
+use cox_map::generated::{Generated, Type};
 use serde_json::{Value, json};
 
 use super::{PARTS_MOST, TYPES_MOST, declared, found};

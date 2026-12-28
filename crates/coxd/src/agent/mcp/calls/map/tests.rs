@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use cox_map::Named;
 use cox_map::boxes::{self, Boxes};
 use cox_map::generate::generate;
+use cox_map::generated::found::{Counted, Drift, DriftKind, Grain, GrainKind, Site};
 use cox_map::generated::{
-    Allowed, Counted, Drift, DriftKind, Grain, GrainKind, Level, Node, NodeKind, Outer, Place,
-    Side, Site, Top, Use, Write, Writer,
+    Allowed, Level, Node, NodeKind, Outer, Place, Side, Top, Use, Write, Writer,
 };
 use cox_map::scip::Index;
 use prost::Message as _;
