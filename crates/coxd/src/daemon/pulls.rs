@@ -41,7 +41,8 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use cox_core::store::{ChatId, ProjectId};
 
-use super::{Daemon, FromDaemon, Hears, Internal, Reopens, Slot, Whose};
+use super::subagents::Hears;
+use super::{Daemon, FromDaemon, Internal, Reopens, Slot, Whose};
 use crate::chats::workflow;
 use crate::daemon::wire::{ProjectPull, PullRow};
 use crate::host::telemetry::{Counter, Histogram};

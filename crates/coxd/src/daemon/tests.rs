@@ -9,9 +9,10 @@ use cox_core::entry::{Check, CheckState, ToolCallResult};
 use cox_core::tabs::KeptTab;
 
 use super::chat::GOES_ON_QUIET;
+use super::subagents::took_away;
 use super::wire::Version;
 use super::*;
-use crate::agent::mcp::{Gives, Relayed};
+use crate::agent::mcp::{Gives, OpenedChat, Relayed, Stopped, Subagent, Took, Went};
 use crate::chats::chat::waits::Wait;
 use crate::host::telemetry::testing::{Collector, Held, Series, Spanned, labels};
 use crate::testing::TempDir;
