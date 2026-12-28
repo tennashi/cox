@@ -61,22 +61,17 @@
 //!   short run, expanded into a contract and a trace; `named` how such
 //!   files of a project are found and named, and `refs` what they point
 //!   at on the Map and in the code.
-//! - [`reading`] is how Cox reads to the human: [`reading::theme`] is how
-//!   Cox looks, which the window and the page coxd serves a phone share;
-//!   [`reading::diagram`] the Mermaid diagrams drawn in its colors; and
+//! - [`reading`] is how Cox reads to the human: [`reading::diagram`] the
+//!   Mermaid diagrams drawn in the colors of [`cox_core::theme`], and
 //!   [`reading::translate`] text read in the human's language.
-//! - [`host`] is the machine Cox runs on: [`host::storage`] says where
-//!   this Cox keeps what lasts across its runs, [`host::scratch`] what it
-//!   keeps only while it runs, and [`host::trash`] where what the human
-//!   takes away goes; [`host::secret`] is the secrets Cox keeps there,
-//!   which a phone and the agents' browser tools are let in by;
-//!   [`host::login`] takes in the login shell's environment, for a Cox
-//!   the system opened, as from the Finder; [`host::logs`] is what Cox
-//!   says of itself as it runs, and [`host::telemetry`] what it measures;
-//!   [`host::hosting`] is the pages Cox hosts on the Mac's own address,
-//!   the files of one folder of the home, for the stage to show as a
-//!   site; [`host::home`] is the human's home directory, and
-//!   [`host::paths`] how paths are written.
+//! - [`host`] is the machine Cox runs on: [`host::trash`] is where what
+//!   the human takes away goes; [`host::login`] takes in the login
+//!   shell's environment, for a Cox the system opened, as from the
+//!   Finder; [`host::logs`] is what Cox says of itself as it runs, and
+//!   [`host::telemetry`] what it measures; and [`host::hosting`] is the
+//!   pages Cox hosts on the Mac's own address, the files of one folder of
+//!   the home, for the stage to show as a site. Where Cox keeps what lasts
+//!   is [`cox_core::storage`].
 
 pub mod agent;
 pub mod chats;

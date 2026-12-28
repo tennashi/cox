@@ -11,7 +11,8 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
-# Signal handlers in place of CEF's: see `src/quit.rs`.
+# Signal handlers in place of CEF's, and which processes run: see
+# `src/quit.rs` and `src/storage/scratch.rs`.
 libc.workspace = true
 # SQLite built from its source, so that every Cox keeps chats the same way
 # whatever the system has.
@@ -20,6 +21,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 # Working out the change an edit makes, to show it: see `src/diff.rs`.
 similar = "3.2.0"
+tracing.workspace = true
 
 [dev-dependencies]
 tempfile = "3.27.0"

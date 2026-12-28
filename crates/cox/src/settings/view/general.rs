@@ -26,7 +26,7 @@ use crate::ui::controls::switch::switch;
 use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
-use coxd::reading::theme::{ASKING, FAILED};
+use cox_core::theme::{ASKING, FAILED};
 
 /// What a row says once what it holds changed, which Cox reads as it
 /// starts.

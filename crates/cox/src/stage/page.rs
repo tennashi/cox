@@ -55,7 +55,7 @@ use crate::vim::hints::Hinted as _;
 use cox_browser::pointer::{AgentPointer, Look};
 use cox_browser::relay::AgentInput;
 use cox_browser::{Browser, Caret, Event, Navigation, Selection, TargetId};
-use coxd::reading::theme::{BORDER, BUTTON, DISABLED};
+use cox_core::theme::{BORDER, BUTTON, DISABLED};
 
 pub(crate) const KEY_CONTEXT: &str = "Page";
 

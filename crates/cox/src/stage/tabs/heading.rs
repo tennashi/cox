@@ -7,7 +7,7 @@
 use gpui::{Div, FontWeight, IntoElement, SharedString, div, prelude::*, px, rgb};
 
 use crate::ui::text::ellipsis::ellipsis;
-use coxd::reading::theme::{BORDER, CODE_FONT, DIM, FAINT, UI_FONT};
+use cox_core::theme::{BORDER, CODE_FONT, DIM, FAINT, UI_FONT};
 
 /// How far the cards are from the tab's edges; the heading's text, and
 /// what a tab says outside its cards, are a little further in, in line

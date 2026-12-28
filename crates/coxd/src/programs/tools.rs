@@ -23,8 +23,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use anyhow::anyhow;
+use cox_core::storage::Kept;
 
-use crate::host::storage::Kept;
 use crate::programs::agents::check;
 use crate::programs::agents::download::{self, Download};
 use crate::programs::binaries::{
@@ -916,7 +916,7 @@ mod tests {
 
         // Once Cox keeps the release, it is what Cox manages, and still
         // gives way to what is found.
-        let kept = crate::host::storage::path(Kept::IndexerDownloads).unwrap();
+        let kept = cox_core::storage::path(Kept::IndexerDownloads).unwrap();
         let kept = kept.join("ael").join(AEL.version);
         program(&kept.join("ael"));
         std::fs::write(kept.join(".cox-unpacked"), "").unwrap();

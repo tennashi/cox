@@ -20,8 +20,8 @@ mod new;
 pub use new::{Make, NewProjectCard};
 
 use crate::ui::depth::Stand as _;
-use coxd::reading::theme::OVERLAY;
-use coxd::reading::theme::{CARD, INPUT_RADIUS, PANE};
+use cox_core::theme::OVERLAY;
+use cox_core::theme::{CARD, INPUT_RADIUS, PANE};
 use directory::Directory;
 use gpui::rgba;
 
@@ -45,10 +45,10 @@ use crate::ui::text::ellipsis::ellipsis;
 use crate::ui::tip;
 use crate::vim::Move;
 use crate::vim::hints::Hinted as _;
-use coxd::host::paths::shortened;
+use cox_core::home::shortened;
+use cox_core::theme::{ACCENT, ASKING, BORDER, DIM, FAILED, FAINT, FOREGROUND, HOVER, RAISED};
 use coxd::placement::Placement;
 use coxd::project::worktrees::{self, Worktree};
-use coxd::reading::theme::{ACCENT, ASKING, BORDER, DIM, FAILED, FAINT, FOREGROUND, HOVER, RAISED};
 
 actions!(
     cox,

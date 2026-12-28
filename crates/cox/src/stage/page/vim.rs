@@ -13,7 +13,7 @@ use crate::stage::files::code::{Back, Forward};
 use crate::vim::keymap::{Follow, Motion};
 use crate::vim::search::{self, Direction, Find};
 use crate::vim::{self, Address, CopyAddress, FocusField, Label, Leave, Mode, Move, Reload, hints};
-use coxd::reading::theme::DIM;
+use cox_core::theme::DIM;
 
 /// What Vim's `/` looks for in a page, and how many matches the page
 /// found of it, and which it selected, once it says.

@@ -81,13 +81,13 @@ use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
 use crate::vim::keymap::Motion;
 use crate::vim::{Move, NextStretch, Open, PreviousStretch};
-use coxd::host::paths::shortened;
-use coxd::project::repositories::{self, Checkout, Repository};
-use coxd::reading::theme::{
+use cox_core::home::shortened;
+use cox_core::theme::{
     ACCENT, ADDED_GROUND, ADDED_WORD, ASKING, BORDER, CODE_FONT, DIM, DISABLED, FAILED,
     FAILED_MARK, FAINT, FOREGROUND, HOVER, LINK, RAISED, REMOVED_GROUND, REMOVED_WORD, SELECTED,
     UI_FONT,
 };
+use coxd::project::repositories::{self, Checkout, Repository};
 
 pub(crate) const KEY_CONTEXT: &str = "Changes";
 
@@ -1850,7 +1850,7 @@ async fn look(this: &WeakEntity<Changes>, cx: &mut AsyncApp) -> bool {
         return false;
     };
     // Where the store is, as this thread was told.
-    let store = coxd::host::storage::path(coxd::host::storage::Kept::Chats);
+    let store = cox_core::storage::path(cox_core::storage::Kept::Chats);
     let asked = (chosen.clone(), comparing.clone());
     let (read, histories, kept_as, kept) = cx
         .background_executor()

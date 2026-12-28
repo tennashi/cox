@@ -5,7 +5,7 @@
 //! [`crate::map::indexers`]): Cox downloads the archive the first time it
 //! starts the program, checks it by the SHA-256 it is given, and unpacks
 //! it in `<id>/<version>`, in `cache/agents` or `cache/servers` where Cox
-//! keeps what lasts (see [`crate::host::storage`]), for every chat and run after
+//! keeps what lasts (see [`cox_core::storage`]), for every chat and run after
 //! to start the program from there.
 //!
 //! An archive is a `.tar.gz` (or `.tgz`), a `.tar.bz2` (or `.tbz2`), a
@@ -20,11 +20,11 @@ use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use cox_core::storage::Kept;
 use cox_editor::lsp::servers::{Got, Server};
 use sha2::{Digest, Sha256};
 
 use super::web;
-use crate::host::storage::Kept;
 
 /// Where the program of an agent of the registry is downloaded from.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,7 +71,7 @@ pub fn installed(
     download: &Download,
     told: &dyn Fn(String),
 ) -> anyhow::Result<PathBuf> {
-    let downloads = crate::host::storage::path(kept)
+    let downloads = cox_core::storage::path(kept)
         .ok_or_else(|| anyhow::anyhow!("Cox has nowhere to keep what it downloads"))?;
     let folder = downloads.join(name(id)).join(name(&download.version));
     installed_in(&folder, download, told)?;
@@ -119,7 +119,7 @@ fn one_at_a_time(
 /// [`installed`]).
 #[must_use]
 pub fn installed_at(kept: Kept, id: &str, version: &str) -> Option<PathBuf> {
-    let folder = crate::host::storage::path(kept)?
+    let folder = cox_core::storage::path(kept)?
         .join(name(id))
         .join(name(version));
     folder.join(UNPACKED).exists().then_some(folder)
@@ -195,7 +195,7 @@ pub fn go_installed(
     version: &str,
     told: &dyn Fn(String),
 ) -> anyhow::Result<PathBuf> {
-    let downloads = crate::host::storage::path(kept)
+    let downloads = cox_core::storage::path(kept)
         .ok_or_else(|| anyhow::anyhow!("Cox has nowhere to keep what it downloads"))?;
     let folder = downloads.join(name(id)).join(name(version));
     if folder.join(UNPACKED).exists() {

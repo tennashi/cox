@@ -5,8 +5,7 @@
 
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::vte::ansi::{Color, NamedColor, Rgb};
-
-use crate::reading::theme::SURFACE;
+use cox_core::theme::SURFACE;
 
 /// Brighter than the window's, as a terminal's text is.
 pub const FOREGROUND: u32 = 0xe0_e0e0;

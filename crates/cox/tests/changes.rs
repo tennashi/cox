@@ -568,8 +568,8 @@ fn compares_a_repository_with_the_branch_the_human_chooses(cx: &mut TestAppConte
 
     // The repository is a project's folder, whose store this thread has.
     let data = scratch::made("changes-compare-data");
-    coxd::host::storage::keep_on_this_thread(Some(data));
-    let path = coxd::host::storage::path(coxd::host::storage::Kept::Chats).unwrap();
+    cox_core::storage::keep_on_this_thread(Some(data));
+    let path = cox_core::storage::path(cox_core::storage::Kept::Chats).unwrap();
     let store = cox_core::store::Store::open(&path).unwrap();
     let project = store.project(&folder, "compare").unwrap();
 
@@ -642,7 +642,7 @@ fn compares_a_repository_with_the_branch_the_human_chooses(cx: &mut TestAppConte
     assert!(matches!(base(&changes, cx), (_, None)));
     // The repository's own settings are left be.
     assert!(!git(&folder, &["config", "--list", "--local"]).contains("cox."));
-    coxd::host::storage::keep_on_this_thread(None);
+    cox_core::storage::keep_on_this_thread(None);
 }
 
 #[gpui::test]
@@ -657,8 +657,8 @@ fn shows_what_a_branch_no_checkout_has_committed(cx: &mut TestAppContext) {
     git(&app, &["checkout", "--quiet", "main"]);
     // The project's `app` is compared with `main`, as the human chose.
     let data = scratch::made("changes-branches-data");
-    coxd::host::storage::keep_on_this_thread(Some(data));
-    let path = coxd::host::storage::path(coxd::host::storage::Kept::Chats).unwrap();
+    cox_core::storage::keep_on_this_thread(Some(data));
+    let path = cox_core::storage::path(cox_core::storage::Kept::Chats).unwrap();
     let store = cox_core::store::Store::open(&path).unwrap();
     let id = store.project(&project, "branches").unwrap();
     store.keep_base(id, "app", Some("main")).unwrap();
@@ -709,5 +709,5 @@ fn shows_what_a_branch_no_checkout_has_committed(cx: &mut TestAppContext) {
         changes.read_with(cx, |changes, _| changes.branches().len()),
         0
     );
-    coxd::host::storage::keep_on_this_thread(None);
+    cox_core::storage::keep_on_this_thread(None);
 }

@@ -22,8 +22,8 @@
 //! empty, and with the float.
 
 use cox_core::entry::Stands;
+use cox_core::theme::{ACCENT, ASKING, DIM, FAINT, FOREGROUND, HOVER};
 use coxd::daemon::wire::Queued;
-use coxd::reading::theme::{ACCENT, ASKING, DIM, FAINT, FOREGROUND, HOVER};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Focusable as _, MouseButton, ScrollHandle,
     Subscription, Window, div, prelude::*, px, rgb,

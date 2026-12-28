@@ -1,9 +1,10 @@
 //! Where Cox keeps what lasts across its runs, each kind apart (see
 //! [`Kept`]): what the human writes or chooses, at the top; what Cox
-//! would lose, as the chats (see [`cox_core::store`]) and the stage's
+//! would lose, as the chats (see [`crate::store`]) and the stage's
 //! profile (see `cox_browser::profile`), in `state`; what Cox can make
-//! again, in `cache`; what Cox said of each run (see [`crate::host::logs`]), in
-//! `logs`; and what is there only while Cox runs, in `run`.
+//! again, in `cache`; what Cox said of each run (see `coxd::host::logs`), in
+//! `logs`; and what is there only while Cox runs, in `run`. What one run
+//! alone keeps is among the system's temporary files (see [`scratch`]).
 //!
 //! A Cox being built keeps its own, the way VS Code keeps its data apart
 //! from that of a build of its own source: the installed Cox, wherever
@@ -12,6 +13,8 @@
 //! `cox-data` (see [`being_built`]). A Cox told where to keep it, with
 //! `--data`, keeps it there instead, as to run apart from what it kept
 //! before, or on what another kept.
+
+pub mod scratch;
 
 use std::cell::RefCell;
 use std::ffi::OsString;
@@ -51,15 +54,15 @@ thread_local! {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kept {
     /// What the human sets, as the home and the wiki's folder (see
-    /// [`crate::settings`]).
+    /// `coxd::settings`).
     Settings,
-    /// The agents the human lists (see [`crate::programs::agents`]).
+    /// The agents the human lists (see `coxd::programs::agents`).
     Agents,
     /// The MCP servers the human lists, with the secrets of each, for
-    /// the human alone (see [`crate::programs::mcp`]).
+    /// the human alone (see `coxd::programs::mcp`).
     Mcp,
     /// The tokens of the remote MCP servers the human connected, each
-    /// for the human alone (see [`crate::programs::mcp`]).
+    /// for the human alone (see `coxd::programs::mcp`).
     McpGrants,
     /// The language servers the human names, over Cox's (see
     /// `cox::stage::files::servers`).
@@ -73,14 +76,14 @@ pub enum Kept {
     Chats,
     /// The stage's profile: its cookies, logins and storage.
     Stage,
-    /// The ACP Registry, as Cox last fetched it (see [`crate::programs::agents`]).
+    /// The ACP Registry, as Cox last fetched it (see `coxd::programs::agents`).
     Registry,
     /// The agents of the registry that Cox downloaded.
     Downloads,
     /// The language servers that Cox downloaded (see
     /// `cox::stage::files::servers`).
     ServerDownloads,
-    /// The translations (see [`crate::reading::translate`]).
+    /// The translations (see `coxd::reading::translate`).
     Translations,
     /// What Cox said of each run.
     Logs,
@@ -88,58 +91,58 @@ pub enum Kept {
     /// `cox::inspect`).
     Inspect,
     /// The socket the window reaches coxd on, which runs the chats (see
-    /// [`crate::daemon::process`]).
+    /// `coxd::daemon::process`).
     Daemon,
     /// When each of the human's schedules last ran (see
-    /// [`crate::chats::schedule`]).
+    /// `coxd::chats::schedule`).
     Schedules,
     /// The pictures, videos and files shown in the conversations, and the
-    /// pictures the human handed the chats (see [`crate::kept::media`]).
+    /// pictures the human handed the chats (see `coxd::kept::media`).
     Media,
     /// The icons the human gave the projects, as the rail draws them (see
-    /// [`crate::project::project_icon`]).
+    /// `coxd::project::project_icon`).
     Icons,
     /// Which triggers the human turned on or off, and the order they run
-    /// in, folder by folder (see [`crate::chats::trigger`]).
+    /// in, folder by folder (see `coxd::chats::trigger`).
     Triggers,
     /// How each trigger last ran, folder by folder (see
-    /// [`crate::chats::trigger`]).
+    /// `coxd::chats::trigger`).
     TriggerRuns,
     /// What a chat last said as its turn ended, folder by folder, for a
-    /// trigger to be tried on (see [`crate::chats::trigger::card`]).
+    /// trigger to be tried on (see `coxd::chats::trigger::card`).
     LastTurns,
     /// The secret of the link that pairs a phone with the page coxd
-    /// serves it (see [`crate::daemon::phone`]).
+    /// serves it (see `coxd::daemon::phone`).
     PhoneToken,
     /// The phones that paired, each by the SHA-256 of the secret its
-    /// cookie holds (see [`crate::daemon::phone`]).
+    /// cookie holds (see `coxd::daemon::phone`).
     PhoneSessions,
     /// The secret the agents' browser tools reach the stage with (see
-    /// [`crate::host::secret::stage`]).
+    /// [`crate::secret::stage`]).
     StageSecret,
     /// The key coxd signs what it pushes to the phones with, which their
-    /// browsers' push services know it by (see [`crate::daemon::phone::push`]).
+    /// browsers' push services know it by (see `coxd::daemon::phone::push`).
     PushKey,
     /// Where coxd pushes to each phone that asked to be told of the
-    /// chats (see [`crate::daemon::phone::push`]).
+    /// chats (see `coxd::daemon::phone::push`).
     Pushes,
     /// The pages the stage visited (see `cox::stage::page::history`).
     History,
     /// The plans the human dismissed from the Activity page (see
-    /// `crate::chats::activity`).
+    /// `coxd::chats::activity`).
     DismissedPlans,
     /// The folders the stage's playgrounds build and run their code in,
     /// and the target folder their Rust shares (see
     /// `cox::stage::playground`).
     Playgrounds,
     /// The indexes of the code of the commits the maps were drawn from
-    /// (see [`crate::map`]).
+    /// (see `coxd::map`).
     Indexes,
     /// The programs Cox installed for the maps: the indexers (see
-    /// [`crate::map`]), and `ael` and `kcl` (see `crate::map::ael::tools`).
+    /// `coxd::map`), and `ael` and `kcl` (see `coxd::map::ael::tools`).
     IndexerDownloads,
     /// What the indexers build to read the code, kept from one commit to
-    /// the next (see [`crate::map`]).
+    /// the next (see `coxd::map`).
     IndexBuilds,
     /// How wide the human made the parts of the window (see
     /// `cox::workspace::widths`).
@@ -249,7 +252,7 @@ pub fn keep_in(directory: &Path) {
 /// `path` as it is named from `here`, an absolute folder, when it is
 /// relative, with no `.` or `..` left in it, read as written: it then
 /// names the same once `here` is gone, as the folder Cox was started in
-/// may be (see [`crate::programs::process::run_in_root`]).
+/// may be (see `coxd::programs::process::run_in_root`).
 #[must_use]
 pub fn named_from(path: &Path, here: &Path) -> PathBuf {
     use std::path::Component;
@@ -317,7 +320,7 @@ pub fn installed() -> bool {
 /// installed Cox is found however it was run.
 fn where_this_runs() -> Option<(PathBuf, Option<PathBuf>)> {
     let exe = std::env::current_exe().and_then(fs::canonicalize).ok()?;
-    let home = crate::host::home::home().map(|home| fs::canonicalize(&home).unwrap_or(home));
+    let home = crate::home::home().map(|home| fs::canonicalize(&home).unwrap_or(home));
     Some((exe, home))
 }
 
@@ -420,7 +423,7 @@ const BY_FOLDER: [Kept; 4] = [
 /// # Errors
 ///
 /// When a file of it cannot be read or written, saying which.
-pub fn moved(moved: cox_core::moved::Moved<'_>) -> Result<(), String> {
+pub fn moved(moved: crate::folder::moved::Moved<'_>) -> Result<(), String> {
     let mut failed = Vec::new();
     for kept in BY_FOLDER {
         if let Some(path) = path(kept)
@@ -438,7 +441,7 @@ pub fn moved(moved: cox_core::moved::Moved<'_>) -> Result<(), String> {
 
 /// Makes the JSON file at `path`, if there is one, name where a folder
 /// moved, as `moved` says.
-fn move_in(path: &Path, moved: cox_core::moved::Moved<'_>) -> Result<(), String> {
+fn move_in(path: &Path, moved: crate::folder::moved::Moved<'_>) -> Result<(), String> {
     let text = match fs::read_to_string(path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -623,7 +626,7 @@ impl Stamp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::TempDir;
+    use tempfile::TempDir;
 
     fn now(root: Option<PathBuf>, kept: Kept) -> PathBuf {
         root.unwrap().join(kept.place())
@@ -631,14 +634,14 @@ mod tests {
 
     #[test]
     fn a_file_kept_by_folder_names_where_the_folder_moved() {
-        let dir = TempDir::new();
-        let file = dir.join("triggers.json");
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("triggers.json");
         fs::write(
             &file,
             r#"{"/work/app": {"off": ["/work/app/triggers/ci.md"]}, "/work/b": {}}"#,
         )
         .unwrap();
-        let moved = cox_core::moved::Moved {
+        let moved = crate::folder::moved::Moved {
             from: Path::new("/work/app"),
             to: Path::new("/src/app"),
         };
@@ -650,8 +653,8 @@ mod tests {
             serde_json::json!({"/src/app": {"off": ["/src/app/triggers/ci.md"]}, "/work/b": {}})
         );
         // A file that is not there is left so.
-        move_in(&dir.join("none.json"), moved).unwrap();
-        assert!(!dir.join("none.json").exists());
+        move_in(&dir.path().join("none.json"), moved).unwrap();
+        assert!(!dir.path().join("none.json").exists());
     }
 
     #[test]
@@ -699,8 +702,8 @@ mod tests {
 
     #[test]
     fn a_cox_in_a_folder_cargo_builds_into_is_being_built() {
-        let dir = TempDir::new();
-        let target = dir.join("out");
+        let dir = TempDir::new().unwrap();
+        let target = dir.path().join("out");
         let exe = target.join("release/Cox.app/Contents/MacOS/Cox");
         // One built to try is being built wherever it is.
         assert_eq!(being_built(&exe), cfg!(debug_assertions));
@@ -782,13 +785,13 @@ mod tests {
     fn what_cox_keeps_is_the_humans_alone_whatever_the_system_lets_others_do() {
         use std::os::unix::fs::PermissionsExt as _;
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        let dir = TempDir::new();
-        let root = dir.join("data");
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().join("data");
         keep_on_this_thread(Some(root.clone()));
 
         let turns = path(Kept::LastTurns).unwrap();
         write_json(&turns, &serde_json::json!({"said": "last"})).unwrap();
-        let elsewhere = dir.join("wiki/page.md");
+        let elsewhere = dir.path().join("wiki/page.md");
         write_whole(&elsewhere, "a page").unwrap();
         keep_on_this_thread(None);
 
@@ -804,8 +807,8 @@ mod tests {
     fn a_folder_a_cox_before_left_open_is_closed_to_others() {
         use std::os::unix::fs::PermissionsExt as _;
         let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
-        let dir = TempDir::new();
-        let root = dir.join("data");
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().join("data");
         fs::create_dir(&root).unwrap();
         fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
 
@@ -819,7 +822,7 @@ mod tests {
         fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
 
         // One that is not there yet is made closed.
-        let new = dir.join("deep/data");
+        let new = dir.path().join("deep/data");
         close_to_others_at(&new);
         assert_eq!(mode(&new), 0o700);
     }
@@ -828,8 +831,8 @@ mod tests {
     fn a_file_written_whole_is_read_as_it_was_or_as_it_is_now() {
         use std::sync::atomic::AtomicBool;
 
-        let dir = TempDir::new();
-        let file = dir.join("deep/agents.json");
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("deep/agents.json");
         let was = "was".repeat(1 << 18);
         let one = "one".repeat(1 << 18);
         let other = "other".repeat(1 << 18);
@@ -860,7 +863,7 @@ mod tests {
         });
         let now = fs::read_to_string(&file).unwrap();
         assert!(now == one || now == other);
-        let left: Vec<_> = fs::read_dir(dir.join("deep")).unwrap().collect();
+        let left: Vec<_> = fs::read_dir(dir.path().join("deep")).unwrap().collect();
         assert_eq!(left.len(), 1, "no file of a write is left beside it");
     }
 
@@ -868,8 +871,8 @@ mod tests {
     fn a_secret_is_kept_for_the_human_alone() {
         use std::os::unix::fs::PermissionsExt as _;
 
-        let dir = TempDir::new();
-        let file = dir.join("phone-token");
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("phone-token");
         fs::write(&file, "old").unwrap();
         fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
         keep_secret(&file, b"new").unwrap();
@@ -882,8 +885,8 @@ mod tests {
 
     #[test]
     fn json_is_written_as_a_human_reads_it() {
-        let dir = TempDir::new();
-        let file = dir.join("schedules.json");
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("schedules.json");
         write_json(&file, &serde_json::json!({"daily": "2026-11-14T00:00:00Z"})).unwrap();
         assert_eq!(
             fs::read_to_string(&file).unwrap(),

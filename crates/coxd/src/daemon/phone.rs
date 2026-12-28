@@ -166,7 +166,9 @@ use std::time::{Duration, Instant};
 use anyhow::Context as _;
 use bytes::Bytes;
 use cox_core::entry::Attachment;
+use cox_core::storage::{self, Kept};
 use cox_core::store::{ChatId, ProjectId};
+use cox_core::theme;
 use cox_phone_page::{page_tag, tag_of, versioned};
 use http_body::Frame;
 use hyper::body::Incoming;
@@ -193,10 +195,8 @@ use super::wire::{FromDaemon, ToDaemon};
 use super::{Internal, Staged, WhoseFolder};
 use crate::chats::activity;
 use crate::chats::chat::conversation::{Content, Entry};
-use crate::host::storage::{self, Kept};
 use crate::host::telemetry::{Counter, Histogram, Telemetry, instruments};
 use crate::kept::media::Unfit;
-use crate::reading::theme;
 
 /// The cookie that holds the secret, once the phone is paired.
 const COOKIE: &str = "cox_phone";
@@ -476,9 +476,7 @@ pub fn paired() -> usize {
 ///
 /// When there is no place to keep it, or it cannot be read or kept.
 pub fn token() -> anyhow::Result<String> {
-    Ok(crate::host::secret::kept(Kept::PhoneToken)?
-        .told()
-        .to_owned())
+    Ok(cox_core::secret::kept(Kept::PhoneToken)?.told().to_owned())
 }
 
 /// Unpairs every phone where coxd keeps them, whether it serves the
@@ -492,7 +490,7 @@ pub fn token() -> anyhow::Result<String> {
 /// When there is no place to keep them, or they cannot be made or kept.
 pub fn new_token() -> anyhow::Result<String> {
     phones::forget_all()?;
-    Ok(crate::host::secret::renewed(Kept::PhoneToken)?
+    Ok(cox_core::secret::renewed(Kept::PhoneToken)?
         .told()
         .to_owned())
 }
@@ -907,7 +905,7 @@ async fn start(
     telemetry: Telemetry,
 ) -> anyhow::Result<Serving> {
     let Config { port, tailscale } = config;
-    let link = crate::host::secret::kept(Kept::PhoneToken)?;
+    let link = cox_core::secret::kept(Kept::PhoneToken)?;
     let listener = listen(port).await?;
     tracing::info!(port, "coxd serves the phone");
     let pushes = Pushes::open()
@@ -3247,7 +3245,7 @@ mod tests {
                 },
             })
             .unwrap();
-        let before = crate::host::secret::kept_at(&file).unwrap();
+        let before = cox_core::secret::kept_at(&file).unwrap();
         let phones = Rc::new(Phones::kept_in(
             before.clone(),
             Some(file.clone()),
@@ -3278,7 +3276,7 @@ mod tests {
             let paired = ask(port, &get("/", &phone), "").await;
             assert!(paired.starts_with("HTTP/1.1 200"), "{paired}");
 
-            let after = crate::host::secret::renewed_at(&file).unwrap();
+            let after = cox_core::secret::renewed_at(&file).unwrap();
             phones.unpaired(after.told().to_owned());
 
             let lost = ask(port, &get("/", &phone), "").await;

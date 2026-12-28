@@ -52,7 +52,7 @@ mod translation;
 mod words;
 
 use crate::ui::depth::Stand as _;
-use coxd::reading::theme::OVERLAY;
+use cox_core::theme::OVERLAY;
 use std::path::PathBuf;
 
 use gpui::{
@@ -85,9 +85,9 @@ use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::ui::{Copy, card};
 use crate::vim::Move;
 use crate::vim::hints::Hinted as _;
-use coxd::host::home::home;
-use coxd::host::paths::shortened;
-use coxd::reading::theme::{
+use cox_core::home::home;
+use cox_core::home::shortened;
+use cox_core::theme::{
     ACCENT, ACCENT_GROUND, BORDER, BUTTON, BUTTON_HOVER, DIM, DISABLED, FAILED, FAINT, FOREGROUND,
     HOVER, SELECTED,
 };

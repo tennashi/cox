@@ -18,6 +18,7 @@ use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
 use crate::host::socket::Listener;
+use cox_core::storage::{Kept, Stamp};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinSet;
 
@@ -27,7 +28,6 @@ use super::http::Web;
 use super::listing::{Allowed, Client, Flaw, Kind, Listing, Name, Redirect, Remote, Seats, Stdio};
 use super::oauth::{self, Callback, Pkce, Proof, Refused, Who};
 use super::{Ask, Handed, Offer, Row, Standing, relay};
-use crate::host::storage::{Kept, Stamp};
 
 /// How often the hub looks whether `mcp.json` changed, as the window
 /// looks at the files of the settings.
@@ -631,7 +631,7 @@ pub fn run(
         offers,
         rows,
         asked,
-        file: crate::host::storage::path(Kept::Mcp),
+        file: cox_core::storage::path(Kept::Mcp),
         seen: None,
     };
     tokio::task::LocalSet::new().block_on(&runtime, async move {

@@ -19,9 +19,9 @@ use crate::chat::view::ChatView;
 use crate::ui::text::ellipsis::ellipsis;
 use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
+use cox_core::theme::{ASKING, BUTTON, BUTTON_HOVER, DIM, FAINT, FOREGROUND, GAP};
 use coxd::chats::chat::conversation::State;
 use coxd::chats::needs::{Needs, Stands, ci_failed};
-use coxd::reading::theme::{ASKING, BUTTON, BUTTON_HOVER, DIM, FAINT, FOREGROUND, GAP};
 
 actions!(
     waits,

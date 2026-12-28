@@ -40,12 +40,12 @@ use crate::settings::window::AppAgents;
 use crate::ui::controls::button::Kind;
 use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::vim::hints::Hinted as _;
+use cox_core::theme::{ACCENT, ASKING, DIM, DISABLED, FAILED, FAINT};
 use coxd::programs::agents::check::{self, Checked};
 use coxd::programs::agents::line;
 use coxd::programs::agents::listing::{Listed, Listing};
 use coxd::programs::agents::{Agents, Known};
 use coxd::programs::binaries::{self, Binary, Choice};
-use coxd::reading::theme::{ACCENT, ASKING, DIM, DISABLED, FAILED, FAINT};
 
 /// What the chats of subagents talk to while the settings name no agent
 /// for them.
@@ -577,7 +577,8 @@ impl AgentsSection {
             Ok(listing) if !known.listed => listing.with_env(&known.id, command),
             _ => command,
         };
-        let cwd = match coxd::host::scratch::folder().map(|folder| folder.join("agent-test")) {
+        let cwd = match cox_core::storage::scratch::folder().map(|folder| folder.join("agent-test"))
+        {
             Ok(cwd) => cwd,
             Err(error) => return self.tell(error.to_string(), FAILED, cx),
         };

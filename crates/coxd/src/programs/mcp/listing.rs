@@ -83,7 +83,7 @@ impl Listing {
                 return Err(error).with_context(|| format!("reading {}", file.display()));
             }
         };
-        crate::host::storage::tighten(file);
+        cox_core::storage::tighten(file);
         let mut rest: Map<String, Value> = serde_json::from_slice(&bytes)
             .with_context(|| format!("{} is not a list of MCP servers", file.display()))?;
         let servers = match rest.remove("mcpServers") {
@@ -245,7 +245,7 @@ impl Listing {
         whole.insert("mcpServers".to_owned(), Value::Object(self.servers.clone()));
         let mut text = serde_json::to_string_pretty(&whole)?;
         text.push('\n');
-        crate::host::storage::keep_secret(file, text.as_bytes())
+        cox_core::storage::keep_secret(file, text.as_bytes())
             .with_context(|| format!("writing {}", file.display()))
     }
 }
@@ -1120,7 +1120,7 @@ impl fmt::Display for Flaw {
 
 /// Where `mcp.json` is.
 fn file() -> anyhow::Result<PathBuf> {
-    crate::host::storage::path(crate::host::storage::Kept::Mcp)
+    cox_core::storage::path(cox_core::storage::Kept::Mcp)
         .context("there is no place to keep the MCP servers")
 }
 

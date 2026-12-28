@@ -38,11 +38,11 @@ use cox_core::entry::{
     QuestionAnswer, QuestionOption, Step, StepState, TerminalLogin, ToolCallResult,
 };
 use cox_core::settings::{Choice, Setting};
+use cox_core::storage::{self, Kept};
 
 use crate::agent::instructions::Instructions;
 use crate::agent::setup::{Asked, Decision, McpTool, Policy, Setup};
 use crate::chats::chat::mention;
-use crate::host::storage::{self, Kept};
 use crate::programs::agents::{Known, Program, download};
 use crate::programs::mcp::Allows;
 use crate::programs::process::close_on_exec;

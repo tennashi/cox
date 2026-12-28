@@ -46,7 +46,7 @@ impl Listing {
                 return Err(error).with_context(|| format!("reading {}", file.display()));
             }
         };
-        crate::host::storage::tighten(file);
+        cox_core::storage::tighten(file);
         let listed: Vec<Value> = serde_json::from_slice(&bytes)
             .with_context(|| format!("{} is not a list of agents", file.display()))?;
         let agents = listed
@@ -146,7 +146,7 @@ impl Listing {
         let listed: Vec<Value> = self.agents.iter().cloned().map(Value::Object).collect();
         let mut text = serde_json::to_string_pretty(&listed)?;
         text.push('\n');
-        crate::host::storage::keep_secret(file, text.as_bytes())
+        cox_core::storage::keep_secret(file, text.as_bytes())
             .with_context(|| format!("writing {}", file.display()))
     }
 
@@ -172,7 +172,7 @@ fn env(agent: &Map<String, Value>) -> BTreeMap<String, String> {
 
 /// Where `agents.json` is.
 fn file() -> anyhow::Result<PathBuf> {
-    crate::host::storage::path(crate::host::storage::Kept::Agents)
+    cox_core::storage::path(cox_core::storage::Kept::Agents)
         .context("there is no place to keep the agents")
 }
 

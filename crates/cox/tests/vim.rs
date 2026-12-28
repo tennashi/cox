@@ -1066,7 +1066,7 @@ fn switch_on_the_settings(cx: &mut VisualTestContext, workspace: &Entity<Workspa
 }
 
 fn kept_vim() -> Option<serde_json::Value> {
-    let file = coxd::host::storage::path(coxd::host::storage::Kept::Settings).unwrap();
+    let file = cox_core::storage::path(cox_core::storage::Kept::Settings).unwrap();
     let text = std::fs::read_to_string(file).unwrap_or_default();
     serde_json::from_str::<serde_json::Value>(&text)
         .ok()

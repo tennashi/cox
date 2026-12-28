@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use cox_core::list::List;
+use cox_core::storage;
 use cox_core::store::ChatId;
-use coxd::host::storage;
 use serde::{Deserialize, Serialize};
 
 use super::Chat;

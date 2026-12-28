@@ -566,7 +566,7 @@ static KEPT: std::sync::Mutex<Option<Reader>> = std::sync::Mutex::new(None);
 /// fails is dropped, for the next read to open another.
 fn reading<T>(read: impl FnOnce(&Store) -> anyhow::Result<T>) -> anyhow::Result<T> {
     use std::os::unix::fs::MetadataExt as _;
-    let path = crate::host::storage::path(crate::host::storage::Kept::Chats)
+    let path = cox_core::storage::path(cox_core::storage::Kept::Chats)
         .ok_or_else(|| anyhow::anyhow!("no place keeps the chats"))?;
     // A read that panicked took its connection with it, so what the lock
     // holds is sound.
@@ -837,7 +837,7 @@ impl Dismissed {
 
     /// The plans dismissed, as kept, or none when nothing is kept.
     fn read() -> Vec<Self> {
-        crate::host::storage::path(crate::host::storage::Kept::DismissedPlans)
+        cox_core::storage::path(cox_core::storage::Kept::DismissedPlans)
             .and_then(|path| std::fs::read(path).ok())
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default()
@@ -874,11 +874,11 @@ pub fn dismiss(asked: &str) {
     let Ok(asked) = serde_json::from_str::<Vec<Dismiss>>(asked) else {
         return;
     };
-    let Some(path) = crate::host::storage::path(crate::host::storage::Kept::DismissedPlans) else {
+    let Some(path) = cox_core::storage::path(cox_core::storage::Kept::DismissedPlans) else {
         return;
     };
     let now = Dismissed::now(Dismissed::read(), &asked, &plans());
-    if let Err(error) = crate::host::storage::write_json(&path, &now) {
+    if let Err(error) = cox_core::storage::write_json(&path, &now) {
         tracing::warn!("the plans dismissed are not kept: {error}");
     }
 }
@@ -2636,10 +2636,9 @@ mod tests {
     #[test]
     fn a_dismissed_plan_stays_hidden_across_restarts_until_another_comes() {
         let root = TempDir::new();
-        crate::host::storage::keep_on_this_thread(Some(root.join("data")));
+        cox_core::storage::keep_on_this_thread(Some(root.join("data")));
         let store =
-            Store::open(&crate::host::storage::path(crate::host::storage::Kept::Chats).unwrap())
-                .unwrap();
+            Store::open(&cox_core::storage::path(cox_core::storage::Kept::Chats).unwrap()).unwrap();
         let half_done = vec![
             step("Read", StepState::Completed),
             step("Fix", StepState::InProgress),
@@ -2723,7 +2722,7 @@ mod tests {
             .unwrap();
         store.keep_entry(stale, 3, &Entry::Plan(updated)).unwrap();
         assert_eq!(rows(), [1, 2, 3], "a new plan shows again");
-        crate::host::storage::keep_on_this_thread(None);
+        cox_core::storage::keep_on_this_thread(None);
     }
 
     #[test]
@@ -3404,10 +3403,9 @@ mod tests {
     /// whose plan has the step `text` under way, and how the window lists
     /// that chat in `root`.
     fn planning(root: &Path, data: &Path, text: &str) -> (Store, Told) {
-        crate::host::storage::keep_on_this_thread(Some(data.to_owned()));
+        cox_core::storage::keep_on_this_thread(Some(data.to_owned()));
         let store =
-            Store::open(&crate::host::storage::path(crate::host::storage::Kept::Chats).unwrap())
-                .unwrap();
+            Store::open(&cox_core::storage::path(cox_core::storage::Kept::Chats).unwrap()).unwrap();
         let planning = store.add_chat(None, "planning").unwrap();
         store
             .keep_entry(planning, 0, &Entry::Human("plan it".to_owned()))
@@ -3482,7 +3480,7 @@ mod tests {
         let root = TempDir::new();
         let data = root.join("data");
         let (store, told) = planning(&root, &data, "Read");
-        let path = crate::host::storage::path(crate::host::storage::Kept::Chats).unwrap();
+        let path = cox_core::storage::path(cox_core::storage::Kept::Chats).unwrap();
         let other = store.add_chat(None, "other").unwrap();
         let start = std::sync::Barrier::new(READERS + 1);
         let reading = std::sync::atomic::AtomicUsize::new(READERS);
@@ -3491,7 +3489,7 @@ mod tests {
             let readers: Vec<_> = (0..READERS)
                 .map(|_| {
                     scope.spawn(|| {
-                        crate::host::storage::keep_on_this_thread(Some(data.clone()));
+                        cox_core::storage::keep_on_this_thread(Some(data.clone()));
                         start.wait();
                         let most = (0..READS)
                             .map(|_| {
@@ -3533,7 +3531,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(first_steps(&told, &root), ["Fix"]);
-        crate::host::storage::keep_on_this_thread(None);
+        cox_core::storage::keep_on_this_thread(None);
     }
 
     #[test]
@@ -3545,17 +3543,17 @@ mod tests {
         let (_second, told) = planning(&root, &root.join("second"), "Of the second");
         assert_eq!(first_steps(&told, &root), ["Of the second"]);
 
-        crate::host::storage::keep_on_this_thread(Some(root.join("first")));
+        cox_core::storage::keep_on_this_thread(Some(root.join("first")));
         assert_eq!(first_steps(&told, &root), ["Of the first"]);
-        crate::host::storage::keep_on_this_thread(None);
+        cox_core::storage::keep_on_this_thread(None);
     }
 
     #[test]
     fn a_read_that_fails_leaves_the_next_to_read_the_chats_once_they_are_there() {
         let root = TempDir::new();
         let data = root.join("data");
-        crate::host::storage::keep_on_this_thread(Some(data.clone()));
-        let chats = crate::host::storage::path(crate::host::storage::Kept::Chats).unwrap();
+        cox_core::storage::keep_on_this_thread(Some(data.clone()));
+        let chats = cox_core::storage::path(cox_core::storage::Kept::Chats).unwrap();
         let mut listed = chat(1, &root, &root, false, false);
         listed.working = true;
         let none_kept = Told {
@@ -3583,6 +3581,6 @@ mod tests {
         std::fs::rename(chats.parent().unwrap(), root.join("away")).unwrap();
         let (_store, told) = planning(&root, &data, "Anew");
         assert_eq!(first_steps(&told, &root), ["Anew"]);
-        crate::host::storage::keep_on_this_thread(None);
+        cox_core::storage::keep_on_this_thread(None);
     }
 }

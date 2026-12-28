@@ -4,7 +4,7 @@
 //! 1. The agent of the command line, which every chat talks to until the
 //!    human chooses another.
 //! 2. The agents the human lists in `agents.json`, where Cox keeps what
-//!    lasts (see [`crate::host::storage`]), each by its `name`, with its
+//!    lasts (see [`cox_core::storage`]), each by its `name`, with its
 //!    `command`, as the command line gives one, and, if it has one, its
 //!    `env`, the variables its program runs with. The file is the
 //!    human's alone (mode 0600), as `mcp.json` is: a variable may hold a
@@ -53,9 +53,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::Context as _;
+use cox_core::storage::Kept;
 use serde::Deserialize;
 
-use crate::host::storage::Kept;
 use crate::programs::binaries::{self, Choice, Managed, Prefers, Runs};
 
 pub use download::Download;
@@ -489,7 +489,7 @@ impl Agents {
             match fetched {
                 Ok((listed, text)) => {
                     if let Some(path) = registry_path()
-                        && let Err(error) = crate::host::storage::write_whole(&path, text)
+                        && let Err(error) = cox_core::storage::write_whole(&path, text)
                     {
                         tracing::warn!("the registry is not kept for later runs: {error}");
                     }
@@ -682,7 +682,7 @@ struct Own {
 /// file is made the human's alone, when others may read it.
 fn read_own(path: &Path) -> anyhow::Result<Vec<Known>> {
     let text = std::fs::read_to_string(path)?;
-    crate::host::storage::tighten(path);
+    cox_core::storage::tighten(path);
     let own: Vec<Own> = serde_json::from_str(&text)?;
     Ok(own
         .into_iter()
@@ -763,7 +763,7 @@ fn first(
 /// The agents the human lists in `agents.json`, none when there is no
 /// such file.
 fn own() -> anyhow::Result<Vec<Known>> {
-    let Some(path) = crate::host::storage::path(crate::host::storage::Kept::Agents) else {
+    let Some(path) = cox_core::storage::path(cox_core::storage::Kept::Agents) else {
         return Ok(Vec::new());
     };
     if !path.exists() {
@@ -774,7 +774,7 @@ fn own() -> anyhow::Result<Vec<Known>> {
 
 /// Where Cox keeps the registry as it fetched it last.
 fn registry_path() -> Option<PathBuf> {
-    crate::host::storage::path(crate::host::storage::Kept::Registry)
+    cox_core::storage::path(cox_core::storage::Kept::Registry)
 }
 
 /// The key of `settings.json` that names another registry.
@@ -955,7 +955,7 @@ pub fn named_from(command: &[String], folder: &Path) -> Vec<String> {
     if let Some(program) = command.iter_mut().find(|arg| !is_assignment(arg))
         && program.contains('/')
     {
-        *program = crate::host::storage::named_from(Path::new(&*program), folder)
+        *program = cox_core::storage::named_from(Path::new(&*program), folder)
             .to_string_lossy()
             .into_owned();
     }

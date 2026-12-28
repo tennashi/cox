@@ -3,12 +3,11 @@
 //! the window's colors, as an SVG (see [`svg`]), which the phone's page
 //! shows as it is, and the window draws as a picture.
 
-use mermaid_rs_renderer::{RenderOptions, Theme};
-
-use crate::reading::theme::{
+use cox_core::theme::{
     BORDER_STRONG, BUTTON, CHAT_COLORS, DIM, FAINT, FOREGROUND, GROUND, HOVER, RAISED, SELECTED,
     SURFACE,
 };
+use mermaid_rs_renderer::{RenderOptions, Theme};
 
 /// The fonts the diagrams' words are in: fonts both macOS and a phone's
 /// browser have, so that the words fit the boxes measured for them on

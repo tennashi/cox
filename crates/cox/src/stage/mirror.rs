@@ -23,7 +23,7 @@ use gpui::{
 
 use crate::chat::region;
 use crate::stage::asked::pointer::paint_agent;
-use coxd::reading::theme::RAISED;
+use cox_core::theme::RAISED;
 
 /// How many logical pixels one line of a wheel scroll is.
 pub(super) const LINE_HEIGHT: f32 = 40.;

@@ -12,7 +12,7 @@
 use gpui::{Div, FocusHandle, FontWeight, ScrollHandle, SharedString, Stateful, div, prelude::*};
 use gpui::{px, rgb, rgba};
 
-use coxd::reading::theme::{
+use cox_core::theme::{
     BORDER_STRONG, BUTTON, BUTTON_HOVER, CARD_RADIUS, DIM, FOREGROUND, OVERLAY, RAISED,
 };
 

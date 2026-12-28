@@ -18,8 +18,8 @@ use super::Code;
 use super::text::NUMBER;
 use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
-use coxd::host::paths::shortened;
-use coxd::reading::theme::{
+use cox_core::home::shortened;
+use cox_core::theme::{
     ACCENT_GROUND, BORDER, BUTTON_HOVER, CARD_INNER_RADIUS, CODE_FONT, DIM, FOREGROUND, GROUND,
     HOVER,
 };
@@ -28,7 +28,7 @@ use coxd::reading::theme::{
 const HEIGHT: f32 = 0.35;
 
 /// The stretch of a line that is the place.
-const FOUND: u32 = coxd::reading::theme::CODE;
+const FOUND: u32 = cox_core::theme::CODE;
 
 /// What the human asked the server to find.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

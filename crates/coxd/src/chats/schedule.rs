@@ -20,7 +20,7 @@
 //!
 //! coxd looks every minute which are due, and opens a chat for each (see
 //! [`crate::daemon`]). When each last ran is kept where Cox keeps what
-//! lasts (see [`crate::host::storage::Kept::Schedules`]), so that a run Cox
+//! lasts (see [`cox_core::storage::Kept::Schedules`]), so that a run Cox
 //! missed, as while the machine slept, runs once as Cox finds it due,
 //! however many were missed.
 //!
@@ -316,7 +316,7 @@ impl Ran {
             .iter()
             .map(|(id, when)| (id.as_str(), when.to_string()))
             .collect();
-        if let Err(error) = crate::host::storage::write_json(path, &kept) {
+        if let Err(error) = cox_core::storage::write_json(path, &kept) {
             tracing::error!(
                 "{} does not keep when schedules ran: {error}",
                 path.display()

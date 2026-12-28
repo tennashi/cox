@@ -14,6 +14,7 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
+use cox_core::storage::{self, Kept};
 use cox_core::store::ProjectId;
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageReader, RgbaImage};
@@ -22,7 +23,6 @@ use crate::agent::setup::{Policy, Setup, StageUse};
 use crate::agent::{AgentEvent, Command, Start};
 use crate::chats::chat::judge::ALLOWED;
 use crate::chats::workflow;
-use crate::host::storage::{self, Kept};
 use crate::programs::agents::Agents;
 
 /// How many pixels square an icon is kept at: enough for the rail's
@@ -192,7 +192,7 @@ pub fn remove(id: ProjectId) -> anyhow::Result<()> {
 /// the rail never reads half of it.
 fn keep(id: ProjectId, png: &[u8]) -> anyhow::Result<()> {
     let path = &path(id).context("Cox cannot tell where it keeps what lasts")?;
-    crate::host::storage::write_whole(path, png)
+    cox_core::storage::write_whole(path, png)
         .with_context(|| format!("cannot write {}", path.display()))
 }
 

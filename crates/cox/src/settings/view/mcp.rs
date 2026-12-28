@@ -40,6 +40,7 @@ use super::words::{Part, Words};
 use crate::ui::controls::button::Kind as ButtonKind;
 use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::vim::hints::Hinted as _;
+use cox_core::theme::{ASKING, FAILED, FAINT};
 use coxd::programs::agents::line;
 use coxd::programs::binaries::Choice;
 use coxd::programs::mcp::listing::{
@@ -47,7 +48,6 @@ use coxd::programs::mcp::listing::{
 };
 use coxd::programs::mcp::{Ask, Standing, reads_as_redirected};
 use coxd::programs::tools::Around;
-use coxd::reading::theme::{ASKING, FAILED, FAINT};
 
 /// The human asked this of an MCP server, for coxd to do.
 pub struct Asked(pub Ask);

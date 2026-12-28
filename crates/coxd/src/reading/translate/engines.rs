@@ -1171,7 +1171,7 @@ impl Listed {
     pub fn here() -> Self {
         Self::of(
             settings::kept(TRANSLATION).as_ref(),
-            crate::host::home::home().as_deref(),
+            cox_core::home::home().as_deref(),
         )
     }
 }
@@ -1295,7 +1295,7 @@ impl fmt::Display for Unchanged {
 /// Why it is not changed, which leaves the file as it was.
 pub fn change(change: Change) -> Result<(), Unchanged> {
     let kept = settings::kept(TRANSLATION);
-    let changed = changed(kept, change, crate::host::home::home().as_deref())?;
+    let changed = changed(kept, change, cox_core::home::home().as_deref())?;
     settings::keep(TRANSLATION, changed).map_err(Unchanged::NotKept)
 }
 

@@ -77,7 +77,7 @@ A Cox is being built when it is a debug build, or when it is in a folder
 that Cargo builds into. Any other Cox is installed, wherever it is.
 
 You write `settings.json`, `agents.json`, `servers.json` and `mcp.json`
-at its top, or change them on the settings screen. The rest is Cox's; [`storage.rs`](../crates/coxd/src/host/storage.rs) lists all of it.
+at its top, or change them on the settings screen. The rest is Cox's; [`storage.rs`](../crates/cox-core/src/storage.rs) lists all of it.
 
 ## The widths of the window's parts
 

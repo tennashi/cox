@@ -756,7 +756,7 @@ fn the_settings_name_the_search_engine(cx: &mut TestAppContext) {
 async fn the_settings_unpair_every_phone(cx: &mut TestAppContext) {
     let home = scratch::folder("unpair-home");
     let (_agents, workspace, cx) = open_window(cx, home.clone());
-    let file = coxd::host::storage::path(coxd::host::storage::Kept::PhoneToken).unwrap();
+    let file = cox_core::storage::path(cox_core::storage::Kept::PhoneToken).unwrap();
     let before = coxd::daemon::phone::token().unwrap();
     // The page's own buttons show only once the page is on.
     coxd::settings::keep(
@@ -4316,7 +4316,7 @@ fn turn_on(folder: &Path, file: &Path) {
         on: true,
         sum: Some(trigger.sum),
     }
-    .make(coxd::host::storage::path(coxd::host::storage::Kept::Triggers).as_deref())
+    .make(cox_core::storage::path(cox_core::storage::Kept::Triggers).as_deref())
     .unwrap();
 }
 

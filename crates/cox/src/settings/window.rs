@@ -9,7 +9,7 @@ use gpui::{App, AsyncApp, Global, WindowHandle};
 
 use super::view;
 use crate::workspace::Workspace;
-use coxd::host::storage::{Kept, Stamp};
+use cox_core::storage::{Kept, Stamp};
 use coxd::programs::agents::Agents;
 use coxd::settings::{Saved, home_for_chats};
 
@@ -30,7 +30,7 @@ impl Global for AppAgents {}
 pub fn follow(window: WindowHandle<Workspace>, agents: Agents, cx: &mut App) {
     let files: Vec<PathBuf> = [Kept::Settings, Kept::Agents, Kept::Servers, Kept::Mcp]
         .into_iter()
-        .filter_map(coxd::host::storage::path)
+        .filter_map(cox_core::storage::path)
         .collect();
     cx.spawn(async move |cx: &mut AsyncApp| {
         let stamps = |files: Vec<PathBuf>| async move {

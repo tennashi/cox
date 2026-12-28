@@ -7,7 +7,7 @@
 
 use gpui::{Div, ElementId, FontWeight, Stateful, div, prelude::*, px, rgb, rgba};
 
-use coxd::reading::theme::{
+use cox_core::theme::{
     ACCENT, BUTTON, BUTTON_HOVER, CONTROL, CONTROL_RADIUS, DIM, FOREGROUND, GROUND, PRIMARY_EDGE,
     PRIMARY_GLOW,
 };

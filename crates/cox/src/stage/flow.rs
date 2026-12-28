@@ -30,10 +30,8 @@ use crate::stage::tabs::heading::{INSET, body, card, heading, note};
 use crate::stage::tabs::tab::Shows;
 use crate::ui::markdown;
 use crate::vim::hints::Hinted as _;
+use cox_core::theme::{ACCENT, BORDER, CODE, DIM, FAILED, FAINT, FOREGROUND, HOVER, LINK, RAISED};
 use coxd::host::logs::flow::{self, Lane, Step};
-use coxd::reading::theme::{
-    ACCENT, BORDER, CODE, DIM, FAILED, FAINT, FOREGROUND, HOVER, LINK, RAISED,
-};
 
 pub(crate) const KEY_CONTEXT: &str = "Flow";
 

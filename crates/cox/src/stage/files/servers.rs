@@ -24,7 +24,7 @@ use std::rc::Rc;
 use cox_editor::lsp::{self, Client, Error, Server, Status, languages};
 use gpui::{App, AppContext as _, Context, Entity, Global, Task};
 
-use coxd::host::storage::Kept;
+use cox_core::storage::Kept;
 use coxd::programs::agents::download;
 use coxd::programs::binaries::{self, Binary, Choice, Kind, Managed, Prefers, Runs};
 use coxd::settings::DIRECTORIES;
@@ -81,7 +81,7 @@ impl Servers {
     /// project's directories gets one of its own.
     pub fn of(&self, cwd: &Path, path: &Path, cx: &mut App) -> Option<Entity<LanguageServer>> {
         let language = languages::id_of(path)?;
-        let user = coxd::host::storage::path(Kept::Servers);
+        let user = cox_core::storage::path(Kept::Servers);
         let (known, left_out) = lsp::Servers::of_project(user.as_deref(), cwd);
         for why in left_out {
             tracing::warn!("{why}");

@@ -10,7 +10,7 @@ use super::form;
 use super::words::Words;
 use crate::ui::controls::switch::switch;
 use crate::vim::hints::Hinted as _;
-use coxd::reading::theme::FAILED;
+use cox_core::theme::FAILED;
 
 /// Whether the keys work as in Vim, to change.
 pub struct KeysSection {

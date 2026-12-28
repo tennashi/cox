@@ -38,7 +38,7 @@ impl Runner {
         let thread = {
             let (socket, chats, home) = (socket.clone(), chats.clone(), home.clone());
             std::thread::spawn(move || {
-                coxd::host::storage::keep_on_this_thread(Some(data));
+                cox_core::storage::keep_on_this_thread(Some(data));
                 let agents = coxd::programs::agents::Agents::new(
                     vec![
                         env!("CARGO_BIN_EXE_cox-fake-agent").to_owned(),

@@ -104,7 +104,7 @@
 //!
 //! A plugin draws in the window's colors by linking the stylesheet at
 //! `cox://api/theme.css`, or `theme.css` beside its page, whose custom
-//! properties on `:root` are the colors of [`coxd::reading::theme`], named after
+//! properties on `:root` are the colors of [`cox_core::theme`], named after
 //! them, as `--asking-ground`.
 //!
 //! A plugin shows a chat of the window by going to `cox://chat/<key>`,
@@ -328,7 +328,7 @@ impl Plugins {
             if path == "theme.css" {
                 return Some(Resource {
                     mime: "text/css".to_owned(),
-                    body: coxd::reading::theme::css().into_bytes(),
+                    body: cox_core::theme::css().into_bytes(),
                     reach: Reach::Cox,
                 });
             }
@@ -349,8 +349,7 @@ impl Plugins {
             .map(|body| (body, Reach::Pictures))
             .or_else(|| Some((self.of_project(host, &path)?, Reach::Cox)))
             .or_else(|| {
-                (path == "theme.css")
-                    .then(|| (coxd::reading::theme::css().into_bytes(), Reach::Cox))
+                (path == "theme.css").then(|| (cox_core::theme::css().into_bytes(), Reach::Cox))
             })?;
         Some(Resource {
             mime: mime(&path).to_owned(),
@@ -413,7 +412,7 @@ impl Plugins {
                     if !runs_there {
                         return None;
                     }
-                    let kept = coxd::host::storage::path(coxd::host::storage::Kept::Triggers);
+                    let kept = cox_core::storage::path(cox_core::storage::Kept::Triggers);
                     if let Err(error) = change.make(kept.as_deref()) {
                         tracing::error!("the triggers are not arranged as asked: {error}");
                     }
@@ -560,7 +559,7 @@ impl Plugins {
                 }
                 let made = save.make(
                     &coxd::settings::workflow(),
-                    coxd::host::storage::path(coxd::host::storage::Kept::Triggers).as_deref(),
+                    cox_core::storage::path(cox_core::storage::Kept::Triggers).as_deref(),
                 );
                 let mut told = self.triggers();
                 match made {
@@ -583,7 +582,7 @@ impl Plugins {
                 }
                 discuss::try_on(
                     tried,
-                    coxd::host::storage::path(coxd::host::storage::Kept::LastTurns),
+                    cox_core::storage::path(cox_core::storage::Kept::LastTurns),
                 )
             }
             "discussion" => discuss::told(&said),
@@ -599,7 +598,7 @@ impl Plugins {
     /// The triggers of the folder, as `cox://api/triggers` tells them
     /// (see [`coxd::chats::trigger::told`]).
     fn triggers(&self) -> serde_json::Value {
-        use coxd::host::storage::{Kept, path};
+        use cox_core::storage::{Kept, path};
         let (arranged, runs) = (path(Kept::Triggers), path(Kept::TriggerRuns));
         coxd::chats::trigger::told(
             &self.trigger_folders(),
@@ -870,7 +869,7 @@ mod tests {
 
     #[test]
     fn each_built_in_page_draws_with_what_the_theme_or_its_plugin_names() {
-        let theme = coxd::reading::theme::css();
+        let theme = cox_core::theme::css();
         for (name, files) in BUILT_IN {
             // Its own names, in its style or set by its script.
             let own: String = files
@@ -938,7 +937,7 @@ mod tests {
     #[test]
     fn anyone_else_is_only_told_what_is_named_as_told() {
         let root = TempDir::new();
-        coxd::host::storage::keep_on_this_thread(Some(root.join("data")));
+        cox_core::storage::keep_on_this_thread(Some(root.join("data")));
         let plugins = Plugins::new(root.to_path_buf());
         let serve = plugins.serve();
         let answered = |url: &str, asker| serve(url, asker).is_some();
@@ -967,13 +966,13 @@ mod tests {
         ] {
             assert!(!only_tells(unnamed), "{unnamed}");
         }
-        coxd::host::storage::keep_on_this_thread(None);
+        cox_core::storage::keep_on_this_thread(None);
     }
 
     #[test]
     fn a_chats_story_is_told_alone_for_the_chat_asked() {
         let root = TempDir::new();
-        coxd::host::storage::keep_on_this_thread(Some(root.join("data")));
+        cox_core::storage::keep_on_this_thread(Some(root.join("data")));
         let plugins = Plugins::new(root.to_path_buf());
         let serve = plugins.serve();
         let body = |url: &str| serve(url, Asker::Plugin).map(|resource| resource.body);
@@ -985,16 +984,16 @@ mod tests {
             Some(b"null".to_vec())
         );
         assert_eq!(body("cox://api/activity/timeline/not-a-chat"), None);
-        coxd::host::storage::keep_on_this_thread(None);
+        cox_core::storage::keep_on_this_thread(None);
     }
 
     #[test]
     fn a_command_of_a_story_is_told_laid_out_once_opened() {
         use cox_core::entry::{Content, Entry, ToolCallResult};
         let root = TempDir::new();
-        coxd::host::storage::keep_on_this_thread(Some(root.join("data")));
+        cox_core::storage::keep_on_this_thread(Some(root.join("data")));
         let store = cox_core::store::Store::open(
-            &coxd::host::storage::path(coxd::host::storage::Kept::Chats).unwrap(),
+            &cox_core::storage::path(cox_core::storage::Kept::Chats).unwrap(),
         )
         .unwrap();
         let project = store.project(&root, "app").unwrap();
@@ -1035,7 +1034,7 @@ mod tests {
             Some(serde_json::Value::Null)
         );
         assert_eq!(body("cox://api/activity/command/not-a-command"), None);
-        coxd::host::storage::keep_on_this_thread(None);
+        cox_core::storage::keep_on_this_thread(None);
     }
 
     #[test]
@@ -1046,7 +1045,7 @@ mod tests {
         std::fs::write(folder.join("index.html"), "<h1>Tour</h1>").unwrap();
         let plugins = Plugins::new(root.to_path_buf());
 
-        let theme = coxd::reading::theme::css().into_bytes();
+        let theme = cox_core::theme::css().into_bytes();
         for beside in ["cox://map/theme.css", "cox://tour/theme.css"] {
             let resource = plugins.resource(beside).unwrap();
             assert_eq!(resource.mime, "text/css", "{beside}");

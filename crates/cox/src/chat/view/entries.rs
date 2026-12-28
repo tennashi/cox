@@ -14,7 +14,7 @@
 //! under them, until the human opens the whole of it.
 
 use crate::ui::depth::{self, Stand as _};
-use coxd::reading::theme::{CONTROL, PRIMARY_EDGE};
+use cox_core::theme::{CONTROL, PRIMARY_EDGE};
 use gpui::rgba;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -30,15 +30,15 @@ use crate::ui::markdown;
 use crate::ui::text::Writer;
 use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
-use coxd::chats::chat::conversation::{
-    self, Answer, Attachment, Check, CheckState, Content, Entry, LoginOption, Picked, Proposal,
-    Proposed, Question, QuestionAnswer, Report, Stands, State, Step, StepState, ToolCallResult,
-};
-use coxd::reading::theme::{
+use cox_core::theme::{
     ACCENT, ACCENT_GROUND, ADDED_GROUND, ASKING, ASKING_BUTTON, ASKING_EDGE, ASKING_GROUND, BORDER,
     BORDER_STRONG, BUTTON, BUTTON_HOVER, CODE_FONT, DIM, DISABLED, FAILED, FAILED_GROUND,
     FAILED_MARK, FAINT, FOREGROUND, GROUND, HOVER, LINK, OFFERING_BUTTON, OFFERING_EDGE,
     OFFERING_GROUND, RAISED, REMOVED_GROUND, SURFACE, UI_FONT, chat_color,
+};
+use coxd::chats::chat::conversation::{
+    self, Answer, Attachment, Check, CheckState, Content, Entry, LoginOption, Picked, Proposal,
+    Proposed, Question, QuestionAnswer, Report, Stands, State, Step, StepState, ToolCallResult,
 };
 
 /// How tall a picture shown in the conversation grows.

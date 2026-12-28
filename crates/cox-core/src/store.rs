@@ -22,7 +22,7 @@ use anyhow::{Context as _, bail};
 use rusqlite::{Connection, OptionalExtension as _, params};
 
 use crate::entry::{Answer, Entry, Step, ToolCallResult, Wake};
-use crate::moved::Moved;
+use crate::folder::moved::Moved;
 use crate::peer::{Handle, Order, Seq, Work};
 use crate::settings::Setting;
 use crate::tabs::KeptTabs;

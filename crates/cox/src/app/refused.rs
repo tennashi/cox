@@ -7,7 +7,7 @@
 //! Cox does not go on from there, so it starts no CEF, and GPUI runs
 //! alone in this process.
 
-use coxd::reading::theme::{FAILED, FOREGROUND, GROUND, UI_FONT};
+use cox_core::theme::{FAILED, FOREGROUND, GROUND, UI_FONT};
 use gpui::{
     App, Application, Bounds, Context, Window, WindowBounds, WindowOptions, div, prelude::*, px,
     rgb, size,

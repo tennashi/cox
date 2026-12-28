@@ -5,7 +5,7 @@
 
 use gpui::{Div, ElementId, Stateful, div, prelude::*, px, rgb};
 
-use coxd::reading::theme::{ACCENT, ACCENT_GROUND, BORDER_STRONG, BUTTON, FAINT};
+use cox_core::theme::{ACCENT, ACCENT_GROUND, BORDER_STRONG, BUTTON, FAINT};
 
 /// How wide a switch is.
 pub const WIDTH: f32 = 34.;

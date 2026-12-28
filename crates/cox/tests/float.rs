@@ -19,12 +19,12 @@ use cox::ui::clock::clock;
 use cox::workspace::Workspace;
 use cox_core::entry::Attachment;
 use cox_core::settings::{Choice, Setting};
+use cox_core::storage;
 use cox_core::store::{Ended, Habit, Store, TurnEnd, Unseen, Wrote};
 use coxd::agent::mcp::{ChatRequest, Sees};
 use coxd::chats::chat::bubbles::Row;
 use coxd::chats::chat::conversation::{Entry, Report, Reports, Stands, State, Wake, WokenBy};
 use coxd::daemon::wire::{HabitEdit, Pill};
-use coxd::host::storage;
 use fake_agent::Event;
 use fake_daemon::{
     Agents, Asks, FIRST_AGENT, FakeStages, Fakes, Kept, Made, OpenedOn, SECOND_AGENT, settle,

@@ -119,9 +119,9 @@ impl Places {
     }
 
     /// Where `kept` is kept, if Cox can tell.
-    fn kept(&self, kept: crate::host::storage::Kept) -> Option<PathBuf> {
+    fn kept(&self, kept: cox_core::storage::Kept) -> Option<PathBuf> {
         match self {
-            Self::Cox => crate::host::storage::path(kept),
+            Self::Cox => cox_core::storage::path(kept),
             #[cfg(test)]
             Self::In(root) => Some(root.join(kept.place())),
         }
@@ -767,7 +767,7 @@ impl Chat {
         for why in unread {
             tracing::error!("a trigger does not run: {why}");
         }
-        let kept = self.places.kept(crate::host::storage::Kept::Triggers);
+        let kept = self.places.kept(cox_core::storage::Kept::Triggers);
         let triggers: Vec<Trigger> = Arranged::read(kept.as_deref(), cwd)
             .apply(triggers)
             .into_iter()
@@ -1512,7 +1512,7 @@ impl Chat {
         };
         // For the human to try a trigger on, from its card.
         let said = self.conversation.turn_told().map(str::to_owned);
-        let last = self.places.kept(crate::host::storage::Kept::LastTurns);
+        let last = self.places.kept(cox_core::storage::Kept::LastTurns);
         if let Err(error) = trigger::card::keep_last_turn(last.as_deref(), &cwd, said.as_deref()) {
             tracing::error!("the turn is not kept to try triggers on: {error}");
         }
@@ -1880,7 +1880,7 @@ impl Chat {
             at: jiff::Timestamp::now().as_second(),
             said: check.said.clone(),
         };
-        let kept = self.places.kept(crate::host::storage::Kept::TriggerRuns);
+        let kept = self.places.kept(cox_core::storage::Kept::TriggerRuns);
         if let Err(error) = ran.keep(kept.as_deref(), &cwd, &file) {
             tracing::error!("how the trigger ran is not kept: {error}");
         }
@@ -2929,9 +2929,7 @@ mod tests {
                 sum: None,
             }
             .make(Some(
-                &talk
-                    .places
-                    .join(crate::host::storage::Kept::Triggers.place()),
+                &talk.places.join(cox_core::storage::Kept::Triggers.place()),
             ))
             .unwrap();
 
@@ -3009,7 +3007,7 @@ mod tests {
 
             let runs = talk
                 .places
-                .join(crate::host::storage::Kept::TriggerRuns.place());
+                .join(cox_core::storage::Kept::TriggerRuns.place());
             let kept = trigger::Ran::read(Some(&runs), &talk.cwd);
             assert_eq!(
                 kept.get(&file).map(|ran| ran.state),

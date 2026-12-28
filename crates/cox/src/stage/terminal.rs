@@ -64,12 +64,12 @@ use crate::ui::text::translation::Written;
 use crate::vim::keymap::Motion;
 use crate::vim::search::{Direction, Find};
 use crate::vim::{Move, Region, Visual};
+use cox_core::home::shortened;
+use cox_core::theme::{ACCENT, BORDER, DIM, FAILED};
 use coxd::agent::mcp::{Ended, Ran};
-use coxd::host::paths::shortened;
 use coxd::programs::terminal::colors::color_at;
 use coxd::programs::terminal::pty::{Listener, START_SIZE, Size};
 use coxd::programs::terminal::{Program, Running, START_CELL, ended_of, text_of};
-use coxd::reading::theme::{ACCENT, BORDER, DIM, FAILED};
 
 pub(crate) const KEY_CONTEXT: &str = "Terminal";
 

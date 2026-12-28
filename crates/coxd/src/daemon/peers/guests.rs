@@ -35,6 +35,7 @@ use cox_core::peer::{
     self, Answered, Ask, Batch, Frame, Greeting, Handle, Hosted, InstallId, Order, Peer, Phase,
     Seq, Speaker, Spec, Stands,
 };
+use cox_core::storage;
 use cox_core::store::{ChatId, Named, ResolvedBy, Rev};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::net::UnixStream;
@@ -43,7 +44,6 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use super::super::{Daemon, NAME_LENGTH, OpenedBy, Reopens, State};
 use crate::agent::setup::{Policy, Setup, StageUse};
 use crate::host::socket::Listener;
-use crate::host::storage;
 use crate::project::worktrees;
 
 /// The socket homes reach coxd on, in the folder of the window's.

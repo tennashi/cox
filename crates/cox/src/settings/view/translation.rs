@@ -41,11 +41,11 @@ use crate::ui::controls::button::Kind as ButtonKind;
 use crate::ui::controls::switch::switch;
 use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::vim::hints::Hinted as _;
-use coxd::host::paths::shortened;
+use cox_core::home::shortened;
+use cox_core::theme::{ASKING, CODE, DIM, FAILED, FAINT};
 use coxd::programs::agents::line;
 use coxd::programs::binaries::{self, Binary, Choice, Managed, Runs};
 use coxd::programs::tools::Around;
-use coxd::reading::theme::{ASKING, CODE, DIM, FAILED, FAINT};
 use coxd::reading::translate::dialect::Dialect;
 use coxd::reading::translate::engines::{
     self, Adds, Change, Engine, Entry, Found, How, Key, Listed, Origin, Pick, State, TRANSLATION,
@@ -345,7 +345,7 @@ impl TranslationSection {
         if !first && kept == self.kept {
             return;
         }
-        self.listed = Listed::of(kept.as_ref(), coxd::host::home::home().as_deref());
+        self.listed = Listed::of(kept.as_ref(), cox_core::home::home().as_deref());
         let language_kept = self.language.read(cx).text().trim() == self.language_kept();
         self.kept = kept;
         if first || language_kept {

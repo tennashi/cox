@@ -129,8 +129,8 @@ use crate::stage::terminal::{Exited, Terminal};
 use crate::ui::Panel;
 use crate::ui::snippet::Snippet;
 use crate::workspace::widths::{self, Boundary};
+use cox_core::theme::BORDER;
 use coxd::programs::terminal::{Program, Running};
-use coxd::reading::theme::BORDER;
 
 actions!(
     stage,

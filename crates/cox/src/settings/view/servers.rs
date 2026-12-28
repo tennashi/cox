@@ -34,9 +34,9 @@ use crate::stage::files::servers::listing::{self, Listing, Named};
 use crate::ui::controls::button::Kind;
 use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::vim::hints::Hinted as _;
+use cox_core::theme::FAILED;
 use coxd::programs::agents::line;
 use coxd::programs::binaries::{self, Binary, Choice};
-use coxd::reading::theme::FAILED;
 
 /// The language servers Cox knows, as a list and the detail of one.
 pub struct ServersSection {

@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use cox::settings::view::SettingsView;
 use cox::settings::window::AppAgents;
 use cox::workspace::Workspace;
-use coxd::host::paths::shortened;
+use cox_core::home::shortened;
 use coxd::programs::agents::{Agents as Choices, Known, Program};
 use fake_daemon::{FakeStages, Fakes, Kept, settled};
 use gpui::{
@@ -197,7 +197,7 @@ fn the_general_pane_keeps_the_raw_folder_and_the_waking_of_the_cox_chat(cx: &mut
         kept(),
         json!({
             "vim": false,
-            "raw": coxd::host::paths::shortened(&raw),
+            "raw": cox_core::home::shortened(&raw),
             "standing": {"chats": false},
         })
     );
@@ -208,7 +208,7 @@ fn the_general_pane_keeps_the_raw_folder_and_the_waking_of_the_cox_chat(cx: &mut
     close_settings(cx, &workspace);
     let settings = open_settings(cx, &workspace);
     let said = described(cx, &settings);
-    let shown = format!("Raw input holding {:?}", coxd::host::paths::shortened(&raw));
+    let shown = format!("Raw input holding {:?}", cox_core::home::shortened(&raw));
     assert!(said.contains(&shown), "{said:?}");
     assert!(said.contains(&"Wake Cox chat off".to_owned()), "{said:?}");
 
@@ -722,7 +722,7 @@ fn the_servers_pane_lists_what_cox_got_beside_the_paths_and_runs_the_one_chosen(
         let server = all.all().iter().find(|server| server.name == "shls");
         server.unwrap().clone()
     };
-    let got = coxd::host::storage::path(coxd::host::storage::Kept::ServerDownloads)
+    let got = cox_core::storage::path(cox_core::storage::Kept::ServerDownloads)
         .unwrap()
         .join("shls/v1.0.0");
     let shls = server();

@@ -5,7 +5,7 @@
 //! it.
 
 use crate::ui::depth::Stand as _;
-use coxd::reading::theme::OVERLAY;
+use cox_core::theme::OVERLAY;
 use std::ops::Range;
 use std::time::Duration;
 
@@ -21,7 +21,7 @@ use super::menu::MENU;
 use crate::ui::LinkClicked;
 use crate::ui::markdown::{self, Block};
 use crate::ui::text::Reading;
-use coxd::reading::theme::FOREGROUND;
+use cox_core::theme::FOREGROUND;
 
 /// How long the mouse rests on a name before the server is asked of it.
 const REST: Duration = Duration::from_millis(300);

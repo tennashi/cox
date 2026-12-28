@@ -221,7 +221,7 @@ impl Save {
         draft.name = name;
         draft.scope = Some(scope);
         let trigger = draft.trigger(&kept)?;
-        crate::host::storage::write_whole(&kept, draft.written())
+        cox_core::storage::write_whole(&kept, draft.written())
             .map_err(|error| format!("cannot write {}: {error}", kept.display()))?;
         let runs = self
             .file

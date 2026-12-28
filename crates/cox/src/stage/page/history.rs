@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use gpui::{App, AppContext as _, Global, Task};
 use serde::{Deserialize, Serialize};
 
-use coxd::host::storage;
+use cox_core::storage;
 
 /// The most pages the history keeps: past it, those visited least lately
 /// go.

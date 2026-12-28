@@ -298,7 +298,7 @@ mod tests {
     #[test]
     fn a_chats_agent_is_handed_the_servers_mcp_json_lists_for_where_it_sits() {
         let data = crate::testing::TempDir::new();
-        crate::host::storage::keep_on_this_thread(Some(data.to_path_buf()));
+        cox_core::storage::keep_on_this_thread(Some(data.to_path_buf()));
         crate::testing::program(&data.join("npx"));
         let listed = json!({ "mcpServers": {
             "github": { "command": "npx", "chats": ["standing"] },

@@ -32,10 +32,10 @@ use super::words::{Part, Words};
 use crate::ui::controls::button::{INPUT_HEIGHT, Kind, button};
 use crate::ui::input::{Blurred, LineInput, Submitted};
 use crate::vim::hints::Hinted as _;
-use coxd::host::paths::shortened;
+use cox_core::home::shortened;
+use cox_core::theme::FAILED;
 use coxd::programs::binaries::{self, Binary, Choice};
 use coxd::programs::tools::Tool;
-use coxd::reading::theme::FAILED;
 
 /// The tools Cox runs, as a list and the detail of one.
 pub struct ToolsSection {
@@ -223,7 +223,7 @@ impl ToolsSection {
             }
             return;
         }
-        let Some(path) = coxd::host::home::expanded(&text) else {
+        let Some(path) = cox_core::home::expanded(&text) else {
             return self.tell("There is no home directory for ~ to stand for.", cx);
         };
         if !path.is_absolute() {
