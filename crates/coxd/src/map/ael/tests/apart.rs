@@ -347,7 +347,7 @@ fn the_real_programs_read_a_specification_the_project_keeps() {
     let shop = Shop::apart();
     let tools = real_programs(&shop);
     let (ael, repository) = (shop.ael(), shop.repository());
-    let read = || untouched(&repository, || read::read_with(&ael, &tools).unwrap());
+    let read = || untouched(&repository, || read::run::read_with(&ael, &tools).unwrap());
 
     let first = read();
     assert_eq!(first, bundle());
@@ -404,7 +404,7 @@ fn the_real_programs_read_the_package_a_project_keeps() {
     std::fs::remove_file(spec.join(".cox/kcl.mod.lock")).unwrap();
     let tools = real_programs(&shop);
 
-    let read = untouched(&repository, || read::read_with(&ael, &tools).unwrap());
+    let read = untouched(&repository, || read::run::read_with(&ael, &tools).unwrap());
     assert_eq!(read, bundle());
     // `kcl` wrote its lock where it ran, which is gone with the folder.
     assert!(!spec.join(".cox/kcl.mod.lock").exists());
