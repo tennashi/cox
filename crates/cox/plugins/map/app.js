@@ -19,7 +19,10 @@
 // none chosen, the drivers alone. The driver is the first id of the hash,
 // as `#human/cox/window`, and `*` there is all of the map, whoever
 // drives. With neither, the page draws the first driver's slice that
-// shows what the hash names, or all of it when none does.
+// shows what the hash names, or all of it when none does. A driver's
+// card is chosen only in that driver's slice: pressed, or gone to by a
+// link or the hash, outside it, it has that slice drawn (see
+// `startsSlice` of pick.js).
 //
 // The map itself, megabytes of JSON for a large project, is read only as
 // it changes: the page gives back the tag of the map it has, and is told
@@ -69,7 +72,7 @@ import * as drawer from "./drawer.js";
 import { chosenFunction, jump, ownerOf, setTypes } from "./detail.js";
 import { hide as hideDrift, setDrift, show as showDrift } from "./drift.js";
 import * as over from "./over.js";
-import { keepsDrawn, sliceAt } from "./pick.js";
+import { keepsDrawn, sliceAt, startsSlice } from "./pick.js";
 import { parsed as parsedOver } from "./place.js";
 import { sitting } from "./sits.js";
 import "./split.js";
@@ -119,6 +122,10 @@ function shows(slice, id, by) {
   return sit.placed(id) && sit.shownUnder(id, by);
 }
 
+// Whose slice is drawn, of which drivers, and whether all of the map
+// stays drawn, as the rules of pick.js ask.
+const drawnFor = () => ({ driver, drivers: slices().map((slice) => slice.driver), whole: over.keepsWhole() });
+
 // Reads the map for drawing as `who` has it: a driver's slice, all of it,
 // or the drivers alone.
 function drawFor(who) {
@@ -128,28 +135,48 @@ function drawFor(who) {
   over.driven(driver);
 }
 
-// Draws the map for `who`, where the page is, as far as that is there.
-function choose(who) {
+// Draws the map for `who`, where the page is, as far as that is there,
+// with the card `chosen` chosen, if one is named.
+function choose(who, chosen = null) {
   if (over.keepsWhole() && who !== EVERYTHING) return;
   whenStill(() => {
     drawFor(who);
     stay();
+    if (chosen) {
+      view.sel = chosen;
+      view.at = null;
+    }
     render();
     fitAll();
   });
 }
 
-// Keeps the page where it is, as far as what is drawn still has it.
+// Keeps the page where it is, as far as what is drawn still has it: a
+// driver's card stays chosen only in that driver's slice.
 function stay() {
   view.stack = stillOpen(view.stack);
-  if (view.sel && !placed(view.sel)) view.sel = null;
+  if (view.sel && (!placed(view.sel) || startsSlice(view.sel, drawnFor()))) view.sel = null;
 }
 
-onDriver(choose);
-// Asked to go to what is not drawn, or is not drawn under the holder
-// `by` it is asked under: the first slice that shows it so is, or else
-// all of the map.
+// A driver's card pressed outside that driver's slice chooses the slice.
+onDriver((id) => {
+  if (!startsSlice(id, drawnFor())) return false;
+  choose(id);
+  return true;
+});
+// A driver's card chosen from elsewhere, as by a link at the right, has
+// the slice drawn with it.
+function chooseDriver(id) {
+  if (!startsSlice(id, drawnFor())) return false;
+  choose(id, id);
+  return true;
+}
+// Asked to go to a driver outside that driver's slice: the slice is
+// drawn. Asked to go to what is not drawn, or is not drawn under the
+// holder `by` it is asked under: the first slice that shows it so is, or
+// else all of the map.
 function reveal(id, by = null) {
+  if (startsSlice(id, drawnFor())) return drawFor(id);
   if (!slices().length || placed(id, by)) return;
   const found = slices().find((slice) => shows(slice, id, by));
   drawFor(found ? found.driver : EVERYTHING);
@@ -341,7 +368,7 @@ function goWhereNow(at) {
   const map = told.map;
   if (!map) return;
   if (slices().length) {
-    const asked = sliceAt(at, { driver, drivers: slices().map((slice) => slice.driver), whole: over.keepsWhole() });
+    const asked = sliceAt(at, drawnFor());
     if (asked.who !== driver) drawFor(asked.who);
     at = asked.at;
   }
@@ -579,7 +606,7 @@ function whole() {
   drawFor(EVERYTHING);
   stay();
 }
-over.join({ hash: () => mapHash || "#", whole });
+over.join({ hash: () => mapHash || "#", whole, chooseDriver });
 over.onTitle(() => {
   bar();
   drivers();

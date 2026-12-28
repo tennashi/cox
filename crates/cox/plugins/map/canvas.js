@@ -238,9 +238,9 @@ export const holderOn = (id, path) => whole.holderOn(id, path);
 export const stillOpen = (stack) => sit.kept(stack);
 /// The drivers of the map, who start it working, whatever of it is drawn.
 export const drivers = () => starters;
-let chooseDriver = () => {};
-/// Has `hook` told the driver whose card is pressed while the drivers
-/// alone are drawn.
+let chooseDriver = () => false;
+/// Has `hook` told the node whose card is pressed, before it is chosen:
+/// whether the press chose a driver's slice in place of the card.
 export const onDriver = (hook) => (chooseDriver = hook);
 let listContracts = () => {};
 /// Has `hook` told the node whose count of contracts is pressed, to list
@@ -1648,7 +1648,7 @@ cv.addEventListener(
 );
 // Chooses the state or the node pressed, or lets go of it as it was.
 function press(state, on) {
-  if (!state && marks.idle && top.left.includes(on)) return chooseDriver(on);
+  if (!state && on && chooseDriver(on)) return;
   view.at = state && state !== view.at?.id ? { kind: "state", id: state } : null;
   view.sel = !state && on && on !== view.sel ? on : null;
   render();

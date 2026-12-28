@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { EVERYTHING, byDriver, contractBadge, contractsOf, driverLines, keepsDrawn, keepsWhole, listOf, sameLine, sliceAt, tally } from "../../../plugins/map/pick.js";
+import { EVERYTHING, byDriver, contractBadge, contractsOf, driverLines, keepsDrawn, keepsWhole, listOf, sameLine, sliceAt, startsSlice, tally } from "../../../plugins/map/pick.js";
 
 const DRIVERS = ["staff", "customer"];
 const from = (driver, whole = false) => ({ driver, drivers: DRIVERS, whole });
@@ -35,6 +35,19 @@ test("under a contract all of the map stays drawn, whatever driver the hash name
   assert.deepEqual(sliceAt([EVERYTHING], from(null, true)), { who: EVERYTHING, at: [] });
   assert.deepEqual(sliceAt([], from(EVERYTHING, true)), { who: EVERYTHING, at: [] });
   assert.deepEqual(sliceAt(["oes"], from("customer", true)), { who: EVERYTHING, at: ["oes"] });
+});
+
+test("a driver's card chosen outside that driver's slice chooses the slice: with all of the map drawn, another's slice, or the drivers alone", () => {
+  assert.equal(startsSlice("staff", from(EVERYTHING)), true);
+  assert.equal(startsSlice("staff", from(null)), true);
+  assert.equal(startsSlice("staff", from("customer")), true);
+});
+
+test("in the driver's own slice the card is a box as any other, as is what is no driver, and every card under a contract", () => {
+  assert.equal(startsSlice("staff", from("staff")), false);
+  assert.equal(startsSlice("oes", from(EVERYTHING)), false);
+  assert.equal(startsSlice(null, from(null)), false);
+  assert.equal(startsSlice("staff", from(EVERYTHING, true)), false);
 });
 
 test("a press on the line chosen is on it only the same way: the line back between the same two boxes is another", () => {
