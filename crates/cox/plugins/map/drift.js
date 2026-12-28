@@ -48,7 +48,7 @@ export function setDrift(map, file, root, link) {
   const ordered = (rows) => [...kinds.flatMap((kind) => rows.filter((x) => x.kind === kind)), ...rows.filter((x) => !kinds.includes(x.kind))];
   const section = ({ id, label, says }) => {
     const rows = of(id);
-    return h(`section.dc.c-${id}`, { "data-class": id }, h("div.hd2", h("b", `${label} ${rows.length}`), h("div", says, id === "drift" ? ` 仕様: ${file}` : null)), rows.length ? ordered(rows).map((x) => row(x, { name, opens })) : h("p.dnone", "なし"));
+    return h(`section.dc.c-${id}`, { "data-class": id }, h("div.hd2", h("b", `${label} ${rows.length}`), h("div", says, id === "drift" ? ` Specification: ${file}` : null)), rows.length ? ordered(rows).map((x) => row(x, { name, opens })) : h("p.dnone", "None"));
   };
   dr.replaceChildren(...CLASSES.map(section));
 }

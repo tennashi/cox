@@ -10,12 +10,15 @@ import { h } from "./dom.js";
 /// The classes of what is found, in the order they are told, each with
 /// what it is called and what it is.
 export const CLASSES = [
-  { id: "drift", label: "Drift", says: "仕様（.ael/）とコードが食い違っている箇所です。仕様を直すか、コードを直します。" },
-  { id: "grain", label: "Grain", says: "仕様とコードは一致しています。コード自体の粒度が粗い、または階層がフラットな箇所です。Drift ではありません。" },
+  { id: "drift", label: "Drift", says: "Where the specification (.ael/) and the code disagree. Fix the specification or the code." },
+  { id: "grain", label: "Grain", says: "The specification and the code agree here. The code itself is coarse or flat. This is no drift." },
 ];
 
 // How many names a finding lists before it counts the rest.
 const NAMED = 8;
+
+// `n` of what `one` names, as "1 module" or "3 modules".
+const count = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 // The kinds, in the order the list shows them: what heads each, what it
 // tells of the finding `x` with `name` giving a box's name, the same in
@@ -23,51 +26,51 @@ const NAMED = 8;
 // and what settles it.
 const KINDS = {
   spec: {
-    head: "仕様の検査（ael check）",
+    head: "Specification check (ael check)",
     tells: (x) => x.text,
     brief: (x) => x.text,
   },
   "unmapped-submodule": {
-    head: "どの箱にも入っていないモジュール",
-    tells: (x, name) => `${name(x.nodes[0])} が直接持つモジュール ${x.modules.length} 個は、内側のどの構成要素にも入っていないため、図に現れません。`,
-    brief: (x, name) => `${name(x.nodes[0])}（モジュール ${x.modules.length} 個）`,
+    head: "Modules in no box",
+    tells: (x, name) => `${name(x.nodes[0])} owns ${count(x.modules.length, "module")} itself that no component inside it owns, so the map leaves ${x.modules.length === 1 ? "it" : "them"} out.`,
+    brief: (x, name) => `${name(x.nodes[0])} (${count(x.modules.length, "module")})`,
     names: (x) => x.modules,
-    unit: "ファイル",
-    fix: (x, name) => `.ael/ で、各モジュールを持つ構成要素を ${name(x.nodes[0])} の内側に宣言する。既にある構成要素に持たせてもよい。`,
+    unit: "files",
+    fix: (x, name) => `In .ael/, declare components inside ${name(x.nodes[0])} that own these modules, or give them to components already there.`,
   },
   "mixed-modules": {
-    head: "複数のモジュール木を束ねた構成要素",
-    tells: (x, name) => `${name(x.nodes[0])} は、別々のモジュール木 ${x.trees.length} 本を 1 つの箱に束ねています。`,
-    brief: (x, name) => `${name(x.nodes[0])}（モジュール木 ${x.trees.length} 本）`,
+    head: "Component over several module trees",
+    tells: (x, name) => `${name(x.nodes[0])} gathers ${count(x.trees.length, "module tree")} that are apart into one box.`,
+    brief: (x, name) => `${name(x.nodes[0])} (${count(x.trees.length, "module tree")})`,
     names: (x) => x.trees,
-    unit: "ファイル",
-    fix: () => ".ael/ でモジュール木ごとに構成要素を分ける。または、コードで 1 つのモジュールの下にまとめる。",
+    unit: "files",
+    fix: () => "In .ael/, declare a component for each module tree, or gather them under one module in the code.",
   },
   "unsplit-submodules": {
-    head: "モジュール分割に追従していない構成要素",
-    tells: (x, name) => `${name(x.nodes[0])} の型 ${x.types} 個（目安は ${x.most} 個まで）は ${x.modules.length} 個のモジュールに分かれていますが、図では 1 つの箱のままです。`,
-    brief: (x, name) => `${name(x.nodes[0])}（型 ${x.types} 個、${x.modules.length} モジュール）`,
+    head: "Component not split as its modules are",
+    tells: (x, name) => `${name(x.nodes[0])} has ${count(x.types, "type")} (the guide is at most ${x.most}) over ${count(x.modules.length, "module")}, but the map shows it as one box.`,
+    brief: (x, name) => `${name(x.nodes[0])} (${count(x.types, "type")}, ${count(x.modules.length, "module")})`,
     names: (x) => x.modules,
-    unit: "型",
-    fix: (x, name) => `.ael/ で、モジュールごとの構成要素を ${name(x.nodes[0])} の内側に宣言する。`,
+    unit: "types",
+    fix: (x, name) => `In .ael/, declare a component inside ${name(x.nodes[0])} for each module.`,
   },
   "undeclared-dependency": {
-    head: "宣言のない依存",
-    tells: (x, name) => `${name(x.from)} のコードが ${name(x.to)} のコードを参照しています（${x.files} ファイル、${x.times} 箇所。最初は \`${x.first}\`）。.ael/ には ${name(x.from)} から ${name(x.to)} への線がありません。`,
-    brief: (x, name) => `${name(x.from)} → ${name(x.to)}（${x.times} 箇所）`,
-    fix: (x, name) => `.ael/ の ${name(x.from)} に、${name(x.to)} への \`uses\` を足す。または、コードから依存を外す。`,
+    head: "Undeclared dependency",
+    tells: (x, name) => `The code of ${name(x.from)} refers to the code of ${name(x.to)} (${count(x.files, "file")}, ${count(x.times, "place")}, first at \`${x.first}\`). .ael/ has no line from ${name(x.from)} to ${name(x.to)}.`,
+    brief: (x, name) => `${name(x.from)} → ${name(x.to)} (${count(x.times, "place")})`,
+    fix: (x, name) => `In .ael/, add \`uses\` of ${name(x.to)} to ${name(x.from)}, or take the dependency out of the code.`,
   },
   "crowded-level": {
-    head: "フラットすぎる階層",
-    tells: (x, name) => `${name(x.nodes[0])} の直下に構成要素が ${x.parts} 個並んでいます（目安は ${x.most} 個まで）。図はコードのとおりで、モジュール階層そのものがフラットです。`,
-    brief: (x, name) => `${name(x.nodes[0])}（構成要素 ${x.parts} 個）`,
-    fix: () => "コードで、関連するモジュールを親モジュールの下にまとめ、その親を構成要素として宣言する。",
+    head: "Level too flat",
+    tells: (x, name) => `${name(x.nodes[0])} has ${count(x.parts, "component")} directly under it (the guide is at most ${x.most}). The map shows the code as it is: the module hierarchy itself is flat.`,
+    brief: (x, name) => `${name(x.nodes[0])} (${count(x.parts, "component")})`,
+    fix: () => "In the code, gather related modules under a parent module, then declare that parent as a component.",
   },
   "large-module": {
-    head: "型が多すぎるモジュール",
-    tells: (x, name) => `${name(x.nodes[0])} は、1 つのモジュール \`${x.module}\` に型が ${x.types} 個あります（目安は ${x.most} 個まで）。図はコードのとおりで、モジュールそのものが大きすぎます。`,
-    brief: (x, name) => `${name(x.nodes[0])}（型 ${x.types} 個）`,
-    fix: () => "コードで、このモジュールをサブモジュールに分け、それぞれを構成要素として宣言する。",
+    head: "Module with too many types",
+    tells: (x, name) => `${name(x.nodes[0])} has ${count(x.types, "type")} in one module, \`${x.module}\` (the guide is at most ${x.most}). The map shows the code as it is: the module itself is too large.`,
+    brief: (x, name) => `${name(x.nodes[0])} (${count(x.types, "type")})`,
+    fix: () => "In the code, split this module into submodules, then declare each as a component.",
   },
 };
 
@@ -123,10 +126,10 @@ export function row(x, { name, opens = null, on = [] }) {
       ? h(
           "p.fd-n",
           names.slice(0, NAMED).map((one) => h("span", h("code", one.name), one.count > 1 ? ` ${one.count} ${kind.unit}` : null)),
-          more > 0 ? h("span.dim", `ほか ${more} 個`) : null,
+          more > 0 ? h("span.dim", `and ${more} more`) : null,
         )
       : null,
-    kind?.fix ? h("p.fd-x", h("b", "対処"), h("span", coded(kind.fix(x, name)))) : null,
+    kind?.fix ? h("p.fd-x", h("b", "Fix"), h("span", coded(kind.fix(x, name)))) : null,
     x.at?.length ? h("ul.fd-a", x.at.map((at) => place(at, opens))) : null,
     h("small.fd-i", x.id),
   );
