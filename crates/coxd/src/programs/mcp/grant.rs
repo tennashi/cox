@@ -13,11 +13,12 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use cox_core::storage::Kept;
+
 use super::flight::Flight;
 use super::http::Web;
 use super::listing::{Client, Name, Remote, Secret};
 use super::oauth::{self, Challenge, Endpoints, Proof, Refused, Registered, Tokens, Who};
-use crate::host::storage::Kept;
 
 /// How long before an access token ends it is renewed, in seconds, so
 /// that a message sent now does not arrive with it ended.
@@ -835,14 +836,14 @@ impl Drop for Linked {
 
 /// Where the grant of the server named `name` is kept.
 fn file(name: &Name) -> Option<PathBuf> {
-    Some(crate::host::storage::path(Kept::McpGrants)?.join(format!("{name}.json")))
+    Some(cox_core::storage::path(Kept::McpGrants)?.join(format!("{name}.json")))
 }
 
 /// Where the client Cox registered itself as with the server named
 /// `name` is kept. No server is named with a `.`, so no server's tokens
 /// are kept there.
 fn client_file(name: &Name) -> Option<PathBuf> {
-    Some(crate::host::storage::path(Kept::McpGrants)?.join(format!("{name}.client.json")))
+    Some(cox_core::storage::path(Kept::McpGrants)?.join(format!("{name}.client.json")))
 }
 
 /// The client kept as registered for the server named `name`, if it was
@@ -866,7 +867,7 @@ fn keep_client(name: &Name, registration: &Registration) -> io::Result<()> {
     let file =
         client_file(name).ok_or_else(|| io::Error::other("there is no place to keep a client"))?;
     let json = serde_json::to_vec_pretty(registration).map_err(io::Error::other)?;
-    crate::host::storage::keep_secret(&file, &json)
+    cox_core::storage::keep_secret(&file, &json)
 }
 
 /// The grant kept for the server named `name`, if it was given for the
@@ -902,7 +903,7 @@ fn client_id(entry: &Remote) -> Option<&str> {
 fn keep(name: &Name, grant: &Grant) -> io::Result<()> {
     let file = file(name).ok_or_else(|| io::Error::other("there is no place to keep tokens"))?;
     let json = serde_json::to_vec_pretty(grant).map_err(io::Error::other)?;
-    crate::host::storage::keep_secret(&file, &json)
+    cox_core::storage::keep_secret(&file, &json)
 }
 
 /// Takes away `file`, a server's grant or its client, if it is there.
@@ -920,7 +921,7 @@ fn remove(file: Option<PathBuf>) {
 /// Takes away the grants and the clients kept for servers `mcp.json`
 /// lists no more, by whether `listed` says a name is still listed.
 pub fn sweep(listed: impl Fn(&str) -> bool) {
-    let Some(folder) = crate::host::storage::path(Kept::McpGrants) else {
+    let Some(folder) = cox_core::storage::path(Kept::McpGrants) else {
         return;
     };
     let Ok(entries) = fs::read_dir(&folder) else {

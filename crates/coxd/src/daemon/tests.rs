@@ -1342,7 +1342,7 @@ async fn reads_through(
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     // What the door lets in: an address that ends in the stage's secret.
-    let secret = crate::host::secret::stage().expect("the stage's secret is kept");
+    let secret = cox_core::secret::stage().expect("the stage's secret is kept");
     let asks = format!("GET /devtools/browser/{} HTTP/1.1\r\n\r\n", secret.told());
     let mut reading = tokio::task::spawn_local(async move {
         let to = (std::net::Ipv4Addr::LOCALHOST, port);

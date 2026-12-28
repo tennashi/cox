@@ -89,7 +89,7 @@ fn home_trash() -> Option<PathBuf> {
     let data = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|data| data.is_absolute())
-        .or_else(|| Some(crate::host::home::home()?.join(".local/share")))?;
+        .or_else(|| Some(cox_core::home::home()?.join(".local/share")))?;
     Some(data.join("Trash"))
 }
 

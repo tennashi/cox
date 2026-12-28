@@ -303,7 +303,7 @@ pub fn built(indexer: &Indexer) -> Option<PathBuf> {
         .config
         .as_ref()
         .filter(|config| config.contains("{built}"))?;
-    Some(crate::host::storage::path(crate::host::storage::Kept::IndexBuilds)?.join(&indexer.name))
+    Some(cox_core::storage::path(cox_core::storage::Kept::IndexBuilds)?.join(&indexer.name))
 }
 
 /// Takes away what an indexer built in `built`, once it takes more than
@@ -335,7 +335,7 @@ pub fn trim_built<Alone>(built: &Path, most: u64, alone: impl FnOnce() -> Option
     for left in left {
         let _ = std::fs::remove_dir_all(left);
     }
-    let holds = crate::host::storage::size_on_disk(built);
+    let holds = cox_core::storage::size_on_disk(built);
     if holds <= most {
         return;
     }

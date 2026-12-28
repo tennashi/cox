@@ -29,10 +29,10 @@ use crate::ui::controls::menu::{ROW_HEIGHT, ROW_RADIUS};
 use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
 use cox_acp::Microdollars;
+use cox_core::theme::{BORDER, BUTTON, DIM, FAINT, FOREGROUND, SELECTED, SURFACE, chat_color};
 use coxd::chats::chat::conversation::State;
 use coxd::chats::chat::spent::Spent;
 use coxd::programs::agents::REGISTRY_GROUP;
-use coxd::reading::theme::{BORDER, BUTTON, DIM, FAINT, FOREGROUND, SELECTED, SURFACE, chat_color};
 
 /// How wide the list of a setting's choices is.
 const CHOICES_WIDTH: f32 = 260.;

@@ -6,6 +6,11 @@
 //! finds the project by that path as it is (`Path`'s `==`), as the store
 //! finds it by the text it kept, which is the same for every path Cox
 //! writes. A project the human deleted is at no folder.
+//!
+//! What is kept of a folder that moved is made to name it where it is
+//! now by [`moved`].
+
+pub mod moved;
 
 use std::path::Path;
 

@@ -25,7 +25,7 @@ use crate::stage::flow::{self, Flow};
 use crate::stage::tabs::tab::{Kind, ShowsFile, Tab, TabContent};
 use crate::ui::LinkClicked;
 use crate::ui::markdown::FileLink;
-use coxd::host::home::{expanded_in, home};
+use cox_core::home::{expanded_in, home};
 pub use coxd::project::repositories::read_on_branch;
 
 impl EventEmitter<ShowTurn> for Stage {}

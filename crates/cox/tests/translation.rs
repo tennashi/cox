@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use cox::settings::view::SettingsView;
 use cox::workspace::Workspace;
-use coxd::host::paths::shortened;
+use cox_core::home::shortened;
 use fake_daemon::{FakeStages, Fakes, Kept, settled};
 use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use serde_json::{Value, json};

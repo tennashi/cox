@@ -322,12 +322,12 @@ pub struct Maps(Arc<Inner>);
 struct Inner {
     cache: Cache,
     /// Where an index is made, in a folder of its own: in this run's own
-    /// folder, made the first time an index is (see [`crate::host::scratch`]),
+    /// folder, made the first time an index is (see [`cox_core::storage::scratch`]),
     /// unless given.
     scratch: Option<PathBuf>,
     indexers: Vec<Indexer>,
     /// Where Cox keeps what lasts, for the threads that make the indexes
-    /// (see [`crate::host::storage::keep_on_this_thread`]).
+    /// (see [`cox_core::storage::keep_on_this_thread`]).
     data: Option<PathBuf>,
     /// What the indexers read of the code asked for last, the last
     /// first, so that a commit's files are listed once, however often
@@ -410,7 +410,7 @@ impl Maps {
     ///
     /// When Cox has nowhere to keep them.
     pub fn of_this_cox() -> anyhow::Result<Self> {
-        let cache = crate::host::storage::path(crate::host::storage::Kept::Indexes)
+        let cache = cox_core::storage::path(cox_core::storage::Kept::Indexes)
             .ok_or_else(|| anyhow::anyhow!("Cox has nowhere to keep the indexes"))?;
         Ok(Self::new(cache, None, indexers::known()))
     }
@@ -423,7 +423,7 @@ impl Maps {
             cache: Cache::new(cache),
             scratch,
             indexers,
-            data: crate::host::storage::kept_on_this_thread(),
+            data: cox_core::storage::kept_on_this_thread(),
             read: Mutex::default(),
             jobs: Mutex::default(),
             drawn: Mutex::default(),
@@ -439,7 +439,7 @@ impl Maps {
     /// one map of that name, when it has no more.
     #[must_use]
     pub fn told(&self, folder: &Path, name: Option<&str>, again: bool) -> Told {
-        crate::host::storage::keep_on_this_thread(self.0.data.clone());
+        cox_core::storage::keep_on_this_thread(self.0.data.clone());
         let (root, directory) = crate::contracts::named::project_of(folder);
         let declared = declared(folder);
         let maps: Vec<Named> = (declared.iter().map(|declared| declared.named.clone())).collect();
@@ -869,13 +869,13 @@ impl Maps {
         stop: &Stop,
     ) -> Result<(), String> {
         let indexer = reads.indexer;
-        crate::host::storage::keep_on_this_thread(self.0.data.clone());
+        cox_core::storage::keep_on_this_thread(self.0.data.clone());
         let command = found
             .got()
             .map_err(|error| format!("{} cannot be got: {error:#}", indexer.name))?;
         let scratch = match &self.0.scratch {
             Some(scratch) => scratch.clone(),
-            None => crate::host::scratch::folder()
+            None => cox_core::storage::scratch::folder()
                 .map_err(|error| format!("no folder to index in: {error}"))?,
         };
         let work = scratch.join(format!("index-{job}"));

@@ -40,7 +40,7 @@ use crate::ui::text::selection::{Piece, Selection, Spot, TextId};
 use crate::vim::hints::Hinted as _;
 use crate::vim::keymap::Selects;
 use crate::vim::search::{self, Direction};
-use coxd::reading::theme::{
+use cox_core::theme::{
     ACCENT, BORDER, BORDER_STRONG, BUTTON, BUTTON_HOVER, CODE, CODE_FONT, DIM, FAILED, LINK,
     RAISED, SELECTION,
 };

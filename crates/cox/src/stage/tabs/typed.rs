@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use super::super::page::address::Address;
-use coxd::host::home::expanded;
+use cox_core::home::expanded;
 use coxd::settings::SearchEngine;
 
 /// What a line typed in the menu opens.

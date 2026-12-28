@@ -28,8 +28,8 @@ use crate::stage::tabs::heading::{INSET, body, card, heading, note, parted};
 use crate::stage::tabs::tab::Shows;
 use crate::ui::controls::button::{self, Kind};
 use crate::vim::hints::Hinted as _;
-use coxd::host::paths::shortened;
-use coxd::reading::theme::{ACCENT, ASKING, DIM, FAILED, FAINT, FOREGROUND};
+use cox_core::home::shortened;
+use cox_core::theme::{ACCENT, ASKING, DIM, FAILED, FAINT, FOREGROUND};
 
 pub(crate) const KEY_CONTEXT: &str = "Devices";
 

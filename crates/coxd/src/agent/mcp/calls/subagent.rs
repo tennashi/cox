@@ -423,7 +423,7 @@ impl<'a> Kinds<'a> {
         let config = std::env::var_os("CLAUDE_CONFIG_DIR")
             .filter(|config| !config.is_empty())
             .map(PathBuf::from)
-            .or_else(|| crate::host::home::home().map(|home| home.join(".claude")));
+            .or_else(|| cox_core::home::home().map(|home| home.join(".claude")));
         Self { config, project }
     }
 

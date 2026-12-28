@@ -38,7 +38,7 @@ use gpui::{
 use self::draft::{Draft, one_line, unix_line_breaks};
 use crate::ui::text::selected::{self, Selected};
 use crate::ui::text::translation::Written;
-use coxd::reading::theme::{ACCENT, FAINT, FOREGROUND, SELECTION};
+use cox_core::theme::{ACCENT, FAINT, FOREGROUND, SELECTION};
 
 actions!(
     line_input,

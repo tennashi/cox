@@ -80,7 +80,7 @@ pub struct Mcp {
 impl Mcp {
     /// Starts the hub on a thread of its own, reading the `mcp.json` and
     /// the tokens of the data folder this thread keeps to (see
-    /// [`crate::host::storage::kept_on_this_thread`]), and following
+    /// [`cox_core::storage::kept_on_this_thread`]), and following
     /// `mcp.json` as it changes. The programs the agents run are looked
     /// for on `path`, a value of `PATH`, to say on a row that one is
     /// missing.
@@ -96,11 +96,11 @@ impl Mcp {
         let (told, rows) = watch::channel(Vec::new());
         let (ready, read) = std::sync::mpsc::channel();
         let written = Arc::clone(&offers);
-        let data = crate::host::storage::kept_on_this_thread();
+        let data = cox_core::storage::kept_on_this_thread();
         std::thread::Builder::new()
             .name("coxd's MCP servers".to_owned())
             .spawn(move || {
-                crate::host::storage::keep_on_this_thread(data);
+                cox_core::storage::keep_on_this_thread(data);
                 if let Err(error) = hub::run(asked, written, told, path, &ready) {
                     tracing::error!("the MCP servers of mcp.json stopped: {error:#}");
                 }

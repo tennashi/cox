@@ -31,7 +31,7 @@ use crate::stage::mirror::{Display, Mirrored, Press, Screen, Touched, pass_on, s
 use crate::stage::tabs::tab::Shows;
 use crate::ui::controls::button::{Kind, button};
 use crate::vim::hints::Hinted as _;
-use coxd::reading::theme::{BORDER, DIM, FAILED, FOREGROUND, RAISED};
+use cox_core::theme::{BORDER, DIM, FAILED, FOREGROUND, RAISED};
 
 pub(crate) const KEY_CONTEXT: &str = "Android";
 

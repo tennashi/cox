@@ -8,12 +8,12 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use cox_core::entry::Answer;
+use cox_core::storage;
 use cox_core::store::ProjectId;
 
 use super::Daemon;
 use super::wire::FromDaemon;
 use crate::chats::chat::conversation::{Entry, Proposed, State};
-use crate::host::storage;
 use crate::map::ael::placement::{self, Placement};
 
 /// Gives the project in `folder` its choice of where its AEL is kept,
@@ -137,7 +137,7 @@ impl Daemon {
             }
             return false;
         }
-        let moved = cox_core::moved::Moved { from, to };
+        let moved = cox_core::folder::moved::Moved { from, to };
         if let Err(error) = self.store.move_in_stage(project, moved) {
             tracing::error!("the stage's tabs do not follow the directory: {error:#}");
         }
@@ -562,7 +562,7 @@ impl Daemon {
             tracing::error!("the project does not move: {error:#}");
             return false;
         }
-        let moved = cox_core::moved::Moved {
+        let moved = cox_core::folder::moved::Moved {
             from: &from,
             to: folder,
         };

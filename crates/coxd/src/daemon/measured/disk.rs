@@ -14,8 +14,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use cox_core::storage::{self, Kept};
+
 use super::super::Daemon;
-use crate::host::storage::{self, Kept};
 use crate::host::telemetry::{Gauge, Histogram, Telemetry};
 use crate::project::worktrees::WORKTREES;
 

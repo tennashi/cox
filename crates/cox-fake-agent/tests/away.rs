@@ -53,7 +53,7 @@ impl Home {
     /// Starts it with the other machines reached as `dial` says.
     fn start_with(folder: PathBuf, runner: PathBuf, dial: Dial) -> Self {
         let data = folder.join("data");
-        coxd::host::storage::keep_on_this_thread(Some(data.clone()));
+        cox_core::storage::keep_on_this_thread(Some(data.clone()));
         let agent = env!("CARGO_BIN_EXE_cox-fake-agent");
         let played = folder.join("parent.json").display().to_string();
         let launcher = coxd::daemon::Launcher {

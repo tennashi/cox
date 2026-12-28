@@ -68,7 +68,7 @@ impl Placement {
     ///
     /// When the file is not written.
     pub fn keep(self, root: &Path) -> io::Result<()> {
-        crate::host::storage::write_json(&root.join(FILE), &Said { kept: self })
+        cox_core::storage::write_json(&root.join(FILE), &Said { kept: self })
     }
 
     /// Gives the project in `root` a choice when it has none: the

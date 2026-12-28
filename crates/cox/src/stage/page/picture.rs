@@ -22,7 +22,7 @@ use super::Page;
 use super::keys::modifiers;
 use crate::stage::asked::pointer::paint_agent;
 use cox_browser::{Cursor, Frame, MouseButton};
-use coxd::reading::theme::{CARD_INNER_RADIUS, RAISED};
+use cox_core::theme::{CARD_INNER_RADIUS, RAISED};
 
 /// How many logical pixels one line of a wheel scroll moves the page.
 const LINE_HEIGHT: f32 = 40.;

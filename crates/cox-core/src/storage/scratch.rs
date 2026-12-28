@@ -98,7 +98,7 @@ fn running(pid: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::TempDir;
+    use tempfile::TempDir;
 
     #[test]
     fn tells_the_folders_runs_of_cox_leave() {
@@ -113,15 +113,15 @@ mod tests {
 
     #[test]
     fn takes_away_only_what_runs_that_ended_left() {
-        let temp = TempDir::new();
+        let temp = TempDir::new().unwrap();
         for name in ["cox-1", "cox-2", "cox-mine-1"] {
-            fs::create_dir_all(temp.join(name).join("inside")).unwrap();
+            fs::create_dir_all(temp.path().join(name).join("inside")).unwrap();
         }
-        fs::write(temp.join("cox-3"), "a file").unwrap();
-        let this = folder_of(&temp, std::process::id());
+        fs::write(temp.path().join("cox-3"), "a file").unwrap();
+        let this = folder_of(temp.path(), std::process::id());
         fs::create_dir_all(&this).unwrap();
 
-        sweep_in(&temp, &|pid| pid == 2);
+        sweep_in(temp.path(), &|pid| pid == 2);
 
         let mut left: Vec<_> = fs::read_dir(&temp)
             .unwrap()

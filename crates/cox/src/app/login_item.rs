@@ -3,7 +3,7 @@
 //! in `~/Library/LaunchAgents` that starts this Cox's own executable. It
 //! is off until the human turns it on, on the settings screen or with
 //! `cox --start-at-login on`, and only an installed Cox can (see
-//! [`coxd::host::storage::installed`]). The file is the only record of the
+//! [`cox_core::storage::installed`]). The file is the only record of the
 //! choice: Cox writes it when the human turns it on, takes it away when
 //! they turn it off, and writes nothing while there is none. The human
 //! sees it in System Settings, under General, Login Items, and can turn it
@@ -213,7 +213,7 @@ pub fn state() -> State {
     let Some(place) = place() else {
         return State::NotInstalled;
     };
-    match state_at(&place, coxd::host::storage::installed()) {
+    match state_at(&place, cox_core::storage::installed()) {
         State::On { last_stop } => State::On {
             last_stop: last_stop.or_else(|| STOPPED.get().cloned()),
         },
@@ -245,7 +245,7 @@ fn state_at(place: &Place, installed: bool) -> State {
 pub fn turn_on() -> anyhow::Result<()> {
     let place = place().context("there is no home directory")?;
     let cox = std::env::current_exe().context("Cox cannot tell where it runs from")?;
-    turn_on_at(&place, &cox, coxd::host::storage::installed())
+    turn_on_at(&place, &cox, cox_core::storage::installed())
 }
 
 fn turn_on_at(place: &Place, cox: &Path, installed: bool) -> anyhow::Result<()> {
@@ -265,7 +265,7 @@ pub const NOT_INSTALLED: &str = "only an installed Cox has coxd start at login";
 /// away.
 pub fn turn_off() -> anyhow::Result<()> {
     let place = place().context("there is no home directory")?;
-    turn_off_at(&place, coxd::host::storage::installed())
+    turn_off_at(&place, cox_core::storage::installed())
 }
 
 fn turn_off_at(place: &Place, installed: bool) -> anyhow::Result<()> {
@@ -285,7 +285,7 @@ pub fn keep() {
     let (Some(place), Ok(cox)) = (place(), std::env::current_exe()) else {
         return;
     };
-    match keep_at(&place, &cox, coxd::host::storage::installed()) {
+    match keep_at(&place, &cox, cox_core::storage::installed()) {
         Ok(Some(why)) => {
             tracing::warn!("launchd last ended coxd for its code signature: {why}");
             let _ = STOPPED.set(why);

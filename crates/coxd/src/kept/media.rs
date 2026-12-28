@@ -22,11 +22,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use cox_core::entry::{MediaKind, Picture, PictureFormat};
+use cox_core::storage::{self, Kept};
 use cox_core::store::Store;
 use image::{DynamicImage, ImageFormat, ImageReader};
 use sha2::{Digest as _, Sha256};
-
-use crate::host::storage::{self, Kept};
 
 /// The most a picture or a video shown may hold.
 const MOST: u64 = 100 * 1024 * 1024;

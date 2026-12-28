@@ -8,7 +8,7 @@
 //!   that run as the [`snippet`]s the human clicks Run on; [`text::selection`]
 //!   is what the human selected.
 //! - [`icons`] is the icons drawn; how things look is
-//!   [`coxd::reading::theme`], which the page coxd serves a phone shares, and
+//!   [`cox_core::theme`], which the page coxd serves a phone shares, and
 //!   [`depth`] draws how far a part stands up from what it sits on.
 //! - The [`Copy`] action and the [`LinkClicked`] event are what the parts
 //!   tell the window alike, and a [`Panel`] is what the window and a
@@ -39,14 +39,14 @@ pub mod screen;
 pub mod snippet;
 pub mod text;
 
-use coxd::reading::theme::{CARD, OVERLAY};
+use cox_core::theme::{CARD, OVERLAY};
 use depth::Stand as _;
 use gpui::{
     AnyView, App, AppContext, Context, Div, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement, Render, SharedString, Styled, Window, actions, div, px, rgb,
 };
 
-use coxd::reading::theme::{
+use cox_core::theme::{
     ACCENT, CARD_INNER_RADIUS, CARD_RADIUS, FOCUSED_EDGE, FOREGROUND, RAISED, SURFACE, UI_FONT,
 };
 
@@ -88,7 +88,7 @@ impl Panel {
 ///
 /// Its corners are round, but what it holds is not cut to them, so a
 /// part that fills its card to a corner leaves its ground to the card,
-/// or rounds its own corner by [`coxd::reading::theme::CARD_INNER_RADIUS`].
+/// or rounds its own corner by [`cox_core::theme::CARD_INNER_RADIUS`].
 #[must_use]
 pub fn card() -> Div {
     div().bg(rgb(SURFACE)).stand(CARD).rounded(px(CARD_RADIUS))

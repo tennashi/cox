@@ -27,7 +27,7 @@
 //! The door is a port of `127.0.0.1`, which anything on the machine
 //! reaches, so it lets in only what names the stage's secret, as the
 //! tools do, in the address they ask for first (see
-//! [`crate::host::secret::stage`]). Anything else is refused before the daemon
+//! [`cox_core::secret::stage`]). Anything else is refused before the daemon
 //! or the window hears of it.
 
 use std::collections::HashMap;
@@ -36,6 +36,7 @@ use std::net::Ipv4Addr;
 
 use std::time::Duration;
 
+use cox_core::secret::Secret;
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc::UnboundedSender;
@@ -44,7 +45,6 @@ use tokio::task::JoinSet;
 
 use super::super::Internal;
 use super::{Task, spawn};
-use crate::host::secret::Secret;
 
 /// How long the first line of what connects may be, the address it asks
 /// for with the secret in it: the tools' is about a hundred bytes.
@@ -75,7 +75,7 @@ impl Door {
     ///
     /// When the secret cannot be had, or no port is free.
     pub fn open(key: u64, internal: UnboundedSender<Internal>) -> std::io::Result<Self> {
-        let secret = crate::host::secret::stage().map_err(std::io::Error::other)?;
+        let secret = cox_core::secret::stage().map_err(std::io::Error::other)?;
         let listener = std::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
         let listener = TcpListener::from_std(listener)?;

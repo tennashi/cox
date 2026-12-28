@@ -22,7 +22,7 @@ use super::search::{Direction, Find, Search};
 use super::{Leave, Mode, Status};
 use crate::ui::controls::menu;
 use crate::ui::input::{Blurred, LineInput};
-use coxd::reading::theme::{
+use cox_core::theme::{
     ACCENT, ASKING, BORDER, BORDER_STRONG, FAILED, FAINT, FOREGROUND, GAP, LINK, SELECTED, SURFACE,
 };
 

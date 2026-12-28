@@ -33,8 +33,8 @@
 //! each opens its choices (see [`settings`]).
 
 use crate::ui::depth::Stand as _;
-use coxd::reading::theme::OVERLAY;
-use coxd::reading::theme::{ACCENT_TINT, ACCENT_TINT_EDGE, CONTROL, INPUT_RADIUS};
+use cox_core::theme::OVERLAY;
+use cox_core::theme::{ACCENT_TINT, ACCENT_TINT_EDGE, CONTROL, INPUT_RADIUS};
 use gpui::rgba;
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -64,15 +64,15 @@ use crate::ui::text::drag::{self, Dragging, Drags};
 use crate::ui::text::selected::{self, Selected};
 use crate::ui::text::selection::Spot;
 use crate::ui::{Copy, Panel, tip};
+use cox_core::theme::{
+    BUTTON, BUTTON_HOVER, DIM, FAINT, FOREGROUND, OFFERING_EDGE, RAISED, UI_FONT,
+};
 use coxd::chats::chat::conversation::{
     Answer, Conversation, Entry, Patch, Picked, QuestionAnswer, State,
 };
 use coxd::daemon::Link;
 use coxd::daemon::wire::ToDaemon;
 use coxd::programs::agents::Agents;
-use coxd::reading::theme::{
-    BUTTON, BUTTON_HOVER, DIM, FAINT, FOREGROUND, OFFERING_EDGE, RAISED, UI_FONT,
-};
 
 use crate::vim::keymap::{self, Across, Motion, Selects};
 

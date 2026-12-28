@@ -79,8 +79,8 @@ use crate::vim::search::{self, Find, Search};
 use crate::vim::{
     Definition, FindWord, LookUp, Move, MoveAcross, References, ScrollTo, VisualCharacters,
 };
-use coxd::host::paths::shortened;
-use coxd::host::storage::Stamp;
+use cox_core::home::shortened;
+use cox_core::storage::Stamp;
 
 actions!(
     code,

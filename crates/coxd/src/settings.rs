@@ -1,6 +1,6 @@
 //! What the human sets of Cox itself, on the window's settings screen,
 //! which lasts across runs in `settings.json`, where Cox keeps
-//! what lasts (see [`crate::host::storage`]), as `{"home": "/home/me/Cox"}`.
+//! what lasts (see [`cox_core::storage`]), as `{"home": "/home/me/Cox"}`.
 //!
 //! That is Cox's home: the folder Cox's own chats work in, which the
 //! rail shows as Cox's icon. `--home` on the command line goes ahead of it for
@@ -45,9 +45,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context as _, bail};
+use cox_core::storage::Kept;
 use serde_json::{Map, Value};
 
-use crate::host::storage::Kept;
 use crate::reading::translate::dialect::Dialect;
 use crate::reading::translate::engines::Engine;
 
@@ -524,7 +524,7 @@ pub(crate) enum NoWords {
 /// `word` with a leading `~/` as the home directory `user`, or nothing
 /// when it starts so and there is none.
 pub(crate) fn expanded_word(word: &str, user: Option<&Path>) -> Option<String> {
-    let path = crate::host::home::expanded_in(word, user)?;
+    let path = cox_core::home::expanded_in(word, user)?;
     Some(path.to_string_lossy().into_owned())
 }
 
@@ -706,7 +706,7 @@ impl Saved {
     /// cannot be read, which is said.
     #[must_use]
     pub fn read() -> Self {
-        crate::host::storage::path(Kept::Settings)
+        cox_core::storage::path(Kept::Settings)
             .map_or_else(Self::default, |file| Self::read_from(&file))
     }
 
@@ -725,7 +725,7 @@ impl Saved {
     }
 
     fn parse(bytes: &[u8]) -> anyhow::Result<Self> {
-        Self::parse_for(bytes, crate::host::home::home().as_deref())
+        Self::parse_for(bytes, cox_core::home::home().as_deref())
     }
 
     /// The settings `bytes` hold, for a human whose home directory is
@@ -838,7 +838,7 @@ pub const DIRECTORIES: &str = "directories";
 /// path, which the agent needs.
 #[must_use]
 pub fn home_for_chats(home: Option<PathBuf>) -> PathBuf {
-    home_for_chats_of(home, crate::host::home::home())
+    home_for_chats_of(home, cox_core::home::home())
 }
 
 /// Where Cox's own chats work as [`home_for_chats`] says, for a human
@@ -979,10 +979,7 @@ pub fn pages() -> PathBuf {
 /// Cox being built runs beside the installed one.
 #[must_use]
 pub fn pages_port() -> u16 {
-    pages_port_of(
-        kept_within("pages", "port"),
-        crate::host::storage::installed(),
-    )
+    pages_port_of(kept_within("pages", "port"), cox_core::storage::installed())
 }
 
 /// The port [`pages_port`] answers, where the settings hold `said` as
@@ -1020,7 +1017,7 @@ pub fn translation() -> Option<Translation> {
 /// When Cox has no place to keep it, the path is not UTF-8, or the file
 /// cannot be read as settings or written.
 pub fn keep_home(home: &Path) -> anyhow::Result<()> {
-    let file = crate::host::storage::path(Kept::Settings)
+    let file = cox_core::storage::path(Kept::Settings)
         .context("there is no place to keep the settings")?;
     keep_home_in(&file, home)
 }
@@ -1042,7 +1039,7 @@ fn keep_home_in(file: &Path, home: &Path) -> anyhow::Result<()> {
 /// When Cox has no place to keep it, or the file cannot be read as
 /// settings or written.
 pub fn keep_agent(agent: Option<&str>) -> anyhow::Result<()> {
-    let file = crate::host::storage::path(Kept::Settings)
+    let file = cox_core::storage::path(Kept::Settings)
         .context("there is no place to keep the settings")?;
     keep_in(
         &file,
@@ -1104,7 +1101,7 @@ impl Android {
     /// path, or one from `~`, is left out.
     fn of(kept: Option<&Value>, user: Option<&Path>) -> Self {
         let folder = |key: &str| {
-            let named = crate::host::home::expanded_in(kept?.get(key)?.as_str()?, user)?;
+            let named = cox_core::home::expanded_in(kept?.get(key)?.as_str()?, user)?;
             named.is_absolute().then_some(named)
         };
         Self {
@@ -1119,14 +1116,14 @@ impl Android {
 /// again.
 #[must_use]
 pub fn android() -> Android {
-    Android::of(kept(ANDROID).as_ref(), crate::host::home::home().as_deref())
+    Android::of(kept(ANDROID).as_ref(), cox_core::home::home().as_deref())
 }
 
 /// What this Cox's `settings.json` holds as `key`, as it is written, if
 /// it holds it.
 #[must_use]
 pub fn kept(key: &str) -> Option<Value> {
-    let file = crate::host::storage::path(Kept::Settings)?;
+    let file = cox_core::storage::path(Kept::Settings)?;
     let mut settings: Map<String, Value> = serde_json::from_slice(&fs::read(file).ok()?).ok()?;
     settings.remove(key).filter(|value| !value.is_null())
 }
@@ -1139,7 +1136,7 @@ pub fn kept(key: &str) -> Option<Value> {
 /// When Cox has no place to keep it, or the file cannot be read as
 /// settings or written.
 pub fn keep(key: &str, value: Option<Value>) -> anyhow::Result<()> {
-    let file = crate::host::storage::path(Kept::Settings)
+    let file = cox_core::storage::path(Kept::Settings)
         .context("there is no place to keep the settings")?;
     keep_in(&file, key, value)
 }
@@ -1230,7 +1227,7 @@ fn read_in(file: &Path) -> anyhow::Result<Map<String, Value>> {
 
 /// Writes `settings` as what `file` holds.
 fn write_in(file: &Path, settings: Map<String, Value>) -> anyhow::Result<()> {
-    crate::host::storage::write_json(file, &Value::Object(settings))
+    cox_core::storage::write_json(file, &Value::Object(settings))
         .with_context(|| format!("writing {}", file.display()))
 }
 
@@ -1351,7 +1348,7 @@ pub fn remove_machine(name: &str) -> Result<(), Unchanged> {
 
 /// Where this Cox keeps its settings, for a change of its machines.
 fn settings_file() -> Result<PathBuf, Unchanged> {
-    crate::host::storage::path(Kept::Settings)
+    cox_core::storage::path(Kept::Settings)
         .context("there is no place to keep the settings")
         .map_err(Unchanged::NotKept)
 }
@@ -1463,7 +1460,7 @@ pub fn folder_of(text: &str, user: Option<&Path>) -> Result<PathBuf, &'static st
     if text.is_empty() {
         return Err("Give the folder's path.");
     }
-    let path = crate::host::home::expanded_in(text, user)
+    let path = cox_core::home::expanded_in(text, user)
         .ok_or("There is no home directory for ~ to stand for.")?;
     if !path.is_absolute() {
         return Err("Give the whole path, from / or from ~.");

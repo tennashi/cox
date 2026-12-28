@@ -9,7 +9,7 @@
 //! run's own,
 //! one JSON object a line, for an agent that debugs Cox to read and search
 //! once the run is over too: `logs/<time>-<process id>.jsonl` where Cox
-//! keeps what lasts (see [`crate::host::storage`]). Unless `COX_LOG` asks, the
+//! keeps what lasts (see [`cox_core::storage`]). Unless `COX_LOG` asks, the
 //! file keeps nothing below `info` of the targets that hold what the
 //! human typed, what an agent said, and what a page or a program showed
 //! ([`NEVER_SENT`]): that is the human's, which Cox keeps in the chats

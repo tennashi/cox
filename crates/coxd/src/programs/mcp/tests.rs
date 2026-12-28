@@ -22,7 +22,7 @@ const ELSEWHERE: &str = "https://example.com/back";
 /// `mcp.json` lists `servers`.
 fn data(servers: &Value) -> TempDir {
     let data = TempDir::new();
-    crate::host::storage::keep_on_this_thread(Some(data.to_path_buf()));
+    cox_core::storage::keep_on_this_thread(Some(data.to_path_buf()));
     list(&data, servers);
     data
 }
@@ -30,7 +30,7 @@ fn data(servers: &Value) -> TempDir {
 /// Lists `servers` in the `mcp.json` of `data`.
 fn list(data: &Path, servers: &Value) {
     let listed = json!({ "mcpServers": servers });
-    crate::host::storage::write_whole(&data.join("mcp.json"), listed.to_string()).unwrap();
+    cox_core::storage::write_whole(&data.join("mcp.json"), listed.to_string()).unwrap();
 }
 
 /// The entry of `provider` as a remote server whose client is the one
@@ -253,7 +253,7 @@ fn a_chat_is_handed_the_servers_listed_for_where_it_sits() {
 #[test]
 fn no_mcp_json_hands_nothing() {
     let data = TempDir::new();
-    crate::host::storage::keep_on_this_thread(Some(data.to_path_buf()));
+    cox_core::storage::keep_on_this_thread(Some(data.to_path_buf()));
 
     let mcp = Mcp::start(OsString::new()).unwrap();
 

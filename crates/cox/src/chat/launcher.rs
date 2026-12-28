@@ -86,7 +86,7 @@ impl Stages for CefStages {
     /// clicks and types, and opens and closes its tabs for the agent.
     /// Answers `None` when it did not start.
     fn relay(&self) -> Option<Relay> {
-        let secret = coxd::host::secret::stage_made()
+        let secret = cox_core::secret::stage_made()
             .and_then(|made| made.context("coxd has not made the stage's secret"));
         match secret.and_then(|secret| self.cef.relay(secret)) {
             Ok(relay) => Some(relay),

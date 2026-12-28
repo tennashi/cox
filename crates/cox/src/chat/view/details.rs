@@ -16,9 +16,9 @@ use gpui::{
 };
 
 use cox_core::entry::StepsDone;
+use cox_core::theme::{CODE_FONT, DIM, FAINT, SURFACE};
 use coxd::chats::chat::bubbles::Row;
 use coxd::chats::chat::conversation::Entry;
-use coxd::reading::theme::{CODE_FONT, DIM, FAINT, SURFACE};
 
 use super::ChatView;
 use super::bubbles::work_mark;

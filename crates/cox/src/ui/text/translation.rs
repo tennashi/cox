@@ -11,7 +11,7 @@
 //! its code and lists as they were.
 
 use crate::ui::depth::Stand as _;
-use coxd::reading::theme::OVERLAY;
+use cox_core::theme::OVERLAY;
 use gpui::{
     App, AppContext, ClipboardItem, Context, Entity, FocusHandle, Focusable, Global,
     InteractiveElement, IntoElement, KeyBinding, MouseButton, ParentElement, Pixels, Point, Render,
@@ -24,7 +24,7 @@ use cox_core::entry::Attachment;
 use crate::ui::markdown::{self, Block};
 use crate::ui::text::Reading;
 use crate::vim::hints::Hinted as _;
-use coxd::reading::theme::{BUTTON_HOVER, DIM, FAILED, FAINT, FOREGROUND, RAISED};
+use cox_core::theme::{BUTTON_HOVER, DIM, FAILED, FAINT, FOREGROUND, RAISED};
 use coxd::reading::translate::{Arriving, Way};
 
 actions!(

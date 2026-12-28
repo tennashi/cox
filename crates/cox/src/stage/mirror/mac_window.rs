@@ -30,8 +30,8 @@ use crate::stage::mirror::{Display, Mirrored, Screen, scaled};
 use crate::stage::tabs::tab::Shows;
 use crate::ui::controls::button::{Kind, button};
 use crate::vim::hints::Hinted as _;
+use cox_core::theme::{BORDER, DIM, FAILED, FOREGROUND, RAISED};
 use coxd::agent::mcp::MacAct;
-use coxd::reading::theme::{BORDER, DIM, FAILED, FOREGROUND, RAISED};
 
 pub(crate) const KEY_CONTEXT: &str = "MacWindow";
 

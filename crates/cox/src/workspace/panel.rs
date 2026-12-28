@@ -3,7 +3,7 @@
 
 use crate::ui::depth;
 use crate::ui::depth::Stand as _;
-use coxd::reading::theme::OVERLAY;
+use cox_core::theme::OVERLAY;
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, FontWeight,
     MouseButton, MouseDownEvent, Pixels, Point, Stateful, Subscription, Window, anchored, deferred,
@@ -22,15 +22,15 @@ use crate::vim::picker::Picker;
 use crate::workspace::stages::checkouts::Chip;
 use crate::workspace::widths::{self, Boundary};
 use cox_core::store::ChatId;
+use cox_core::theme::{
+    ACCENT, ASKING, BORDER, BORDER_STRONG, CODE_FONT, DIM, DISABLED, FAINT, FOREGROUND, GAP,
+    GROUND, HOVER, LINK, RAISED, SELECTED, chat_color,
+};
 use coxd::chats::chat::conversation::State;
 use coxd::chats::needs::Needs;
 use coxd::daemon::Link;
 use coxd::daemon::wire::Background;
 use coxd::daemon::wire::ToDaemon;
-use coxd::reading::theme::{
-    ACCENT, ASKING, BORDER, BORDER_STRONG, CODE_FONT, DIM, DISABLED, FAINT, FOREGROUND, GAP,
-    GROUND, HOVER, LINK, RAISED, SELECTED, chat_color,
-};
 use std::collections::HashSet;
 
 /// How far a row of the list of chats stands in for each chat its chat
@@ -87,9 +87,7 @@ impl Panel {
             link,
             shows: Shows::Chat,
             archived_open: false,
-            folds: Folds::read(coxd::host::storage::path(
-                coxd::host::storage::Kept::ListFolds,
-            )),
+            folds: Folds::read(cox_core::storage::path(cox_core::storage::Kept::ListFolds)),
             menu: None,
             renaming: None,
             picker: Picker::new(cx),

@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::super::form;
 use super::super::words::Words;
 use crate::ui::input::{Blurred, LineInput, Submitted};
-use coxd::reading::theme::FAILED;
+use cox_core::theme::FAILED;
 use coxd::settings::{DEFAULT_SEARCH, SearchEngine};
 
 /// The key of the engine in `settings.json`.

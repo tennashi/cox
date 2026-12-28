@@ -42,12 +42,12 @@ use crate::ui::controls::switch::switch;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::input::LineInput;
 use crate::vim::hints::Hinted as _;
-use coxd::host::paths::shortened;
-use coxd::programs::binaries::{Binary, Choice, Managed, Runs, Source};
-use coxd::reading::theme::{
+use cox_core::home::shortened;
+use cox_core::theme::{
     ACCENT, ACCENT_TINT, ACCENT_TINT_EDGE, ASKING, BORDER, BORDER_STRONG, CODE, DIM, DISABLED,
     FAILED, FAINT, FOREGROUND, HOVER, PANE, SELECTED,
 };
+use coxd::programs::binaries::{Binary, Choice, Managed, Runs, Source};
 
 /// How wide the list is.
 const LIST_WIDTH: f32 = 310.;

@@ -17,7 +17,7 @@ use std::path::PathBuf;
 
 use cox::settings::view::SettingsView;
 use cox::workspace::Workspace;
-use coxd::host::paths::shortened;
+use cox_core::home::shortened;
 use coxd::programs::mcp::Mcp;
 use coxd::testing::mcp::{Like, Provider, Registers};
 use fake_daemon::{FakeStages, Fakes, Kept, settle_until, settled};

@@ -10,7 +10,7 @@ use crate::ui::icons::{Icon, icon};
 use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
 use crate::vim::line::Line;
-use coxd::reading::theme::{ACCENT, ASKING, HOVER};
+use cox_core::theme::{ACCENT, ASKING, HOVER};
 
 /// Restarts Cox, the window alone or with coxd, as
 /// [`crate::app::restart::how`] says, saying on `line`, the one at the

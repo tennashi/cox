@@ -7,9 +7,9 @@
 
 use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px, relative, rgb, rgba};
 
+use cox_core::theme::{ACCENT_TINT_EDGE, DIM, FAINT, FOREGROUND};
 use coxd::chats::chat::conversation::Unread;
 use coxd::daemon::wire::ToDaemon;
-use coxd::reading::theme::{ACCENT_TINT_EDGE, DIM, FAINT, FOREGROUND};
 
 use super::{ChatView, Look};
 use crate::vim::hints::Hinted as _;

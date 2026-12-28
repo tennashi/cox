@@ -143,7 +143,7 @@ pub enum Arriving {
 /// Starts the translator, which works on a thread of its own, its agent,
 /// when it needs one, being one of `agents`.
 pub fn start(agents: Agents) {
-    let Some(folder) = crate::host::storage::path(crate::host::storage::Kept::Translations) else {
+    let Some(folder) = cox_core::storage::path(cox_core::storage::Kept::Translations) else {
         tracing::error!("nothing is translated: there is no place to keep translations");
         return;
     };
@@ -394,7 +394,7 @@ impl Worker {
                 By::Agent(named) => self.ask(named.as_deref(), &job.way, &job.text, so_far),
             }
             .and_then(|translated| {
-                crate::host::storage::write_whole(&job.file, &translated)
+                cox_core::storage::write_whole(&job.file, &translated)
                     .map_err(|error| format!("cannot keep the translation: {error}"))?;
                 Ok(translated)
             });

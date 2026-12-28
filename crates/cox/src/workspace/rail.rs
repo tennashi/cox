@@ -6,7 +6,7 @@ pub(super) mod at_work;
 pub(super) mod waits;
 
 use crate::ui::depth::{self};
-use coxd::reading::theme::{CONTROL, PANE};
+use cox_core::theme::{CONTROL, PANE};
 use gpui::rgba;
 use gpui::{
     Context, Div, FontWeight, MouseButton, MouseDownEvent, PathPromptOptions, Pixels, Point,
@@ -26,13 +26,13 @@ use crate::ui::{keys_edge, tip};
 use crate::vim::hints::Hinted as _;
 use crate::vim::hints::{self, Part};
 use crate::vim::picker::Picker;
+use cox_core::home::shortened;
 use cox_core::store::ProjectId;
-use coxd::chats::needs::Needs;
-use coxd::host::paths::shortened;
-use coxd::reading::theme;
-use coxd::reading::theme::{
+use cox_core::theme;
+use cox_core::theme::{
     ACCENT, ACCENT_GROUND, ASKING, BORDER_STRONG, FAINT, FOREGROUND, GROUND, HOVER, LINK, SELECTED,
 };
+use coxd::chats::needs::Needs;
 use std::collections::{HashMap, HashSet};
 
 /// The rail of projects down the window's left side: the menus open on

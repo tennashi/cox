@@ -8,7 +8,7 @@
 //! files that did, while the stage is open.
 
 use crate::ui::depth::Stand as _;
-use coxd::reading::theme::OVERLAY;
+use cox_core::theme::OVERLAY;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -28,10 +28,8 @@ use crate::ui::input::{LineInput, Submitted};
 use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
 use crate::vim::keymap::Follow;
+use cox_core::theme::{ACCENT, ASKING, DIM, FAINT, FOREGROUND, HOVER, RAISED, SELECTED, SURFACE};
 use coxd::programs::terminal::Program;
-use coxd::reading::theme::{
-    ACCENT, ASKING, DIM, FAINT, FOREGROUND, HOVER, RAISED, SELECTED, SURFACE,
-};
 
 /// How tall a view's button is, and the +, and how round each is.
 const VIEW_HEIGHT: f32 = 28.;

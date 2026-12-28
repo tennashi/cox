@@ -6,8 +6,8 @@ use super::Code;
 use crate::stage::files::tree;
 use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
-use coxd::host::paths::shortened;
-use coxd::reading::theme::{BORDER, BUTTON_HOVER, DIM, DISABLED, FAILED, FOREGROUND};
+use cox_core::home::shortened;
+use cox_core::theme::{BORDER, BUTTON_HOVER, DIM, DISABLED, FAILED, FOREGROUND};
 
 impl Code {
     /// The bar above the code: the button that shows the project's files

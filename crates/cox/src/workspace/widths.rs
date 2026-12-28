@@ -24,8 +24,8 @@ use gpui::{
 };
 use serde::{Deserialize, Serialize};
 
-use coxd::host::storage;
-use coxd::reading::theme::{BORDER_STRONG, GAP};
+use cox_core::storage;
+use cox_core::theme::{BORDER_STRONG, GAP};
 
 /// How wide the chat's panel and the stage's column of tabs are until the
 /// human says otherwise.

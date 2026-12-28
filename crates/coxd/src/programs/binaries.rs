@@ -24,9 +24,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Context as _;
+use cox_core::storage::Kept;
 use serde_json::{Map, Value};
-
-use crate::host::storage::Kept;
 
 /// What `settings.json` keeps the choices as.
 const KEY: &str = "binaries";
@@ -65,7 +64,7 @@ impl Source {
     pub fn of(path: &Path) -> Self {
         let managed = [Kept::Downloads, Kept::ServerDownloads]
             .into_iter()
-            .filter_map(crate::host::storage::path)
+            .filter_map(cox_core::storage::path)
             .any(|folder| path.starts_with(folder));
         if managed {
             return Self::Managed;
@@ -664,8 +663,8 @@ mod tests {
     #[test]
     fn a_program_among_what_cox_downloads_is_managed() {
         crate::testing::scratch::data();
-        let agents = crate::host::storage::path(Kept::Downloads).unwrap();
-        let servers = crate::host::storage::path(Kept::ServerDownloads).unwrap();
+        let agents = cox_core::storage::path(Kept::Downloads).unwrap();
+        let servers = cox_core::storage::path(Kept::ServerDownloads).unwrap();
         assert_eq!(Source::of(&agents.join("amp/1.0.0/amp")), Source::Managed);
         assert_eq!(
             Source::of(&servers.join("gopls/v0.24.0/gopls")),

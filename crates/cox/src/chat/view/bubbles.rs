@@ -11,11 +11,11 @@ use std::ops::Range;
 
 use gpui::{AnyElement, ClickEvent, Context, Window, div, prelude::*, px, relative, rgb, rgba};
 
-use coxd::chats::chat::bubbles::{self, Row};
-use coxd::chats::chat::conversation::{self, Entry, State};
-use coxd::reading::theme::{
+use cox_core::theme::{
     ACCENT, ACCENT_GROUND, ACCENT_TINT_EDGE, BORDER, DIM, FAINT, FOREGROUND, LINK, RAISED, SURFACE,
 };
+use coxd::chats::chat::bubbles::{self, Row};
+use coxd::chats::chat::conversation::{self, Entry, State};
 
 use super::ChatView;
 use super::entries::{Fold, INDENT};

@@ -8,7 +8,8 @@
 
 use std::path::PathBuf;
 
-use crate::host::storage::Kept;
+use cox_core::storage::Kept;
+
 use crate::programs::tools::Tool;
 
 /// The two programs, found.
@@ -50,7 +51,7 @@ impl Tools {
         Ok(Self {
             ael: Tool::Ael.program()?,
             kcl: inserted.then(|| Tool::Kcl.program()).transpose()?,
-            kcl_home: crate::host::storage::path(Kept::IndexerDownloads)
+            kcl_home: cox_core::storage::path(Kept::IndexerDownloads)
                 .map(|kept| kept.join("kcl").join("home")),
         })
     }

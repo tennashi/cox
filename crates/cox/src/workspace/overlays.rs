@@ -19,9 +19,9 @@ use crate::settings::view::{
 };
 use crate::vim::hints::{self, Part};
 use cox_core::store::{ChatId, ProjectId};
+use cox_core::theme::GAP;
 use coxd::daemon::Link;
 use coxd::daemon::wire::{Over, ToDaemon};
-use coxd::reading::theme::GAP;
 
 /// The card of a project open over the window: one at a time.
 enum OpenCard {

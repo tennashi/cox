@@ -21,7 +21,7 @@ fn a_home_reaches_coxd_through_the_relay_it_runs_over_ssh() {
     let coxd = {
         let (socket, home) = (socket.clone(), folder.join("home"));
         std::thread::spawn(move || {
-            coxd::host::storage::keep_on_this_thread(Some(data));
+            cox_core::storage::keep_on_this_thread(Some(data));
             let launcher = coxd::daemon::Launcher {
                 agents: coxd::programs::agents::Agents::new(Vec::new(), Vec::new(), Vec::new()),
                 path: std::env::var_os("PATH").unwrap_or_default(),

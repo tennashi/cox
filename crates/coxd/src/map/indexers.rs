@@ -16,9 +16,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 
+use cox_core::storage::Kept;
 use cox_editor::lsp::servers::{Server, Servers};
 
-use crate::host::storage::Kept;
 use crate::programs::agents::check;
 use crate::programs::agents::download;
 
@@ -471,7 +471,7 @@ pub fn find(
             version: version.clone(),
         }),
         Program::Server(name) => {
-            let user = crate::host::storage::path(Kept::Servers);
+            let user = cox_core::storage::path(Kept::Servers);
             let (servers, _) = Servers::of_project(user.as_deref(), root);
             let server = servers
                 .all()

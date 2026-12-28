@@ -8,7 +8,7 @@
 //! Each chat has a stage of its own, showing `<url>` first, which its agent
 //! can read and drive too. The chats are kept as they go, to read after Cox
 //! starts again, and to go on with, where this Cox keeps what lasts, or in
-//! the `--data` directory when asked (see [`coxd::host::storage`]).
+//! the `--data` directory when asked (see [`cox_core::storage`]).
 //!
 //! On macOS, run it from inside the bundle `cargo xtask bundle` makes, as
 //! `Cox.app/Contents/MacOS/Cox`: that is where CEF and its helpers are.
@@ -52,19 +52,19 @@ fn main() -> ExitCode {
                 _ => settings,
             };
             if let Some(data) = &settings.data {
-                coxd::host::storage::keep_in(data);
+                cox_core::storage::keep_in(data);
             }
             if !helper {
-                coxd::host::storage::close_to_others();
+                cox_core::storage::close_to_others();
             }
             let logs = (!helper)
-                .then(|| coxd::host::storage::path(coxd::host::storage::Kept::Logs))
+                .then(|| cox_core::storage::path(cox_core::storage::Kept::Logs))
                 .flatten();
             coxd::host::logs::init(logs.as_deref());
             if !helper {
                 coxd::programs::process::run_in_root();
                 cox::app::telemetry::start();
-                coxd::host::scratch::sweep();
+                cox_core::storage::scratch::sweep();
             }
             #[cfg(target_os = "macos")]
             if let Err(why) = responsible {
@@ -97,7 +97,7 @@ fn main() -> ExitCode {
         }
         Mode::Inspect { data, args } => {
             if let Some(data) = &data {
-                coxd::host::storage::keep_in(data);
+                cox_core::storage::keep_in(data);
             }
             coxd::host::logs::init(None);
             let Some(socket) = cox::inspect::socket() else {
@@ -114,7 +114,7 @@ fn main() -> ExitCode {
         }
         Mode::PhoneLink { data } => {
             if let Some(data) = &data {
-                coxd::host::storage::keep_in(data);
+                cox_core::storage::keep_in(data);
             }
             match coxd::daemon::phone::link() {
                 Ok(link) => {

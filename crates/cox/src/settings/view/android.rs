@@ -33,8 +33,8 @@ use super::words::{Part, Words};
 use crate::stage::mirror::sdk;
 use crate::ui::controls::button::Kind;
 use crate::vim::hints::Hinted as _;
-use coxd::host::paths::shortened;
-use coxd::reading::theme::{ASKING, BORDER, CODE, DIM, FAILED, FAINT, FOREGROUND, PANE};
+use cox_core::home::shortened;
+use cox_core::theme::{ASKING, BORDER, CODE, DIM, FAILED, FAINT, FOREGROUND, PANE};
 use coxd::settings::{ANDROID, Android};
 
 /// A folder the pane chooses.

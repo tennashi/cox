@@ -15,7 +15,7 @@ use gpui::{
 use super::file::Spans;
 use super::{Code, Follow, Laid, PADDING, Place, Row};
 use crate::vim::keymap::Sight;
-use coxd::reading::theme::{
+use cox_core::theme::{
     ACCENT, ACCENT_GROUND, CODE_FONT, DISABLED, FOREGROUND, HOVER, LINK, SELECTION,
 };
 
@@ -28,7 +28,7 @@ const REVEAL_AT: f32 = 1. / 3.;
 
 pub(super) const NUMBER: u32 = DISABLED;
 /// The name the server says something of.
-const HOVERED: u32 = coxd::reading::theme::BUTTON_HOVER;
+const HOVERED: u32 = cox_core::theme::BUTTON_HOVER;
 /// How code that is nothing in particular is drawn.
 pub(super) const PLAIN: (u32, FontWeight, FontStyle) =
     (FOREGROUND, FontWeight::NORMAL, FontStyle::Normal);

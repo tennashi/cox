@@ -1,6 +1,5 @@
-//! How Cox reads to the human: its look, the diagrams drawn in it, and
-//! text in their language.
+//! How Cox reads to the human: the diagrams drawn in its look (see
+//! [`cox_core::theme`]), and text in their language.
 
 pub mod diagram;
-pub mod theme;
 pub mod translate;

@@ -8,11 +8,9 @@ use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb};
 use super::ChatView;
 use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
+use cox_core::theme::{ACCENT, ASKING, CODE_FONT, DIM, DISABLED, FAINT, LINK, RAISED, SURFACE};
 use coxd::daemon::wire::PullRow;
 use coxd::project::github::{Check, CheckState, PullState};
-use coxd::reading::theme::{
-    ACCENT, ASKING, CODE_FONT, DIM, DISABLED, FAINT, LINK, RAISED, SURFACE,
-};
 
 /// The pull requests the bar shows of `pulls`: those still open, and the
 /// last opened, however it stands, so that a chat with many merged long

@@ -24,12 +24,12 @@ use gpui::{
 use crate::ui::icons::{Icon, icon};
 use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;
-use coxd::host::paths::shortened;
-use coxd::project::repositories::Checkout;
-pub(crate) use coxd::project::tree::name_of;
-use coxd::reading::theme::{
+use cox_core::home::shortened;
+use cox_core::theme::{
     ACCENT, ASKING, BORDER, CODE_FONT, DIM, FAINT, FOREGROUND, HOVER, RAISED, SELECTED, UI_FONT,
 };
+use coxd::project::repositories::Checkout;
+pub(crate) use coxd::project::tree::name_of;
 
 /// How tall a button that opens a menu under the repositories is.
 pub(crate) const MENU_BUTTON_HEIGHT: f32 = 26.;

@@ -2238,7 +2238,7 @@ pub fn quiet_note(wakes: &[&Wake], zone: &jiff::tz::TimeZone) -> String {
 /// those of the file at `path`.
 #[must_use]
 pub fn instructions_note(path: &Path) -> String {
-    format!("Instructions: {}", crate::host::paths::shortened(path))
+    format!("Instructions: {}", cox_core::home::shortened(path))
 }
 
 /// The note that tells the human the context the agent was set up with,
@@ -2252,7 +2252,7 @@ pub fn context_note(context: &str) -> String {
 /// its project's, as the chat of a schedule works where it says.
 #[must_use]
 pub fn folder_note(folder: &Path) -> String {
-    format!("Works in: {}", crate::host::paths::shortened(folder))
+    format!("Works in: {}", cox_core::home::shortened(folder))
 }
 
 /// Whether `entry` starts a turn: a line sent to the agent, by the human

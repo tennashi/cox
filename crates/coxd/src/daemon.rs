@@ -52,6 +52,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use cox_core::entry::{self, Attachment, OnStep};
+use cox_core::storage;
 use cox_core::store::{
     ChatId, Named, ProjectId, Record, Resolved, ResolvedBy, Store, TurnEnd, Unseen,
 };
@@ -73,7 +74,6 @@ use crate::chats::chat::spent::Spent;
 use crate::chats::trigger::By;
 use crate::chats::workflow;
 use crate::host::hosting::Hosting;
-use crate::host::storage;
 use crate::host::telemetry::instruments::OTHER as OTHER_PROJECT;
 use crate::host::telemetry::traces::Ids;
 use crate::host::telemetry::{Counter, Gauge, Histogram, Telemetry};
@@ -3698,7 +3698,7 @@ impl Daemon {
                         .unwrap_or_default()
                         .owned(|chat| Some(chat.number())),
                     folder,
-                    logs: crate::host::storage::path(crate::host::storage::Kept::Logs),
+                    logs: cox_core::storage::path(cox_core::storage::Kept::Logs),
                 });
                 answer.send(staged).ok();
             }

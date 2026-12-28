@@ -69,11 +69,11 @@ use crate::ui::text::ellipsis::ellipsis;
 use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
 use crate::vim::{Close, Move, Open};
-pub use coxd::project::tree::Root;
-use coxd::reading::theme::{
+use cox_core::theme::{
     ACCENT, ACCENT_GROUND, BORDER, BUTTON_HOVER, DIM, DISABLED, FAILED, FAINT, FOREGROUND, HOVER,
     SURFACE, chat_color,
 };
+pub use coxd::project::tree::Root;
 
 pub(crate) const KEY_CONTEXT: &str = "Tree";
 

@@ -31,9 +31,9 @@ use crate::ui::text::translation::Written;
 use crate::ui::{Copy, LinkClicked};
 use crate::vim::search::{Direction, Find};
 use crate::vim::{Move, NextEntry, PreviousEntry};
-use coxd::host::paths::shortened;
-use coxd::host::storage::Stamp;
-use coxd::reading::theme::{BORDER, DIM, FAILED};
+use cox_core::home::shortened;
+use cox_core::storage::Stamp;
+use cox_core::theme::{BORDER, DIM, FAILED};
 
 pub(crate) const KEY_CONTEXT: &str = "Document";
 

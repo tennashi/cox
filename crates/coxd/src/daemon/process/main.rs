@@ -23,15 +23,13 @@ pub fn run(data: Option<&Path>) -> ExitCode {
     // First, while coxd has no other thread.
     let environment = crate::host::login::take_in_for_coxd();
     if let Some(data) = data {
-        crate::host::storage::keep_in(data);
+        cox_core::storage::keep_in(data);
     }
-    crate::host::storage::close_to_others();
-    crate::host::logs::init(
-        crate::host::storage::path(crate::host::storage::Kept::Logs).as_deref(),
-    );
+    cox_core::storage::close_to_others();
+    crate::host::logs::init(cox_core::storage::path(cox_core::storage::Kept::Logs).as_deref());
     // After `data` is taken from the folder coxd was started in.
     crate::programs::process::run_in_root();
-    crate::host::scratch::sweep();
+    cox_core::storage::scratch::sweep();
     crate::kept::media::sweep();
     match environment {
         crate::host::login::Taken::NotNeeded => {}
@@ -43,7 +41,7 @@ pub fn run(data: Option<&Path>) -> ExitCode {
             tracing::error!("the agents get launchd's environment, not the login shell's: {why}");
         }
     }
-    let Some(socket) = crate::host::storage::path(crate::host::storage::Kept::Daemon) else {
+    let Some(socket) = cox_core::storage::path(cox_core::storage::Kept::Daemon) else {
         eprintln!("cox: there is no place for coxd's socket");
         return ExitCode::from(1);
     };
@@ -70,7 +68,7 @@ pub fn run(data: Option<&Path>) -> ExitCode {
     };
     let telemetry = crate::host::telemetry::Telemetry::read();
     let started = std::time::Instant::now();
-    let chats = crate::host::storage::path(crate::host::storage::Kept::Chats);
+    let chats = cox_core::storage::path(cox_core::storage::Kept::Chats);
     let measured = telemetry.clone();
     let ran = crate::daemon::process::run(
         &socket,
@@ -87,7 +85,7 @@ pub fn run(data: Option<&Path>) -> ExitCode {
     telemetry.take_in(&crate::host::telemetry::aside::ASIDE);
     telemetry.stop();
     crate::host::telemetry::logs::LINES.stop();
-    crate::host::scratch::take_away();
+    cox_core::storage::scratch::take_away();
     match ran {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -106,16 +104,16 @@ const FOLLOW_EVERY: Duration = Duration::from_secs(1);
 /// a chat opened from then on talks to the agents they list and name.
 fn follow_agents(agents: Agents) {
     let files: Vec<PathBuf> = [
-        crate::host::storage::Kept::Settings,
-        crate::host::storage::Kept::Agents,
+        cox_core::storage::Kept::Settings,
+        cox_core::storage::Kept::Agents,
     ]
     .into_iter()
-    .filter_map(crate::host::storage::path)
+    .filter_map(cox_core::storage::path)
     .collect();
     let stamps = move || {
         files
             .iter()
-            .map(|file| crate::host::storage::Stamp::of(file).ok())
+            .map(|file| cox_core::storage::Stamp::of(file).ok())
             .collect::<Vec<_>>()
     };
     let spawned = std::thread::Builder::new()
