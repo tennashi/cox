@@ -367,7 +367,7 @@ fn the_human_s_next_line_names_the_chats_held_once_and_not_what_they_came_to() {
         let named = format!(
             "{}\n- \"Look\" (chat {look}), in shop: its turn ended.\n- \"work\" (chat {notes}), \
              in notes: its turn ended.",
-            standing::HELD
+            standing::held::HELD
         );
         assert!(line.starts_with("and what else?\n\n"), "{line}");
         assert!(line.contains(&named), "{line}");
@@ -383,7 +383,7 @@ fn the_human_s_next_line_names_the_chats_held_once_and_not_what_they_came_to() {
         pump(&mut daemon, &mut heard).await;
         let sent = standing_prompts(&agents);
         assert_eq!(sent.len(), 1, "{sent:?}");
-        assert!(!sent[0].contains(standing::HELD), "{sent:?}");
+        assert!(!sent[0].contains(standing::held::HELD), "{sent:?}");
     });
 }
 
@@ -402,7 +402,7 @@ fn a_wake_and_a_line_of_reports_do_not_name_the_chats_held() {
             panic!("the report went: {sent:?}");
         };
         assert!(line.starts_with(FOUND_IT), "{line}");
-        assert!(!line.contains(standing::HELD), "{line}");
+        assert!(!line.contains(standing::held::HELD), "{line}");
     });
 }
 
@@ -489,7 +489,7 @@ fn a_chat_held_again_once_its_report_was_told_is_named_again_with_the_human_s_ne
         standing_prompts(&agents);
         let named = format!(
             "{}\n- \"Look\" (chat {look}), in shop: its turn ended.",
-            standing::HELD
+            standing::held::HELD
         );
 
         says(&mut daemon, thread, "what came in?");
@@ -581,7 +581,7 @@ fn all_that_is_held_read_with_held_reports_starts_no_turn_once_the_talk_rested()
         says(&mut daemon, thread, "thanks");
         pump(&mut daemon, &mut heard).await;
         let sent = standing_prompts(&agents);
-        assert!(!sent[0].contains(standing::HELD), "{sent:?}");
+        assert!(!sent[0].contains(standing::held::HELD), "{sent:?}");
     });
 }
 
