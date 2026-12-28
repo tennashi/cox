@@ -8,10 +8,12 @@
 //! A map is told as [`generated`]. What the code gives of it, everything
 //! below the boxes that own code, [`generate`] reads from an index of the
 //! code and the map's [`boxes`], as they are placed.
+//! [`scip`] reads such an index, as an indexer of any language writes it.
 
 pub mod boxes;
 pub mod generate;
 pub mod generated;
+pub mod scip;
 
 use serde::Serialize;
 

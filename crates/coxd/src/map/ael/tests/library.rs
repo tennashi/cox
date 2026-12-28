@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use cox_editor::map::generated::{Effect, Generated, Level, Line, NodeKind, Slice, Top};
+use cox_map::generated::{Effect, Generated, Level, Line, NodeKind, Slice, Top};
 use serde_json::{Value, json};
 
 use super::{CHECKED, COLLECTED, INSPECTED};

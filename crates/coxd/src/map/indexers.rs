@@ -2,7 +2,7 @@
 //! each language it knows: which files at the top of a repository say
 //! the language is there, as `Cargo.toml` does Rust's, how the indexer
 //! runs, and how the human gets what it needs when that is missing. Each
-//! writes a SCIP index (see [`cox_editor::scip`]). Another language is
+//! writes a SCIP index (see [`cox_map::scip`]). Another language is
 //! another row of [`known`].
 //!
 //! A repository of several packages, each in a folder of its own, may

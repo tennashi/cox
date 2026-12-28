@@ -3,7 +3,7 @@
 
 use super::Map;
 use super::code::{Role, SymbolId};
-use crate::map::generated::{Call, CallKind, Use};
+use crate::generated::{Call, CallKind, Use};
 use crate::scip::role;
 
 impl Map<'_, '_> {

@@ -25,6 +25,7 @@ tree-sitter = "0.27.1"
 tree-sitter-bash = "0.25.1"
 cox-git.workspace = true
 cox-mac.workspace = true
+cox-map.workspace = true
 cox-phone-page.workspace = true
 # Which files changed, of those a trigger's `changed` names: see
 # `src/chats/trigger.rs`.
@@ -87,7 +88,7 @@ tracing-log = { version = "0.2.0", default-features = false, features = ["std"] 
 ureq = "3.4.2"
 url = "2.5.8"
 # Keeping the SCIP indexes of the maps: see `src/map/cache.rs`. The
-# version cox-editor reads them with.
+# version cox-map reads them with.
 prost = "0.14.4"
 # Downloading the programs of the ACP Registry's agents, checking each
 # archive's SHA-256 and unpacking it: see `src/programs/agents/download.rs`.

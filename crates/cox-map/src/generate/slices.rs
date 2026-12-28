@@ -37,8 +37,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
 use super::code::{Role, SymbolId};
 use super::{Levels, Map, layout};
-use crate::map::boxes::{self, Boxes, Opened, Sits};
-use crate::map::generated::{By, Line};
+use crate::boxes::{self, Boxes, Opened, Sits};
+use crate::generated::{By, Line};
 use crate::scip::role;
 
 /// What a driver sets working, before it is placed.

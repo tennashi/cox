@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use cox_core::address::percent_encoded;
-use cox_editor::map::generated::Generated;
+use cox_map::generated::Generated;
 use serde::{Deserialize, Serialize};
 
 /// How many colours a trace has for places, as the Map page has:

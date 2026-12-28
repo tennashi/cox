@@ -2,7 +2,7 @@
 //! `scip-typescript`, writes of a project's code, as `index.scip`. It has
 //! each file's occurrences of symbols, where each is defined and named,
 //! and what each symbol is. It reads the same whatever the language, so
-//! the project's map is drawn from it (see [`crate::map::generate`]).
+//! the project's map is drawn from it (see [`crate::generate`]).
 //!
 //! The messages here are those of `scip.proto` the map reads, with the
 //! fields it reads, by their numbers there; protobuf skips the others, as

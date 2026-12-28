@@ -8,8 +8,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::code::SymbolId;
 use super::{Levels, Map, layout};
-use crate::map::boxes::Opened;
-use crate::map::generated::{By, Level, Line};
+use crate::boxes::Opened;
+use crate::generated::{By, Level, Line};
 use crate::scip::role;
 
 impl<'c> Map<'c, '_> {
