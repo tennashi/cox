@@ -487,10 +487,10 @@ mod tests {
         let by = Wrote::Human;
 
         assert!(habits.edit(&store, keep("  \n "), &by, 0).is_err());
-        let longest = "あ".repeat(HABIT_MOST);
+        let longest = "\u{3042}".repeat(HABIT_MOST);
         assert!(habits.edit(&store, keep(&longest), &by, 0).is_ok());
         let refused = habits
-            .edit(&store, keep(&format!("{longest}あ")), &by, 0)
+            .edit(&store, keep(&format!("{longest}\u{3042}")), &by, 0)
             .unwrap_err();
         assert!(
             refused.contains("300 characters at most, and this has 301"),
@@ -559,7 +559,10 @@ mod tests {
         assert_eq!(habits.line(false).0, None);
 
         let first = kept(&store, "Confirm before a merge.");
-        let second = kept(&store, "報告は日本語で書く。");
+        let second = kept(
+            &store,
+            "\u{5831}\u{544a}\u{306f}\u{65e5}\u{672c}\u{8a9e}\u{3067}\u{66f8}\u{304f}\u{3002}",
+        );
         let mut habits = Habits::read(&store);
         habits.told(mark);
         let (says, mark) = habits.line(false);
@@ -567,7 +570,7 @@ mod tests {
             says,
             Some(format!(
                 "{HABITS}\n\n- habit {}: Confirm before a merge.\n- habit {}: \
-                 報告は日本語で書く。\n\n{HOW_KEPT}",
+                 \u{5831}\u{544a}\u{306f}\u{65e5}\u{672c}\u{8a9e}\u{3067}\u{66f8}\u{304f}\u{3002}\n\n{HOW_KEPT}",
                 first.id, second.id
             )),
             "the list differs from what was told"

@@ -17,7 +17,7 @@ A contract verifies what must stay true across a system's externally observable 
 3. **One `main` module equal to the real system. No fake `GoodDay` scenes, no mutation scenes.**
    - `main` must always model the real system (or target design) **as it actually is**, including real faults and real trade-offs. Never invent a sanitized `GoodDay`, `Calm`, or `HappyDay` module to make `main` pass.
    - **Omit `scenes` by default** (leave `model.scenes` absent or empty). Do not copy-paste the system module per property or per fault. Do not add fault-free scenes to prove non-vacuity — use `reaches` instead.
-   - **Never put guard-removal mutation tests (`NoHashCheck`, `NoResetGuard`, `SlipNoRecover`, `NoResend`, etc.) in `scenes`.** Cox counts any breaking scene as a contract violation (`違反`) on the Map. To prove a guard in `*Impl` actually matters, use Cox's built-in **switch** mechanism: declare `const GUARD: bool` inside `*Impl`, write `GUARD implies X` as a standalone top-level clause in the action, and instantiate with `import Impl(GUARD = true) as Impl` in `main` (do not rename with a short alias on parameterized imports). **Keep state space finite when `GUARD = false`:** every counter, retry count, or growing set inside a guarded action must have an explicit bound independent of `GUARD` (e.g. `sends < MAX_SENDS`), or TLC will diverge when Cox turns the switch off.
+   - **Never put guard-removal mutation tests (`NoHashCheck`, `NoResetGuard`, `SlipNoRecover`, `NoResend`, etc.) in `scenes`.** Cox counts any breaking scene as a contract violation (`Broken`) on the Map. To prove a guard in `*Impl` actually matters, use Cox's built-in **switch** mechanism: declare `const GUARD: bool` inside `*Impl`, write `GUARD implies X` as a standalone top-level clause in the action, and instantiate with `import Impl(GUARD = true) as Impl` in `main` (do not rename with a short alias on parameterized imports). **Keep state space finite when `GUARD = false`:** every counter, retry count, or growing set inside a guarded action must have an explicit bound independent of `GUARD` (e.g. `sends < MAX_SENDS`), or TLC will diverge when Cox turns the switch off.
    - Add `scenes` only if I explicitly ask to compare design alternatives or isolate a second hidden counterexample after seeing `main`.
 
 4. **Stay faithful to the real code, keep promises frozen after agreement, and report counterexamples neutrally.**
@@ -65,7 +65,7 @@ Follow these steps in order. **Do not read or model internal implementation logi
    - Summarize:
      - Files created (and shared boundaries reused, plus any shared-boundary cleanup needed for variable-name collisions).
      - For each agreed property in `main`: held (distinct states) or broken (step count, ending kind, plain-language trace of what happened).
-     - Switch sanity results (`スイッチ外し`) and `reaches` status.
+     - Switch sanity results (`Switches off`) and `reaches` status.
      - For each broken property: what the real code actually does (with `file:line` and comments on intent/constraints), plus the three options: (a) change the implementation, (b) revise the promise in `*Contract`, or (c) leave it open as a known limitation.
      - Optionally, any extra promises discovered while reading the code that were **not** part of the agreed set, offered as follow-up candidates.
    - Write `title`, `about`, `says`, `note`, action `label`, fault descriptions, `evidence` explanations, `//` comments above actions, and your replies in the language we talk in.

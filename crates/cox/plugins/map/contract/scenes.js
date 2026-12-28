@@ -4,7 +4,7 @@
 // that a run came to, where it breaks too, and how its scenes count.
 
 import { endingOf } from "./walk.js";
-import { endedOf, foundOf, standOf } from "./words.js";
+import { counted, endedOf, foundOf, standOf } from "./words.js";
 
 const SIDE = { holds: "ok", breaks: "bad" };
 /// The side what was found is on: borne, broken, or not known. What
@@ -18,8 +18,8 @@ export const missedOf = (found) => (found?.reaches ?? []).filter(({ is }) => is 
 /// holds without them.
 export function saidOf(found) {
   const stand = standOf(found);
-  if (stand === "unreached") return `違反なし（未到達 ${missedOf(found).join("、")}）`;
-  return stand === "unsought" ? `違反なし（${foundOf(found).word}）` : foundOf(found).word;
+  if (stand === "unreached") return `Not broken (not reached: ${missedOf(found).join(", ")})`;
+  return stand === "unsought" ? "Not broken (reach check not run)" : foundOf(found).word;
 }
 
 /// What is said under what was found: of what breaks, how the run that
@@ -28,7 +28,7 @@ export function saidOf(found) {
 export function underOf(found) {
   const breaks = found?.is === "breaks";
   const missed = breaks ? missedOf(found) : [];
-  return [breaks ? endedOf(endingOf(found)) : null, found?.tried, missed.length ? `未到達 ${missed.join("、")}` : null].filter(Boolean).join(" · ") || null;
+  return [breaks ? endedOf(endingOf(found)) : null, found?.tried, missed.length ? `Not reached: ${missed.join(", ")}` : null].filter(Boolean).join(" · ") || null;
 }
 
 /// The key of the fold of the run that breaks `property` in the scene
@@ -47,7 +47,7 @@ export function entriesOf(property) {
     const is = foundOf(found);
     const side = sideOf(found);
     const fold = foldOf(property, module);
-    return { module, side, glyph: is.glyph, title: says || module, by: `モデル検査 ${module}`, sub: side === "none" ? saidOf(found) : underOf(found), found: side === "bad" ? found : null, reached: reachedOf(found, fold), fold };
+    return { module, side, glyph: is.glyph, title: says || module, by: `Model check ${module}`, sub: side === "none" ? saidOf(found) : underOf(found), found: side === "bad" ? found : null, reached: reachedOf(found, fold), fold };
   });
 }
 
@@ -58,8 +58,8 @@ export function talliedOf(scenes) {
   const count = (stand) => scenes.filter(({ found }) => standOf(found) === stand).length;
   const bad = count("breaks");
   const short = count("unreached");
-  const of = `${scenes.length} 場面`;
-  const words = [bad && `違反 ${bad} / ${of}`, short && `未到達 ${short} / ${of}`, count("not_run") && `未実行 ${count("not_run")} / ${of}`, count("stale") && `要再実行 ${count("stale")} / ${of}`].filter(Boolean).join(" · ");
+  const of = counted(scenes.length, "scene");
+  const words = [bad && `Broken ${bad} of ${of}`, short && `Not reached ${short} of ${of}`, count("not_run") && `Not run ${count("not_run")} of ${of}`, count("stale") && `Run again ${count("stale")} of ${of}`].filter(Boolean).join(" · ");
   return { over: bad > 0, short: short > 0, words };
 }
 

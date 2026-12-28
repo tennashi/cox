@@ -497,10 +497,10 @@ mod tests {
     fn nothing_joins_a_run_closed_as_after_a_wide_character() {
         let mut runs = Vec::new();
 
-        run(0, 0, "字", plain(), false).add_to(&mut runs);
+        run(0, 0, "\u{5b57}", plain(), false).add_to(&mut runs);
         run(0, 1, "a", plain(), true).add_to(&mut runs);
 
-        assert_eq!(texts(&runs), ["字", "a"]);
+        assert_eq!(texts(&runs), ["\u{5b57}", "a"]);
     }
 
     fn metrics() -> Metrics {

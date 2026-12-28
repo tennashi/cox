@@ -1812,7 +1812,7 @@ const JAPANESE: &str = "Report in Japanese.";
 const SLACK: &str = "Read Slack, never post.";
 
 /// What the human said in the thread that it learned [`JAPANESE`] from.
-const SAID: &str = "日本語で報告して";
+const SAID: &str = "\u{65e5}\u{672c}\u{8a9e}\u{3067}\u{5831}\u{544a}\u{3057}\u{3066}";
 
 /// Opens the window, its float open on the standing thread, whose store,
 /// at the path answered, keeps two habits: [`CONFIRM`], which the human
@@ -1997,13 +1997,24 @@ async fn the_human_keeps_changes_and_removes_a_habit_in_the_float(cx: &mut TestA
     assert_eq!(typed(cx).0, Some((2, JAPANESE.to_owned())));
     at(cx, &workspace, "float-habit-input-2");
     cx.simulate_keystrokes("secondary-a");
-    cx.simulate_input("報告は日本語で書く。");
+    cx.simulate_input(
+        "\u{5831}\u{544a}\u{306f}\u{65e5}\u{672c}\u{8a9e}\u{3067}\u{66f8}\u{304f}\u{3002}",
+    );
     cx.simulate_keystrokes("enter");
 
-    settle_until(cx, |cx| habits(cx)[1].1 == "報告は日本語で書く。").await;
+    settle_until(cx, |cx| {
+        habits(cx)[1].1
+            == "\u{5831}\u{544a}\u{306f}\u{65e5}\u{672c}\u{8a9e}\u{3067}\u{66f8}\u{304f}\u{3002}"
+    })
+    .await;
     assert_eq!(
         kept_habits(&store)[1],
-        (2, "報告は日本語で書く。".to_owned(), Wrote::Human)
+        (
+            2,
+            "\u{5831}\u{544a}\u{306f}\u{65e5}\u{672c}\u{8a9e}\u{3067}\u{66f8}\u{304f}\u{3002}"
+                .to_owned(),
+            Wrote::Human
+        )
     );
     assert_eq!(typed(cx).0, None);
     assert!(has_keyboard(cx, &workspace), "the composer has the keys");
@@ -2025,7 +2036,12 @@ async fn the_human_keeps_changes_and_removes_a_habit_in_the_float(cx: &mut TestA
     assert_eq!(
         kept_habits(&store),
         [
-            (2, "報告は日本語で書く。".to_owned(), Wrote::Human),
+            (
+                2,
+                "\u{5831}\u{544a}\u{306f}\u{65e5}\u{672c}\u{8a9e}\u{3067}\u{66f8}\u{304f}\u{3002}"
+                    .to_owned(),
+                Wrote::Human
+            ),
             (3, SLACK.to_owned(), Wrote::Human),
         ]
     );
@@ -2146,13 +2162,13 @@ async fn an_input_of_a_habit_holds_no_more_than_a_habit_may_be_long(cx: &mut Tes
     click(cx, &workspace, "float-habits");
     click(cx, &workspace, "float-habit-new");
 
-    cx.simulate_input(&"字".repeat(320));
+    cx.simulate_input(&"\u{5b57}".repeat(320));
 
     settled(cx, &workspace);
     assert_eq!(typed(cx).1.map(|typed| typed.chars().count()), Some(300));
     cx.simulate_keystrokes("enter");
     settle_until(cx, |cx| habits(cx).len() == 3).await;
-    assert_eq!(kept_habits(&store)[2].1, "字".repeat(300));
+    assert_eq!(kept_habits(&store)[2].1, "\u{5b57}".repeat(300));
 }
 
 fn handed(label: &str) -> Attachment {

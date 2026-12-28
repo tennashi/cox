@@ -1,7 +1,6 @@
 //! A run of a pattern, read as the trace it stands for.
 
 use super::*;
-use crate::contracts::japanese::Phrase;
 
 const PLACE_ORDER: &str = include_str!("../../pattern/fixtures/place-order.json");
 const CLIENT: &str = include_str!("../../pattern/fixtures/client.jsonl");
@@ -70,26 +69,25 @@ fn the_page_is_told_a_run_in_plain_sentences() {
     let pattern = trace.pattern.as_ref().unwrap();
     assert_eq!(
         pattern.headline,
-        Phrase::new(
-            "The answer was lost on the way, and the resend did the work again: 2 orders and 2 \
-             receipt emails.",
-            "応答喪失（切断を検知できず） → 再送でもう一度実行: Order 2 件・Receipt email 2 件"
-        )
+        "The answer was lost on the way, and the resend did the work again: 2 orders and 2 \
+             receipt emails."
+            .to_owned()
     );
     assert_eq!(
         crate::contracts::pattern::lines(&pattern.figure),
         [
-            "1 0 ms: リクエストを送信",
-            "2 3 ms: `POST /orders` を実行 = Order 1 件, Receipt email 1 件",
-            "3 5 ms: 応答喪失 (orders-api: 切断を検知できず → 応答を配達済みと記録 \
-             [server.dedup.when])",
-            "... 10 秒経過",
-            "4-5 10 秒: タイムアウト。 [client.timeout]同じ本文で手動再送 [person.retry_on_error]",
-            "6 10.003 秒: !`POST /orders` をもう一度実行 (why: 手順 2 の応答は配達済み → \
-             返す応答なし [server.dedup.when]) = !Order 2 件, !Receipt email 2 件",
-            "7 10.006 秒: 応答を受け取る",
-            "Shop の認識: 応答あり → 1 回だけ実行されたと認識",
-            "orders-api に残った件数: !Order 2 件・Receipt email 2 件 （1 件多い）",
+            "1 0 ms: Sends the request",
+            "2 3 ms: Runs `POST /orders` = 1 order, 1 receipt email",
+            "3 5 ms: Answer lost (orders-api: Does not see the disconnect → records the answer \
+             as delivered [server.dedup.when])",
+            "... 10 s later",
+            "4-5 10 s: Times out. [client.timeout]Resends by hand with the same body \
+             [person.retry_on_error]",
+            "6 10.003 s: !Runs `POST /orders` again (why: The answer of step 2 counts as \
+             delivered → no answer to give [server.dedup.when]) = !2 orders, !2 receipt emails",
+            "7 10.006 s: Reads the answer",
+            "What Shop takes it for: Answered → takes the work as done once",
+            "What orders-api is left with: !2 orders and 2 receipt emails (1 too many)",
         ]
     );
     // Each step of the figure is the timeline's of that number.
@@ -117,17 +115,11 @@ fn a_run_of_two_intents_is_told_by_what_each_got() {
     };
     assert_eq!(
         headline("kept", 1),
-        Phrase::new(
-            "An intent got the answer kept for another: 1 order and 1 receipt email.",
-            "別の intent の応答を返却: Order 1 件・Receipt email 1 件"
-        )
+        "An intent got the answer kept for another: 1 order and 1 receipt email.".to_owned()
     );
     assert_eq!(
         headline("ran", 2),
-        Phrase::new(
-            "Each of the 2 intents had its work done: 2 orders and 2 receipt emails.",
-            "2 つの intent をそれぞれ実行: Order 2 件・Receipt email 2 件"
-        )
+        "Each of the 2 intents had its work done: 2 orders and 2 receipt emails.".to_owned()
     );
 }
 
@@ -174,9 +166,9 @@ fn the_page_is_told_what_a_run_breaks_and_where_the_code_parts_from_the_rules() 
     let lines = crate::contracts::pattern::lines(&pattern.figure);
     assert_eq!(
         lines[5],
-        "6 10.003 秒: !`POST /orders` をもう一度実行 = !Order 2 件, !Receipt email 2 件; by the \
-         contract: 実行せず、保持した応答を返す (why: 手順 2 の応答（同じ本文）が未配達 \
-         [server.dedup.match_by]) = Order 1 件, Receipt email 1 件"
+        "6 10.003 s: !Runs `POST /orders` again = !2 orders, !2 receipt emails; by the contract: \
+         Does no work, and gives the answer it kept (why: The answer of step 2 (same body) was \
+         not delivered [server.dedup.match_by]) = 1 order, 1 receipt email"
     );
 }
 

@@ -1,8 +1,8 @@
-// Map top (oes-v2.json) と 1 対 1 に対応する非同期伝票印刷の抽象仕様
-//   - module types:   境界（oes <-> printers の線）を行き来する型
-//   - module Oes:     OES（1 つの箱）の状態と操作（paper / Printer はスコープ外で参照不可）
-//   - module Printer: プリンタ（外部・物理）の状態と操作（Oes はスコープ外で参照不可）
-//   - module System:  境界の配線と、システム全体の最終結果の約束（安全性・活性）
+// An abstract specification of printing slips asynchronously, one to one with the Map's top (oes-v2.json)
+//   - module types:   the types that cross the boundary (the line oes <-> printers)
+//   - module Oes:     the state and the operations of OES (one box): paper and Printer are out of scope, and cannot be named
+//   - module Printer: the state and the operations of the printer (outside, physical): Oes is out of scope, and cannot be named
+//   - module System:  the wiring of the boundary, and what the whole system promises of its outcome (safety and liveness)
 
 module types {
   type SlipId = int
@@ -29,12 +29,12 @@ module Oes {
     nextAttempt' = nextAttempt,
   }
 
-  // 外から見える OES 側の派生値
+  // What is seen of OES from outside, derived
   val issued = slips.keys()
   val alerted =
     slips.keys().filter(s => slips.get(s).state == Failed or slips.get(s).state == Unknown)
 
-  // 1. 伝票を発行する
+  // 1. Issues a slip
   action issue(maxSlips: int, maxRetries: int): bool = {
     nondet r = 0.to(maxRetries).oneOf()
     val s = slips.keys().size() + 1
@@ -45,7 +45,7 @@ module Oes {
     }
   }
 
-  // 2. 印刷を依頼する（Queued -> Printing、新しい attempt ID を払い出す）
+  // 2. Asks for the print (Queued -> Printing, with a new attempt ID)
   action startPrint(s: SlipId): bool = {
     val cur = slips.get(s)
     all {
@@ -56,7 +56,7 @@ module Oes {
     }
   }
 
-  // 3. 成功通知（Ack）を受けて完了にする
+  // 3. Takes the Ack, and is done
   action onAck(s: SlipId): bool = {
     val cur = slips.get(s)
     all {
@@ -67,7 +67,7 @@ module Oes {
     }
   }
 
-  // 4a. 送信前に失敗する（期限切れ・候補スキップなど）
+  // 4a. Fails before sending (expired, candidate skipped, and so on)
   action failQueued: bool = {
     nondet s = slips.keys().oneOf()
     val cur = slips.get(s)
@@ -81,7 +81,7 @@ module Oes {
     }
   }
 
-  // 4b. 未印刷失敗（Nack）を受ける
+  // 4b. Takes the Nack: failed, and not printed
   action onNack(s: SlipId): bool = {
     val cur = slips.get(s)
     all {
@@ -95,7 +95,7 @@ module Oes {
     }
   }
 
-  // 5. 応答が来ないまま見切る（Unknown）
+  // 5. Gives up with no answer (Unknown)
   action onTimeout(s: SlipId): bool = {
     val cur = slips.get(s)
     all {
@@ -110,9 +110,9 @@ module Oes {
 module Printer {
   import types.*
 
-  // JobPending: 依頼受領済み、未印刷
-  // JobEmitted: 紙を 1 枚出した（完了通知はまだ）
-  // JobClosed:  処理終了（通知済み、または途中で黙って放棄）
+  // JobPending: asked for, not printed
+  // JobEmitted: one sheet of paper is out (not yet said to be done)
+  // JobClosed:  over (answered, or dropped on the way without a word)
   type JobState = JobPending | JobEmitted | JobClosed
   type PrinterJob = { slip: SlipId, state: JobState }
 
@@ -132,13 +132,13 @@ module Printer {
   def printedCount(s: SlipId): int =
     if (paper.keys().contains(s)) paper.get(s) else 0
 
-  // OES からの印刷依頼を受け取る
+  // Takes what OES asks to print
   action accept(a: AttemptId, s: SlipId): bool = all {
     jobs' = jobs.put(a, { slip: s, state: JobPending }),
     paper' = paper,
   }
 
-  // 1. 紙に出す（1 依頼につき最大 1 回、2 で飽和）
+  // 1. Puts it on paper (at most once for each attempt, counted up to 2)
   action emitPaper: bool = {
     nondet a = jobs.keys().oneOf()
     val j = jobs.get(a)
@@ -150,7 +150,7 @@ module Printer {
     }
   }
 
-  // 2. 紙に出したあと成功通知（Ack）を送って閉じる
+  // 2. Once it is on paper, sends the Ack and closes
   action completeWithAck(a: AttemptId): bool = {
     val j = jobs.get(a)
     all {
@@ -161,7 +161,7 @@ module Printer {
     }
   }
 
-  // 3. 紙を出さず失敗（Nack）を送って閉じる
+  // 3. Puts nothing on paper, sends the Nack and closes
   action rejectWithNack(a: AttemptId): bool = {
     val j = jobs.get(a)
     all {
@@ -172,7 +172,7 @@ module Printer {
     }
   }
 
-  // 4. 応答を返さずに黙る（紙に出る前でも出た後でも起きうる）
+  // 4. Goes silent with no answer (before the paper is out, or after)
   action dropSilent: bool = {
     nondet a = jobs.keys().oneOf()
     val j = jobs.get(a)
@@ -192,7 +192,7 @@ module System {
   pure val MAX_SLIPS = 2
   pure val MAX_RETRIES = 1
 
-  // 境界（Printer -> Oes の応答チャネル）
+  // The boundary (the channel of answers, Printer -> Oes)
   var replies: AttemptId -> Reply
 
   action init = all {
@@ -201,7 +201,7 @@ module System {
     replies' = Map(),
   }
 
-  // ---- OES 側の動き（配線）
+  // ---- What OES does (wiring)
   action issue = all {
     Oes::issue(MAX_SLIPS, MAX_RETRIES),
     Printer::unchanged,
@@ -259,7 +259,7 @@ module System {
     }
   }
 
-  // ---- Printer 側の動き（配線）
+  // ---- What Printer does (wiring)
   action emitPaper = all {
     Printer::emitPaper,
     Oes::unchanged,
@@ -294,20 +294,20 @@ module System {
   action printerStep = any { emitPaper, sendAck, reject, dropSilent }
   action step = any { issue, oesProgress, printerStep }
 
-  // ---- 最終結果の約束（外から見える観測のみ）
+  // ---- What is promised of the outcome (only what is seen from outside)
   def accounted(s: SlipId): bool =
     Printer::printedCount(s) >= 1 or Oes::alerted.contains(s)
 
-  // 約束 1（安全性）: どの時点でも、同じ伝票が紙に出るのは 1 回以下
+  // Promise 1 (safety): at no time is one slip on paper more than once
   val noDoublePrint = Oes::issued.forall(s => Printer::printedCount(s) <= 1)
 
-  // 約束 2（活性・A案）: OES が動き続ける限り、全伝票がいつか着地し、ずっと留まる
+  // Promise 2 (liveness, plan A): as long as OES goes on, every slip lands in the end, and stays
   val allAccounted = Oes::issued.forall(s => accounted(s))
   val vars = (Oes::slips, Oes::nextAttempt, Printer::jobs, Printer::paper, replies)
   temporal livenessA = weakFair(oesProgress, vars) implies eventually(always(allAccounted))
 }
 
-// 壊した場面 1: timeout を外す（プリンタが黙ると Printing のまま止まる）
+// Broken scene 1: no timeout (once the printer goes silent, it stays Printing)
 module NoTimeout {
   import types.*
   import Oes as Oes
@@ -316,7 +316,7 @@ module NoTimeout {
   pure val MAX_SLIPS = 2
   pure val MAX_RETRIES = 1
 
-  // 境界（Printer -> Oes の応答チャネル）
+  // The boundary (the channel of answers, Printer -> Oes)
   var replies: AttemptId -> Reply
 
   action init = all {
@@ -325,7 +325,7 @@ module NoTimeout {
     replies' = Map(),
   }
 
-  // ---- OES 側の動き（配線）
+  // ---- What OES does (wiring)
   action issue = all {
     Oes::issue(MAX_SLIPS, MAX_RETRIES),
     Printer::unchanged,
@@ -383,7 +383,7 @@ module NoTimeout {
     }
   }
 
-  // ---- Printer 側の動き（配線）
+  // ---- What Printer does (wiring)
   action emitPaper = all {
     Printer::emitPaper,
     Oes::unchanged,
@@ -418,20 +418,20 @@ module NoTimeout {
   action printerStep = any { emitPaper, sendAck, reject, dropSilent }
   action step = any { issue, oesProgress, printerStep }
 
-  // ---- 最終結果の約束（外から見える観測のみ）
+  // ---- What is promised of the outcome (only what is seen from outside)
   def accounted(s: SlipId): bool =
     Printer::printedCount(s) >= 1 or Oes::alerted.contains(s)
 
-  // 約束 1（安全性）: どの時点でも、同じ伝票が紙に出るのは 1 回以下
+  // Promise 1 (safety): at no time is one slip on paper more than once
   val noDoublePrint = Oes::issued.forall(s => Printer::printedCount(s) <= 1)
 
-  // 約束 2（活性・A案）: OES が動き続ける限り、全伝票がいつか着地し、ずっと留まる
+  // Promise 2 (liveness, plan A): as long as OES goes on, every slip lands in the end, and stays
   val allAccounted = Oes::issued.forall(s => accounted(s))
   val vars = (Oes::slips, Oes::nextAttempt, Printer::jobs, Printer::paper, replies)
   temporal livenessA = weakFair(oesProgress, vars) implies eventually(always(allAccounted))
 }
 
-// 壊した場面 2: timeout でやり直しが残っていれば再送してしまう（二重印刷）
+// Broken scene 2: a timeout sends again while retries are left (printed twice)
 module RetryOnTimeout {
   import types.*
   import Oes as Oes
@@ -440,7 +440,7 @@ module RetryOnTimeout {
   pure val MAX_SLIPS = 2
   pure val MAX_RETRIES = 1
 
-  // 境界（Printer -> Oes の応答チャネル）
+  // The boundary (the channel of answers, Printer -> Oes)
   var replies: AttemptId -> Reply
 
   action init = all {
@@ -449,7 +449,7 @@ module RetryOnTimeout {
     replies' = Map(),
   }
 
-  // ---- OES 側の動き（配線）
+  // ---- What OES does (wiring)
   action issue = all {
     Oes::issue(MAX_SLIPS, MAX_RETRIES),
     Printer::unchanged,
@@ -512,7 +512,7 @@ module RetryOnTimeout {
     }
   }
 
-  // ---- Printer 側の動き（配線）
+  // ---- What Printer does (wiring)
   action emitPaper = all {
     Printer::emitPaper,
     Oes::unchanged,
@@ -547,20 +547,20 @@ module RetryOnTimeout {
   action printerStep = any { emitPaper, sendAck, reject, dropSilent }
   action step = any { issue, oesProgress, printerStep }
 
-  // ---- 最終結果の約束（外から見える観測のみ）
+  // ---- What is promised of the outcome (only what is seen from outside)
   def accounted(s: SlipId): bool =
     Printer::printedCount(s) >= 1 or Oes::alerted.contains(s)
 
-  // 約束 1（安全性）: どの時点でも、同じ伝票が紙に出るのは 1 回以下
+  // Promise 1 (safety): at no time is one slip on paper more than once
   val noDoublePrint = Oes::issued.forall(s => Printer::printedCount(s) <= 1)
 
-  // 約束 2（活性・A案）: OES が動き続ける限り、全伝票がいつか着地し、ずっと留まる
+  // Promise 2 (liveness, plan A): as long as OES goes on, every slip lands in the end, and stays
   val allAccounted = Oes::issued.forall(s => accounted(s))
   val vars = (Oes::slips, Oes::nextAttempt, Printer::jobs, Printer::paper, replies)
   temporal livenessA = weakFair(oesProgress, vars) implies eventually(always(allAccounted))
 }
 
-// 壊した場面 3: Nack のたびに、残り回数を減らさず同じ依頼のままやり直す（終わらない）
+// Broken scene 3: each Nack retries the same attempt, with no fewer retries left (never ends)
 module RetryForever {
   import types.*
   import Oes as Oes
@@ -569,7 +569,7 @@ module RetryForever {
   pure val MAX_SLIPS = 2
   pure val MAX_RETRIES = 1
 
-  // 境界（Printer -> Oes の応答チャネル）
+  // The boundary (the channel of answers, Printer -> Oes)
   var replies: AttemptId -> Reply
 
   action init = all {
@@ -578,7 +578,7 @@ module RetryForever {
     replies' = Map(),
   }
 
-  // ---- OES 側の動き（配線）
+  // ---- What OES does (wiring)
   action issue = all {
     Oes::issue(MAX_SLIPS, MAX_RETRIES),
     Printer::unchanged,
@@ -641,7 +641,7 @@ module RetryForever {
     }
   }
 
-  // ---- Printer 側の動き（配線）
+  // ---- What Printer does (wiring)
   action emitPaper = all {
     Printer::emitPaper,
     Oes::unchanged,
@@ -676,14 +676,14 @@ module RetryForever {
   action printerStep = any { reject }
   action step = any { issue, oesProgress, printerStep }
 
-  // ---- 最終結果の約束（外から見える観測のみ）
+  // ---- What is promised of the outcome (only what is seen from outside)
   def accounted(s: SlipId): bool =
     Printer::printedCount(s) >= 1 or Oes::alerted.contains(s)
 
-  // 約束 1（安全性）: どの時点でも、同じ伝票が紙に出るのは 1 回以下
+  // Promise 1 (safety): at no time is one slip on paper more than once
   val noDoublePrint = Oes::issued.forall(s => Printer::printedCount(s) <= 1)
 
-  // 約束 2（活性・A案）: OES が動き続ける限り、全伝票がいつか着地し、ずっと留まる
+  // Promise 2 (liveness, plan A): as long as OES goes on, every slip lands in the end, and stays
   val allAccounted = Oes::issued.forall(s => accounted(s))
   val vars = (Oes::slips, Oes::nextAttempt, Printer::jobs, Printer::paper, replies)
   temporal livenessA = weakFair(oesProgress, vars) implies eventually(always(allAccounted))

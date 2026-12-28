@@ -149,7 +149,7 @@ mod tests {
         assert_eq!(matches("ab", "ab AB aB"), [0..2, 3..5, 6..8]);
         assert_eq!(matches("aB", "ab AB aB"), vec![6..8; 1]);
         assert_eq!(matches("", "ab"), Vec::<std::ops::Range<usize>>::new());
-        assert_eq!(matches("é", "É é"), [0..2, 3..5]);
+        assert_eq!(matches("\u{e9}", "\u{c9} \u{e9}"), [0..2, 3..5]);
     }
 
     #[test]
@@ -172,7 +172,7 @@ mod tests {
     #[test]
     fn a_word_is_found_only_whole() {
         assert_eq!(
-            words("line", "line lines line_1 (line) é_line"),
+            words("line", "line lines line_1 (line) \u{e9}_line"),
             [0..4, 19..23]
         );
         let texts = ["lines", "a line"];

@@ -396,7 +396,7 @@ async fn a_reason_every_record_of_unknown_freshness_shares_is_said_once() {
     says(
         &told,
         &[
-            "\nFreshness unknown, . has no commit `0123abcd`:\n- place-new: conformant, test a, \
+            "\nFreshness unknown, the project's folder has no commit `0123abcd`:\n- place-new: conformant, test a, \
            at 0123abcd.\n- cancel-placed: conformant, test b, at 0123abcd.",
         ],
     );

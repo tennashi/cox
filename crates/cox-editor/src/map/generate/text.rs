@@ -32,7 +32,7 @@ pub(super) fn doc_of(info: Option<&SymbolInformation>) -> String {
     let chars: Vec<char> = text.chars().collect();
     let end = (1..chars.len())
         .find(|&at| {
-            matches!(chars[at], '.' | ':' | '。')
+            matches!(chars[at], '.' | ':' | '\u{3002}')
                 && chars.get(at + 1).is_none_or(|next| next.is_whitespace())
         })
         .map_or(chars.len(), |at| at + 1);

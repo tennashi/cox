@@ -256,8 +256,10 @@ Write everything in this repository in English:
 - the tests, with the text they expect;
 - the documentation, commit messages and pull requests.
 
-Text in another language stays only as data that has to be in it, such
-as a test of how Cox handles Japanese input.
+`cargo xtask ci` fails on a letter of another language in any file, or
+in its name. A test of how Cox handles text in another language, such
+as Japanese input, writes its characters as escapes, such as
+`\u{3042}`.
 
 ## Making a pull request
 

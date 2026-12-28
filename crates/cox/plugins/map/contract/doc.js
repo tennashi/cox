@@ -60,9 +60,9 @@ export function draw(x, { pick, press, gap, close }) {
     h(
       "div.tabs",
       wide ? h("b.doc-title", x.title) : null,
-      h("div.levels", { role: "group", "aria-label": "表示" }, tabs.map(([id, name]) => h("button", { "aria-pressed": String(now.tab === id), onclick: () => change({ tab: id }) }, name))),
+      h("div.levels", { role: "group", "aria-label": "Shown" }, tabs.map(([id, name]) => h("button", { "aria-pressed": String(now.tab === id), onclick: () => change({ tab: id }) }, name))),
       h("span.grow"),
-      h("button.close", { "aria-label": "契約を閉じる", onclick: close }, "×"),
+      h("button.close", { "aria-label": "Close the contract", onclick: close }, "×"),
     ),
     h(`div.tabbody${now.tab === "verify" ? ".verify" : ""}`, ...body()),
   );

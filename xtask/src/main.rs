@@ -4,6 +4,7 @@ mod cef;
 mod flaky;
 mod identity;
 mod licenses;
+mod lint_english;
 mod lint_tests;
 mod linux;
 
@@ -46,6 +47,10 @@ Tasks:
             macOS: make the certificate Cox is signed with, put it in the
             login keychain, and write it into <folder>, a new folder, to
             keep; or put one kept in <folder> in the login keychain
+    lint-english
+            Check that every file of the repository, and its name, is
+            written in English: a test of another language writes its
+            characters as escapes
     lint-tests
             Check that no test sleeps or uses the shared temporary folder
             without a comment saying why
@@ -76,6 +81,7 @@ fn main() -> anyhow::Result<()> {
         Some("ci") => ci(&sh),
         Some("flaky") => flaky::run(&env::args().skip(2).collect::<Vec<_>>()),
         Some("identity") => identity::run(&sh, &env::args().skip(2).collect::<Vec<_>>()),
+        Some("lint-english") => lint_english::run(&sh, &workspace_root()),
         Some("lint-tests") => lint_tests::run(&workspace_root()),
         Some("install") => install(&sh, &env::args().skip(2).collect::<Vec<_>>()),
         Some("run") => run(&sh, &env::args().skip(2).collect::<Vec<_>>()),
@@ -99,6 +105,7 @@ fn ci(sh: &Shell) -> anyhow::Result<()> {
         "cargo clippy --workspace --all-targets -- --deny warnings"
     )
     .run()?;
+    lint_english::run(sh, &workspace_root())?;
     lint_tests::run(&workspace_root())?;
     let node = cmd!(sh, "node --version")
         .read()

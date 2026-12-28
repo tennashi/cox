@@ -94,7 +94,6 @@ pub use self::recovery::By;
 pub(crate) use self::recovery::Deadline;
 pub use self::table::Kind;
 pub(crate) use self::table::{MutationSaid, id_wrong, path_wrong};
-use crate::contracts::japanese::Phrase;
 use crate::contracts::named::{Kept, Project, stamp, stats, tagged};
 use crate::contracts::pattern::Pattern;
 use crate::contracts::refs::{Atlas, Link};
@@ -340,7 +339,7 @@ module place_order_now { import place_order(DEDUP = true).* }
 - A pair may say its `role`, what the page calls its operations in place of create, update or remove, and the `object` they are of first, when that is not the first of them in the file. `object`, here, in `outside` and in `contrasts`, is the name of an object as above.
 - `links`: what in the model is what in the code, one by one: what it `says`, the texts of the model as `quint`, and the texts of the code as `code`. Write no line number: Cox finds where each text is now, and follows it as the files change. Copy each text from its file as it is there.
 - A text of `quint` is to be in the model's files once: a string, as `"intent: int"`, or `{"in", "has"}`, where `has` is to be once in the lines of `in`. `in` is the name of a definition, of any kind that `symbols` may name but a variant or a field, or else of a module. When a text is there more than once, name the definition it is in, or say more of its line.
-- `quint` may be left out, or `[]`: write it so when the model has nothing that the code of the link stands for, as for a link of the `role` `unguarded`, which the page marks 「判定なし」. Name no other line of the model in its place.
+- `quint` may be left out, or `[]`: write it so when the model has nothing that the code of the link stands for, as for a link of the `role` `unguarded`, which the page marks “No check”. Name no other line of the model in its place.
 - A text of `code` is `{"code": "<file>", "has": "<text>"}`: the file, written as every path of the contract is, and a text that is in it once, and not as a part of a longer name. `until` beside `has` says how the line begins that ends what `has` begins, without the spaces before it: Cox shows the lines from `has` to the first such line, which is to be at most 40 lines below. `"comment": true` says that the text is a comment, which no run follows.
 - Only when a text is in its file more than once and more of its line does not tell it apart, say the lines to look in first, beside `has`: `{"code": "src/orders/rules.ts:22-26", "has": "return null"}`. Cox still finds the text when it moves out of those lines, if it is then in the file once. Lines with no `has` are those lines whatever they come to say: write none.
 - Each file of `code`, in a link, in `stores` and in `outside`, is to be under one of `paths`, of the contract or of an invariant: only so does a change of it make the evidence stale. A check does not refuse a file that is not, and the page tells it as what needs attention, to be added to `paths`. A file of another repository than the one the contract is measured in cannot be in `paths`: the text it is named by is what is watched of it.
@@ -603,16 +602,14 @@ fn glance(project: &Project, named: &File) -> Glance {
     };
     let (found, _) = crate::contracts::trace::found_of(project, &named.home);
     let evidence = evidence_of(named, &table).joined(&table, found);
-    let measured = Measured::Nowhere {
-        why: Phrase::default(),
-    };
+    let measured = Measured::Nowhere { why: String::new() };
     let contract = drawn::finish(&Drawing {
         title: table.title.as_deref().unwrap_or(&named.home.stem),
         table: &table,
         evidence: &evidence,
         measured: &measured,
         watch: &Watch::default(),
-        facts: &Facts::untold(Phrase::as_said("a list tells no freshness")),
+        facts: &Facts::untold("a list tells no freshness".to_owned()),
         atlas: &Atlas::bare(&named.home.within),
         root: &project.root,
         trace: &|name| Link {
@@ -1120,7 +1117,7 @@ fn model_of(
     let own = table.model.clone().map(|said| ModelDeclared {
         said,
         library: Vec::new(),
-        told: notes.iter().map(Phrase::as_said).collect(),
+        told: notes.to_vec(),
     });
     own.or_else(|| pattern.map(Pattern::modelled))
 }

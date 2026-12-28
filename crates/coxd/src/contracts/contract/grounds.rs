@@ -9,7 +9,6 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use super::fresh::{Measured, Watch};
-use crate::contracts::japanese::Phrase;
 use crate::contracts::pattern::Ground;
 use crate::project::repositories::MOST_OF_A_FILE;
 
@@ -38,11 +37,8 @@ pub struct Excerpt {
     pub href: Option<String>,
     pub lines: Vec<Line>,
     /// Why the lines do not say what the contract rests on them.
-    #[serde(
-        skip_serializing_if = "Option::is_none",
-        serialize_with = "Phrase::any_for_the_page"
-    )]
-    pub problem: Option<Phrase>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -72,7 +68,7 @@ impl Line {
 /// The lines of an excerpt that are shown, and what stands for the others:
 /// from a little above the first marked one when that is further down.
 fn bounded(mut lines: Vec<Line>) -> Vec<Line> {
-    let more = |n: usize, whole: &str| Line::left_out(format!("… {whole} {n} 行"));
+    let more = |n: usize, whole: &str| Line::left_out(format!("… {n} {whole}"));
     if lines.len() > MOST_LINES {
         let marked = lines.iter().position(|line| line.mark).unwrap_or(0);
         let from = if marked < MOST_LINES {
@@ -83,10 +79,10 @@ fn bounded(mut lines: Vec<Line>) -> Vec<Line> {
         let after = lines.split_off(from + MOST_LINES).len();
         lines.drain(..from);
         if from > 0 {
-            lines.insert(0, more(from, "前に"));
+            lines.insert(0, more(from, "lines before"));
         }
         if after > 0 {
-            lines.push(more(after, "残り"));
+            lines.push(more(after, "more lines"));
         }
     }
     for line in &mut lines {
@@ -286,14 +282,12 @@ fn excerpt(ground: &Ground, places: Places<'_>) -> Excerpt {
     let marked = has.as_ref().map(|has| marked(found, has));
     if to > all.len() {
         let (count, s) = (all.len(), if all.len() == 1 { "" } else { "s" });
-        excerpt.problem = Some(Phrase::new(
-            format!("{file} has {count} line{s}, and the contract rests on {shown}"),
-            format!("{file} は {count} 行しかなく、契約が指す {shown} 行目がない"),
+        excerpt.problem = Some(format!(
+            "{file} has {count} line{s}, and the contract rests on {shown}"
         ));
     } else if let (Some(has), Some(None)) = (has, &marked) {
-        excerpt.problem = Some(Phrase::new(
-            format!("`{has}` is not in {file}:{shown}: the lines it rests on changed"),
-            format!("{file}:{shown} に `{has}` がない。契約が指す行が変更されている"),
+        excerpt.problem = Some(format!(
+            "`{has}` is not in {file}:{shown}: the lines it rests on changed"
         ));
     }
     let marked = marked.flatten().unwrap_or(0..0);
@@ -332,25 +326,15 @@ pub(super) enum Unread {
 
 impl Unread {
     /// Why `file` is not read, in a sentence.
-    pub fn says(&self, file: &str) -> Phrase {
-        let (en, ja) = match self {
-            Self::Missing => ("is not there".to_owned(), "がない".to_owned()),
-            Self::Outside => (
-                "leads out of the project, so it is not read".to_owned(),
-                "はプロジェクトの外を指すため読み込まない".to_owned(),
-            ),
-            Self::NoFile => ("is no file".to_owned(), "はファイルではない".to_owned()),
-            Self::TooLong => (
-                "is too long to read".to_owned(),
-                "は大きすぎて読み込めない".to_owned(),
-            ),
-            Self::NoText => ("is no text".to_owned(), "はテキストではない".to_owned()),
-            Self::Failed(error) => (
-                format!("does not read: {error}"),
-                format!("を読み込めない: {error}"),
-            ),
-        };
-        Phrase::new(format!("{file} {en}"), format!("{file} {ja}"))
+    pub fn says(&self, file: &str) -> String {
+        match self {
+            Self::Missing => format!("{file} is not there"),
+            Self::Outside => format!("{file} leads out of the project, so it is not read"),
+            Self::NoFile => format!("{file} is no file"),
+            Self::TooLong => format!("{file} is too long to read"),
+            Self::NoText => format!("{file} is no text"),
+            Self::Failed(error) => format!("{file} does not read: {error}"),
+        }
     }
 }
 

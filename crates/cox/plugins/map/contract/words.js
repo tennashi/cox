@@ -1,36 +1,36 @@
 // What coxd's words of a contract are called on the page, each with the
 // glyph and the tone it has: never a color alone.
 
-const UNKNOWN = { tone: "none", glyph: "○", word: "未確認" };
+const UNKNOWN = { tone: "none", glyph: "○", word: "Not verified" };
 
 const STATUS = {
-  broken: { tone: "bad", glyph: "✕", word: "違反" },
-  mismatch: { tone: "part", glyph: "△", word: "モデルと不一致" },
-  stale: { tone: "part", glyph: "↻", word: "再実行が必要" },
-  partial: { tone: "part", glyph: "○", word: "一部未実行" },
-  not_verified: { tone: "none", glyph: "○", word: "未実行" },
-  verified: { tone: "ok", glyph: "✓", word: "成立" },
+  broken: { tone: "bad", glyph: "✕", word: "Broken" },
+  mismatch: { tone: "part", glyph: "△", word: "Differs from the model" },
+  stale: { tone: "part", glyph: "↻", word: "Run again" },
+  partial: { tone: "part", glyph: "○", word: "Partly run" },
+  not_verified: { tone: "none", glyph: "○", word: "Not run" },
+  verified: { tone: "ok", glyph: "✓", word: "Holds" },
 };
 export const statusOf = (status) => STATUS[status] ?? UNKNOWN;
 
 // How what a pair or a setting says is watched.
 const WATCH = {
-  watched: { tone: "ok", word: "監視中" },
-  by_text: { tone: "quiet", word: "文字列監視" },
-  unconfirmed: { tone: "part", word: "実機未確認" },
-  substituted: { tone: "quiet", word: "代用" },
-  not_watched: { tone: "part", word: "監視対象外" },
-  outside: { tone: "part", word: "監視対象外" },
+  watched: { tone: "ok", word: "Watched" },
+  by_text: { tone: "quiet", word: "Watched by text" },
+  unconfirmed: { tone: "part", word: "Not confirmed on the real thing" },
+  substituted: { tone: "quiet", word: "Substituted" },
+  not_watched: { tone: "part", word: "Not watched" },
+  outside: { tone: "part", word: "Not watched" },
 };
-export const watchOf = (state) => WATCH[state] ?? { tone: "part", word: "未確認" };
+export const watchOf = (state) => WATCH[state] ?? { tone: "part", word: "Not verified" };
 
 const FOUND = {
-  breaks: { tone: "bad", glyph: "✕", word: "違反" },
-  holds: { tone: "ok", glyph: "✓", word: "違反なし" },
-  unreached: { tone: "part", glyph: "△", word: "未到達" },
-  unsought: { tone: "none", glyph: "○", word: "到達確認が未実行" },
-  stale: { tone: "part", glyph: "↻", word: "再実行が必要" },
-  not_run: { tone: "none", glyph: "○", word: "未実行" },
+  breaks: { tone: "bad", glyph: "✕", word: "Broken" },
+  holds: { tone: "ok", glyph: "✓", word: "Not broken" },
+  unreached: { tone: "part", glyph: "△", word: "Not reached" },
+  unsought: { tone: "none", glyph: "○", word: "Reach check not run" },
+  stale: { tone: "part", glyph: "↻", word: "Run again" },
+  not_run: { tone: "none", glyph: "○", word: "Not run" },
 };
 /// How what the model found of a property stands. One that holds where
 /// no run came to a state it speaks of is `unreached`, as it may hold of
@@ -43,18 +43,20 @@ export function standOf(found) {
 }
 export const foundOf = (found) => FOUND[standOf(found)];
 
-const ENDED = { violation: "違反・一本道", stuttering: "違反・停止", loop: "違反・ループ" };
-/// What a run that breaks a property is called by how it ends, as
-/// `endingOf` tells it; nothing of one that is not told to end.
-export const endedOf = (ending) => ENDED[ending?.kind] ?? null;
+const ENDING = { violation: "single path", stuttering: "stops", loop: "loops" };
+/// How a run that breaks a property ends, as `endingOf` tells it;
+/// nothing of one that is not told to end.
+export const endingAs = (ending) => ENDING[ending?.kind] ?? null;
+/// What such a run is called by how it ends.
+export const endedOf = (ending) => (endingAs(ending) ? `Broken: ${endingAs(ending)}` : null);
 
-/// How many states TLC came to, as `5,403 状態`; nothing of what the
+/// How many states TLC came to, as `5,403 states`; nothing of what the
 /// simulator found, which counts none.
-export const statesOf = (found) => (found?.checker === "tlc" && Number.isFinite(found.distinct_states) ? `${found.distinct_states.toLocaleString("ja-JP")} 状態` : null);
+export const statesOf = (found) => (found?.checker === "tlc" && Number.isFinite(found.distinct_states) ? `${found.distinct_states.toLocaleString("en-US")} states` : null);
 
 const KINDS = [
-  ["safety", "安全性 — どの時点でも悪い状態にならない（always）"],
-  ["liveness", "活性 — いつか着地する（eventually）"],
+  ["safety", "Safety — never in a bad state (always)"],
+  ["liveness", "Liveness — lands in the end (eventually)"],
 ];
 /// `properties` under what kind each is of, one that says none being of
 /// safety: with both kinds, each under its heading, and with one alone,
@@ -66,51 +68,54 @@ export function groupedOf(properties) {
 }
 
 const REACHED = {
-  reached: { glyph: "✓", word: "に到達する" },
-  unreached: { glyph: "△", word: "に未到達" },
-  not_run: { glyph: "○", word: "の到達確認が未実行" },
+  reached: { glyph: "✓", word: "reached" },
+  unreached: { glyph: "△", word: "not reached" },
+  not_run: { glyph: "○", word: "reach check not run" },
 };
 /// Whether a run came to a state a property speaks of.
 export const reachedAs = (is) => REACHED[is] ?? REACHED.not_run;
 
 const SWITCHED = {
-  guards: { tone: "ok", glyph: "✓", word: "守っている" },
-  idle: { tone: "part", glyph: "△", word: "外しても破れない" },
-  undecided: { tone: "none", glyph: "○", word: "判定不能" },
-  not_run: { tone: "none", glyph: "○", word: "未実行" },
+  guards: { tone: "ok", glyph: "✓", word: "Guards" },
+  idle: { tone: "part", glyph: "△", word: "Holds with it off too" },
+  undecided: { tone: "none", glyph: "○", word: "Undecided" },
+  not_run: { tone: "none", glyph: "○", word: "Not run" },
 };
 /// What turning a switch of the model off alone came to.
 export const switchedOf = (is) => SWITCHED[is] ?? SWITCHED.not_run;
 
 const CAUGHT = {
-  killed: { tone: "ok", glyph: "✓", word: "検知" },
-  survived: { tone: "bad", glyph: "✕", word: "未検知" },
-  not_run: { tone: "none", glyph: "○", word: "未実施" },
+  killed: { tone: "ok", glyph: "✓", word: "Caught" },
+  survived: { tone: "bad", glyph: "✕", word: "Missed" },
+  not_run: { tone: "none", glyph: "○", word: "Not tried" },
 };
 export const caughtOf = (result) => CAUGHT[result] ?? CAUGHT.not_run;
 
-export const ORIGIN = { domain: "ドメインモデル", library: "ライブラリモデル" };
+export const ORIGIN = { domain: "Domain model", library: "Library model" };
 
 // How a link of the model and the code stands.
 const LINKED = {
-  ok: { tone: "ok", glyph: "✓", word: "一致" },
-  part: { tone: "part", glyph: "△", word: "差" },
-  bad: { tone: "bad", glyph: "✕", word: "ギャップ" },
+  ok: { tone: "ok", glyph: "✓", word: "Same" },
+  part: { tone: "part", glyph: "△", word: "Differs" },
+  bad: { tone: "bad", glyph: "✕", word: "Gap" },
 };
 export const linkedOf = (stand) => LINKED[stand] ?? LINKED.part;
 
 // What a name in an expression of the model is.
 const NAMED = {
-  var: "束縛変数",
-  field: "フィールド",
-  def: "補助関数",
-  val: "値",
-  const: "定数",
-  state: "状態変数",
-  action: "操作",
-  type: "型",
-  variant: "列挙値",
+  var: "Bound variable",
+  field: "Field",
+  def: "Helper",
+  val: "Value",
+  const: "Constant",
+  state: "State variable",
+  action: "Operation",
+  type: "Type",
+  variant: "Variant",
 };
 export const namedOf = (kind) => NAMED[kind] ?? kind;
 
-export const CLAUSE = { pre: "前提", post: "結果" };
+export const CLAUSE = { pre: "Requires", post: "Ensures" };
+
+/// `n` of what is called `one`, as `1 step` or `3 steps`.
+export const counted = (n, one) => `${n} ${n === 1 ? one : `${one}s`}`;

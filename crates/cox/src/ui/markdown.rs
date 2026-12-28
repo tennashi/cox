@@ -714,8 +714,10 @@ mod tests {
     #[test]
     fn keeps_line_breaks_as_written() {
         assert_eq!(
-            parse("一行目\n二行目"),
-            [block(Kind::Paragraph(plain("一行目\n二行目")))]
+            parse("\u{4e00}\u{884c}\u{76ee}\n\u{4e8c}\u{884c}\u{76ee}"),
+            [block(Kind::Paragraph(plain(
+                "\u{4e00}\u{884c}\u{76ee}\n\u{4e8c}\u{884c}\u{76ee}"
+            )))]
         );
     }
 
@@ -831,7 +833,7 @@ mod tests {
     #[test]
     fn links_paths_of_files_in_text_and_code() {
         let text = Text::plain(
-            "see crates/cox/src/stage.rs:52を, main.rs:3-9, src/a.rs. \
+            "see crates/cox/src/stage.rs:52\u{3092}, main.rs:3-9, src/a.rs. \
              not main.rs, e.g. v0.2.2 std::fs and/or https://x.test/a.rs",
         );
 
@@ -875,9 +877,9 @@ mod tests {
 
     #[test]
     fn an_address_ends_where_japanese_starts() {
-        let text = "https://github.com/tennashi/cox/pull/26を見て";
+        let text = "https://github.com/tennashi/cox/pull/26\u{3092}\u{898b}\u{3066}";
 
-        let end = text.find('を').expect("the text has を");
+        let end = text.find('\u{3092}').expect("the text has \u{3092}");
 
         assert_eq!(addresses(text), [Range { start: 0, end }]);
         assert_eq!(

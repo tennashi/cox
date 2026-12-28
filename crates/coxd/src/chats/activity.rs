@@ -2852,9 +2852,13 @@ mod tests {
             id: None,
         };
         let plan = [
-            step("--shout フラグを追加しテストを書く"),
-            step("README を更新する"),
-            step("GitHub Actions のワークフローを追加"),
+            step(
+                "--shout \u{30d5}\u{30e9}\u{30b0}\u{3092}\u{8ffd}\u{52a0}\u{3057}\u{30c6}\u{30b9}\u{30c8}\u{3092}\u{66f8}\u{304f}",
+            ),
+            step("README \u{3092}\u{66f4}\u{65b0}\u{3059}\u{308b}"),
+            step(
+                "GitHub Actions \u{306e}\u{30ef}\u{30fc}\u{30af}\u{30d5}\u{30ed}\u{30fc}\u{3092}\u{8ffd}\u{52a0}",
+            ),
         ];
         let root = Path::new("/p");
         let named = |name: &str| {
@@ -2863,10 +2867,10 @@ mod tests {
             named
         };
         let chats = [
-            named("README の更新"),
-            named("CI ワークフロー追加"),
+            named("README \u{306e}\u{66f4}\u{65b0}"),
+            named("CI \u{30ef}\u{30fc}\u{30af}\u{30d5}\u{30ed}\u{30fc}\u{8ffd}\u{52a0}"),
             named("Shout flag"),
-            named("全体のレビュー"),
+            named("\u{5168}\u{4f53}\u{306e}\u{30ec}\u{30d3}\u{30e5}\u{30fc}"),
         ];
         let chats: Vec<&Chat> = chats.iter().collect();
         assert_eq!(

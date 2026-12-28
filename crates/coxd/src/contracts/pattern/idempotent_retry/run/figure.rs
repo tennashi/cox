@@ -1,8 +1,7 @@
 //! A run as a figure: what each side did in turn, why the server did it
 //! by the contract's rules, what the rules would have had it do where the
 //! code parts from them, and what each side is left with. The pages of a
-//! contract and of a trace draw the same one and word nothing of it. It
-//! is told in Japanese.
+//! contract and of a trace draw the same one and word nothing of it.
 //!
 //! Under a property, a count is wrong when that property does not let it
 //! be. With none, as for a trace, it is when it is not what the intents
@@ -14,10 +13,38 @@ use serde::Serialize;
 
 use super::super::declared::{Identifies, Keeps, Property, Var, When};
 use super::super::rule::Because;
-use super::super::words::Words;
+use super::super::words::{Words, listed};
 use super::{Counts, Cut, How, Is, Run, Second};
 use crate::contracts::contract::millis;
-use crate::contracts::japanese::{length, named};
+
+/// A time of a run in milliseconds, to the millisecond up to a minute: `3 ms`,
+/// `10.003 s` or `1 min 15 s`.
+fn length(millis: f64) -> String {
+    let millis = millis.max(0.0);
+    if millis < 1000.0 {
+        return format!("{} ms", (millis * 1000.0).round() / 1000.0);
+    }
+    if millis < 60_000.0 {
+        return format!("{} s", millis.round() / 1000.0);
+    }
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "not negative, and whole seconds of a run fit"
+    )]
+    let seconds = (millis / 1000.0).round() as u64;
+    let parts = [
+        (seconds / 86_400, "d"),
+        (seconds / 3600 % 24, "h"),
+        (seconds / 60 % 60, "min"),
+        (seconds % 60, "s"),
+    ];
+    let parts = parts.into_iter().filter(|(count, _)| *count > 0);
+    let parts: Vec<String> = parts
+        .map(|(count, unit)| format!("{count} {unit}"))
+        .collect();
+    parts.join(" ")
+}
 
 /// Words, and the switches of the contract that they rest on.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
@@ -172,7 +199,7 @@ impl Drawing<'_> {
             let event = &events[index];
             if let Some(waited) = self.waited(first) {
                 rows.push(Row::Gap {
-                    says: format!("{waited}経過"),
+                    says: format!("{waited} later"),
                 });
             }
             if let Is::Sent { intent: of, .. } = event.is
@@ -251,16 +278,16 @@ impl Drawing<'_> {
     fn intent(&mut self, of: u32) -> Part {
         if self.run.intents().first() == Some(&of) {
             return Part::plain(match self.run.met.second {
-                Some(Second::Elsewhere) => "1 台目の端末",
-                _ => "最初の送信",
+                Some(Second::Elsewhere) => "First terminal",
+                _ => "First send",
             });
         }
         match self.run.met.second {
-            Some(Second::Again) => self.part("意図したもう 1 回", &[Var::NewIntentSameBody]),
+            Some(Second::Again) => self.part("Once more on purpose", &[Var::NewIntentSameBody]),
             Some(Second::Elsewhere) => {
-                self.part("2 台目の端末から同じ内容", &[Var::SameBodyElsewhere])
+                self.part("The same from a second terminal", &[Var::SameBodyElsewhere])
             }
-            Some(Second::Other) | None => Part::plain("別の送信"),
+            Some(Second::Other) | None => Part::plain("Another send"),
         }
     }
 
@@ -271,7 +298,7 @@ impl Drawing<'_> {
         let server = self.words.server;
         Some(match &run.events[index].is {
             Is::Sent { n, .. } => {
-                let timeout = timed_out.then(|| self.part("タイムアウト。", &[Var::Timeout]));
+                let timeout = timed_out.then(|| self.part("Times out.", &[Var::Timeout]));
                 let sends = self.sending(*n);
                 Card {
                     says: timeout.into_iter().chain([sends]).collect(),
@@ -281,22 +308,24 @@ impl Drawing<'_> {
             Is::RequestLost { n } => {
                 let copied = !run.send(*n).doubled.is_empty();
                 let (what, result) = if copied {
-                    ("複製の片方を喪失", None)
+                    ("One of the two copies is lost", None)
                 } else {
                     (
-                        "リクエスト喪失",
-                        Some(format!("{}には届かず、実行も記録もなし", named(server))),
+                        "Request lost",
+                        Some(format!(
+                            "Never reaches {server}: no work is done, and nothing is kept"
+                        )),
                     )
                 };
                 Card {
                     says: vec![Part::plain(what)],
-                    label: result.as_ref().map(|_| "結果".to_owned()),
+                    label: result.as_ref().map(|_| "Result".to_owned()),
                     why: result.into_iter().map(Part::plain).collect(),
                     ..Card::default()
                 }
             }
             Is::RequestDoubled { .. } => Card {
-                says: vec![Part::plain("ネットワークがリクエストを複製")],
+                says: vec![Part::plain("The network duplicates the request")],
                 ..Card::default()
             },
             Is::Handled { how, counts, .. } => {
@@ -319,15 +348,18 @@ impl Drawing<'_> {
             Is::Stopped { counts, .. } => {
                 let counts = self.counted(counts, index);
                 Card {
-                    says: vec![Part::plain("書き込みの途中で停止")],
-                    label: Some("結果".to_owned()),
-                    why: vec![self.part("残りの書き込みも応答も保存されない", &[Var::SameTx])],
+                    says: vec![Part::plain("Stops between its writes")],
+                    label: Some("Result".to_owned()),
+                    why: vec![self.part(
+                        "The remaining writes and the answer are not saved",
+                        &[Var::SameTx],
+                    )],
                     over: counts.iter().any(|count| count.over),
                     counts,
                 }
             }
             Is::AnswerLost { how, .. } => Card {
-                says: vec![Part::plain("応答喪失")],
+                says: vec![Part::plain("Answer lost")],
                 label: Some(server.to_owned()),
                 why: vec![self.losing(*how)],
                 ..Card::default()
@@ -341,22 +373,22 @@ impl Drawing<'_> {
                 );
                 Card {
                     says: vec![Part::plain(match another {
-                        Some(intent) => format!("intent #{intent} の応答を受け取る"),
-                        None => "応答を受け取る".to_owned(),
+                        Some(intent) => format!("Reads the answer of intent #{intent}"),
+                        None => "Reads the answer".to_owned(),
                     })],
                     over: another.is_some() && wrong,
                     ..Card::default()
                 }
             }
             Is::GaveUp { .. } => Card {
-                says: vec![self.part("応答がないままタイムアウト", &[Var::Timeout])],
+                says: vec![self.part("Times out with no answer", &[Var::Timeout])],
                 ..Card::default()
             },
             Is::Counted { counts } if *counts == self.counts => return None,
             Is::Counted { counts } => {
                 let counts = self.counted(counts, index);
                 Card {
-                    says: vec![Part::plain("最後に件数を計測")],
+                    says: vec![Part::plain("Counted at the end")],
                     over: counts.iter().any(|count| count.over),
                     counts,
                     ..Card::default()
@@ -369,12 +401,16 @@ impl Drawing<'_> {
     fn losing(&mut self, how: Cut) -> Part {
         let marks = self.run.declared.world.server.when.is == When::UndeliveredOnly;
         match (how, marks) {
-            (Cut::Closed, true) => self.part("切断を検知 → 応答を未配達として保持", &[Var::When]),
-            (Cut::Closed, false) => Part::plain("切断を検知"),
-            (Cut::Silent, true) => {
-                self.part("切断を検知できず → 応答を配達済みと記録", &[Var::When])
-            }
-            (Cut::Silent, false) => Part::plain("切断を検知できず"),
+            (Cut::Closed, true) => self.part(
+                "Sees the disconnect → keeps the answer as not delivered",
+                &[Var::When],
+            ),
+            (Cut::Closed, false) => Part::plain("Sees the disconnect"),
+            (Cut::Silent, true) => self.part(
+                "Does not see the disconnect → records the answer as delivered",
+                &[Var::When],
+            ),
+            (Cut::Silent, false) => Part::plain("Does not see the disconnect"),
         }
     }
 
@@ -389,30 +425,34 @@ impl Drawing<'_> {
         let resends = of_it.clone().count();
         let Some(last) = of_it.next_back() else {
             let sends = match run.met.second {
-                _ if before.is_empty() && keyed => "キーを付けてリクエストを送信",
-                _ if before.is_empty() => return Part::plain("リクエストを送信"),
-                Some(Second::Again) if keyed => "同じ本文のリクエストを、別のキーで新しく送信",
-                Some(Second::Again) => "同じ本文のリクエストを新しく送信",
-                Some(Second::Elsewhere) if keyed => "別の端末が、同じ本文を別のキーで送信",
-                Some(Second::Elsewhere) => "別の端末が、同じ本文のリクエストを送信",
-                Some(Second::Other) | None => return Part::plain("新しいリクエストを送信"),
+                _ if before.is_empty() && keyed => "Sends the request with a key",
+                _ if before.is_empty() => return Part::plain("Sends the request"),
+                Some(Second::Again) if keyed => {
+                    "Sends a new request with the same body and another key"
+                }
+                Some(Second::Again) => "Sends a new request with the same body",
+                Some(Second::Elsewhere) if keyed => {
+                    "Another terminal sends the same body with another key"
+                }
+                Some(Second::Elsewhere) => "Another terminal sends a request with the same body",
+                Some(Second::Other) | None => return Part::plain("Sends a new request"),
             };
             return self.part(sends, &[Var::IdentifiesIntent]);
         };
         if last.answered.is_some_and(|read| read < send.at) {
-            return Part::plain("応答を受け取った後に再送");
+            return Part::plain("Resends after reading the answer");
         }
         if last.gave_up.is_none_or(|gave_up| gave_up > send.at) {
-            return Part::plain("タイムアウトを待たずに再送");
+            return Part::plain("Resends without waiting for the timeout");
         }
-        let same = if keyed { "キー" } else { "本文" };
+        let same = if keyed { "key" } else { "body" };
         let by_itself = u32::try_from(resends).is_ok_and(|n| n <= world.client.auto_retry.is);
         let (by, var) = if by_itself {
-            ("自動", Var::AutoRetry)
+            ("by itself", Var::AutoRetry)
         } else {
-            ("手動", Var::RetryOnError)
+            ("by hand", Var::RetryOnError)
         };
-        self.part(format!("同じ{same}で{by}再送"), &[var])
+        self.part(format!("Resends {by} with the same {same}"), &[var])
     }
 
     /// What the server does with the request it handles at `index`.
@@ -422,10 +462,10 @@ impl Drawing<'_> {
         let send = run.send(n);
         let mut says = Vec::new();
         if send.gave_up.is_some_and(|gave_up| gave_up < index) {
-            let client = named(self.words.client);
-            says.push(Part::plain(format!("{client}のタイムアウト後に到着。")));
+            let client = self.words.client;
+            says.push(Part::plain(format!("Arrives after {client} timed out. ")));
         } else if send.handled.first() != Some(&index) {
-            says.push(Part::plain("複製を受信。"));
+            says.push(Part::plain("The duplicate arrives. "));
         }
         says.push(Part::plain(self.does(index, how)));
         let together = matches!(
@@ -433,7 +473,7 @@ impl Drawing<'_> {
             Some(Keeps::Matches { .. })
         ) && run.declared.world.server.same_tx.is;
         if how == How::Ran && together {
-            says.push(self.part("。書き込みはすべて 1 つのトランザクション", &[Var::SameTx]));
+            says.push(self.part(", all writes in one transaction", &[Var::SameTx]));
         }
         says
     }
@@ -445,14 +485,14 @@ impl Drawing<'_> {
         match how {
             How::Kept => match self.kept_for_another(index) {
                 Some(intent) => {
-                    format!("実行せず、intent #{intent} の応答を返す")
+                    format!("Does no work, and gives the answer of intent #{intent}")
                 }
-                None => "実行せず、保持した応答を返す".to_owned(),
+                None => "Does no work, and gives the answer it kept".to_owned(),
             },
             How::Ran if self.ran_for(self.intent_at(index), index).is_some() => {
-                format!("`{operation}` をもう一度実行")
+                format!("Runs `{operation}` again")
             }
-            How::Ran => format!("`{operation}` を実行"),
+            How::Ran => format!("Runs `{operation}`"),
         }
     }
 
@@ -549,11 +589,11 @@ impl Drawing<'_> {
         let told = effects.zip(counts.iter().zip(due));
         told.map(|((place, effect), (count, due))| {
             let wrong = self.wrong(place, counts, due);
-            let of = effect.counted(*count).ja;
+            let of = effect.counted(*count);
             Count {
                 // More than one intent is to make speaks for itself.
                 text: match wrong {
-                    Some(due) if *count < due => format!("{of}（期待 {due} 件）"),
+                    Some(due) if *count < due => format!("{of} (expected {due})"),
                     _ => of,
                 },
                 over: wrong.is_some(),
@@ -593,16 +633,16 @@ impl Drawing<'_> {
         let read = intents.iter().filter(answered).count();
         let gave_up = run.sends.last().is_some_and(|send| send.gave_up.is_some());
         let sees = match (intents.len(), read) {
-            (1, 1) => "応答あり → 1 回だけ実行されたと認識".to_owned(),
-            (1, _) if gave_up => "応答なし → 実行されたかどうか不明".to_owned(),
-            (1, _) => "応答待ち".to_owned(),
-            (all, read) => format!("intent {all} 件中 {read} 件に応答あり"),
+            (1, 1) => "Answered → takes the work as done once".to_owned(),
+            (1, _) if gave_up => "No answer → cannot tell whether the work was done".to_owned(),
+            (1, _) => "Waiting for an answer".to_owned(),
+            (all, read) => format!("{read} of {all} intents answered"),
         };
         let (_, due) = self.due(run.events.len());
         let made = run.made();
         let effects = run.declared.effects().iter();
         let holds: Vec<String> = (effects.zip(&made))
-            .map(|(effect, count)| effect.counted(*count).ja)
+            .map(|(effect, count)| effect.counted(*count))
             .collect();
         let wrong = (0..made.len()).find_map(|place| {
             let due = self.wrong(place, &made, due[place])?;
@@ -614,26 +654,40 @@ impl Drawing<'_> {
         );
         let note = wrong.map(|(count, due)| {
             if matches {
-                "（不一致）".to_owned()
+                "(do not match)".to_owned()
             } else if count > due {
-                format!("（{} 件多い）", count - due)
+                format!("({} too many)", count - due)
             } else {
-                format!("（{} 件不足）", due - count)
+                format!("({} missing)", due - count)
             }
         });
         vec![
             Ended {
-                who: format!("{}の認識", named(client)),
+                who: format!("What {client} takes it for"),
                 says: sees,
                 over: false,
                 note: None,
             },
             Ended {
-                who: format!("{}に残った件数", named(server)),
-                says: holds.join("・"),
+                who: format!("What {server} is left with"),
+                says: listed(holds),
                 over: wrong.is_some(),
                 note,
             },
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_length_of_time_is_told_to_the_millisecond_up_to_a_minute() {
+        let all = [3.0, 1000.0, 10_003.0, 75_000.0, 86_400_000.0, 90_061_000.0].map(length);
+        assert_eq!(
+            all.join(", "),
+            "3 ms, 1 s, 10.003 s, 1 min 15 s, 1 d, 1 d 1 h 1 min 1 s"
+        );
     }
 }

@@ -14,7 +14,7 @@ const ON_PAPER = term("binding", "orderSlipsOnPaper", "val orderSlipsOnPaper", "
 const PRESSED = term("binding", "pressed", "def pressed(k: Kind): int", "wishesOf(k).size()", "verify.qnt", 40);
 const WISHES = term("binding", "wishesOf", "def wishesOf(k: Kind): Set[int]", "wishes.filter(w => w.kind == k)", "verify.qnt", 36);
 const PRINTED = term("binding", "PrinterDevice::printedCount", "def printedCount(j: int): int", "papers.get(j)", "printer_device.qnt", 8);
-const OES = term("fairness", "oesProgress", "action oesProgress", "any { oesOpenVisit }", "verify.qnt", 200, { says: "OES が進み続ける" });
+const OES = term("fairness", "oesProgress", "action oesProgress", "any { oesOpenVisit }", "verify.qnt", 200, { says: "OES keeps going" });
 const HANDY = term("fairness", "handyProgress", "action handyProgress", "any { handyPress }", "verify.qnt", 210);
 
 const NO_EXTRA = {

@@ -622,13 +622,13 @@ mod tests {
 
     #[test]
     fn backspace_and_delete_take_out_a_character_or_the_selection() {
-        let mut draft = draft("aé𝄞b");
+        let mut draft = draft("a\u{e9}𝄞b");
         draft.move_left();
         draft.delete_backward();
-        assert_eq!(draft.text(), "aéb");
+        assert_eq!(draft.text(), "a\u{e9}b");
         draft.move_to(0);
         draft.delete_forward();
-        assert_eq!(draft.text(), "éb");
+        assert_eq!(draft.text(), "\u{e9}b");
         draft.select_all();
         draft.delete_backward();
         assert_eq!(draft.text(), "");
@@ -831,12 +831,12 @@ mod tests {
         assert!(draft.is_composing());
         // The next piece replaces what is composed, not the selection.
         draft.move_to(0);
-        draft.compose(None, "か", None);
-        assert_eq!(draft.text(), "aか");
+        draft.compose(None, "\u{304b}", None);
+        assert_eq!(draft.text(), "a\u{304b}");
         assert_eq!(draft.marked(), Some(&(1..4)));
         assert_eq!(draft.cursor(), 4);
-        draft.commit(None, "漢");
-        assert_eq!(draft.text(), "a漢");
+        draft.commit(None, "\u{6f22}");
+        assert_eq!(draft.text(), "a\u{6f22}");
         assert!(!draft.is_composing());
         assert_eq!(draft.cursor(), 4);
     }
@@ -1039,9 +1039,9 @@ mod tests {
     fn a_composition_is_undone_whole() {
         let mut draft = draft("x");
         draft.compose(None, "k", None);
-        draft.compose(None, "か", None);
-        draft.commit(None, "火");
-        assert_eq!(draft.text(), "x火");
+        draft.compose(None, "\u{304b}", None);
+        draft.commit(None, "\u{706b}");
+        assert_eq!(draft.text(), "x\u{706b}");
         assert!(draft.undo());
         assert_eq!(draft.text(), "x");
     }

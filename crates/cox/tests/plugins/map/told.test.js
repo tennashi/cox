@@ -55,7 +55,7 @@ const MODEL = {
     { quint: [{ text: "printed" }], by: "print.test" },
   ],
 };
-const told = (model, more = {}) => read({ name: "print", file: "print", contract: { title: "印刷", model: structuredClone(model), ...more } });
+const told = (model, more = {}) => read({ name: "print", file: "print", contract: { title: "Printing", model: structuredClone(model), ...more } });
 const X = told(MODEL);
 const part = (id) => partsOf(X.model).find((one) => one.id === id);
 const card = (id, name) => cardsOf(X.model, part(id)).find((one) => one.var === name);
@@ -164,7 +164,7 @@ test("a type held in a field of another is told at the cards of that one, and an
 });
 
 test("a way in that only the code has is left to the first card that holds the object", () => {
-  const x = told({ ...MODEL, outside: [{ id: "batch", kind: "entry", object: "Row", like: "claim", says: "夜間の一括処理" }] });
+  const x = told({ ...MODEL, outside: [{ id: "batch", kind: "entry", object: "Row", like: "claim", says: "The nightly batch" }] });
   const sys = partsOf(x.model).find((one) => one.id === "sys");
   const { rest } = operationsForCard(x, sys, cardsOf(x.model, sys)[0]);
   assert.deepEqual(rest[0].rows.map((row) => row.spot).sort(), ["op:Row:skip", "out:batch"]);
@@ -172,7 +172,7 @@ test("a way in that only the code has is left to the first card that holds the o
 });
 
 test("what the pattern's tests ran with is told under our system", () => {
-  const ran = [{ name: "端末", is: "実機" }];
+  const ran = [{ name: "Terminal", is: "Real device" }];
   const x = told(MODEL, { pattern: { subject: { id: "print" }, properties: [], world: [], ran_with: ran } });
   assert.deepEqual(extrasForPart(x, partsOf(x.model).find((one) => one.id === "sys")).ran, ran);
   assert.deepEqual(extrasForPart(x, partsOf(x.model).find((one) => one.id === "dev")).ran, []);
@@ -227,14 +227,14 @@ test("a pair leads to the part of the object that tells it, or to the part it is
 test("a model that names its parts has no tab for its objects nor for all its pairs, and another keeps both", () => {
   const ids = (x) => tabsOf(x).map(([id]) => id);
   assert.deepEqual(ids(X), ["verify", "quint", "env"]);
-  assert.deepEqual(tabsOf(X).find(([id]) => id === "env")[1], "前提（1）");
+  assert.deepEqual(tabsOf(X).find(([id]) => id === "env")[1], "Assumptions (1)");
   const legacy = told({ ...MODEL, actors: [], boundaries: [] });
   assert.deepEqual(ids(legacy), ["objects", "env", "model", "quint"]);
-  assert.deepEqual(tabsOf(legacy)[0][1], "オブジェクト（5）");
+  assert.deepEqual(tabsOf(legacy)[0][1], "Objects (5)");
 });
 
 test("the scenarios and the table of situations keep their tabs, after the Quint and what is taken for granted", () => {
-  const x = told(MODEL, { pattern: { subject: { id: "print" }, world: [], ran_with: [], properties: [{ id: "p", says: "性質", status: "pass", scenarios: [{ id: "s", name: "場面", status: "pass", steps: [] }] }] } });
+  const x = told(MODEL, { pattern: { subject: { id: "print" }, world: [], ran_with: [], properties: [{ id: "p", says: "Property", status: "pass", scenarios: [{ id: "s", name: "Scene", status: "pass", steps: [] }] }] } });
   const ids = tabsOf(x).map(([id]) => id);
   assert.deepEqual(ids.filter((id) => id !== "table"), ["verify", "quint", "env", "scene"]);
   assert.equal(ids.includes("objects") || ids.includes("model"), false);

@@ -23,7 +23,7 @@ export function draw(x) {
   for (const one of x.mutations) at(ofMutation(one)).mutations.push(one);
   const open = now.setting && settingOf(x, now.setting);
   return [
-    h("div.hd", h("div.ttl", h("b", "前提条件・仕様"), h("small", `${x.settings.length + pairs.length} 件`))),
+    h("div.hd", h("div.ttl", h("b", "Rests on"), h("small", x.settings.length + pairs.length))),
     h(
       "div.index",
       [...groups.values()]
@@ -33,8 +33,8 @@ export function draw(x) {
           return [
             h(
               "div.seat1",
-              h("span", target ? place(target, nameOf(target)) : h("span.dim", "Map に対応なし")),
-              h("span.chips", settings.map((one) => setting(x, one.key)), pairs.map((one) => h("span.tag", { "data-pair": one.id }, called(one))), mutations.length ? h(`span.caught.t-${caught === mutations.length ? "ok" : "bad"}`, `検知 ${caught} / ${mutations.length}`) : null),
+              h("span", target ? place(target, nameOf(target)) : h("span.dim", "Not on the map")),
+              h("span.chips", settings.map((one) => setting(x, one.key)), pairs.map((one) => h("span.tag", { "data-pair": one.id }, called(one))), mutations.length ? h(`span.caught.t-${caught === mutations.length ? "ok" : "bad"}`, `Caught ${caught} / ${mutations.length}`) : null),
             ),
             settings.includes(open) ? row(x, open) : null,
           ];

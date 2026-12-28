@@ -14,7 +14,6 @@ use super::declared::{MatchBy, Server, Var, When, World};
 use super::run::How;
 use super::words::Words;
 use crate::contracts::contract::millis;
-use crate::contracts::japanese::{amid, named};
 
 /// A time of a run in milliseconds, earliest and latest.
 pub(super) type Time = (f64, f64);
@@ -247,12 +246,8 @@ impl Because {
     /// Why, in a sentence, as an agent is told it.
     pub fn says(self, words: &Words<'_>, world: &World) -> String {
         let Words { server, window, .. } = words;
-        let window = &window.en;
         let step = |event: usize| event + 1;
-        let alike = match world.server.match_by.is {
-            MatchBy::Key => "key",
-            MatchBy::Body => "body",
-        };
+        let alike = alike(world);
         match self {
             Self::First {
                 earlier_lost: false,
@@ -291,35 +286,40 @@ impl Because {
 
     /// Why, beside the step it is the reason of, as the page tells it.
     pub fn tells(self, words: &Words<'_>, world: &World) -> String {
-        let window = amid(&words.window.ja);
+        let window = &words.window;
         let step = |event: usize| event + 1;
         let alike = alike(world);
         match self {
             Self::First {
                 earlier_lost: false,
-            } => "保持した応答なし".to_owned(),
+            } => "No answer kept".to_owned(),
             Self::First { earlier_lost: true } => {
-                "前のリクエストは喪失 → これが最初のリクエスト".to_owned()
+                "The request before was lost → this is the first request".to_owned()
             }
             Self::Kept {
                 event,
                 delivered: false,
-            } => format!("手順 {} の応答（同じ{alike}）が未配達", step(event)),
+            } => format!(
+                "The answer of step {} (same {alike}) was not delivered",
+                step(event)
+            ),
             Self::Kept {
                 event,
                 delivered: true,
             } => format!(
-                "手順 {} の応答（同じ{alike}）を、配達済みでも返す設定",
+                "The answer of step {} (same {alike}) is given again, delivered or not",
                 step(event)
             ),
-            Self::TakenAsDelivered { event } => {
-                format!("手順 {} の応答は配達済み → 返す応答なし", step(event))
-            }
-            Self::PastWindow { event } => {
-                format!("手順 {} の応答は検索範囲の{window}を超過", step(event))
-            }
-            Self::OtherKey | Self::OtherBody => format!("同じ{alike}の応答なし"),
-            Self::NeverReplays => "保持した応答は返さない設定".to_owned(),
+            Self::TakenAsDelivered { event } => format!(
+                "The answer of step {} counts as delivered → no answer to give",
+                step(event)
+            ),
+            Self::PastWindow { event } => format!(
+                "The answer of step {} is older than the {window} looked back",
+                step(event)
+            ),
+            Self::OtherKey | Self::OtherBody => format!("No answer with the same {alike}"),
+            Self::NeverReplays => "Set never to give a kept answer".to_owned(),
         }
     }
 
@@ -327,47 +327,47 @@ impl Because {
     /// sentence or two that name no step.
     pub fn in_general(self, words: &Words<'_>, world: &World) -> String {
         let Words { server, window, .. } = words;
-        let window = &window.ja;
-        let server = named(server);
         let alike = alike(world);
         match self {
             Self::First { .. } => {
-                format!("{server}に初めて届いたリクエストなので、実行する。")
+                format!("It is the first request to reach {server}, so it does the work.")
             }
             Self::Kept {
                 delivered: false, ..
             } => format!(
-                "{server}は、切断を検知した応答を未配達として保持する。同じ{alike}のリクエスト\
-                 にはその応答を返し、実行しない。"
+                "{server} keeps an answer whose disconnect it saw as not delivered. A request \
+                 with the same {alike} gets that answer, and no work is done."
             ),
             Self::Kept {
                 delivered: true, ..
             } => format!(
-                "{server}は、{window}以内に同じ{alike}のリクエストが届くと、配達済みかどうかに\
-                 関係なく保持した応答を返し、実行しない。"
+                "When a request with the same {alike} comes within {window}, {server} gives the \
+                 answer it kept, delivered or not, and does no work."
             ),
             Self::TakenAsDelivered { .. } => format!(
-                "{server}が応答を返し直すのは、切断を検知したときだけ。この応答は配達済みの扱い\
-                 なので、もう一度実行する。"
+                "{server} gives an answer again only when it saw the disconnect. This answer \
+                 counts as delivered, so it does the work again."
             ),
             Self::PastWindow { .. } => format!(
-                "{server}が前の応答を探すのは{}以内だけ。それより後に届いたリクエストなので、\
-                 もう一度実行する。",
-                amid(window)
+                "{server} looks for an earlier answer only within {window}. This request came \
+                 later than that, so it does the work again."
             ),
-            Self::OtherKey => "キーは intent ごとに別なので、それぞれ実行する。".to_owned(),
-            Self::OtherBody => "同じ本文の応答がないので、実行する。".to_owned(),
-            Self::NeverReplays => {
-                format!("{server}は保持した応答を返さないので、届くたびに実行する。")
+            Self::OtherKey => {
+                "Each intent has a key of its own, so the work is done for each.".to_owned()
             }
+            Self::OtherBody => "No answer has the same body, so it does the work.".to_owned(),
+            Self::NeverReplays => format!(
+                "{server} never gives an answer it kept, so it does the work each time a request \
+                 comes."
+            ),
         }
     }
 }
 
-/// What the server tells a resend by, as the page calls it.
+/// What the server tells a resend by.
 fn alike(world: &World) -> &'static str {
     match world.server.match_by.is {
-        MatchBy::Key => "キー",
-        MatchBy::Body => "本文",
+        MatchBy::Key => "key",
+        MatchBy::Body => "body",
     }
 }

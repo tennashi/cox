@@ -1,8 +1,8 @@
-// Map top (oes-v2.json) の oes <-> printers 境界を汎用化した共通モジュール
-// 特定用途（キッチン伝票 / QR / 会計 / テスト印刷）を一切知らず、全印刷契約から共有される。
-//   - module BoundaryTypes: 境界を行き来する汎用型（CorrelationId / Outcome / Envelope / ReplyMsg）
-//   - module AsyncBoundary: 非同期・順不同の双方向チャネル（欠落・重複・遅延をここに集約）
-//   - module PrinterDevice: 物理プリンタの純粋な動作（CorrelationId で冪等受付、通信欠落なし）
+// The shared modules that make the boundary oes <-> printers of the Map's top (oes-v2.json) general
+// They know of no one use (kitchen slip / QR / bill / test print), and every contract of printing shares them.
+//   - module BoundaryTypes: the general types that cross the boundary (CorrelationId / Outcome / Envelope / ReplyMsg)
+//   - module AsyncBoundary: an asynchronous, unordered channel both ways (loss, duplication and delay are all here)
+//   - module PrinterDevice: what the physical printer does alone (takes a CorrelationId idempotently, with no message lost)
 
 module BoundaryTypes {
   type CorrelationId = int
@@ -14,7 +14,7 @@ module BoundaryTypes {
 module AsyncBoundary {
   import BoundaryTypes.*
 
-  // 往路・復路ともに順不同集合（遅延・順序逆転を自然に表現）
+  // Both ways are unordered sets (which say delay and reordering as they are)
   var outbound: Set[Envelope]
   var inbound: Set[ReplyMsg]
 
@@ -89,13 +89,13 @@ module PrinterDevice {
   def printedCount(payload: int): int =
     if (paper.keys().contains(payload)) paper.get(payload) else 0
 
-  // 同じ CorrelationId の再送は冪等に無視
+  // A resend of the same CorrelationId is ignored idempotently
   action accept(id: CorrelationId, payload: int): bool = all {
     jobs' = if (jobs.keys().contains(id)) jobs else jobs.put(id, { payload: payload, state: JobPending }),
     paper' = paper,
   }
 
-  // 紙に出す（不可逆、2 で飽和）
+  // Puts it on paper (irreversible, counted up to 2)
   action emitPaper: bool = {
     nondet id = jobs.keys().oneOf()
     val j = jobs.get(id)
@@ -107,7 +107,7 @@ module PrinterDevice {
     }
   }
 
-  // 印刷完了（Ok）で閉じる
+  // Closes with Ok: printed
   action completeWithOk(id: CorrelationId): bool = {
     val j = jobs.get(id)
     all {
@@ -118,7 +118,7 @@ module PrinterDevice {
     }
   }
 
-  // 未印刷失敗（Err）で閉じる
+  // Closes with Err: failed, not printed
   action rejectWithErr(id: CorrelationId): bool = {
     val j = jobs.get(id)
     all {

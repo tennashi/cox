@@ -103,12 +103,12 @@ export function diffsOf(model, changes) {
   };
 }
 
-const PILLS = { system: "操作", external: "動作" };
+const PILLS = { system: "Operation", external: "Action" };
 /// What a row is said to be: whose doing, a boundary breaking, or our
 /// system answering wrongly.
 export function pillOf({ role, from }) {
-  if (role in PILLS) return [from?.name, PILLS[role]].filter(Boolean).join(" ");
-  return { fault: "境界の壊し方", bad: "誤対処", first: "初期状態" }[role] ?? role;
+  if (role in PILLS) return [PILLS[role], from?.name].filter(Boolean).join(" by ");
+  return { fault: "Boundary fault", bad: "Wrong handling", first: "Initial state" }[role] ?? role;
 }
 
 const valueIn = (state, name) => state?.[name] ?? state?.[bare(name)];
@@ -247,9 +247,9 @@ export function laidFor(model, found, module = null) {
 
 // The states opened, which stay open as the run is drawn anew.
 const opened = new Set();
-const ALL = ["全状態を見る", "閉じる"];
+const ALL = ["All state", "Close"];
 
-const numbered = (n) => (n ? `Step ${n}` : "初期状態");
+const numbered = (n) => (n ? `Step ${n}` : "Initial state");
 
 // The name a step goes by, with all it calls to point at.
 const named = (tag, one) => h(`${tag}${one.named ? "" : ".unnamed"}`, one.op.title ? { title: one.op.title } : {}, one.op.text);
@@ -261,7 +261,7 @@ function diffs(one) {
   return h(
     "div.lane-diffs",
     shown.map(({ name, is, of, title }) => h("code.lane-diff", { title }, of ? h("small", of) : null, h("b", bare(name)), ` = ${is}`)),
-    hidden.length ? h("span.lane-more", { title: hidden.join("\n") }, `ほか ${hidden.length} 件（全状態）`) : null,
+    hidden.length ? h("span.lane-more", { title: hidden.join("\n") }, `${hidden.length} more (all of the state)`) : null,
   );
 }
 
@@ -312,7 +312,7 @@ function row(key, lanes, one) {
 function head(lanes) {
   const names = h("div.lane-names", lanes.map((one) => h("span", one.name)));
   names.style.setProperty("--lanes", String(Math.max(lanes.length, 1)));
-  return h("div.lane-head", h("span", "手番"), names, h("span", "変わった状態（差分）"), h("span", "外から見える結果"), h("span", "詳細"));
+  return h("div.lane-head", h("span", "Step"), names, h("span", "State changed"), h("span", "Seen from outside"), h("span", "Details"));
 }
 
 /// The run of `found` with lanes, of the contract's `model`; `key` names
@@ -332,13 +332,13 @@ export function draw(model, found, key, about = null) {
     ending?.kind === "loop"
       ? h(
           "div.lane-loop",
-          h("div.lane-loop-head", h("span", "∞ ここから無限ループ（以下が永遠に繰り返される）"), h("code", `Loop: Step ${round[0].n} .. Step ${round.at(-1).n}`)),
+          h("div.lane-loop-head", h("span", "∞ Loops from here forever (what follows repeats)"), h("code", `Loop: Step ${round[0].n} .. Step ${round.at(-1).n}`)),
           drawn(round),
-          h("div.lane-return", `↩ ${ending.to ? `Step ${ending.to} の状態` : "初期状態"}へ戻る`, about?.says ? [h("span", "（次の性質が満たされないまま）"), said] : null),
+          h("div.lane-return", `↩ Back to ${ending.to ? `the state of Step ${ending.to}` : "the initial state"}`, about?.says ? [h("span", " (with this property never met)"), said] : null),
         )
       : null,
-    ending?.kind === "violation" ? h("div.lane-end.e-violation", `✗ ${about?.liveness ? "活性違反" : "安全性違反"}`, said) : null,
-    ending?.kind === "stuttering" ? h("div.lane-end.e-stuttering", "⏸ ここで永遠に停止 (Stuttering)", about?.says ? [h("span", " — この先は何も起きず、次の性質が満たされません"), said] : null) : null,
+    ending?.kind === "violation" ? h("div.lane-end.e-violation", `✗ ${about?.liveness ? "Liveness broken" : "Safety broken"}`, said) : null,
+    ending?.kind === "stuttering" ? h("div.lane-end.e-stuttering", "⏸ Stops here forever (stuttering)", about?.says ? [h("span", " — nothing more happens, and this property is never met"), said] : null) : null,
   );
 }
 
@@ -355,7 +355,7 @@ function arrow(one, lanes) {
     line.style.left = `${across(n, lanes.length)}%`;
     return line;
   });
-  if (one.role === "first") return h("div.sq", lines, h("div.sq-note", "初期状態"));
+  if (one.role === "first") return h("div.sq", lines, h("div.sq-note", "Initial state"));
   const kind = one.tone === "normal" ? one.role : one.tone;
   const text = h("span.sq-lbl", one.label ?? pillOf(one));
   const called = named("code.sq-act", one);
@@ -385,7 +385,7 @@ function step(key, lanes, one, { point, pin }) {
     if (open) opened.add(id);
     else opened.delete(id);
     event.currentTarget.setAttribute("aria-expanded", String(open));
-    event.currentTarget.textContent = open ? "閉じる" : "全状態";
+    event.currentTarget.textContent = ALL[Number(open)];
   };
   const pressed = (event) => {
     if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
@@ -397,10 +397,10 @@ function step(key, lanes, one, { point, pin }) {
     { "data-step": one.n, tabindex: 0, onmouseenter: () => point(one.n), onmouseleave: () => point(null), onclick: () => pin(one.n), onkeydown: pressed },
     h(
       "div.lane-grid",
-      h("span.lane-n", one.n ? `Step ${one.n}` : "初期"),
+      h("span.lane-n", one.n ? `Step ${one.n}` : "Initial"),
       arrow(one, lanes),
       h("div.lane-seen", one.seen.length ? one.seen.map(({ name, is, how }) => h(`span.obs-chip.${SEEN[how]}`, `${name}: `, h("code", is))) : h("span.dim", "—")),
-      state ? h("button.lane-all", { "aria-expanded": String(!state.hidden), "aria-controls": id, onclick: toggle }, state.hidden ? "全状態" : "閉じる") : h("span"),
+      state ? h("button.lane-all", { "aria-expanded": String(!state.hidden), "aria-controls": id, onclick: toggle }, ALL[Number(!state.hidden)]) : h("span"),
     ),
     state,
   );
@@ -419,17 +419,17 @@ export function sequence(laid, key, about, hooks) {
   return h(
     "div.lanes.seq",
     { "data-ending": ending?.kind },
-    h("div.lane-head", h("span", "手番"), names, h("span", "外から見える結果"), h("span", "詳細（全状態）")),
+    h("div.lane-head", h("span", "Step"), names, h("span", "Seen from outside"), h("span", "Details (all)")),
     drawn(rows.filter((one) => !one.looped)),
     ending?.kind === "loop"
       ? h(
           "div.lane-loop",
-          h("div.lane-loop-head", h("span", "∞ ここから無限ループ（以下が永遠に繰り返される）"), h("code", `Loop: Step ${round[0].n} .. Step ${round.at(-1).n}`)),
+          h("div.lane-loop-head", h("span", "∞ Loops from here forever (what follows repeats)"), h("code", `Loop: Step ${round[0].n} .. Step ${round.at(-1).n}`)),
           drawn(round),
-          h("div.lane-return", `↩ ${ending.to ? `Step ${ending.to} の状態` : "初期状態"}へ戻る`, about?.says ? [h("span", "（次の性質が満たされないまま）"), said] : null),
+          h("div.lane-return", `↩ Back to ${ending.to ? `the state of Step ${ending.to}` : "the initial state"}`, about?.says ? [h("span", " (with this property never met)"), said] : null),
         )
       : null,
-    ending?.kind === "violation" ? h("div.lane-end.e-violation", `✗ ${about?.liveness ? "活性違反" : "安全性違反"}`, said) : null,
-    ending?.kind === "stuttering" ? h("div.lane-end.e-stuttering", "⏸ ここで永遠に停止 (Stuttering)", about?.says ? [h("span", " — この先は何も起きず、次の性質が満たされません"), said] : null) : null,
+    ending?.kind === "violation" ? h("div.lane-end.e-violation", `✗ ${about?.liveness ? "Liveness broken" : "Safety broken"}`, said) : null,
+    ending?.kind === "stuttering" ? h("div.lane-end.e-stuttering", "⏸ Stops here forever (stuttering)", about?.says ? [h("span", " — nothing more happens, and this property is never met"), said] : null) : null,
   );
 }

@@ -146,7 +146,10 @@ mod tests {
         assert_eq!(search("ls"), Some(words("ls")));
         assert_eq!(search("cargo test"), Some(words("cargo test")));
         assert_eq!(search("cat src/main.rs"), Some(words("cat src/main.rs")));
-        assert_eq!(search("検索 する"), Some(words("検索 する")));
+        assert_eq!(
+            search("\u{691c}\u{7d22} \u{3059}\u{308b}"),
+            Some(words("\u{691c}\u{7d22} \u{3059}\u{308b}"))
+        );
         assert_eq!(search("gpui"), Some(words("gpui")));
         assert_eq!(search("foo:bar"), Some(words("foo:bar")));
         assert_eq!(search("1.5"), Some(words("1.5")));

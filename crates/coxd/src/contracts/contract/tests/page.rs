@@ -1,7 +1,6 @@
 //! What the Contracts page is told of a contract of a pattern, read as
 //! the page reads it: the JSON, and the figures by their lines. The words
-//! follow from the contract's switches and from what its runs show, and
-//! are Japanese, though this contract is written in English.
+//! follow from the contract's switches and from what its runs show.
 
 use super::pattern::{PLACE_ORDER, built, check, keyed, turned, with_when};
 use super::*;
@@ -99,69 +98,73 @@ fn a_design_that_breaks_is_told_by_the_switches_it_breaks_by_and_by_those_that_w
     let page = page(&project);
     assert_eq!(
         page["headline"],
-        json!({ "tone": "bad", "says": "性質 3 件中 2 件で違反" })
+        json!({ "tone": "bad", "says": "2 of 3 properties are broken" })
     );
     assert_eq!(
         rows(&page),
         [
-            "bad no-duplicate-order: no-duplicate-order.answer-lost-silent (契約を修正) \
-             no-duplicate-order.resend-late (契約を修正)",
-            "bad no-dropped-order: no-dropped-order.other-terminal (契約を修正)",
-            "look gap: no-duplicate-order.answer-lost-closed (ミューテーション未実行)",
+            "bad no-duplicate-order: no-duplicate-order.answer-lost-silent (Change the contract) \
+             no-duplicate-order.resend-late (Change the contract)",
+            "bad no-dropped-order: no-dropped-order.other-terminal (Change the contract)",
+            "look gap: no-duplicate-order.answer-lost-closed (Mutation not run)",
         ]
     );
 
     let silent = case(&page, "no-duplicate-order.answer-lost-silent");
     assert_eq!(silent["status"], "broken");
-    assert_eq!(silent["made"], "Order 2 件（期待 1 件）");
+    assert_eq!(silent["made"], "2 orders (expected 1)");
     assert_eq!(silent["over"], true);
     assert_eq!(
         because(&silent),
         [
-            "bad: この組み合わせで違反 [server.dedup.when, server.dedup.match_by, \
-             client.identifies_intent]: orders-api が応答を返し直すのは、切断を検知したときだけ。\
-             この応答は配達済みの扱いなので、もう一度実行する。再送なので、二重の実行になる。",
-            "契約の設定: リクエストに intent ごとのキーを追加し、キーで照合（`match_by: key`）。\
-             配達済みでも、保持した応答を返却（`when: any`）。`when: any` だけを変えると、\
-             `no-dropped-order`（意図したもう 1 回）が新たに違反になる。すべての性質を成立させるに\
-             は、次も必要: 応答を探す期間を過ぎたら再送しない（`retry_on_error` の `within: 30s`）。",
+            "bad: Breaks with these together [server.dedup.when, server.dedup.match_by, \
+             client.identifies_intent]: orders-api gives an answer again only when it saw the \
+             disconnect. This answer counts as delivered, so it does the work again. It is a \
+             resend, so the work is done twice.",
+            "Contract's switches: Add a key for each intent to the request, and match by key \
+             (`match_by: key`). Give the kept answer even when it was delivered (`when: any`). \
+             Changing only `when: any` newly breaks `no-dropped-order` (Same again on purpose). \
+             For every property to hold, this is needed too: Do not resend once answers are no \
+             longer looked for (`within: 30s` of `retry_on_error`).",
         ]
     );
     assert_eq!(
         figure(&project, "no-duplicate-order.answer-lost-silent"),
         [
-            "1 0 ms: リクエストを送信",
-            "2 3 ms: `POST /orders` を実行 = Order 1 件, Receipt email 1 件",
-            "3 5 ms: 応答喪失 (orders-api: 切断を検知できず → 応答を配達済みと記録 \
-             [server.dedup.when])",
-            "... 10 秒経過",
-            "4-5 10 秒: タイムアウト。 [client.timeout]同じ本文で手動再送 [person.retry_on_error]",
-            "6 10.003 秒: !`POST /orders` をもう一度実行 (why: 手順 2 の応答は配達済み → \
-             返す応答なし [server.dedup.when]) = !Order 2 件, !Receipt email 2 件",
-            "7 10.006 秒: 応答を受け取る",
-            "Shop の認識: 応答あり → 1 回だけ実行されたと認識",
-            "orders-api に残った件数: !Order 2 件・Receipt email 2 件 （1 件多い）",
+            "1 0 ms: Sends the request",
+            "2 3 ms: Runs `POST /orders` = 1 order, 1 receipt email",
+            "3 5 ms: Answer lost (orders-api: Does not see the disconnect → records the answer \
+             as delivered [server.dedup.when])",
+            "... 10 s later",
+            "4-5 10 s: Times out. [client.timeout]Resends by hand with the same body \
+             [person.retry_on_error]",
+            "6 10.003 s: !Runs `POST /orders` again (why: The answer of step 2 counts as \
+             delivered → no answer to give [server.dedup.when]) = !2 orders, !2 receipt emails",
+            "7 10.006 s: Reads the answer",
+            "What Shop takes it for: Answered → takes the work as done once",
+            "What orders-api is left with: !2 orders and 2 receipt emails (1 too many)",
         ]
     );
 
     // The answer kept for a resend goes to the order of another terminal.
     let other = case(&page, "no-dropped-order.other-terminal");
-    assert_eq!(other["made"], "Order 1 件（期待 2 件）");
+    assert_eq!(other["made"], "1 order (expected 2)");
     assert_eq!(
         other["fix"]["says"][0]["text"].as_str().unwrap(),
-        "リクエストに intent ごとのキーを追加し、キーで照合（`match_by: key`）。すべての性質を成立\
-         させるには、次も必要: 配達済みでも、保持した応答を返却（`when: any`）。応答を探す期間を\
-         過ぎたら再送しない（`retry_on_error` の `within: 30s`）。"
+        "Add a key for each intent to the request, and match by key (`match_by: key`). For every \
+         property to hold, this is needed too: Give the kept answer even when it was delivered \
+         (`when: any`). Do not resend once answers are no longer looked for (`within: 30s` of \
+         `retry_on_error`)."
     );
     let told = figure(&project, "no-dropped-order.other-terminal");
-    assert_eq!(told[0], "intent 1: 1 台目の端末");
+    assert_eq!(told[0], "intent 1: First terminal");
     assert_eq!(
         told[4],
-        "intent 2: 2 台目の端末から同じ内容 [person.same_body_elsewhere]"
+        "intent 2: The same from a second terminal [person.same_body_elsewhere]"
     );
     assert!(
-        told[6].contains("!実行せず、intent #1 の応答を返す")
-            && told[6].ends_with("= !Order 1 件（期待 2 件）, !Receipt email 1 件（期待 2 件）"),
+        told[6].contains("!Does no work, and gives the answer of intent #1")
+            && told[6].ends_with("= !1 order (expected 2), !1 receipt email (expected 2)"),
         "{told:#?}"
     );
 }
@@ -175,29 +178,31 @@ fn an_order_that_is_dropped_is_told_as_the_intent_that_got_another_s_answer() {
     let silent = case(&page, "no-duplicate-order.answer-lost-silent");
     assert_eq!(
         (&silent["status"], &silent["made"], &silent["over"]),
-        (&json!("verified"), &json!("Order 1 件"), &json!(false))
+        (&json!("verified"), &json!("1 order"), &json!(false))
     );
     assert_eq!(
         because(&silent)[0],
-        "ok: この設定で成立 [server.dedup.match_by, server.dedup.when]: orders-api は、30 秒以内に\
-         同じ本文のリクエストが届くと、配達済みかどうかに関係なく保持した応答を返し、実行しない。"
+        "ok: Holds with these [server.dedup.match_by, server.dedup.when]: When a request with the \
+         same body comes within 30 s, orders-api gives the answer it kept, delivered or not, and \
+         does no work."
     );
     let again = case(&page, "no-dropped-order.same-again");
-    assert_eq!(again["name"], "意図したもう 1 回");
+    assert_eq!(again["name"], "Same again on purpose");
     assert_eq!(again["vars"], json!(["person.new_intent_same_body"]));
     let [why, fix] = because(&again);
     assert!(
         why.ends_with(
-            "別の intent のリクエストにも同じ応答を返すので、完了と伝えたのに何も実行されない。"
+            "A request of another intent gets the same answer, so it is told done while nothing \
+             was done for it."
         ),
         "{why}"
     );
     assert!(
-        fix.starts_with("契約の設定: リクエストに intent ごとのキーを追加し、キーで照合"),
+        fix.starts_with("Contract's switches: Add a key for each intent to the request"),
         "{fix}"
     );
     let ended = again["runs"][0]["figure"]["ended"].as_array().unwrap();
-    assert_eq!(ended[1]["note"], "（1 件不足）");
+    assert_eq!(ended[1]["note"], "(1 missing)");
 }
 
 #[test]
@@ -207,7 +212,7 @@ fn a_design_that_holds_is_told_by_what_keeps_it_and_by_the_holes_alone() {
     assert_eq!(told["headline"]["tone"], "look");
     assert_eq!(
         rows(&told),
-        ["look gap: no-duplicate-order.answer-lost-closed (ミューテーション未実行)"]
+        ["look gap: no-duplicate-order.answer-lost-closed (Mutation not run)"]
     );
     let late = case(&told, "no-duplicate-order.resend-late");
     assert_eq!(late["status"], "verified");
@@ -219,7 +224,7 @@ fn a_design_that_holds_is_told_by_what_keeps_it_and_by_the_holes_alone() {
     let told: Vec<&str> = properties
         .map(|one| one["tally"].as_str().unwrap())
         .collect();
-    assert_eq!(told, ["シナリオ 5 件", "シナリオ 3 件", "シナリオ 1 件"]);
+    assert_eq!(told, ["5 scenarios", "3 scenarios", "1 scenario"]);
 }
 
 /// The contract says that any kept answer is given again, and the code
@@ -231,20 +236,21 @@ fn code_that_parts_from_the_rules_is_drawn_beside_what_they_expect() {
     assert_eq!(
         rows(&page)[..3],
         [
-            "bad no-duplicate-order: no-duplicate-order.answer-lost-silent (コードを修正) \
-             no-duplicate-order.resend-late (契約を修正)",
-            "bad no-dropped-order: no-dropped-order.other-terminal (契約を修正)",
-            "look mismatch: no-dropped-order.same-again (どちらに合わせるか決める)",
+            "bad no-duplicate-order: no-duplicate-order.answer-lost-silent (Change the code) \
+             no-duplicate-order.resend-late (Change the contract)",
+            "bad no-dropped-order: no-dropped-order.other-terminal (Change the contract)",
+            "look mismatch: no-dropped-order.same-again (Decide which is right)",
         ]
     );
     assert_eq!(
         because(&case(&page, "no-duplicate-order.answer-lost-silent")),
         [
-            "parts: 実コードの動作がこの設定と違う [server.dedup.match_by, server.dedup.when]: \
-             契約: orders-api は、30 秒以内に同じ本文のリクエストが届くと、配達済みかどうかに関係なく\
-             保持した応答を返し、実行しない。実コード: 保持した応答を返さず、実行した。",
-            "実コード: orders-api は `when: undelivered_only` の動作をしている。契約の `when: any` に\
-             合わせる。",
+            "parts: The code does not do as these say [server.dedup.match_by, server.dedup.when]: \
+             The contract: When a request with the same body comes within 30 s, orders-api gives \
+             the answer it kept, delivered or not, and does no work. The code: did the work, and \
+             gave no answer it kept.",
+            "Code: orders-api does as `when: undelivered_only` says. Change it to do as the \
+             contract's `when: any`.",
         ]
     );
     let again = case(&page, "no-dropped-order.same-again");
@@ -252,18 +258,18 @@ fn code_that_parts_from_the_rules_is_drawn_beside_what_they_expect() {
     assert_eq!(again["over"], false);
     assert_eq!(
         because(&again)[1],
-        "契約または実コード: 契約と実コードのどちらに合わせるか決める。契約は `when: any`、orders-api \
-         の動作は `when: undelivered_only`。契約を `when: undelivered_only` に変えると、\
-         `no-duplicate-order`（サイレント切断）が違反になる。"
+        "Contract or code: Decide which is right, the contract or the code: the contract says \
+         `when: any`, and orders-api does as `when: undelivered_only` says. Changing the contract \
+         to `when: undelivered_only` breaks `no-duplicate-order` (Silent disconnect)."
     );
     let told = figure(&project, "no-dropped-order.same-again");
     let parted = told.iter().find(|line| line.contains("by the contract"));
     assert_eq!(
         parted.unwrap(),
-        "5 15.003 秒: `POST /orders` を実行 = Order 2 件, Receipt email 2 件; by the contract: \
-         !実行せず、intent #1 の応答を返す (why: 手順 2 の応答（同じ本文）を、配達済みでも返す設定 \
-         [server.dedup.match_by, server.dedup.when]) = !Order 1 件（期待 2 件）, !Receipt email 1 \
-         件（期待 2 件）"
+        "5 15.003 s: Runs `POST /orders` = 2 orders, 2 receipt emails; by the contract: !Does no \
+         work, and gives the answer of intent #1 (why: The answer of step 2 (same body) is given \
+         again, delivered or not [server.dedup.match_by, server.dedup.when]) = !1 order \
+         (expected 2), !1 receipt email (expected 2)"
     );
 }
 
@@ -273,25 +279,25 @@ fn what_was_not_run_is_told_as_a_hole_and_what_the_rules_break_is_broken() {
     let told = page(&project);
     assert!(told.get("checked").is_none());
     let silent = case(&told, "no-duplicate-order.answer-lost-silent");
-    assert_eq!(silent["made"], "契約どおりなら Order 2 件（期待 1 件）");
+    assert_eq!(silent["made"], "By the contract, 2 orders (expected 1)");
     assert_eq!(silent["runs"], json!([]));
     assert_eq!(silent["test"], json!({ "state": "not_run" }));
     assert_eq!(silent["model"], json!({ "state": "not_run" }));
     let lost = case(&told, "no-duplicate-order.request-lost");
     assert_eq!(
         (&lost["status"], &lost["made"], &lost["missing"]),
-        (&json!("not_verified"), &json!("未実行"), &json!([]))
+        (&json!("not_verified"), &json!("Not run"), &json!([]))
     );
     assert!(lost.get("why_not").is_none(), "{lost}");
     assert_eq!(
         because(&case(&told, "no-duplicate-order.answer-lost-closed"))[0],
-        "ok: 契約どおりなら、この設定で成立 [server.dedup.match_by, server.dedup.when]: orders-api \
-         は、切断を検知した応答を未配達として保持する。同じ本文のリクエストにはその応答を返し、\
-         実行しない。"
+        "ok: By the contract, holds with these [server.dedup.match_by, server.dedup.when]: \
+         orders-api keeps an answer whose disconnect it saw as not delivered. A request with the \
+         same body gets that answer, and no work is done."
     );
     let rows = rows(&told);
     assert!(
-        rows.contains(&"none model: 全 9 シナリオ".to_owned()),
+        rows.contains(&"none model: All 9 scenarios".to_owned()),
         "{rows:#?}"
     );
 
@@ -301,9 +307,9 @@ fn what_was_not_run_is_told_as_a_hole_and_what_the_rules_break_is_broken() {
     let lost = case(&told, "no-duplicate-order.request-lost");
     assert_eq!(
         (&lost["status"], &lost["missing"]),
-        (&json!("partial"), &json!(["2 回喪失"]))
+        (&json!("partial"), &json!(["lost twice"]))
     );
-    let partial = "look partial: no-duplicate-order.request-lost (2 回喪失が未実行)";
+    let partial = "look partial: no-duplicate-order.request-lost (Not run: lost twice)";
     let rows = self::rows(&told);
     assert!(rows.contains(&partial.to_owned()), "{rows:#?}");
 }
@@ -319,10 +325,10 @@ fn a_model_run_of_an_earlier_contract_is_told_as_not_run() {
     let silent = case(&told, "no-duplicate-order.answer-lost-silent");
     assert_eq!(
         silent["model"],
-        json!({ "state": "not_run", "says": "契約の変更後は未実行" })
+        json!({ "state": "not_run", "says": "Not run since the contract changed" })
     );
     let rows = rows(&told);
-    let all = "none model: 全 9 シナリオ: 契約の変更前に実行";
+    let all = "none model: All 9 scenarios: Run before the contract changed";
     assert!(rows.contains(&all.to_owned()), "{rows:#?}");
 }
 
@@ -335,9 +341,9 @@ fn the_model_is_told_with_what_it_was_asked_and_what_it_can_do() {
     assert_eq!(
         (&silent["result"], &silent["tone"], &silent["says"]),
         (
-            &json!("違反あり"),
+            &json!("Breaks"),
             &json!("bad"),
-            &json!("ランダムに最大 10,000 回試行")
+            &json!("Up to 10,000 random runs")
         )
     );
     let invariant = &silent["invariant"];
@@ -373,7 +379,7 @@ fn a_test_is_told_by_what_it_put_in_and_how_the_code_reacted() {
     assert_eq!(
         told["boundary"],
         json!({
-            "inputs": [{ "id": "disconnect", "name": "切断", "by": "`AbortController`" }],
+            "inputs": [{ "id": "disconnect", "name": "Disconnect", "by": "`AbortController`" }],
             "real": [{
                 "id": "service", "name": "`service.ts`",
                 "says": [{ "text": "Looks for a kept answer, then does the work" }],
@@ -385,12 +391,12 @@ fn a_test_is_told_by_what_it_put_in_and_how_the_code_reacted() {
     assert_eq!(
         keys.map(|key| test[key].as_str().unwrap()),
         [
-            "応答の前に切断",
-            "Order 1 件・Receipt email 1 件",
+            "Disconnects before the answer",
+            "1 order and 1 receipt email",
             "ok",
             "disconnect",
             "service",
-            "1 回目の送信は、処理の完了後、応答を書き込む前に切断する。",
+            "Of send 1, its signal aborts once the server handled it, before the answer is written.",
             "Finds the answer it kept",
         ]
     );
@@ -449,28 +455,29 @@ fn the_code_a_switch_was_read_from_is_shown_as_it_is_now() {
     let timeout = excerpt("client.timeout");
     let lines = timeout["lines"].as_array().unwrap();
     assert_eq!(lines.len(), 62);
-    assert_eq!(lines[0], json!({ "text": "… 前に 94 行" }));
+    assert_eq!(lines[0], json!({ "text": "… 94 lines before" }));
     assert_eq!(
         lines[6],
         json!({ "n": 100, "text": "timeout: 10_000", "mark": true })
     );
-    assert_eq!(lines[61], json!({ "text": "… 残り 46 行" }));
+    assert_eq!(lines[61], json!({ "text": "… 46 more lines" }));
 
     // Lines that no longer say it are shown all the same.
     project.write("src/orders/rules.ts", "keeps: 60 s\nreplays: undelivered\n");
     let window = excerpt("server.dedup.window");
     assert_eq!(
         window["problem"],
-        "src/orders/rules.ts:1-2 に `30 s` がない。契約が指す行が変更されている"
+        "`30 s` is not in src/orders/rules.ts:1-2: the lines it rests on changed"
     );
     assert_eq!(window["lines"][0], json!({ "n": 1, "text": "keeps: 60 s" }));
     let rows = rows(&page(&project));
-    let moved = "stale stale: 契約が指す行のコードが変更されている。 [server.dedup.window]";
+    let moved =
+        "stale stale: The code on the lines the contract names changed. [server.dedup.window]";
     assert!(rows.contains(&moved.to_owned()), "{rows:#?}");
 
     std::fs::remove_file(project.0.join("src/orders/rules.ts")).unwrap();
     let window = excerpt("server.dedup.window");
-    assert_eq!(window["problem"], "src/orders/rules.ts がない");
+    assert_eq!(window["problem"], "src/orders/rules.ts is not there");
     assert_eq!(window["lines"], json!([]));
     assert!(window.get("href").is_none());
 }
@@ -486,7 +493,7 @@ fn no_line_of_a_file_outside_the_project_is_shown() {
     std::os::unix::fs::symlink(&*elsewhere, project.0.join("src/orders")).unwrap();
     let told = page(&project).to_string();
     assert!(
-        told.contains("src/orders/rules.ts はプロジェクトの外を指すため読み込まない"),
+        told.contains("src/orders/rules.ts leads out of the project, so it is not read"),
         "{told}"
     );
     assert!(!told.contains("secret"), "{told}");
@@ -543,7 +550,7 @@ fn a_mutation_is_told_under_the_scenario_it_protects_with_its_change_if_it_is_ke
     assert_eq!(mutation["result"], "survived");
     assert!(mutation.get("diff").is_none());
     assert_eq!(mutation["failed"], json!([]));
-    let gap = "look gap: no-duplicate-order.answer-lost-closed (ミューテーション未検知)";
+    let gap = "look gap: no-duplicate-order.answer-lost-closed (Mutation not caught)";
     assert!(rows.contains(&gap.to_owned()), "{rows:#?}");
 }
 
@@ -556,7 +563,7 @@ fn the_check_is_told_with_its_time_until_the_code_changes() {
     assert_eq!(checked["stale"], false);
     let says = checked["says"].as_str().unwrap();
     assert!(
-        says.starts_with("20") && says.ends_with(" に確認（最新）"),
+        says.starts_with("Checked 20") && says.ends_with(" (current)"),
         "{says}"
     );
     let file = "contracts/place-order/evidence.json";
@@ -580,7 +587,7 @@ fn the_check_is_told_with_its_time_until_the_code_changes() {
     let told = page(&project);
     assert_eq!(
         told["checked"],
-        json!({ "says": "確認後に 1 ファイルが変更された", "stale": true })
+        json!({ "says": "1 file changed since it was checked", "stale": true })
     );
     assert_eq!(
         (&mutation(&told)["result"], &mutation(&told)["stale"]),
@@ -612,56 +619,17 @@ fn a_break_outside_the_scenarios_is_told_where_it_can_be_gone_to() {
     let told = page(&project);
     assert_eq!(
         rows(&told)[0],
-        "bad no-dropped-order: no-dropped-order.outside (コードを修正)"
+        "bad no-dropped-order: no-dropped-order.outside (Change the code)"
     );
     let outside = case(&told, "no-dropped-order.outside");
     assert_eq!(
         said(&outside["says"]),
-        "応答が消え、orders-api が切断を検知する。"
+        "The answer is lost, and orders-api sees the disconnect."
     );
     assert_eq!(outside["runs"][0]["trace"], "place-order/rolled-back");
 }
 
-/// A name in Latin letters stands apart from the words around it, and one
-/// in Japanese does not.
-#[test]
-fn the_names_of_a_contract_written_in_japanese_are_put_in_as_given() {
-    let contract = turned(
-        PLACE_ORDER,
-        &[
-            ("/world/client/name", json!("注文画面")),
-            ("/world/server/name", json!("注文サーバー")),
-            ("/grounding/counts/0/name", json!("確定注文")),
-            ("/grounding/counts/1/name", json!("印刷キュー")),
-        ],
-    );
-    let project = built(&contract, &contract, &[]);
-    let page = page(&project);
-    let silent = case(&page, "no-duplicate-order.answer-lost-silent");
-    assert_eq!(silent["made"], "確定注文 2 件（期待 1 件）");
-    assert_eq!(
-        said(&silent["says"]),
-        "応答が消えるが、注文サーバーからは接続が続いているように見える。"
-    );
-    assert!(
-        because(&silent)[0].contains("注文サーバーが応答を返し直すのは、切断を検知したときだけ。")
-    );
-    assert_eq!(
-        page["properties"][2]["test"]["note"],
-        "確定注文と印刷キューの件数を比較"
-    );
-    let told = figure(&project, "no-duplicate-order.answer-lost-silent");
-    assert_eq!(
-        told[told.len() - 2..],
-        [
-            "注文画面の認識: 応答あり → 1 回だけ実行されたと認識",
-            "注文サーバーに残った件数: !確定注文 2 件・印刷キュー 2 件 （1 件多い）",
-        ]
-    );
-}
-
-/// What Cox says of records is Japanese, and what their tool says stays as
-/// the tool wrote it.
+/// What a tool says of a record stays as the tool wrote it.
 #[test]
 fn records_that_are_of_no_scenario_are_told_in_rows_of_their_own() {
     let project = built(&keyed(), &keyed(), &[]);
@@ -676,18 +644,22 @@ fn records_that_are_of_no_scenario_are_told_in_rows_of_their_own() {
     project.write("contracts/place-order/evidence.json", &records.to_string());
     let told = rows(&page(&project));
     for row in [
-        "bad broken: no-dropped-order に違反した記録がある。the tool saw one dropped.",
-        "look inconclusive: 確認項目 12 件中 1 件が判定不能。the tool could not tell.",
-        "look not_told: この契約にない項目の記録が 1 件ある（集計の対象外）。契約にない項目: \
-         nothing-of-it。",
+        "bad broken: This does not always hold: An intent whose answer was read made 1 order or \
+         more. The tool saw one dropped.",
+        "look inconclusive: A check could not tell whether 1 of 12 items holds. The tool could \
+         not tell.",
+        "look not_told: 1 record is of nothing this contract has, and counts for nothing. No \
+         item is named nothing-of-it.",
     ] {
         assert!(told.contains(&row.to_owned()), "{row}: {told:#?}");
     }
-    let unknown = told.iter().find(|row| row.contains("いまのコードのものか"));
+    let unknown = told
+        .iter()
+        .find(|row| row.contains("of the code as it is now"));
     assert!(
-        unknown.unwrap().contains(&format!(
-            "プロジェクトのフォルダーにコミット `{commit}` がない。"
-        )),
+        unknown
+            .unwrap()
+            .contains(&format!("the project's folder has no commit `{commit}`")),
         "{told:#?}"
     );
 }
@@ -734,7 +706,7 @@ fn the_page_is_told_by_the_names_it_reads() {
         (
             &json!("cox://contract/#trace/place-order%2Fsame-again"),
             &json!("code"),
-            &json!("実コードのテスト")
+            &json!("Test of the code")
         )
     );
     let figure = &run["figure"];

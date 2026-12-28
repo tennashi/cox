@@ -7,10 +7,10 @@
 import { switchedOf } from "./words.js";
 
 const SAID = {
-  guards: (name) => `${name} を外すと破れる`,
-  idle: (name) => `${name} を外しても破れない`,
-  undecided: (name) => `${name} は判定不能（ON で成立する場面がない）`,
-  not_run: (name) => `${name} のスイッチ外しが未実行`,
+  guards: (name) => `Breaks with ${name} off`,
+  idle: (name) => `Holds with ${name} off too`,
+  undecided: (name) => `${name} is undecided (it holds in no scene with it on)`,
+  not_run: (name) => `${name} was not tried off`,
 };
 
 /// How the switches count on the card of `property`: those it breaks
@@ -20,7 +20,7 @@ export function countedOf(property, switches) {
   const told = property.switched ?? [];
   const guards = told.filter(({ is }) => is === "guards").length;
   const all = (switches ?? []).length;
-  return { guards, all, words: told.length ? `スイッチ外し ${guards} / ${all}` : "" };
+  return { guards, all, words: told.length ? `Switches off ${guards} / ${all}` : "" };
 }
 
 /// Each switch of `property` as one thing known of it: on the side of
@@ -32,6 +32,6 @@ export function entriesOf(property) {
     const guards = is === "guards";
     const runs = guards ? breaks.map((one) => ({ ...one, fold: `off-${property.id}-${name}-${one.module}` })) : [];
     const within = runs.map(({ says, module }) => says || module);
-    return { name, side: guards ? "ok" : "none", glyph: of.glyph, title: (SAID[is] ?? SAID.not_run)(name), by: "スイッチ外し", sub: guards ? (within.length > 1 ? `${within.length} 場面で破れる` : null) : of.word, runs };
+    return { name, side: guards ? "ok" : "none", glyph: of.glyph, title: (SAID[is] ?? SAID.not_run)(name), by: "Switch off", sub: guards ? (within.length > 1 ? `Breaks in ${within.length} scenes` : null) : of.word, runs };
   });
 }

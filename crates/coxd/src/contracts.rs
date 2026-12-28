@@ -4,7 +4,6 @@
 
 pub mod check;
 pub mod contract;
-pub mod japanese;
 pub(super) mod named;
 pub(super) mod pattern;
 pub(super) mod refs;

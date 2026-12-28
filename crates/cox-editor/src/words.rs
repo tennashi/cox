@@ -258,8 +258,11 @@ mod tests {
     #[test]
     fn counts_letters_of_any_script_as_a_word() {
         assert_eq!(
-            told("名前 = 1", "名称 = 1"),
-            (vec!["名前".to_owned()], vec!["名称".to_owned()])
+            told("\u{540d}\u{524d} = 1", "\u{540d}\u{79f0} = 1"),
+            (
+                vec!["\u{540d}\u{524d}".to_owned()],
+                vec!["\u{540d}\u{79f0}".to_owned()]
+            )
         );
     }
 }

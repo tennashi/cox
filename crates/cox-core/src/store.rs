@@ -7327,14 +7327,14 @@ mod tests {
         );
         assert!(
             store
-                .change_habit(second.id, "報告は日本語で書く。", &Wrote::Human, 30)
+                .change_habit(second.id, "\u{5831}\u{544a}\u{306f}\u{65e5}\u{672c}\u{8a9e}\u{3067}\u{66f8}\u{304f}\u{3002}", &Wrote::Human, 30)
                 .unwrap()
         );
         assert_eq!(
             store.habits().unwrap()[1],
             Habit {
                 id: second.id,
-                text: "報告は日本語で書く。".to_owned(),
+                text: "\u{5831}\u{544a}\u{306f}\u{65e5}\u{672c}\u{8a9e}\u{3067}\u{66f8}\u{304f}\u{3002}".to_owned(),
                 by: Wrote::Human,
                 kept: 30,
             },

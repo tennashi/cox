@@ -24,7 +24,7 @@ use super::declared::{Declared, Fault, Keeps, MatchBy, Property, When};
 use super::fields::word_of;
 use super::run::Run;
 use super::scenario::{Meets, Scenario};
-use crate::contracts::japanese::Phrase;
+
 use crate::contracts::trace::{Judged, Source, sha256};
 
 pub use self::told::Modelled;
@@ -463,29 +463,13 @@ impl Tried {
         steps: STEPS,
     };
 
-    pub fn says(&self) -> Phrase {
-        Phrase::new(
-            self.to_string(),
-            format!(
-                "{} 回試行・最大 {} 手順",
-                told::grouped(self.runs),
-                self.steps
-            ),
-        )
-    }
-}
-
-impl Tried {
     /// Of a search of every state, which tries no number of runs: what
     /// is kept in its place, beside how many states there were.
     pub const EVERY_STATE: Self = Self { runs: 0, steps: 0 };
 
     /// What a search of all `states` states the model comes to says.
-    pub fn every(states: u64) -> Phrase {
-        Phrase::new(
-            format!("all {states} distinct states"),
-            format!("{} 状態を全探索", told::grouped(states)),
-        )
+    pub fn every(states: u64) -> String {
+        format!("all {states} distinct states")
     }
 }
 

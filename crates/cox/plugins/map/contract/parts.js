@@ -18,13 +18,13 @@ export const structured = (x) => Boolean(x) && (x.model.actors ?? []).length + (
 // The tabs of the lower pane, in the order a model that names no part
 // has them: what each is called and whether the contract has it.
 const TABS = [
-  ["verify", "検証・反例", (x) => structured(x)],
-  ["objects", (x) => `オブジェクト（${x.objects.length}）`, (x) => x.objects.length > 0],
-  ["env", (x) => `前提（${x.model.assumptions.length}）`, (x) => x.model.assumptions.length > 0],
-  ["model", "全対応", (x) => x.modelled],
+  ["verify", "Verify · Counterexamples", (x) => structured(x)],
+  ["objects", (x) => `Objects (${x.objects.length})`, (x) => x.objects.length > 0],
+  ["env", (x) => `Assumptions (${x.model.assumptions.length})`, (x) => x.model.assumptions.length > 0],
+  ["model", "All pairings", (x) => x.modelled],
   ["quint", "Quint", (x) => x.modelled && x.model.files.length > 0],
-  ["scene", "シナリオ検証", (x) => x.properties.some((one) => one.scenarios.length)],
-  ["table", "状況の表", (x) => x.tabled],
+  ["scene", "Scenario checks", (x) => x.properties.some((one) => one.scenarios.length)],
+  ["table", "Table of situations", (x) => x.tabled],
 ];
 // Those of a model that names its parts, in their order: its objects and
 // its pairs are told at its parts, beside the map.
@@ -105,7 +105,7 @@ export function cardsOf(model, part) {
   return [...cards, ...told.filter((card) => !listed.some((decl) => decl.var === card.var))];
 }
 
-const ROLE = { persist: "永続", volatile: "揮発", config: "設定", observed: "外部観測" };
+const ROLE = { persist: "Persistent", volatile: "Volatile", config: "Config", observed: "Observed outside" };
 
 /// What a state card is tagged as: what the contract says, or what its
 /// variable is kept as; of a boundary's, which way it carries.
@@ -168,7 +168,7 @@ export function traceOf(model, row) {
 }
 
 /// What a step is called where it is lit: `Step 3 · dropOutbound`.
-export const saidOf = (row) => (row.n ? `Step ${row.n} · ${row.action ?? "—"}` : "初期状態");
+export const saidOf = (row) => (row.n ? `Step ${row.n} · ${row.action ?? "—"}` : "Initial state");
 
 const WORST = ["normal", "fault", "bad"];
 const DIR = { outbound: "→", inbound: "←" };
@@ -184,7 +184,7 @@ function heldAt(card, row) {
   const tokens = card.kind === "fsm" ? tokensOf(card, value) : new Map();
   // One value that is in a state is said by the state alone.
   const summed = tokens.size === 1 && [...tokens.values()][0].join() === "●" ? bare([...tokens.keys()][0]) : summedOf(tokens);
-  const text = summed || (empty ? (card.kind === "fsm" ? "空" : "∅") : itemsOf(value).join(", "));
+  const text = summed || (empty ? (card.kind === "fsm" ? "empty" : "∅") : itemsOf(value).join(", "));
   return { name: card.name ?? bare(card.var), text, changed, tone: changed ? tone : null, title: [`${card.var} = ${value}`, card.says].filter(Boolean).join("\n"), empty };
 }
 

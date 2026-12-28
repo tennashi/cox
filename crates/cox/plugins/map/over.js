@@ -345,7 +345,7 @@ function listFor(who) {
   const drivers = canvas.drivers().map((id) => ({ id, name: canvas.node(id).name }));
   const said = every
     ? { title: "Contracts", count: mine.length, groups: byDriver(mine, drivers, reach), traces: listed.traces }
-    : { title: `${canvas.node(who).name} の契約`, count: mine.length, groups: [{ name: null, contracts: mine }] };
+    : { title: `Contracts of ${canvas.node(who).name}`, count: mine.length, groups: [{ name: null, contracts: mine }] };
   const widen = () => {
     picked = EVERYTHING;
     side();

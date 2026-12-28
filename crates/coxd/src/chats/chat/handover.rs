@@ -402,7 +402,7 @@ mod tests {
             ("chat::meter::Meter", 1),
             ("std::mem::take(&mut self.noted)", 1),
             (
-                "`daemon.rs`の`Daemon::measure`を`docs/configuration.md`に",
+                "`daemon.rs`\u{306e}`Daemon::measure`\u{3092}`docs/configuration.md`\u{306b}",
                 2,
             ),
             ("meter.rs", 0),

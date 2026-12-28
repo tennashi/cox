@@ -287,7 +287,7 @@ fn the_keys_are_the_input_method_s_while_it_composes(cx: &mut TestAppContext) {
     let input = view.read_with(cx, |view, _| view.input().clone());
     cx.update(|window, cx| {
         input.update(cx, |input, cx| {
-            input.replace_and_mark_text_in_range(None, "に", None, window, cx);
+            input.replace_and_mark_text_in_range(None, "\u{306b}", None, window, cx);
         });
     });
     assert!(input.read_with(cx, |input, _| input.is_composing()));
@@ -2158,7 +2158,7 @@ fn t_on_a_page_and_open_with_words_ask_the_stage_to_search(cx: &mut TestAppConte
     keys::press(cx, &workspace, ":");
     cx.simulate_input("tabopen rust gpui");
     keys::press(cx, &workspace, "enter :");
-    cx.simulate_input("open 検索 する");
+    cx.simulate_input("open \u{691c}\u{7d22} \u{3059}\u{308b}");
     keys::press(cx, &workspace, "enter :");
     cx.simulate_input("open !echo hi");
     keys::press(cx, &workspace, "enter");
@@ -2172,7 +2172,7 @@ fn t_on_a_page_and_open_with_words_ask_the_stage_to_search(cx: &mut TestAppConte
             Tabs::Focus,
             Tabs::Menu,
             open("rust gpui", Follow::NewTab),
-            open("検索 する", Follow::Here),
+            open("\u{691c}\u{7d22} \u{3059}\u{308b}", Follow::Here),
             open("!echo hi", Follow::Here),
         ]
     );

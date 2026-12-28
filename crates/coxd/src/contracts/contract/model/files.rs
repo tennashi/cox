@@ -12,7 +12,6 @@ use std::path::{Path, PathBuf};
 
 use super::super::grounds;
 use super::quint;
-use crate::contracts::japanese::Phrase;
 
 /// How many files a specification may be of.
 const MOST: usize = 64;
@@ -91,14 +90,13 @@ struct Walk<'w> {
 
 impl Walk<'_> {
     /// Reads `name`, which `by` imports, and all it imports.
-    fn take(&mut self, name: Name, by: Option<&str>) -> Result<(), Phrase> {
+    fn take(&mut self, name: Name, by: Option<&str>) -> Result<(), String> {
         if let Some(from) = self.open.iter().position(|one| *one == name) {
             let circle = self.open[from..].iter().chain([&name]);
             let circle: Vec<String> = circle.map(Name::written).collect();
             let circle = circle.join(" → ");
-            return Err(Phrase::new(
-                format!("the files of the model import each other in a circle: {circle}"),
-                format!("モデルのファイルの `import` が循環している: {circle}"),
+            return Err(format!(
+                "the files of the model import each other in a circle: {circle}"
             ));
         }
         if self.read.iter().any(|(one, _)| *one == name) {
@@ -106,9 +104,8 @@ impl Walk<'_> {
         }
         let written = name.written();
         if self.read.len() == MOST {
-            return Err(Phrase::new(
-                format!("the model is of more than {MOST} files: {written} is not read"),
-                format!("モデルのファイルが {MOST} を超える: {written} は読み込まない"),
+            return Err(format!(
+                "the model is of more than {MOST} files: {written} is not read"
             ));
         }
         let text = grounds::text(&self.home.join(&written), self.root);
@@ -129,12 +126,9 @@ impl Walk<'_> {
 }
 
 /// `why` a file is not read, with the file that imports it.
-fn imported(why: Phrase, by: Option<&str>) -> Phrase {
+fn imported(why: String, by: Option<&str>) -> String {
     match by {
-        Some(by) => Phrase::new(
-            format!("{} ({by} imports it)", why.en),
-            format!("{}（{by} が `import` している）", why.ja),
-        ),
+        Some(by) => format!("{why} ({by} imports it)"),
         None => why,
     }
 }
@@ -146,7 +140,7 @@ impl Files {
     /// # Errors
     ///
     /// Why one of them is not read.
-    pub fn read(home: &Path, root: &Path, file: &str) -> Result<Self, Phrase> {
+    pub fn read(home: &Path, root: &Path, file: &str) -> Result<Self, String> {
         // As they are written, or else as they are once links are
         // followed, as the system's temporary files are named both ways.
         let below = home.strip_prefix(root).map(Path::to_owned).ok();

@@ -3653,9 +3653,9 @@ mod tests {
 
             for (said, does) in [
                 (
-                    r#"{"Habit":{"Keep":{"text":"報告は日本語で書く。"}}}"#,
+                    r#"{"Habit":{"Keep":{"text":"\u5831\u544a\u306f\u65e5\u672c\u8a9e\u3067\u66f8\u304f\u3002"}}}"#,
                     HabitEdit::Keep {
-                        text: "報告は日本語で書く。".to_owned(),
+                        text: "\u{5831}\u{544a}\u{306f}\u{65e5}\u{672c}\u{8a9e}\u{3067}\u{66f8}\u{304f}\u{3002}".to_owned(),
                     },
                 ),
                 (

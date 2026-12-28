@@ -1,13 +1,13 @@
 {
-  "title": "伝票印刷のトップ仕様",
+  "title": "Top specification of printing slips",
   "invariants": [
     {
       "id": "no-double-print",
-      "says": "どの時点でも、同じ伝票が紙に出るのは 1 回以下"
+      "says": "At no time is one slip on paper more than once"
     },
     {
       "id": "every-slip-lands",
-      "says": "発行された伝票は、いずれ紙に出るか店員に未解決として見える状態に着地し、その後ずっと留まる"
+      "says": "A slip that was issued lands in the end, on paper or where the staff see it as unresolved, and stays there"
     }
   ],
   "model": {
@@ -16,11 +16,11 @@
     "scenes": [
       {
         "module": "SlipNoRecover",
-        "says": "処理中の停止・再起動（未監視のまま放置）"
+        "says": "Stop and restart while working (left unwatched)"
       },
       {
         "module": "SlipRequeueOnRestart",
-        "says": "処理中の停止・再起動（Queued に戻して再送）"
+        "says": "Stop and restart while working (back to Queued, and sent again)"
       }
     ],
     "properties": {
@@ -38,9 +38,9 @@
         "map": "staff",
         "observes": [
           {
-            "name": "要確認として見えている伝票",
+            "name": "Slips shown as needing a look",
             "var": "OesSlip::alerted",
-            "says": "Failed / Unknown の伝票"
+            "says": "The slips that are Failed or Unknown"
           }
         ]
       },
@@ -54,7 +54,7 @@
           {
             "var": "OesSlip::slips",
             "kind": "persist",
-            "says": "伝票ごとの印刷状態"
+            "says": "The print state of each slip"
           },
           {
             "var": "OesSlip::nextId",
@@ -63,16 +63,16 @@
           {
             "var": "OesSlip::watching",
             "kind": "volatile",
-            "says": "応答待ちで監視中の伝票（再起動で消失）"
+            "says": "The slips watched while an answer is awaited (lost on a restart)"
           },
           "OesSlip::restarts"
         ],
         "faults": [
           {
-            "name": "処理中の停止・再起動",
+            "name": "Stop and restart while working",
             "status": "active",
-            "detail": "永続 slips は残るが揮発 watching が消失",
-            "basis": "デプロイやクラッシュでワーカーが落ちる",
+            "detail": "The persistent slips stay, and the volatile watching is lost",
+            "basis": "A deploy or a crash takes the worker down",
             "refs": [
               "apps/store-core/src/printing/worker.ts"
             ],
@@ -88,20 +88,20 @@
         "from": "staff",
         "to": "oes",
         "role": "system",
-        "label": "伝票を発行"
+        "label": "Issue a slip"
       },
       "sendRequest": {
         "from": "oes",
         "to": "printer",
         "role": "system",
-        "label": "印刷を依頼",
+        "label": "Ask for the print",
         "boundary": "oes-printers"
       },
       "receiveOk": {
         "from": "printer",
         "to": "oes",
         "role": "system",
-        "label": "Ok を受信",
+        "label": "Receive Ok",
         "reply": true,
         "boundary": "oes-printers"
       },
@@ -109,7 +109,7 @@
         "from": "printer",
         "to": "oes",
         "role": "system",
-        "label": "Err を受信",
+        "label": "Receive Err",
         "reply": true,
         "boundary": "oes-printers"
       },
@@ -117,26 +117,26 @@
         "from": "oes",
         "to": "oes",
         "role": "system",
-        "label": "送信前に失敗"
+        "label": "Fail before sending"
       },
       "timeout": {
         "from": "oes",
         "to": "oes",
         "role": "system",
-        "label": "タイムアウト"
+        "label": "Time out"
       },
       "recover": {
         "from": "oes",
         "to": "oes",
         "role": "system",
-        "label": "未監視の Printing を再監視"
+        "label": "Watch an unwatched Printing again"
       },
       "restart": {
         "from": "oes",
         "to": "oes",
         "role": "fault",
-        "label": "停止・再起動",
-        "fault": "処理中の停止・再起動"
+        "label": "Stop and restart",
+        "fault": "Stop and restart while working"
       }
     }
   }

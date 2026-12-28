@@ -1,4 +1,4 @@
-// 契約 1: 伝票印刷のトップ仕様（共通境界 AsyncBoundary + PrinterDevice を再利用）
+// Contract 1: the top specification of printing slips (with the shared boundary AsyncBoundary + PrinterDevice)
 
 module OesSlip {
   import BoundaryTypes.* from "./oes_printers_boundary"

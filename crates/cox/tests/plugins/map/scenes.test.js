@@ -5,16 +5,16 @@ import { entriesOf, missedOf, reachedOf, saidOf, sideOf, soundOf, talliedOf, und
 import { calledOf, walkOf } from "../../../plugins/map/contract/walk.js";
 import { foundOf, standOf } from "../../../plugins/map/contract/words.js";
 
-const LOST = { is: "breaks", tried: "反例まで 3 手順", steps: [{ action: "init", changes: { seated: "Set()" } }, { action: "seat", picks: { t: "2" }, changes: { seated: "Set(2)" } }, { action: "lose", changes: { answered: "false" } }] };
-const LATE = { is: "breaks", tried: "反例まで 1 手順", steps: [{ action: "init", changes: { seated: "Set()" } }, { action: "resend", picks: { t: "1" }, changes: { sent: "2" } }] };
+const LOST = { is: "breaks", tried: "3 steps to the counterexample", steps: [{ action: "init", changes: { seated: "Set()" } }, { action: "seat", picks: { t: "2" }, changes: { seated: "Set(2)" } }, { action: "lose", changes: { answered: "false" } }] };
+const LATE = { is: "breaks", tried: "1 step to the counterexample", steps: [{ action: "init", changes: { seated: "Set()" } }, { action: "resend", picks: { t: "1" }, changes: { sent: "2" } }] };
 const PROPERTY = {
   id: "once",
   scenes: [
-    { module: "normal", says: "何も起こらない日", found: { is: "holds", tried: "10,000 回試行・最大 20 手順" } },
-    { module: "answer_lost_unseen", says: "応答が届かず、切断に気づかない", found: LOST },
+    { module: "normal", says: "A day when nothing happens", found: { is: "holds", tried: "10,000 runs of up to 20 steps" } },
+    { module: "answer_lost_unseen", says: "The answer is lost, and the cut goes unseen", found: LOST },
     { module: "resend_late", says: "resend_late", found: LATE },
-    { module: "edited", says: "式を変えたあと", found: { is: "stale" } },
-    { module: "same_item_twice", says: "同じ品を二度", found: { is: "not_run" } },
+    { module: "edited", says: "After the expression changed", found: { is: "stale" } },
+    { module: "same_item_twice", says: "The same item twice", found: { is: "not_run" } },
   ],
 };
 
@@ -26,9 +26,9 @@ test("a scene is on the side of what was found in it", () => {
 
 test("a scene reads as what it says, by its module, with what was tried or why nothing is known", () => {
   const [held, , , stale, unrun] = entriesOf(PROPERTY);
-  assert.deepEqual([held.title, held.by, held.sub], ["何も起こらない日", "モデル検査 normal", "10,000 回試行・最大 20 手順"]);
-  assert.deepEqual([stale.glyph, stale.sub], ["↻", "再実行が必要"]);
-  assert.deepEqual([unrun.glyph, unrun.sub], ["○", "未実行"]);
+  assert.deepEqual([held.title, held.by, held.sub], ["A day when nothing happens", "Model check normal", "10,000 runs of up to 20 steps"]);
+  assert.deepEqual([stale.glyph, stale.sub], ["↻", "Run again"]);
+  assert.deepEqual([unrun.glyph, unrun.sub], ["○", "Not run"]);
   assert.equal(entriesOf({ id: "p", scenes: [{ module: "m", says: "", found: { is: "holds" } }] })[0].title, "m");
 });
 
@@ -46,29 +46,29 @@ test("a property with no scenes has nothing of them", () => {
 });
 
 test("scenes count by those that break, were not run and are to be run again", () => {
-  assert.deepEqual(talliedOf(PROPERTY.scenes), { over: true, short: false, words: "違反 2 / 5 場面 · 未実行 1 / 5 場面 · 要再実行 1 / 5 場面" });
+  assert.deepEqual(talliedOf(PROPERTY.scenes), { over: true, short: false, words: "Broken 2 of 5 scenes · Not run 1 of 5 scenes · Run again 1 of 5 scenes" });
   assert.deepEqual(talliedOf(PROPERTY.scenes.slice(0, 1)), { over: false, short: false, words: "" });
-  assert.deepEqual(talliedOf(PROPERTY.scenes.slice(3)), { over: false, short: false, words: "未実行 1 / 2 場面 · 要再実行 1 / 2 場面" });
+  assert.deepEqual(talliedOf(PROPERTY.scenes.slice(3)), { over: false, short: false, words: "Not run 1 of 2 scenes · Run again 1 of 2 scenes" });
 });
 
 const TO_CANCEL = { val: "reachesCancel", is: "reached", steps: [{ action: "init" }, { action: "seat", picks: { t: "2" } }, { action: "cancel" }] };
 const NEVER = { val: "reachesNever", is: "unreached" };
-const held = (...reaches) => ({ is: "holds", tried: "10,000 回試行・最大 20 手順", reaches });
+const held = (...reaches) => ({ is: "holds", tried: "10,000 runs of up to 20 steps", reaches });
 const REACHING = {
   id: "cancel",
   found: held(TO_CANCEL, NEVER),
   scenes: [
-    { module: "normal", says: "何も起こらない日", found: held(TO_CANCEL) },
-    { module: "offline", says: "プリンタが落ちている", found: held(TO_CANCEL, NEVER, { val: "reachesPaid", is: "unreached" }) },
-    { module: "edited", says: "reaches を足したあと", found: held({ val: "reachesCancel", is: "not_run" }) },
-    { module: "lost", says: "応答が届かない", found: { ...LOST, reaches: [] } },
+    { module: "normal", says: "A day when nothing happens", found: held(TO_CANCEL) },
+    { module: "offline", says: "The printer is down", found: held(TO_CANCEL, NEVER, { val: "reachesPaid", is: "unreached" }) },
+    { module: "edited", says: "After reaches was added", found: held({ val: "reachesCancel", is: "not_run" }) },
+    { module: "lost", says: "The answer is lost", found: { ...LOST, reaches: [] } },
   ],
 };
 
 test("what holds where no run came to a state it speaks of is not known to hold", () => {
   const stands = [REACHING.found, ...REACHING.scenes.map((one) => one.found)].map(standOf);
   assert.deepEqual(stands, ["unreached", "holds", "unreached", "unsought", "breaks"]);
-  assert.deepEqual(foundOf(REACHING.found), { tone: "part", glyph: "△", word: "未到達" });
+  assert.deepEqual(foundOf(REACHING.found), { tone: "part", glyph: "△", word: "Not reached" });
   assert.equal(standOf({ is: "holds" }), "holds", "as before a contract listed states to reach");
   assert.equal(standOf({ is: "stale", reaches: [NEVER] }), "stale");
   assert.equal(standOf(undefined), "not_run");
@@ -78,11 +78,11 @@ test("what holds where no run came to a state it speaks of is not known to hold"
 
 test("a scene that holds with a state unreached says which, among what is not verified", () => {
   const [normal, offline, edited] = entriesOf(REACHING);
-  assert.deepEqual([offline.glyph, offline.sub], ["△", "違反なし（未到達 reachesNever、reachesPaid）"]);
-  assert.equal(normal.sub, "10,000 回試行・最大 20 手順");
-  assert.deepEqual([edited.glyph, edited.sub], ["○", "違反なし（到達確認が未実行）"]);
-  assert.equal(saidOf(REACHING.found), "違反なし（未到達 reachesNever）");
-  assert.equal(saidOf(REACHING.scenes[0].found), "違反なし");
+  assert.deepEqual([offline.glyph, offline.sub], ["△", "Not broken (not reached: reachesNever, reachesPaid)"]);
+  assert.equal(normal.sub, "10,000 runs of up to 20 steps");
+  assert.deepEqual([edited.glyph, edited.sub], ["○", "Not broken (reach check not run)"]);
+  assert.equal(saidOf(REACHING.found), "Not broken (not reached: reachesNever)");
+  assert.equal(saidOf(REACHING.scenes[0].found), "Not broken");
   assert.deepEqual(missedOf(REACHING.found), ["reachesNever"]);
   assert.deepEqual(missedOf({ is: "holds" }), []);
 });
@@ -96,8 +96,8 @@ test("the run that comes to a state is kept with the scene it was found in", () 
 });
 
 test("scenes that hold with a state unreached are counted apart from those that break", () => {
-  assert.deepEqual(talliedOf(REACHING.scenes), { over: true, short: true, words: "違反 1 / 4 場面 · 未到達 1 / 4 場面" });
-  assert.deepEqual(talliedOf(REACHING.scenes.slice(0, 2)), { over: false, short: true, words: "未到達 1 / 2 場面" });
+  assert.deepEqual(talliedOf(REACHING.scenes), { over: true, short: true, words: "Broken 1 of 4 scenes · Not reached 1 of 4 scenes" });
+  assert.deepEqual(talliedOf(REACHING.scenes.slice(0, 2)), { over: false, short: true, words: "Not reached 1 of 2 scenes" });
 });
 
 const PAID = { val: "showsCheckoutSlipPaid", is: "reached", steps: [{ action: "init" }, { action: "seat", picks: { t: "2" } }, { action: "pay" }] };
@@ -105,9 +105,9 @@ const BROKEN = {
   id: "paid-total",
   found: { ...LATE, reaches: [PAID, NEVER] },
   scenes: [
-    { module: "normal", says: "何も起こらない日", found: { ...LOST, reaches: [PAID] } },
-    { module: "offline", says: "プリンタが落ちている", found: { ...LOST, reaches: [NEVER] } },
-    { module: "lost", says: "応答が届かない", found: LOST },
+    { module: "normal", says: "A day when nothing happens", found: { ...LOST, reaches: [PAID] } },
+    { module: "offline", says: "The printer is down", found: { ...LOST, reaches: [NEVER] } },
+    { module: "lost", says: "The answer is lost", found: LOST },
   ],
 };
 
@@ -123,11 +123,11 @@ test("a scene that breaks keeps the run that comes to a state listed for it", ()
 
 test("a scene that breaks says the state listed for it that no run came to", () => {
   const [normal, offline, lost] = entriesOf(BROKEN);
-  assert.equal(normal.sub, "反例まで 3 手順");
-  assert.equal(offline.sub, "反例まで 3 手順 · 未到達 reachesNever");
-  assert.equal(lost.sub, "反例まで 3 手順");
-  assert.equal(underOf(BROKEN.found), "反例まで 1 手順 · 未到達 reachesNever");
-  assert.equal(underOf(held(NEVER)), "10,000 回試行・最大 20 手順", "one that holds says it as what it is");
+  assert.equal(normal.sub, "3 steps to the counterexample");
+  assert.equal(offline.sub, "3 steps to the counterexample · Not reached: reachesNever");
+  assert.equal(lost.sub, "3 steps to the counterexample");
+  assert.equal(underOf(BROKEN.found), "1 step to the counterexample · Not reached: reachesNever");
+  assert.equal(underOf(held(NEVER)), "10,000 runs of up to 20 steps", "one that holds says it as what it is");
   assert.equal(underOf({ is: "breaks" }), null);
   assert.equal(standOf(BROKEN.scenes[1].found), "breaks", "a break is a break, whatever was not reached");
 });

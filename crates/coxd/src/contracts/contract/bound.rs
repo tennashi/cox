@@ -13,7 +13,6 @@ use super::judge::{self, Given, Target, Unfit, Walk};
 use super::model;
 use super::table::{Item, Table};
 use super::{File, Outcome, named, read_text, text_of};
-use crate::contracts::japanese::Phrase;
 use crate::contracts::named::Project;
 use crate::contracts::pattern::Pattern;
 use crate::contracts::shelf::Home;
@@ -162,7 +161,7 @@ pub(crate) struct OfModel {
     pub home: Home,
     pub said: model::Said,
     /// The specification's files, or why one is not read.
-    pub files: Result<model::Files, Phrase>,
+    pub files: Result<model::Files, String>,
 }
 
 /// The specification of its own that the contract `name` of a place of

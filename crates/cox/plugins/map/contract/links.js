@@ -35,7 +35,7 @@ export const lines = (x, tokens, links = []) => places(x, tokens, links).flatMap
 
 /// The badge of the gap `id`: at what carries it, what it is called, and
 /// elsewhere a button that `go` hears.
-export const gap = (id, go = null) => (id ? (go ? h("button.gl.to", { "data-goes": id, title: "該当箇所へ", onclick: () => go(id) }, `← ${id}`) : h("span.gl", id)) : null);
+export const gap = (id, go = null) => (id ? (go ? h("button.gl.to", { "data-goes": id, title: "Go to it", onclick: () => go(id) }, `← ${id}`) : h("span.gl", id)) : null);
 
 /// The mark of how something stands, with its word for who cannot see
 /// the glyph.
@@ -44,7 +44,7 @@ export const mark = (stand) => h(`span.mk.t-${linkedOf(stand).tone}`, { title: l
 function kept(x, link) {
   const store = link.store && storeOf(x, link.store);
   if (!store) return null;
-  return fold(`store-${link.key}`, ["保存経路", " ", h("span", ...coded(store.says ?? store.id))], lines(x, store.code ?? []));
+  return fold(`store-${link.key}`, ["Store path", " ", h("span", ...coded(store.says ?? store.id))], lines(x, store.code ?? []));
 }
 
 /// `link` as a card: its mark, what it says, its lines of the code.
@@ -54,10 +54,10 @@ export function card(x, link) {
   return h(
     `div.lcard.s-${stand}`,
     { "data-k": link.key, "data-spot": `link:${link.key}` },
-    h("p.lcap", mark(stand), gap(link.gap_id), link.role === "unguarded" ? h("b.warnp", "判定なし") : null, h("span", link.says), link.tag ? h("span.tag", link.tag) : null, first?.at),
+    h("p.lcap", mark(stand), gap(link.gap_id), link.role === "unguarded" ? h("b.warnp", "No check") : null, h("span", link.says), link.tag ? h("span.tag", link.tag) : null, first?.at),
     first?.snip,
     rest.flatMap(({ at, snip }) => [at, snip]),
-    link.note ? h("p.lnote", ...coded(link.note)) : link.code.length ? null : h("p.lnote.dim", "対応なし"),
+    link.note ? h("p.lnote", ...coded(link.note)) : link.code.length ? null : h("p.lnote.dim", "No pair"),
     kept(x, link),
   );
 }

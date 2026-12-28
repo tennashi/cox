@@ -887,10 +887,13 @@ fn freshness_that_cannot_be_told_is_unknown() {
         ]),
     );
     let why = |id: &str| match fresh(&project, id) {
-        Fresh::Unknown { why } => why.en,
+        Fresh::Unknown { why } => why,
         other => panic!("{id} is {other:?}"),
     };
-    assert_eq!(why("place-new"), ". has no commit `0123456789abcdef`");
+    assert_eq!(
+        why("place-new"),
+        "the project's folder has no commit `0123456789abcdef`"
+    );
     assert_eq!(
         why("retry-done"),
         "its check ran on changes that were not committed"
@@ -922,7 +925,7 @@ fn freshness_that_cannot_be_told_is_unknown() {
         &json!([{ "for": "place-new", "verdict": "conformant", "commit": first, "test": "a" }]),
     );
     assert!(
-        matches!(fresh(&project, "place-new"), Fresh::Unknown { ref why } if why.en.starts_with("nothing is watched"))
+        matches!(fresh(&project, "place-new"), Fresh::Unknown { ref why } if why.starts_with("nothing is watched"))
     );
 }
 
@@ -1062,7 +1065,7 @@ fn a_contract_that_names_a_directory_with_no_git_is_read_and_tells_no_freshness(
     assert_eq!(
         fresh(&project, "place-new"),
         Fresh::Unknown {
-            why: Phrase::new(why, "directories/shop は Git のチェックアウトではない")
+            why: why.to_owned()
         }
     );
 
@@ -1699,7 +1702,7 @@ fn the_format_s_examples_read_as_it_says() {
     );
     assert!(matches!(
         &rule(&contract, "retry-after-commit").proof.records[0].fresh,
-        Fresh::Unknown { why } if why.en.contains("3a4fe4ef")
+        Fresh::Unknown { why } if why.contains("3a4fe4ef")
     ));
 }
 

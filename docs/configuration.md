@@ -3187,13 +3187,13 @@ right, so that each is read against the others:
 - At the left is each property to keep: how it stands, what the model
   says of it, and its scenarios. A name in it that stands for something
   in the code can be pressed.
-- "モデルと実装" lists what of the model is what in the code and where on
+- "All pairings" lists what of the model is what in the code and where on
   the map, and what is taken for granted of libraries and the world
   around. A row opens the lines of both, with what is the same on each
   side in one color and number, and what the code has nothing for.
 - "Quint" is the model as it is written, with the code of the line
   pointed at under it.
-- "シナリオ検証" shows a scenario's run as a figure of the client, the
+- "Scenario checks" shows a scenario's run as a figure of the client, the
   network and the server, whether the model agrees, why it went so, and
   what to change. The change named is the fewest switches that keep the
   property and break no other.
@@ -3402,7 +3402,7 @@ warning: paid-total-stands (paidTotalStands) holds, but no run reaches hasPaid, 
 Such a property may hold only because what it speaks of never happens.
 It is a warning: the check still exits 0, as a random run that reaches
 no such state does not prove that there is none. The page shows the
-module as 「未到達」 on the property's card and among what is not
+module as "Not reached" on the property's card and among what is not
 verified, and `show_contract` tells it as what needs attention.
 
 A state listed with a `scene` is looked for in that module alone, and

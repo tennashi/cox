@@ -3,25 +3,25 @@
 // loses and repeats what it carries, and two runs of it that TLC found.
 
 const FAULTS = [
-  { id: "drop", name: "欠落（往路 / 復路）", status: "active", detail: "AsyncBoundary::dropOutbound / dropInbound", basis: "店舗 LAN の HTTP 断で確認が届かないことがある", refs: ["apps/printer-cloudprnt/src/cloudprnt.ts:82-96"], actions: ["dropOutbound", "AsyncBoundary::dropInbound"] },
-  { id: "dup", name: "重複配送", status: "partial", actions: ["dupOutbound"] },
-  { name: "相手の長期停止", status: "off" },
+  { id: "drop", name: "Dropped (outbound / inbound)", status: "active", detail: "AsyncBoundary::dropOutbound / dropInbound", basis: "A cut of HTTP on the store's LAN can keep the confirmation from arriving", refs: ["apps/printer-cloudprnt/src/cloudprnt.ts:82-96"], actions: ["dropOutbound", "AsyncBoundary::dropInbound"] },
+  { id: "dup", name: "Delivered twice", status: "partial", actions: ["dupOutbound"] },
+  { name: "The other side down for long", status: "off" },
 ];
 
 export const MODEL = {
   main: "PrintSlip",
   actors: [
-    { id: "staff", name: "Store Staff", role: "person", map: "staff", observes: [{ name: "未解決の通知", var: "OesSlip::alerted", says: "Failed または Unknown の伝票" }] },
+    { id: "staff", name: "Store Staff", role: "person", map: "staff", observes: [{ name: "Unresolved alerts", var: "OesSlip::alerted", says: "Slips that are Failed or Unknown" }] },
     {
       id: "oes",
       name: "OES v2",
       role: "system",
       module: "OesSlip",
       map: "oes",
-      states: [{ var: "OesSlip::slips", kind: "persist" }, { var: "OesSlip::watching", kind: "volatile", says: "メモリ上の監視対象" }, "OesSlip::restarts"],
-      faults: [{ id: "restart", name: "処理中の停止・再起動", status: "active", actions: ["restart"] }],
+      states: [{ var: "OesSlip::slips", kind: "persist" }, { var: "OesSlip::watching", kind: "volatile", says: "Watched in memory" }, "OesSlip::restarts"],
+      faults: [{ id: "restart", name: "Stopped and restarted amid work", status: "active", actions: ["restart"] }],
     },
-    { id: "printer", name: "Receipt Printers", role: "outside", module: "PrinterDevice", map: "printers", states: ["PrinterDevice::jobs", { var: "PrinterDevice::paper", kind: "observed" }], observes: [{ name: "紙に出た枚数", var: "PrinterDevice::paper" }] },
+    { id: "printer", name: "Receipt Printers", role: "outside", module: "PrinterDevice", map: "printers", states: ["PrinterDevice::jobs", { var: "PrinterDevice::paper", kind: "observed" }], observes: [{ name: "Sheets printed", var: "PrinterDevice::paper" }] },
   ],
   boundaries: [
     {
@@ -33,16 +33,16 @@ export const MODEL = {
       sync: "async",
       irreversible: true,
       correlation: "CorrelationId",
-      protocol: "依頼と結果",
+      protocol: "Request and result",
       module: "AsyncBoundary",
       states: [{ var: "AsyncBoundary::outbound", kind: "outbound" }, { var: "AsyncBoundary::inbound", kind: "inbound" }],
-      evidence: { sync: { abstract: "送信・配送・結果通知が別ステップで進む", basis: "POST・GET・DELETE が別リクエスト", refs: ["apps/printer-cloudprnt/src/cloudprnt.ts:51-96"] } },
+      evidence: { sync: { abstract: "Sending, delivery and the result each go on in a step of their own", basis: "POST, GET and DELETE are requests of their own", refs: ["apps/printer-cloudprnt/src/cloudprnt.ts:51-96"] } },
       faults: FAULTS,
     },
   ],
   lanes: {
-    issue: { from: "staff", to: "oes", role: "external", label: "伝票を発行" },
-    sendRequest: { from: "oes", to: "printer", role: "system", label: "依頼を送信", boundary: "oes-printers" },
+    issue: { from: "staff", to: "oes", role: "external", label: "Issue a slip" },
+    sendRequest: { from: "oes", to: "printer", role: "system", label: "Send the request", boundary: "oes-printers" },
     deliverRequest: { from: "oes", to: "printer", role: "external", boundary: "oes-printers" },
     dropOutbound: { from: "oes", to: "printer", lost: true, fault: "drop", boundary: "oes-printers" },
     receiveOk: { from: "printer", to: "oes", reply: true, boundary: "oes-printers" },
@@ -56,13 +56,13 @@ export const MODEL = {
       module: "OesSlip",
       type: "SlipId -> Slip",
       kind: "fsm",
-      says: "発行された伝票の状態",
+      says: "The state of a slip issued",
       fsm: {
         of: "SlipState",
         field: "state",
         nodes: ["Queued", "Printing", "Printed", "Failed", "Unknown"],
         edges: [
-          { from: null, to: "Queued", op: "issue", says: "伝票を発行する" },
+          { from: null, to: "Queued", op: "issue", says: "Issues a slip" },
           { from: "Queued", to: "Printing", op: "startPrint" },
           { from: "Queued", to: "Failed", op: "failQueued" },
           { from: "Printing", to: "Printed", op: "onOk" },
@@ -134,11 +134,11 @@ export const DOUBLE = {
 };
 
 export const PROPERTIES = [
-  { id: "no-double-print", says: "同じ伝票が紙に出るのは 1 回以下", kind: "safety", val: "noDoublePrint", status: "broken", reads_parts: ["oes", "printer", "oes-printers"], found: { is: "holds", checker: "tlc", distinct_states: 320 }, scenes: [{ module: "SlipRequeueOnRestart", says: "再起動で Queued に戻して再送する", found: DOUBLE }] },
-  { id: "every-slip-lands", says: "発行された伝票はいずれ着地する", kind: "liveness", status: "broken", reads_parts: ["staff", "oes", "printer", "oes-printers"], found: STUTTER, scenes: [] },
-  { id: "stays-landed", says: "着地した伝票は動かない", kind: "safety", status: "stale", reads_parts: ["oes"], found: { is: "stale" }, scenes: [] },
-  { id: "alerts-seen", says: "未解決は店員に見える", status: "not_verified", reads_parts: ["staff"], scenes: [] },
+  { id: "no-double-print", says: "A slip comes out on paper at most once", kind: "safety", val: "noDoublePrint", status: "broken", reads_parts: ["oes", "printer", "oes-printers"], found: { is: "holds", checker: "tlc", distinct_states: 320 }, scenes: [{ module: "SlipRequeueOnRestart", says: "On restart, puts it back to Queued and sends again", found: DOUBLE }] },
+  { id: "every-slip-lands", says: "A slip issued lands in the end", kind: "liveness", status: "broken", reads_parts: ["staff", "oes", "printer", "oes-printers"], found: STUTTER, scenes: [] },
+  { id: "stays-landed", says: "A slip that landed does not move", kind: "safety", status: "stale", reads_parts: ["oes"], found: { is: "stale" }, scenes: [] },
+  { id: "alerts-seen", says: "The staff see what is unresolved", status: "not_verified", reads_parts: ["staff"], scenes: [] },
 ];
 
 /// The contract as the page reads it, as far as the workbench looks.
-export const X = { name: "print-slip", title: "伝票印刷", model: MODEL, properties: PROPERTIES };
+export const X = { name: "print-slip", title: "Slip printing", model: MODEL, properties: PROPERTIES };

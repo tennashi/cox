@@ -50,7 +50,7 @@ mod tests {
         assert_eq!(percent_encoded("app/use"), "app%2Fuse");
         assert_eq!(percent_encoded("Server::run"), "Server%3A%3Arun");
         assert_eq!(percent_encoded("my-map_1.2"), "my-map_1.2");
-        let name = "cox/注文 lost";
+        let name = "cox/\u{6ce8}\u{6587} lost";
         assert_eq!(percent_decoded(&percent_encoded(name)), name);
     }
 
@@ -58,7 +58,7 @@ mod tests {
     fn escapes_are_decoded() {
         assert_eq!(
             percent_decoded("file:///home/me/my%20notes/%E8%A8%AD%E8%A8%88.md"),
-            "file:///home/me/my notes/設計.md"
+            "file:///home/me/my notes/\u{8a2d}\u{8a08}.md"
         );
         assert_eq!(percent_decoded("a%zz%4"), "a%zz%4");
     }

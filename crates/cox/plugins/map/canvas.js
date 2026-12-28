@@ -709,7 +709,7 @@ function contractTab(id, w) {
   if (!view.pull) return contractsPick(id, (wide) => w - wide - 18, -10);
   const n = Object.entries(view.pull.counts ?? {}).reduce((sum, [at, n]) => sum + (inBox(at, id) ? n : 0), 0);
   if (!n) return "";
-  const text = `前提 ${n}`;
+  const text = `Settings ${n}`;
   const wide = Math.ceil(textWidth(text) * 0.76) + 14;
   return `<g class="ct holds" transform="translate(${w - wide - 18},-10)"><rect width="${wide}" height="18" rx="9"/><text x="${wide / 2}" y="13" text-anchor="middle" font-size="11" font-weight="600">${text}</text></g>`;
 }
@@ -721,7 +721,7 @@ function contractsPick(id, left, y) {
   if (!badge) return "";
   const { total, broken, text } = badge;
   const wide = Math.ceil(textWidth(text) * 0.76) + 14;
-  const says = `${node(id).name} の契約 ${total} 件${broken ? `、違反 ${broken} 件` : ""}`;
+  const says = `${node(id).name}: ${total} ${total === 1 ? "contract" : "contracts"}${broken ? `, ${broken} broken` : ""}`;
   return `<g class="ct pick${broken ? " broken" : ""}" data-contracts="${esc(id)}" tabindex="0" role="button" aria-label="${esc(says)}" transform="translate(${left(wide)},${y})"><title>${esc(says)}</title><rect width="${wide}" height="18" rx="9"/><text x="${wide / 2}" y="13" text-anchor="middle" font-size="11" font-weight="600">${text}</text></g>`;
 }
 // How many findings a badge says where it is pointed at.
@@ -741,9 +741,9 @@ function foundBadges(id, w, down = 0, own = false) {
     const these = at.filter((one) => one.class === of);
     if (!these.length) continue;
     // One finding is said in full; several, each in short.
-    const says = these.length === 1 ? `${label}  ${these[0].says}` : [`${label} ${these.length} 件`, ...these.slice(0, SAID).map((one) => `・${one.brief}`), ...(these.length > SAID ? [`ほか ${these.length - SAID} 件`] : [])].join("\n");
+    const says = these.length === 1 ? `${label}  ${these[0].says}` : [`${label} ${these.length}`, ...these.slice(0, SAID).map((one) => `· ${one.brief}`), ...(these.length > SAID ? [`${these.length - SAID} more`] : [])].join("\n");
     const mark = of === "drift" ? '<circle r="9"/>' : '<rect x="-8.5" y="-8.5" width="17" height="17" rx="4"/>';
-    badges += `<g class="fb c-${of}" data-found="${esc(id)}" data-class="${of}" tabindex="0" role="button" aria-label="${esc(`${node(id).name} の ${label} ${these.length} 件`)}" transform="translate(${x},${2 + down})"><title>${esc(says)}</title>${mark}<text y="4" text-anchor="middle" font-size="10.5" font-weight="700">${these.length}</text></g>`;
+    badges += `<g class="fb c-${of}" data-found="${esc(id)}" data-class="${of}" tabindex="0" role="button" aria-label="${esc(`${node(id).name}: ${label} ${these.length}`)}" transform="translate(${x},${2 + down})"><title>${esc(says)}</title>${mark}<text y="4" text-anchor="middle" font-size="10.5" font-weight="700">${these.length}</text></g>`;
     x += own ? 22 : -22;
   }
   return badges;
@@ -1181,7 +1181,7 @@ function under(g, hot, pointing) {
   };
   const on = new Set(pointing.filter((target) => target.kind === "state").map((target) => target.id));
   for (const id of kept())
-    tag(states[id].node, states[id].name, `state${on.has(id) ? " hot" : ""}`, ` data-state="${esc(id)}" ${pressable(`共有状態 ${states[id].name}`, view.at?.kind === "state" && view.at.id === id)}`);
+    tag(states[id].node, states[id].name, `state${on.has(id) ? " hot" : ""}`, ` data-state="${esc(id)}" ${pressable(`Shared state ${states[id].name}`, view.at?.kind === "state" && view.at.id === id)}`);
   const names = new Map();
   for (const seat of hot) if (seat.inside) for (const card of seat.cards) names.set(`${card}|${seat.inside}`, [card, seat.inside]);
   for (const [card, name] of names.values()) tag(card, `└ ${name}`, "inner");
@@ -1294,7 +1294,7 @@ export function draw() {
     if (!view.parts || anim) return;
     const ended = `data-from="${esc(x)}" data-to="${esc(y)}"`;
     const chosen = view.at?.kind === "line" && pairKey(view.at.from, view.at.to) === key;
-    said.push(`<path class="wirehit" d="${d}" ${ended} ${pressable(`${node(x).name} と ${node(y).name} の間`, chosen)}/>`);
+    said.push(`<path class="wirehit" d="${d}" ${ended} ${pressable(`Between ${node(x).name} and ${node(y).name}`, chosen)}/>`);
     const carried = ends && states?.lines.get(key);
     if (!carried) return;
     const at = halfway(ends[0], ends[1]);
@@ -1366,7 +1366,7 @@ export function draw() {
       const d = path(P.a, P.b);
       const says = of.map((one) => one.says).join("\n");
       o.push(`<path class="lack" d="${d}" opacity="${dim(from) * dim(to)}" marker-end="url(#hd)"/>`);
-      said.push(`<path class="lackhit" d="${d}" data-found="${esc(from)}" data-class="drift" data-lack="${esc(to)}" tabindex="0" role="button" aria-label="${esc(`${node(from).name} から ${node(to).name} への宣言のない依存`)}"><title>${esc(says)}</title></path>`);
+      said.push(`<path class="lackhit" d="${d}" data-found="${esc(from)}" data-class="drift" data-lack="${esc(to)}" tabindex="0" role="button" aria-label="${esc(`Undeclared dependency from ${node(from).name} to ${node(to).name}`)}"><title>${esc(says)}</title></path>`);
     });
   }
   o.push(...said);

@@ -8,8 +8,7 @@
 //! What is broken is counted by what went wrong, not by record: one run
 //! that breaks a rule and two invariants is one thing broken. A contract
 //! of a pattern is told by how each of its properties stands in each
-//! scenario, and what is broken is counted by property. The page of such a
-//! contract is told the same in Japanese ([`OnPage`]).
+//! scenario, and what is broken is counted by property.
 
 use std::collections::BTreeSet;
 
@@ -21,7 +20,6 @@ use super::drawn::{
 use super::fresh::{Fresh, Why};
 use super::grounds::{Rests, Watched};
 use super::model::{self, Is, Switched, Whose};
-use crate::contracts::japanese::{self, Phrase};
 use crate::contracts::pattern::{
     Model, OfScenario, Proven, Standing, Status, Step, capitalized, listed,
 };
@@ -56,34 +54,9 @@ pub struct Attention {
     /// switch by its key.
     #[serde(skip)]
     pub of: Vec<String>,
-    /// `says` and `detail` on the page of a contract of a pattern; none of
-    /// what no such contract has, or what that page tells by its scenarios.
-    #[serde(skip)]
-    pub page: Option<OnPage>,
     /// The runs that show it, and the places in the code.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub links: Vec<Link>,
-}
-
-/// What needs attention as the page of a contract of a pattern tells it,
-/// in Japanese.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct OnPage {
-    pub says: String,
-    pub detail: Option<String>,
-}
-
-impl OnPage {
-    /// Told in `all`, a sentence each, the first of them what it is.
-    fn of(all: impl IntoIterator<Item = String>) -> Option<Self> {
-        let mut all = all.into_iter();
-        let says = all.next()?;
-        let detail = japanese::sentences(all);
-        Some(Self {
-            says,
-            detail: (!detail.is_empty()).then_some(detail),
-        })
-    }
 }
 
 /// What all of it comes to.
@@ -94,9 +67,6 @@ pub struct Headline {
     /// What else there is, or what it means that there is nothing.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub more: Option<String>,
-    /// `says` on the page of a contract of a pattern, in Japanese.
-    #[serde(skip)]
-    pub page: String,
 }
 
 /// Why something needs attention, in the order it is told.
@@ -206,16 +176,12 @@ pub(super) fn headline(contract: &Contract, all: &[Attention]) -> Headline {
     let broke = properties.iter().filter(|one| one.status == Status::Broken);
     let broke = broke.count();
     let to_look = |n: usize, what: &str| format!("{} to look at", counted(n, what));
-    let (says, page, more) = match broken {
+    let (says, more) = match broken {
         0 if others == 0 => (
             match properties.len() {
                 0 => "Nothing needs attention".to_owned(),
                 1 => "The property holds".to_owned(),
                 n => format!("All {n} properties hold"),
-            },
-            match properties.len() {
-                0 => "確認が必要な項目なし".to_owned(),
-                n => format!("性質 {n} 件すべて成立"),
             },
             Some(
                 "Everything it names was checked, and the evidence is of the code as it is now."
@@ -224,12 +190,10 @@ pub(super) fn headline(contract: &Contract, all: &[Attention]) -> Headline {
         ),
         0 if unseen => (
             "Not known to hold yet".to_owned(),
-            "成立は未確認".to_owned(),
             Some(to_look(others, "thing")),
         ),
         0 => (
             "Nothing is broken".to_owned(),
-            "違反なし".to_owned(),
             Some(to_look(others, "thing")),
         ),
         _ => (
@@ -249,15 +213,10 @@ pub(super) fn headline(contract: &Contract, all: &[Attention]) -> Headline {
                     "are"
                 }
             ),
-            if broke > 0 {
-                format!("性質 {} 件中 {broke} 件で違反", properties.len())
-            } else {
-                format!("違反 {broken} 件")
-            },
             (others > 0).then(|| to_look(others, "more thing")),
         ),
     };
-    Headline { says, more, page }
+    Headline { says, more }
 }
 
 impl Attention {
@@ -270,7 +229,6 @@ impl Attention {
             code: None,
             at: Vec::new(),
             of: Vec::new(),
-            page: None,
             links: Vec::new(),
         }
     }
@@ -442,8 +400,8 @@ fn broken_run(contract: &Contract, run: &[Found<'_>], side: &dyn Fn(&str) -> Whi
     };
     let widest = run.iter().map(|one| (says(one.0), one));
     let widest = widest.min_by_key(|((rank, _), _)| *rank);
-    let (says, reason, why) = widest.map_or_else(Default::default, |((_, says), (_, record))| {
-        (says, record.reason.clone(), why_ja(contract, record))
+    let (says, reason) = widest.map_or_else(Default::default, |((_, says), (_, record))| {
+        (says, record.reason.clone())
     });
     let trace = run[0].1.trace.as_ref();
     let on = trace
@@ -451,14 +409,7 @@ fn broken_run(contract: &Contract, run: &[Found<'_>], side: &dyn Fn(&str) -> Whi
         .map_or(Which::Code, |trace| side(&trace.text));
     let of = |which| (on == which).then_some(Judged::NonConformant);
     let again = again(run);
-    let ids = run.iter().map(|(id, _)| (*id).to_owned());
-    let page = [
-        Some(format!("{} に違反した記録がある。", some_ja(ids))),
-        why,
-        all_stale(run).then(|| "記録の後に変更があるため、再確認が必要。".to_owned()),
-    ];
     Attention {
-        page: OnPage::of(page.into_iter().flatten()),
         detail: match reason {
             Some(reason) => Some(format!("{}{again}", sentence(&reason))),
             None => (!again.is_empty()).then(|| again.trim().to_owned()),
@@ -469,17 +420,6 @@ fn broken_run(contract: &Contract, run: &[Found<'_>], side: &dyn Fn(&str) -> Whi
         links: trace.cloned().into_iter().collect(),
         ..Attention::new(Needs::Broken, says)
     }
-}
-
-/// The reason `record` gives, as [`OnPage`] has it: in Japanese where a
-/// run says the same still, and else as it is written.
-fn why_ja(contract: &Contract, record: &Record<Judged>) -> Option<String> {
-    let reason = record.reason.as_deref()?;
-    let mut runs = scenarios(contract).flat_map(|(_, scenario)| &scenario.runs);
-    let same = runs.find(|run| run.reason.en == reason);
-    Some(japanese::sentence(
-        same.map_or(reason, |run| &run.reason.ja),
-    ))
 }
 
 fn met(contract: &Contract) -> Vec<Attention> {
@@ -529,27 +469,18 @@ fn met(contract: &Contract) -> Vec<Attention> {
 /// with its name after `head`, and how many of how many they are.
 fn of_scenarios<'c>(
     contract: &'c Contract,
-    head: &Phrase,
+    head: &str,
     is: impl Fn(&OfScenario) -> bool,
 ) -> Option<Among<'c>> {
     let tried = scenarios(contract).filter(|(_, scenario)| scenario.id.is_some());
     let tried: Vec<&OfScenario> = tried.map(|(_, scenario)| scenario).collect();
     let all = tried.len();
     let of: Vec<&OfScenario> = tried.into_iter().filter(|scenario| is(scenario)).collect();
-    let targets = |of: &[&OfScenario]| {
-        let targets: Vec<String> = of.iter().map(|one| one.target.clone()).collect();
-        targets.into_iter()
-    };
+    let targets = of.iter().map(|one| one.target.clone());
     (!of.is_empty()).then(|| Among {
         part: part(of.len(), all, "scenario"),
-        says: format!("{}: {}.", head.en, some(targets(&of))),
-        page: format!(
-            "シナリオ {all} 件中 {} 件が{}: {}。",
-            of.len(),
-            head.ja,
-            some_ja(targets(&of))
-        ),
-        targets: of.into_iter().map(|one| one.target.as_str()).collect(),
+        says: format!("{head}: {}.", some(targets)),
+        targets: of.iter().map(|one| one.target.as_str()).collect(),
     })
 }
 
@@ -559,8 +490,6 @@ struct Among<'c> {
     part: String,
     /// Which they are, in a sentence.
     says: String,
-    /// How many, of how many, and which, as [`OnPage`] has it.
-    page: String,
     targets: Vec<&'c str>,
 }
 
@@ -577,38 +506,26 @@ fn unverified(contract: &Contract, alone: bool) -> Option<Attention> {
     let mut at: Vec<String> = Vec::new();
     let mut says = Vec::new();
     let mut details = Vec::new();
-    let mut page = Vec::new();
     let mut among = |among: Option<Among<'_>>, told: &dyn Fn(&str) -> String| {
         let Some(among) = among else { return };
         says.push(told(&among.part));
-        page.push(among.page);
         details.push(among.says);
         add(&mut at, &among.targets);
     };
     if contract.pattern.is_some() && !alone {
         let is = |status| move |scenario: &OfScenario| scenario.status == status;
         among(
-            of_scenarios(
-                contract,
-                &Phrase::new("Not verified", "実コードで未確認"),
-                is(Status::NotVerified),
-            ),
+            of_scenarios(contract, "Not verified", is(Status::NotVerified)),
             &|part| format!("no run of the code verifies {part}"),
         );
         among(
-            of_scenarios(
-                contract,
-                &Phrase::new("Run in one way alone", "一部未実行"),
-                is(Status::Partial),
-            ),
+            of_scenarios(contract, "Run in one way alone", is(Status::Partial)),
             &|part| format!("not every way to run {part} was run"),
         );
         among(
-            of_scenarios(
-                contract,
-                &Phrase::new("Not run in the model", "モデル検査で未実行"),
-                |one| one.model == Model::NotRun,
-            ),
+            of_scenarios(contract, "Not run in the model", |one| {
+                one.model == Model::NotRun
+            }),
             &|part| format!("the model was not run for {part}"),
         );
     } else {
@@ -635,17 +552,11 @@ fn unverified(contract: &Contract, alone: bool) -> Option<Attention> {
                 "{} {was} not run",
                 part(untried.len(), contract.mutations.len(), "mutation")
             ));
-            page.push(format!(
-                "ミューテーション {} 件中 {} 件が未実行。",
-                contract.mutations.len(),
-                untried.len()
-            ));
             at.extend(untried.into_iter().map(|one| one.id.clone()));
         }
     }
     (!says.is_empty()).then(|| Attention {
         detail: (!details.is_empty()).then(|| details.join(" ")),
-        page: OnPage::of(page),
         at,
         ..Attention::new(Needs::Unverified, joined(says))
     })
@@ -697,40 +608,19 @@ fn of_both(contract: &Contract, items: usize, mutations: usize) -> String {
     listed(of_items.into_iter().chain(of_mutations))
 }
 
-/// The same as [`of_both`], as [`OnPage`] has it.
-fn of_both_ja(contract: &Contract, items: usize, mutations: usize) -> String {
-    let part =
-        |what: &str, n: usize, all: usize| (n > 0).then(|| format!("{what} {all} 件中 {n} 件"));
-    let all = [
-        part("確認項目", items, contract.summary.targets),
-        part("ミューテーション", mutations, contract.mutations.len()),
-    ];
-    let all: Vec<String> = all.into_iter().flatten().collect();
-    all.join("、")
-}
-
 fn stale(contract: &Contract) -> Option<Attention> {
     let (targets, mutations) = aged(contract, |fresh| matches!(fresh, Fresh::Stale { .. }));
     let mut at = Vec::new();
     let (items, breaks) = (ids(&mut at, &targets), ids(&mut at, &mutations));
     let mut says = Vec::new();
-    let mut page = Vec::new();
     if !at.is_empty() {
         says.push(format!(
             "the records of {} are out of date",
             of_both(contract, items, breaks)
         ));
-        page.push(format!(
-            "{}の結果が古い。",
-            of_both_ja(contract, items, breaks)
-        ));
     }
     let old = |scenario: &OfScenario| matches!(scenario.model, Model::Old { .. });
-    let head = Phrase::new(
-        "Of an earlier contract in the model",
-        "契約の変更後にモデル検査をしていない",
-    );
-    let models = of_scenarios(contract, &head, old);
+    let models = of_scenarios(contract, "Of an earlier contract in the model", old);
     if let Some(models) = &models {
         says.push(format!(
             "the model was run before the contract changed for {}",
@@ -758,34 +648,17 @@ fn stale(contract: &Contract) -> Option<Attention> {
     let owned = |ids: Vec<&str>| -> Vec<String> { ids.into_iter().map(str::to_owned).collect() };
     let cloned = |files: BTreeSet<&String>| -> Vec<String> { files.into_iter().cloned().collect() };
     let whys = [
-        (cloned(changed), "Changed since: ", "確認後の変更"),
-        (
-            cloned(unsaved),
-            "Changed and not committed: ",
-            "未コミットの変更",
-        ),
-        (
-            owned(rewritten),
-            "The contract no longer says the same of ",
-            "契約の記述の変更",
-        ),
-        (
-            owned(another),
-            "A trace changed since it was checked: ",
-            "確認後のトレースの変更",
-        ),
+        (cloned(changed), "Changed since: "),
+        (cloned(unsaved), "Changed and not committed: "),
+        (owned(rewritten), "The contract no longer says the same of "),
+        (owned(another), "A trace changed since it was checked: "),
     ];
     let mut details = Vec::new();
-    for (all, en, ja) in whys.into_iter().filter(|(all, ..)| !all.is_empty()) {
-        details.push(format!("{en}{}.", some(all.iter().cloned())));
-        page.push(format!("{ja}: {}。", some_ja(all.into_iter())));
+    for (all, what) in whys.into_iter().filter(|(all, _)| !all.is_empty()) {
+        details.push(format!("{what}{}.", some(all.into_iter())));
     }
-    if let Some(models) = models {
-        details.push(models.says);
-        page.push(models.page);
-    }
+    details.extend(models.map(|models| models.says));
     (!says.is_empty()).then(|| Attention {
-        page: OnPage::of(page),
         detail: Some(details.join(" ")),
         at,
         ..Attention::new(Needs::Stale, joined(says))
@@ -799,41 +672,24 @@ fn unpaired(contract: &Contract) -> Vec<Attention> {
         return Vec::new();
     };
     let name = &model.name;
-    let told = |says: Phrase, whys: BTreeSet<&Phrase>, of: BTreeSet<&String>| Attention {
-        page: Some(OnPage {
-            says: says.ja,
-            detail: Some(japanese::sentence(&some_ja(
-                whys.iter().map(|why| why.ja.clone()),
-            ))),
-        }),
-        detail: Some(sentence(&some(whys.iter().map(|why| why.en.clone())))),
+    let told = |says: String, whys: BTreeSet<&String>, of: BTreeSet<&String>| Attention {
+        detail: Some(sentence(&some(whys.into_iter().cloned()))),
         of: of.into_iter().cloned().collect(),
-        ..Attention::new(Needs::Stale, says.en)
+        ..Attention::new(Needs::Stale, says)
     };
     let lost = model.sources.iter();
-    let whys: BTreeSet<&Phrase> = lost
+    let whys: BTreeSet<&String> = lost
         .clone()
         .filter_map(|one| one.problem.as_ref())
         .collect();
     let of: BTreeSet<&String> = lost.flat_map(|one| &one.lost).collect();
-    let pairs = || of.iter().copied().cloned();
-    let says = Phrase::new(
-        format!(
-            "The code paired with {name} is not as the contract says, for {}.",
-            some(pairs())
-        ),
-        format!(
-            "{}と対応するコードが変更されている（{}）。",
-            japanese::named(name),
-            some_ja(pairs())
-        ),
+    let says = format!(
+        "The code paired with {name} is not as the contract says, for {}.",
+        some(of.iter().copied().cloned())
     );
     let code = (!whys.is_empty()).then(|| told(says, whys, of));
-    let says = Phrase::new(
-        format!("{name} is not as the contract says."),
-        format!("{}が契約の記述と一致しない。", japanese::named(name)),
-    );
-    let whys: BTreeSet<&Phrase> = model.problems.iter().collect();
+    let says = format!("{name} is not as the contract says.");
+    let whys: BTreeSet<&String> = model.problems.iter().collect();
     let spec = (!whys.is_empty()).then(|| told(says, whys, BTreeSet::new()));
     [code, spec].into_iter().flatten().collect()
 }
@@ -853,28 +709,18 @@ fn vals(contract: &Contract) -> Vec<Attention> {
         });
         found.map(|one| one.id.clone()).collect()
     };
-    let told =
-        |kind: Needs, ids: Vec<String>, says: &dyn Fn(&[String]) -> Phrase, detail: &Phrase| {
-            (!ids.is_empty()).then(|| {
-                let says = says(&ids);
-                Attention {
-                    page: Some(OnPage {
-                        says: says.ja,
-                        detail: Some(detail.ja.clone()),
-                    }),
-                    detail: Some(detail.en.clone()),
-                    at: ids,
-                    ..Attention::new(kind, says.en)
-                }
-            })
-        };
+    let told = |kind: Needs, ids: Vec<String>, says: &dyn Fn(&str) -> String, detail: &str| {
+        (!ids.is_empty()).then(|| {
+            let says = says(&some(ids.iter().cloned()));
+            Attention {
+                detail: Some(detail.to_owned()),
+                at: ids,
+                ..Attention::new(kind, says)
+            }
+        })
+    };
     let name = &model.name;
-    let named = japanese::named(name);
-    let each = |ids: &[String]| (some(ids.iter().cloned()), some_ja(ids.iter().cloned()));
-    let run_again = Phrase::new(
-        "Run `cox --check <contract> --model`.",
-        "`cox --check <contract> --model` を実行する。",
-    );
+    let run_again = "Run `cox --check <contract> --model`.";
     // A property that the contract's pattern has broken is told already.
     let standings = contract.pattern.iter().flat_map(|one| &one.properties);
     let told_broken = |id: &String| {
@@ -890,49 +736,25 @@ fn vals(contract: &Contract) -> Vec<Attention> {
         told(
             Needs::Broken,
             broken,
-            &|ids| {
-                let (en, ja) = each(ids);
-                Phrase::new(
-                    format!("A run of {name} breaks {en}."),
-                    format!("{named}のモデル検査で違反: {ja}。"),
-                )
-            },
+            &|ids| format!("A run of {name} breaks {ids}."),
             &walks,
         ),
         told(
             Needs::Stale,
             of(Is::Stale),
-            &|ids| {
-                let (en, ja) = each(ids);
-                Phrase::new(
-                    format!("{name} changed since it was tried for {en}."),
-                    format!("{named}の変更後にモデル検査をしていない: {ja}。"),
-                )
-            },
-            &run_again,
+            &|ids| format!("{name} changed since it was tried for {ids}."),
+            run_again,
         ),
         told(
             Needs::Unverified,
             not_run,
-            &|ids| {
-                let (en, ja) = each(ids);
-                Phrase::new(
-                    format!("{name} was not tried for {en}."),
-                    format!("{named}のモデル検査が未実行: {ja}。"),
-                )
-            },
-            &run_again,
+            &|ids| format!("{name} was not tried for {ids}."),
+            run_again,
         ),
         told(
             Needs::Unverified,
             unreached,
-            &|ids| {
-                let (en, ja) = each(ids);
-                Phrase::new(
-                    format!("No run of {name} reaches a state listed for {en}."),
-                    format!("{named}のモデル検査で未到達: {ja}。"),
-                )
-            },
+            &|ids| format!("No run of {name} reaches a state listed for {ids}."),
             &never,
         ),
     ];
@@ -947,18 +769,11 @@ fn idle_switches(model: &model::Model) -> impl Iterator<Item = Attention> + '_ {
     let idle = model.switches.iter().filter(|one| one.is == Switched::Idle);
     idle.map(move |one| {
         let switch = &one.name;
-        let detail = Phrase::new(
-            "Each property that holds with it on holds with it off too, in each module that \
-             gives it `true`: it may guard nothing that a property says. It is a warning, and \
-             no break.",
-            "ON で成立する性質は、OFF にしても成立する。このスイッチが守るものを語る性質がない可能性がある（警告で、違反ではない）。",
-        );
+        let detail = "Each property that holds with it on holds with it off too, in each module \
+                      that gives it `true`: it may guard nothing that a property says. It is a \
+                      warning, and no break.";
         Attention {
-            page: Some(OnPage {
-                says: format!("`{switch}` を外してもどの性質も破れない。"),
-                detail: Some(detail.ja),
-            }),
-            detail: Some(detail.en),
+            detail: Some(detail.to_owned()),
             ..Attention::new(
                 Needs::Unverified,
                 format!("No property of {name} breaks with `{switch}` off."),
@@ -969,7 +784,7 @@ fn idle_switches(model: &model::Model) -> impl Iterator<Item = Attention> + '_ {
 
 /// The run that breaks each of the properties `broken` of `model`, in
 /// each module it breaks in.
-fn walks_of(model: &model::Model, broken: &[String]) -> Phrase {
+fn walks_of(model: &model::Model, broken: &[String]) -> String {
     let walks = broken.iter().flat_map(|id| {
         let of = model.properties.iter().find(|one| one.id == *id);
         let found = of.into_iter().flat_map(|of| {
@@ -980,10 +795,9 @@ fn walks_of(model: &model::Model, broken: &[String]) -> Phrase {
         let found = found.filter(|(_, found)| found.is == Is::Breaks);
         found.filter_map(move |(module, found)| walked(id, module, found.steps.get(1..)?))
     });
-    let (mut en, mut ja): (Vec<String>, Vec<String>) = walks.map(|walk| (walk.en, walk.ja)).unzip();
-    en.push("It is a run of the model, which shows nothing of the code.".to_owned());
-    ja.push("モデルだけの結果で、実コードの動作は示さない。".to_owned());
-    Phrase::new(en.join(" "), ja.concat())
+    let mut walks: Vec<String> = walks.collect();
+    walks.push("It is a run of the model, which shows nothing of the code.".to_owned());
+    walks.join(" ")
 }
 
 /// `not_run`, with the properties of `model` that hold where a state
@@ -1000,91 +814,59 @@ fn not_run_of(model: &model::Model, mut not_run: Vec<String>) -> Vec<String> {
 
 /// The properties of `model` that hold with a state they speak of that
 /// no run came to, by their ids, and what is said of each.
-fn never_reached(model: &model::Model) -> (Vec<String>, Phrase) {
+fn never_reached(model: &model::Model) -> (Vec<String>, String) {
     let unreached: Vec<(&model::Property, Vec<&str>)> = (model.properties.iter())
         .map(|one| (one, one.never_reaches()))
         .filter(|(_, vals)| !vals.is_empty())
         .collect();
     let never = unreached.iter().flat_map(|(one, vals)| {
         let id = &one.id;
-        let said = |vals: &[&str]| {
-            let vals = || vals.iter().map(|val| format!("`{val}`"));
-            (some(vals()), vals().collect::<Vec<_>>().join("、"))
-        };
+        let said = |vals: &[&str]| some(vals.iter().map(|val| format!("`{val}`")));
         // One listed for a scene the property breaks in holds nowhere
         // that it was looked for.
         let (broken, held): (Vec<&str>, Vec<&str>) =
             (vals.iter()).partition(|val| one.sought_where_it_breaks(val));
         let held = (!held.is_empty()).then(|| {
-            let (en, ja) = said(&held);
+            let vals = said(&held);
             if one.scenes.is_empty() {
-                Phrase::new(
-                    format!("{id} holds, but no run reaches {en}."),
-                    format!("{id} は成立するが {ja} に届かない。"),
-                )
+                format!("{id} holds, but no run reaches {vals}.")
             } else {
-                Phrase::new(
-                    format!("{id} holds, but no run reaches {en} in any module it holds in."),
-                    format!("{id} は成立するが {ja} にどの場面でも届かない。"),
-                )
+                format!("{id} holds, but no run reaches {vals} in any module it holds in.")
             }
         });
         let broken = (!broken.is_empty()).then(|| {
-            let (en, ja) = said(&broken);
-            Phrase::new(
-                format!(
-                    "No run reaches {en} in the scene {id} lists it for, which {id} breaks in."
-                ),
-                format!("{id} が場面を指定した {ja} に、その場面（{id} が破れる）で届かない。"),
-            )
+            let vals = said(&broken);
+            format!("No run reaches {vals} in the scene {id} lists it for, which {id} breaks in.")
         });
         held.into_iter().chain(broken)
     });
-    let (mut en, mut ja): (Vec<String>, Vec<String>) =
-        never.map(|never| (never.en, never.ja)).unzip();
-    en.push(
+    let mut never: Vec<String> = never.collect();
+    never.push(
         "It may hold only because what it speaks of never happens: give the model a way there. \
          It is a warning, and no break."
             .to_owned(),
     );
-    ja.push(
-        "語っている状態が起きないまま成立している可能性がある（警告で、違反ではない）。".to_owned(),
-    );
     let ids = unreached.iter().map(|(one, _)| one.id.clone());
-    (ids.collect(), Phrase::new(en.join(" "), ja.concat()))
+    (ids.collect(), never.join(" "))
 }
 
 /// The actions of the run of `steps` that breaks the property `id`, in
 /// the order they were taken; nothing of a run of no step. `module` is
 /// where it breaks, of a contract that has scenes.
-fn walked(id: &str, module: Option<&str>, steps: &[Step]) -> Option<Phrase> {
+fn walked(id: &str, module: Option<&str>, steps: &[Step]) -> Option<String> {
     let count = steps.len();
-    let actions = |unnamed: &str| {
-        let actions = steps.iter().map(|step| {
-            if step.is_named() {
-                step.action.as_str()
-            } else {
-                unnamed
-            }
-        });
-        actions.collect::<Vec<_>>().join(" → ")
-    };
+    let actions = steps.iter().map(|step| {
+        if step.is_named() {
+            step.action.as_str()
+        } else {
+            "(unnamed)"
+        }
+    });
+    let actions = actions.collect::<Vec<_>>().join(" → ");
     let s = if count == 1 { "" } else { "s" };
     (count > 0).then(|| match module {
-        None => Phrase::new(
-            format!("{id} in {count} step{s}: {}.", actions("(unnamed)")),
-            format!("{id} は {count} 手順: {}。", actions("（操作名なし）")),
-        ),
-        Some(module) => Phrase::new(
-            format!(
-                "{id} breaks in {module}, in {count} step{s}: {}.",
-                actions("(unnamed)")
-            ),
-            format!(
-                "{module} で {id} が破れる（{count} 手順、{}）。",
-                actions("（操作名なし）")
-            ),
-        ),
+        None => format!("{id} in {count} step{s}: {actions}."),
+        Some(module) => format!("{id} breaks in {module}, in {count} step{s}: {actions}."),
     })
 }
 
@@ -1100,15 +882,9 @@ fn moved(contract: &Contract) -> Option<Attention> {
     let pattern = contract.pattern.as_ref()?;
     let rests = pattern.grounded.rests();
     let moved = rests.filter_map(|(of, rests)| Some((of, rests.excerpt.problem.as_ref()?)));
-    let (of, whys): (BTreeSet<&str>, BTreeSet<&Phrase>) = moved.unzip();
-    let says = some_ja(of.iter().copied().map(str::to_owned));
-    let page = [
-        format!("契約が指すコードが変更されている（{says}）。"),
-        japanese::sentence(&some_ja(whys.iter().map(|why| why.ja.clone()))),
-    ];
+    let (of, whys): (BTreeSet<&str>, BTreeSet<&String>) = moved.unzip();
     (!of.is_empty()).then(|| Attention {
-        page: OnPage::of(page),
-        detail: Some(sentence(&some(whys.into_iter().map(|why| why.en.clone())))),
+        detail: Some(sentence(&some(whys.into_iter().cloned()))),
         of: of.iter().copied().map(str::to_owned).collect(),
         ..Attention::new(
             Needs::Stale,
@@ -1132,10 +908,7 @@ fn inconclusive(contract: &Contract) -> Option<Attention> {
     let found: Vec<Found<'_>> = found.collect();
     let at: Vec<String> = found.iter().map(|(id, _)| (*id).to_owned()).collect();
     let n = at.len();
-    let page = format!("{}が判定不能。", of_both_ja(contract, n, 0));
-    let why = (found.iter()).find_map(|(_, record)| why_ja(contract, record));
     (n > 0).then(|| Attention {
-        page: OnPage::of(std::iter::once(page).chain(why)),
         detail: (found.iter())
             .find_map(|(_, record)| record.reason.as_deref())
             .map(sentence),
@@ -1156,17 +929,7 @@ fn survived(mutation: &Mutation) -> Option<Attention> {
         record.current && record.said == Finding::Result(super::Outcome::Survived)
     };
     let record = mutation.records.iter().find(let_by)?;
-    let reason = record.reason.as_deref().map(japanese::sentence);
-    let missed = || {
-        let missed = some_ja(mutation.fail.iter().cloned());
-        (!missed.is_empty()).then(|| format!("失敗するはずのテスト: {missed}。"))
-    };
-    let page = format!(
-        "テストで検知できない変更: {}",
-        japanese::sentence(&mutation.breaks)
-    );
     Some(Attention {
-        page: OnPage::of(std::iter::once(page).chain(reason.or_else(missed))),
         detail: record.reason.as_deref().map(sentence).or_else(|| {
             let missed = some(mutation.fail.iter().cloned());
             (!missed.is_empty()).then(|| format!("It was to fail {missed}."))
@@ -1217,25 +980,19 @@ fn not_told(contract: &Contract, alone: bool) -> Vec<Attention> {
     let mut tell = |says, detail| all.push(untold(says, detail));
     let evidence = &contract.evidence;
     let first = evidence.problems.first();
-    let first = first.map(|why| Phrase::new(sentence(why), japanese::sentence(why)));
+    let first = first.map(|why| sentence(why));
     if evidence.is == EvidenceIs::Unreadable {
         tell(
-            Phrase::new(
-                "The evidence file does not read, so what was checked is not known.",
-                "確認記録のファイルを読み込めず、何を確認したか分からない。",
-            ),
+            "The evidence file does not read, so what was checked is not known.".to_owned(),
             first,
         );
     } else if first.is_some() {
         let n = evidence.problems.len();
         tell(
-            Phrase::new(
-                match n {
-                    1 => "1 record does not read, and counts for nothing.".to_owned(),
-                    n => format!("{n} records do not read, and count for nothing."),
-                },
-                format!("読み込めない記録が {n} 件ある（集計の対象外）。"),
-            ),
+            match n {
+                1 => "1 record does not read, and counts for nothing.".to_owned(),
+                n => format!("{n} records do not read, and count for nothing."),
+            },
             first,
         );
     }
@@ -1248,17 +1005,11 @@ fn not_told(contract: &Contract, alone: bool) -> Vec<Attention> {
             _ => ("are", "count"),
         };
         tell(
-            Phrase::new(
-                format!(
-                    "{} {is} of nothing this contract has, and {count} for nothing.",
-                    counted(n, "record")
-                ),
-                format!("この契約にない項目の記録が {n} 件ある（集計の対象外）。"),
+            format!(
+                "{} {is} of nothing this contract has, and {count} for nothing.",
+                counted(n, "record")
             ),
-            Some(Phrase::new(
-                format!("No item is named {}.", some(ids())),
-                format!("契約にない項目: {}。", some_ja(ids())),
-            )),
+            Some(format!("No item is named {}.", some(ids()))),
         );
     }
     if !alone {
@@ -1268,15 +1019,10 @@ fn not_told(contract: &Contract, alone: bool) -> Vec<Attention> {
     all
 }
 
-fn untold(says: Phrase, detail: Option<Phrase>) -> Attention {
-    let (detail, more) = detail.map(|detail| (detail.en, detail.ja)).unzip();
+fn untold(says: String, detail: Option<String>) -> Attention {
     Attention {
-        page: Some(OnPage {
-            says: says.ja,
-            detail: more,
-        }),
         detail,
-        ..Attention::new(Needs::NotTold, says.en)
+        ..Attention::new(Needs::NotTold, says)
     }
 }
 
@@ -1286,29 +1032,20 @@ fn not_dated(contract: &Contract) -> Option<Attention> {
     let mut at = Vec::new();
     let (items, breaks) = (ids(&mut at, &targets), ids(&mut at, &mutations));
     let whys = targets.into_iter().chain(mutations);
-    let whys: BTreeSet<&Phrase> = whys
+    let whys: BTreeSet<&String> = whys
         .filter_map(|(_, fresh)| match fresh {
             Fresh::Unknown { why } => Some(why),
             _ => None,
         })
         .collect();
     let says = || {
-        Phrase::new(
-            format!(
-                "Whether the records of {} are of the code as it is now is not known.",
-                of_both(contract, items, breaks)
-            ),
-            format!(
-                "{}の結果が、いまのコードのものか分からない。",
-                of_both_ja(contract, items, breaks)
-            ),
+        format!(
+            "Whether the records of {} are of the code as it is now is not known.",
+            of_both(contract, items, breaks)
         )
     };
-    let each: Vec<&str> = whys.iter().map(|why| why.en.as_str()).collect();
-    let detail = Phrase::new(
-        sentence(&each.join("; ")),
-        japanese::sentences(whys.iter().map(|why| japanese::sentence(&why.ja))),
-    );
+    let each: Vec<&str> = whys.iter().map(|why| why.as_str()).collect();
+    let detail = sentence(&each.join("; "));
     (!at.is_empty()).then(|| Attention {
         at,
         ..untold(says(), Some(detail))
@@ -1326,22 +1063,7 @@ fn misplaced(contract: &Contract) -> Option<Attention> {
     let write = paths
         .iter()
         .map(|path| format!("write {} for {}", path.write, path.written));
-    let rewrite = paths
-        .iter()
-        .map(|path| format!("{} → {}", path.written, path.write));
-    Some(untold(
-        Phrase::new(
-            says,
-            format!(
-                "コードを指していないパスが {} 件あり、変更を検知できない。",
-                paths.len()
-            ),
-        ),
-        Some(Phrase::new(
-            sentence(&some(write)),
-            format!("修正: {}。", some_ja(rewrite)),
-        )),
-    ))
+    Some(untold(says, Some(sentence(&some(write)))))
 }
 
 /// The code that a contract of a pattern, or one with a model, rests on,
@@ -1364,7 +1086,7 @@ fn unwatched(contract: &Contract) -> Vec<Attention> {
         of.map(move |of| (of.as_str(), one.watch, &one.file, one.problem.is_some()))
     });
     let all: Vec<(&str, Watched, &String, bool)> = grounded.chain(paired).collect();
-    let of = |watch: Watched, what: Phrase, mend: &dyn Fn(&[String]) -> Phrase| {
+    let of = |watch: Watched, what: &str, mend: &dyn Fn(&[String]) -> String| {
         // Lines that are not as the contract says are told by `moved`, and
         // a text named of them would mend nothing.
         let rests = all
@@ -1375,55 +1097,30 @@ fn unwatched(contract: &Contract) -> Vec<Attention> {
         let says = format!(
             "The contract rests on {} {}, so {} changes are not seen.",
             counted(files.len(), "file"),
-            what.en,
+            what,
             if files.len() == 1 { "its" } else { "their" }
         );
         let files: Vec<String> = files.into_iter().cloned().collect();
-        (!files.is_empty()).then(|| {
-            let mend = mend(&files);
-            Attention {
-                page: Some(OnPage {
-                    says: format!(
-                        "{}ファイル {} 件の変更は検知できない。",
-                        what.ja,
-                        files.len()
-                    ),
-                    detail: Some(mend.ja),
-                }),
-                of: of.into_iter().map(str::to_owned).collect(),
-                detail: Some(mend.en),
-                ..Attention::new(Needs::NotTold, says)
-            }
+        (!files.is_empty()).then(|| Attention {
+            of: of.into_iter().map(str::to_owned).collect(),
+            detail: Some(mend(&files)),
+            ..Attention::new(Needs::NotTold, says)
         })
     };
     let all = [
-        of(
-            Watched::NotWatched,
-            Phrase::new("it does not watch", "監視外の"),
-            &|files| {
-                let files = files.iter().cloned();
-                Phrase::new(
-                    format!("Add {} to `paths`.", some(files.clone())),
-                    format!("`paths` に追加する: {}。", some_ja(files)),
-                )
-            },
-        ),
+        of(Watched::NotWatched, "it does not watch", &|files| {
+            let files = files.iter().cloned();
+            format!("Add {} to `paths`.", some(files.clone()))
+        }),
         of(
             Watched::Outside,
-            Phrase::new("outside the repository it is measured in", "別リポジトリの"),
+            "outside the repository it is measured in",
             &|files| {
                 let files = files.iter().cloned();
-                Phrase::new(
-                    format!(
-                        "Beside each `at` in {}, name a text of its lines in `has`, to be told \
+                format!(
+                    "Beside each `at` in {}, name a text of its lines in `has`, to be told \
                          once the text is gone.",
-                        some(files.clone())
-                    ),
-                    format!(
-                        "その行にあるテキストを `at` の隣の `has` に書くと、テキストが消えたことを\
-                         検知できる: {}。",
-                        some_ja(files)
-                    ),
+                    some(files.clone())
                 )
             },
         ),
@@ -1447,7 +1144,7 @@ fn sentence(text: &str) -> String {
     } else {
         text.to_owned()
     };
-    if text.ends_with(['.', '!', '?', '。', '”', '"']) {
+    if text.ends_with(['.', '!', '?', '\u{3002}', '”', '"']) {
         text
     } else {
         format!("{text}.")
@@ -1463,15 +1160,6 @@ fn some(all: impl Iterator<Item = String>) -> String {
         all.push(format!("{more} more"));
     }
     listed(all)
-}
-
-/// The same as [`some`], as [`OnPage`] has it.
-fn some_ja(all: impl Iterator<Item = String>) -> String {
-    let mut all: Vec<String> = all.collect();
-    let more = all.len().saturating_sub(NAMED);
-    all.truncate(NAMED);
-    let more = (more > 0).then(|| format!(" ほか {more} 件"));
-    format!("{}{}", all.join("、"), more.unwrap_or_default())
 }
 
 /// `n` of `what`, in the plural but for one.

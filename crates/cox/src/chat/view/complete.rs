@@ -734,7 +734,10 @@ mod tests {
             Some(vec!["review"])
         );
         assert_eq!(
-            listed(&commands, "最後のコミットを見て /"),
+            listed(
+                &commands,
+                "\u{6700}\u{5f8c}\u{306e}\u{30b3}\u{30df}\u{30c3}\u{30c8}\u{3092}\u{898b}\u{3066} /"
+            ),
             Some(vec!["review"])
         );
         assert_eq!(listed(&commands, "and/or"), None);
@@ -780,8 +783,11 @@ mod tests {
             "/review look at| the last commit"
         );
         assert_eq!(
-            take("最後のコミットを\n/rev|", "review"),
-            "/review 最後のコミットを|"
+            take(
+                "\u{6700}\u{5f8c}\u{306e}\u{30b3}\u{30df}\u{30c3}\u{30c8}\u{3092}\n/rev|",
+                "review"
+            ),
+            "/review \u{6700}\u{5f8c}\u{306e}\u{30b3}\u{30df}\u{30c3}\u{30c8}\u{3092}|"
         );
         assert_eq!(
             take("/review the last commit /com|", "compact"),

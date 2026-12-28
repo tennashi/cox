@@ -295,7 +295,7 @@ mod tests {
     #[test]
     fn reads_a_line_held_in_pieces() {
         // Long enough that the rope holds it in more than one piece.
-        let line = "日本語のコメント ".repeat(400);
+        let line = "\u{65e5}\u{672c}\u{8a9e}\u{306e}\u{30b3}\u{30e1}\u{30f3}\u{30c8} ".repeat(400);
         let buffer = Buffer::new(&format!("first\n{line}\nlast"));
         assert_eq!(buffer.line(1), line);
         assert_eq!(buffer.line(2), "last");
@@ -303,9 +303,9 @@ mod tests {
 
     #[test]
     fn clips_a_place_into_the_text() {
-        let buffer = Buffer::new("ab\n日本\n");
+        let buffer = Buffer::new("ab\n\u{65e5}\u{672c}\n");
         assert_eq!(buffer.clip(Point::new(0, 9)), Point::new(0, 2));
-        // Inside 本, which starts at byte 3.
+        // Inside the second character, which starts at byte 3.
         assert_eq!(buffer.clip(Point::new(1, 4)), Point::new(1, 3));
         assert_eq!(buffer.clip(Point::new(7, 1)), Point::new(2, 0));
     }
@@ -346,18 +346,18 @@ mod tests {
 
     #[test]
     fn changes_whole_characters() {
-        // 日, 本 and 文 all start with the same byte.
-        let mut buffer = Buffer::new("日本");
-        let edit = buffer.set_text("本本").unwrap();
+        // All three characters start with the same byte.
+        let mut buffer = Buffer::new("\u{65e5}\u{672c}");
+        let edit = buffer.set_text("\u{672c}\u{672c}").unwrap();
         assert_eq!((edit.start, edit.old_end, edit.new_end), (0, 3, 3));
-        let edit = buffer.set_text("本文本").unwrap();
+        let edit = buffer.set_text("\u{672c}\u{6587}\u{672c}").unwrap();
         assert_eq!((edit.start, edit.old_end, edit.new_end), (3, 3, 6));
-        assert_eq!(buffer.text(), "本文本");
+        assert_eq!(buffer.text(), "\u{672c}\u{6587}\u{672c}");
     }
 
     #[test]
     fn reads_the_text_in_pieces() {
-        let line = "日本語のコメント ".repeat(400);
+        let line = "\u{65e5}\u{672c}\u{8a9e}\u{306e}\u{30b3}\u{30e1}\u{30f3}\u{30c8} ".repeat(400);
         let buffer = Buffer::new(&format!("first\n{line}\n"));
         let mut text = String::new();
         let mut at = 0;
@@ -388,10 +388,10 @@ mod tests {
 
     #[test]
     fn finds_the_word_around_a_place() {
-        let line = "let 日本_x = a.b;";
+        let line = "let \u{65e5}\u{672c}_x = a.b;";
         let word = |column| &line[word_around(line, column)];
         assert_eq!(word(0), "let");
-        assert_eq!(word("let ".len() + 3), "日本_x");
+        assert_eq!(word("let ".len() + 3), "\u{65e5}\u{672c}_x");
         assert_eq!(word(line.find('=').unwrap()), "=");
         assert_eq!(word(line.len()), "");
     }

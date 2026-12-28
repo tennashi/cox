@@ -9,7 +9,6 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
 use super::said::Checker;
-use crate::contracts::japanese::Phrase;
 use crate::contracts::pattern::{Step, Tried};
 use crate::contracts::shelf::{CONTRACTS, MODEL};
 
@@ -103,10 +102,10 @@ pub(crate) struct Ran {
 
 impl Ran {
     /// How it was looked for, as a page says it.
-    pub fn sought(&self) -> Phrase {
+    pub fn sought(&self) -> String {
         match self.distinct_states {
             Some(states) => Tried::every(states),
-            None => self.tried.says(),
+            None => self.tried.to_string(),
         }
     }
 
@@ -150,11 +149,8 @@ pub(crate) struct Vals(Vec<Ran>);
 pub struct Found {
     pub is: Is,
     /// How many ways were tried.
-    #[serde(
-        skip_serializing_if = "Option::is_none",
-        serialize_with = "Phrase::any_for_the_page"
-    )]
-    pub tried: Option<Phrase>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tried: Option<String>,
     /// The run that breaks it, its first state too.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,

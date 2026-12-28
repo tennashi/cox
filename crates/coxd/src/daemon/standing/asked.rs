@@ -115,7 +115,11 @@ fn takes(question: &Question) -> &'static str {
 fn wrote<'a>(lines: impl Iterator<Item = &'a str>, said: &str) -> bool {
     let plain = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
     let said = plain(said.trim_matches(|c: char| {
-        c.is_whitespace() || matches!(c, '"' | '\'' | '“' | '”' | '「' | '」' | '『' | '』')
+        c.is_whitespace()
+            || matches!(
+                c,
+                '"' | '\'' | '“' | '”' | '\u{300c}' | '\u{300d}' | '\u{300e}' | '\u{300f}'
+            )
     }));
     !said.is_empty() && lines.into_iter().any(|line| plain(line).contains(&said))
 }
@@ -476,9 +480,15 @@ mod tests {
 
     #[test]
     fn the_words_of_an_answer_are_the_human_s_only_when_they_wrote_them() {
-        let lines = ["パスキーは  できた、Cox も落ちなかった", "Allow it."];
-        assert!(wrote(lines.into_iter(), "できた"));
-        assert!(wrote(lines.into_iter(), "「パスキーは できた」"));
+        let lines = [
+            "\u{30d1}\u{30b9}\u{30ad}\u{30fc}\u{306f}  \u{3067}\u{304d}\u{305f}\u{3001}Cox \u{3082}\u{843d}\u{3061}\u{306a}\u{304b}\u{3063}\u{305f}",
+            "Allow it.",
+        ];
+        assert!(wrote(lines.into_iter(), "\u{3067}\u{304d}\u{305f}"));
+        assert!(wrote(
+            lines.into_iter(),
+            "\u{300c}\u{30d1}\u{30b9}\u{30ad}\u{30fc}\u{306f} \u{3067}\u{304d}\u{305f}\u{300d}"
+        ));
         assert!(wrote(lines.into_iter(), "\"Allow it.\""));
         assert!(!wrote(lines.into_iter(), "Reject it."));
         assert!(!wrote(lines.into_iter(), "  "));

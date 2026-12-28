@@ -87,12 +87,15 @@ fn the_human_types_into_what_runs(cx: &mut TestAppContext) {
     let cwd = scratch("typed");
     let (_terminal, mut waiting, cx) = run(cx, "head -n 1", &cwd);
 
-    cx.simulate_input("こんにちは");
+    cx.simulate_input("\u{3053}\u{3093}\u{306b}\u{3061}\u{306f}");
     cx.simulate_keystrokes("enter");
 
     let ran = ran(cx, &mut waiting);
     // The terminal shows the line as typed, then as `head` printed it.
-    assert_eq!(ran.output, "こんにちは\nこんにちは");
+    assert_eq!(
+        ran.output,
+        "\u{3053}\u{3093}\u{306b}\u{3061}\u{306f}\n\u{3053}\u{3093}\u{306b}\u{3061}\u{306f}"
+    );
     assert_eq!(ran.ended, Ended::Exited(0));
 }
 
