@@ -582,6 +582,40 @@ fn each_driver_has_a_slice_of_what_its_lines_and_the_code_lead_to() {
 }
 
 #[test]
+fn a_slice_keeps_its_driver_s_line_to_the_box_opened() {
+    // An auditor uses the core, as is said of the core itself.
+    let mut bundle = bundle();
+    let mut auditor = bundle.components["handy"].clone();
+    auditor.title = "Auditor".to_owned();
+    auditor.uses = vec![("core".to_owned(), Vec::new())];
+    auditor.implements.clear();
+    auditor.consumes.clear();
+    auditor.owns.clear();
+    bundle.components.insert("auditor".to_owned(), auditor);
+    let files: Vec<String> = FILES.iter().map(|(path, _)| (*path).to_owned()).collect();
+    let told = super::super::map::generated(&bundle, &files, &Shown::default());
+    let map = typed(&bundle, &told, &files, "", &index()).unwrap();
+    let kept = |level: &Level| {
+        let mut lines = level.lines.iter();
+        lines.any(|line| line.from == "auditor" && line.to == "core")
+    };
+    assert!(kept(&map.levels["core"]));
+    let slice = |driver: &str| {
+        let mut slices = map.slices.iter();
+        slices.find(|slice| slice.driver == driver).unwrap()
+    };
+    assert!(kept(&slice("auditor").levels["core"]));
+    // The staff's slice does not show the auditor.
+    assert!(!kept(&slice("staff").levels["core"]));
+    // The code is read against the boxes as before.
+    let plain = shop(&index());
+    assert_eq!(
+        map.types.keys().collect::<Vec<_>>(),
+        plain.types.keys().collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn a_system_of_ours_that_calls_the_shop_is_no_driver() {
     let mut bundle = shop_with_a_technician();
     bundle.components.get_mut("technician").unwrap().external = false;

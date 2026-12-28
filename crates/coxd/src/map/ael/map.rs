@@ -8,6 +8,11 @@
 //! its slice, and the types of the code the components own are put on it
 //! with the indexes (see [`super::types`]).
 //!
+//! Opening a box replaces its lines with those of the level inside it,
+//! which go on to the parts there. A line the level inside draws on to
+//! none of its parts, as one `.ael/` says of the box itself, stays, to
+//! the edge of the box opened (see [`Bundle::kept`]).
+//!
 //! The level inside the system has all that is around the system beside
 //! it, and a level further down keeps around it all that the level above
 //! shows, moved aside: whatever is opened, nothing that was drawn is
@@ -198,6 +203,37 @@ impl Bundle {
         drawn
     }
 
+    /// The lines the box `id` keeps as it opens, of `lines`, where
+    /// `open` are the levels open then, its own among them: those it has
+    /// where it is drawn closed whose other end is `shown` and none of
+    /// `inside`, the lines of the level inside it, reaches. Each is
+    /// drawn to the box itself, its edge there. So what a box is wired
+    /// to stays in sight as it opens, as a person who uses a container
+    /// whose components `.ael/` says no `uses` of.
+    fn kept<'b>(
+        &'b self,
+        held: &Held<'b>,
+        id: &str,
+        open: &BTreeSet<&str>,
+        lines: &[Said<'b>],
+        inside: &[Line],
+        shown: impl Fn(&str) -> bool,
+    ) -> Vec<Line> {
+        let mut closed = open.clone();
+        closed.remove(id);
+        let reached: BTreeSet<&str> = (inside.iter())
+            .flat_map(|line| [line.from.as_str(), line.to.as_str()])
+            .collect();
+        self.drawn(held, lines, &closed, |from, to| {
+            let other = match (from == id, to == id) {
+                (true, false) => to,
+                (false, true) => from,
+                _ => return false,
+            };
+            shown(other) && !reached.contains(other)
+        })
+    }
+
     /// The place the component `id` runs in, by id: its role's, or that
     /// of the nearest component it is inside of whose role says one.
     /// None of a library, and of what is inside one: it runs where each
@@ -238,10 +274,11 @@ impl Bundle {
     /// The level inside the component `id`, drawn under `holder` where it
     /// is a library or inside one, of `lines` and of the components
     /// `shown`: those drawn inside it, placed as the lines between them
-    /// flow, with what stands around them. Inside a box of the level
-    /// `above`, that is all `above` shows, moved aside for the box to
-    /// grow where its card sits there. None of a component none of whose
-    /// components is shown.
+    /// flow, with what stands around them, and the lines the component
+    /// keeps as it opens (see [`Self::kept`]). Inside a box of the level
+    /// `above`, what stands around is all `above` shows, moved aside for
+    /// the box to grow where its card sits there. None of a component
+    /// none of whose components is shown.
     fn level<'b>(
         &'b self,
         held: &Held<'b>,
@@ -264,7 +301,10 @@ impl Bundle {
         let flows: Vec<(&str, &str)> = (level_lines.iter())
             .map(|line| (line.from.as_str(), line.to.as_str()))
             .collect();
+        // The parts are placed as the lines between them flow,
+        // whatever the box keeps.
         let placed = layout::placed(&parts, &flows);
+        let kept = self.kept(held, id, &open, lines, &level_lines, shown);
         let level = |outer, at, frames| Level {
             area: Some(placed.area),
             size: None,
@@ -272,27 +312,30 @@ impl Bundle {
             at,
             frames,
             parts: placed.parts.clone(),
-            lines: level_lines.clone(),
+            lines: level_lines.iter().chain(&kept).cloned().collect(),
         };
-        let kept = above.and_then(|(outer, above)| {
+        let aside = above.and_then(|(outer, above)| {
             layout::moved_aside(&self.as_drawn(above)?, outer, id, placed.area)
         });
-        if let Some((at, frames)) = kept {
+        if let Some((at, frames)) = aside {
             return Some(level(BTreeMap::new(), at, frames));
         }
         // Beside the system stands all that is around it. Beside another
-        // that is in no level stands what its lines leave it for, or
-        // they would end nowhere: who starts one on the left, the rest
-        // on the right.
+        // that is in no level stands what its lines leave it for, those
+        // it keeps too, or they would end nowhere: who starts one on the
+        // left, the rest on the right.
         let (before, after): (Vec<&str>, Vec<&str>) = if id == around.center {
             (around.left.clone(), around.right.clone())
         } else {
-            let beside = |id: &str| !parts.contains(id);
-            let starts: BTreeSet<&str> = (flows.iter())
+            let beside = |at: &str| at != id && !parts.contains(at);
+            let kept = kept.iter();
+            let kept = kept.map(|line| (line.from.as_str(), line.to.as_str()));
+            let leave: Vec<(&str, &str)> = flows.iter().copied().chain(kept).collect();
+            let starts: BTreeSet<&str> = (leave.iter())
                 .filter(|(from, _)| beside(from))
                 .map(|(from, _)| *from)
                 .collect();
-            let ends: BTreeSet<&str> = (flows.iter())
+            let ends: BTreeSet<&str> = (leave.iter())
                 .filter(|(_, to)| beside(to) && !starts.contains(to))
                 .map(|(_, to)| *to)
                 .collect();
