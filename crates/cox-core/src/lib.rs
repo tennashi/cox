@@ -18,6 +18,8 @@
 //!   signal, or anything else that cannot quit right away, asks Cox to.
 //! - [`secret`] is a secret Cox makes, which whoever holds it is let in
 //!   by.
+//! - [`stroke`] is a key an agent presses in a window of the Mac, with
+//!   the modifiers held.
 
 pub mod address;
 pub mod diff;
@@ -30,4 +32,5 @@ pub mod quit;
 pub mod secret;
 pub mod settings;
 pub mod store;
+pub mod stroke;
 pub mod tabs;

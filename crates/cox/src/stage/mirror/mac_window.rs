@@ -14,8 +14,9 @@ use std::time::Instant;
 
 use cox_browser::pointer::{AgentPointer, Look};
 use cox_browser::relay::AgentInput;
+use cox_core::stroke::Stroke;
 use cox_core::tabs::KeptTab;
-use cox_mac::{Button, Event, Input, Mirror, Rect, Stroke, Window as AppWindow};
+use cox_mac::{Button, Event, Input, Mirror, Rect, Window as AppWindow};
 use gpui::{
     App, Bounds, Context, Entity, FocusHandle, Focusable, IntoElement, Pixels, Task, Window, div,
     prelude::*, px, rgb,

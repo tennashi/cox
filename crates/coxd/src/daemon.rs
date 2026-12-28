@@ -2125,7 +2125,7 @@ impl Daemon {
     /// Whether the human is at the Mac: a window is there, and they used
     /// the Mac lately, where Cox can tell.
     fn at_the_mac(&self) -> bool {
-        self.window.is_some() && cox_mac::idle().is_none_or(|idle| idle < AWAY)
+        self.window.is_some() && crate::host::idle::idle().is_none_or(|idle| idle < AWAY)
     }
 
     /// Tells the phones `message`, as the window is told it.

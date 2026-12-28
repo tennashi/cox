@@ -249,7 +249,7 @@ fn act(name: &str, arguments: &Value) -> Result<MacAct, String> {
         },
         MAC_WINDOW_KEY => {
             let key = text("key")?;
-            cox_mac::Stroke::parse(&key)?;
+            cox_core::stroke::Stroke::parse(&key)?;
             MacAct::Key { window, key }
         }
         MAC_WINDOW_SCROLL => MacAct::Scroll {

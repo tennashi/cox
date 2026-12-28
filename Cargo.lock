@@ -1686,6 +1686,7 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "block2",
+ "cox-core",
  "dispatch2",
  "objc2",
  "objc2-app-kit",
@@ -1730,7 +1731,6 @@ dependencies = [
  "cox-core",
  "cox-editor",
  "cox-git",
- "cox-mac",
  "cox-map",
  "cox-phone-page",
  "coxd",
@@ -1748,6 +1748,7 @@ dependencies = [
  "jiff",
  "libc",
  "mermaid-rs-renderer",
+ "objc2-core-graphics",
  "opentelemetry",
  "opentelemetry-http",
  "opentelemetry-otlp",
