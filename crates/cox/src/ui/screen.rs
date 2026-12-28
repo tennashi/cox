@@ -72,6 +72,32 @@ pub fn capture(bounds: Bounds<Pixels>, _scale: f32) -> Result<Vec<u8>, String> {
     png
 }
 
+/// What takes a picture of `window`, as the screen shows it, as a PNG:
+/// worked out here, on the window's thread, and run away from it, as it
+/// runs a program. On a Mac, the window is drawn anew first, since one
+/// that others cover draws nothing on its own.
+pub fn pictures(
+    window: &mut Window,
+    cx: &App,
+) -> impl FnOnce() -> Result<Vec<u8>, String> + Send + use<> {
+    window.refresh();
+    #[cfg(target_os = "macos")]
+    {
+        let _ = cx;
+        let number = window_number(window);
+        move || {
+            number
+                .ok_or_else(|| "the window has no number with the window server".to_owned())
+                .and_then(capture_window)
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let (bounds, scale) = (window_bounds(window, cx), window.scale_factor());
+        move || capture(bounds, scale)
+    }
+}
+
 /// The `NSView` gpui draws `window` in.
 #[must_use]
 #[cfg(target_os = "macos")]

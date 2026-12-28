@@ -27,6 +27,23 @@ const BRANCHES: usize = 20;
 /// The most of a file Cox reads to show, in bytes.
 pub const MOST_OF_A_FILE: u64 = 8 * 1024 * 1024;
 
+/// What the file at `path` on disk says, or why it cannot be shown, as a
+/// file of a branch says it (see [`read_on_branch`]).
+///
+/// # Errors
+///
+/// When the file cannot be shown, saying why.
+pub fn read_on_disk(path: &Path) -> Result<String, String> {
+    let size = std::fs::metadata(path)
+        .map_err(|error| error.to_string())?
+        .len();
+    if size > MOST_OF_A_FILE {
+        return Err(format!("it is {size} bytes, too large to show"));
+    }
+    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+    String::from_utf8(bytes).map_err(|_| "it is not text, so it cannot be shown".to_owned())
+}
+
 /// What the file at `path` of the branch `on` says, read from Git, at the
 /// commit the branch is at, or why it cannot be shown: as it is not text,
 /// is too large, or is not there. Slow, as it runs Git.

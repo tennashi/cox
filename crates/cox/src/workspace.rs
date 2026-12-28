@@ -610,6 +610,9 @@ impl Workspace {
                 after,
                 width,
             } => self.staging.look(id, &folder, tab, after, width, cx),
+            FromDaemon::LookAtWindow { id, width } => {
+                self.staging.look_at_window(id, width, window, cx);
+            }
             FromDaemon::Settled { id } => self.asks.settled(id),
             FromDaemon::Unpaired { failed } => {
                 if let Some(settings) = self.overlays.settings() {

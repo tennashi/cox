@@ -617,6 +617,17 @@ pub enum Unlooked {
     NotLive,
 }
 
+/// What is open over the window, covering what it shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Over {
+    /// The settings screen.
+    Settings,
+    /// The card where the human edits the project kept as `project`.
+    Project { project: ProjectId },
+    /// The card where the human makes a project.
+    NewProject,
+}
+
 /// What a build of Cox is, as its window and coxd compare it (see
 /// `build.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -842,6 +853,10 @@ pub enum FromDaemon {
         after: u64,
         width: u32,
     },
+    /// Tell what the whole window shows, as the human sees it, as
+    /// [`ToDaemon::Looked`] with `id`: a picture of it no wider than
+    /// `width` pixels, at once, or that the window has none to tell.
+    LookAtWindow { id: u64, width: u32 },
     /// The browser tools of the agent of the chat `key`, which works in
     /// `cwd`, connect to the chat's stage, through the door coxd keeps
     /// for them: the window gives the stage a relay, in place of one it
@@ -992,8 +1007,9 @@ pub enum ToDaemon {
     /// What the agent sees of the Mac's windows, or of the Android
     /// devices, once the act `id` is done.
     Seen { id: u64, seen: Result<Seen, String> },
-    /// What the tab looked at as `id` shows now, or why the window shows
-    /// nothing of it.
+    /// What the tab looked at as `id` shows now, or the whole window (see
+    /// [`FromDaemon::LookAtWindow`]), or why the window shows nothing of
+    /// it.
     Looked {
         id: u64,
         looked: Result<Looked, Unlooked>,
@@ -1059,6 +1075,9 @@ pub enum ToDaemon {
     /// [`Self::Shown`], which keeps the chat a project showed last, and
     /// which the thread is refused.
     Float { open: bool },
+    /// What is open over the window changed: `over` covers what the
+    /// window shows from now on, or nothing does.
+    Over { over: Option<Over> },
     /// Take back the wake the standing thread booked that goes by the
     /// number `wake`: it does not go.
     Unbook { wake: i64 },

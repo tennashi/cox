@@ -20,7 +20,7 @@ use cox::workspace::Workspace;
 use cox_core::entry::Attachment;
 use cox_core::settings::{Choice, Setting};
 use cox_core::store::{Ended, Habit, Store, TurnEnd, Unseen, Wrote};
-use coxd::agent::mcp::ChatRequest;
+use coxd::agent::mcp::{ChatRequest, Sees};
 use coxd::chats::chat::bubbles::Row;
 use coxd::chats::chat::conversation::{Entry, Report, Reports, Stands, State, Wake, WokenBy};
 use coxd::daemon::wire::{HabitEdit, Pill};
@@ -295,6 +295,64 @@ async fn a_chat_the_thread_shows_is_shown_and_the_keyboard_stays_in_the_float(
     };
     assert_eq!(typed(cx, &thread), "and then");
     assert_eq!(typed(cx, &first), "", "the chat shown took none of it");
+}
+
+#[gpui::test]
+async fn the_thread_is_told_what_the_window_shows_and_its_agent_sees_it(cx: &mut TestAppContext) {
+    let (agents, asks, workspace, cx) = open_asking(cx);
+    shown(cx, &workspace);
+    cx.simulate_keystrokes("secondary-j");
+    let thread = thread(cx, &workspace);
+    cx.simulate_input("what is this");
+    cx.simulate_keystrokes("enter");
+    wait_for_turn(cx, &thread).await;
+
+    // The human's line tells the thread's agent, the last started, what
+    // the window shows them.
+    let told = agents.borrow().last().unwrap().prompts().concat();
+    for line in [
+        "- no project chosen: Cox's own chats, in no project",
+        "- chat shown: \"",
+        "- the float of their conversation with you is open",
+    ] {
+        assert!(told.contains(line), "{line}: {told}");
+    }
+    assert!(!told.contains("open over all of it"), "{told}");
+
+    // Its agent asks to see the screen, as `see_screen` does.
+    let see = |what| {
+        let (answer, seen) = tokio::sync::oneshot::channel();
+        asks.borrow()
+            .last()
+            .expect("the thread's agent asks")
+            .send(ChatRequest::SeeScreen { what, answer })
+            .unwrap();
+        seen
+    };
+    // What opens over the window is told as it is then, and no more
+    // once it closed.
+    click(cx, &workspace, "open-settings");
+    settled(cx, &workspace);
+    assert!(workspace.read_with(cx, |workspace, _| workspace.settings().is_some()));
+    let seen = see(Sees::Tab);
+    settled(cx, &workspace);
+    let sight = seen.await.unwrap().expect("a window is there");
+    assert!(
+        sight.text.contains("- open over all of it: the settings"),
+        "{}",
+        sight.text
+    );
+    cx.simulate_keystrokes("escape");
+    settled(cx, &workspace);
+    let seen = see(Sees::Tab);
+    settled(cx, &workspace);
+    let sight = seen.await.unwrap().expect("a window is there");
+    assert!(
+        !sight.text.contains("open over all of it"),
+        "{}",
+        sight.text
+    );
+    assert_eq!(sight.jpeg, None);
 }
 
 #[gpui::test]

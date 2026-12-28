@@ -51,7 +51,7 @@ use super::{
 use crate::daemon::wire::{Looked, Unlooked, View};
 use crate::daemon::{Glance, Internal};
 use crate::host::logs::flow;
-use crate::project::repositories::{MOST_OF_A_FILE, read_on_branch};
+use crate::project::repositories::{read_on_branch, read_on_disk};
 use crate::project::tree::{self, Choice};
 
 /// The most of a file's text the phone is told, in bytes, whatever its
@@ -483,7 +483,7 @@ async fn text_told(
 fn text_of(path: &Path, lines: Option<Lines>, branch: Option<&OnBranch>) -> serde_json::Value {
     let text = match branch {
         Some(on) => read_on_branch(path, on),
-        None => on_disk(path),
+        None => read_on_disk(path),
     };
     match text {
         Ok(text) => {
@@ -624,19 +624,6 @@ fn tree_told(root: &tree::Root, said: &str) -> Result<serde_json::Value, Refused
     told["root"] = root.name().into();
     told["path"] = parts.join("/").into();
     Ok(told)
-}
-
-/// What the file at `path` on disk says, or why it cannot be shown, as a
-/// file of a branch says it (see [`read_on_branch`]).
-fn on_disk(path: &Path) -> Result<String, String> {
-    let size = std::fs::metadata(path)
-        .map_err(|error| error.to_string())?
-        .len();
-    if size > MOST_OF_A_FILE {
-        return Err(format!("it is {size} bytes, too large to show"));
-    }
-    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
-    String::from_utf8(bytes).map_err(|_| "it is not text, so it cannot be shown".to_owned())
 }
 
 /// The part of `text` the phone is told, the number of its first line,

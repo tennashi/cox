@@ -15,8 +15,8 @@ use tokio::sync::oneshot;
 use cox_core::entry::Picked;
 
 use crate::agent::mcp::{
-    ASKS, Answered, ChatRequest, Ended, Gives, INVALID_PARAMS, PageSaid, Ran, Relayed, ToolRequest,
-    When, Whereabouts, answered, answered_with_picture,
+    ASKS, Answered, ChatRequest, Ended, Gives, INVALID_PARAMS, PageSaid, Ran, Relayed, Sees,
+    ToolRequest, When, Whereabouts, answered, answered_with_image, answered_with_picture,
 };
 use crate::agent::setup::Seat;
 use crate::kept::raw;
@@ -47,6 +47,7 @@ const SHOW_CHAT: &str = "show_chat";
 const WAKE_ME: &str = "wake_me";
 const CANCEL_WAKE: &str = "cancel_wake";
 const HELD_REPORTS: &str = "held_reports";
+const SEE_SCREEN: &str = "see_screen";
 const RENAME_CHAT: &str = "rename_chat";
 const PROPOSE_NAME: &str = "propose_name";
 const PROPOSE_ABOUT: &str = "propose_about";
@@ -186,7 +187,8 @@ fn argument<'a>(arguments: &'a Value, name: &str, otherwise: &'a str) -> Result<
 /// chats and hearing them, reading and marking done the chats it sees,
 /// passing the human's answers on to those that ask them, showing the
 /// human a chat in their window, booking its own next wake, keeping the
-/// human's habits, the wikis, what research keeps, and serving a page to
+/// human's habits, seeing what the human has open in their window, the
+/// wikis, what research keeps, and serving a page to
 /// the human's phone as they ask, which it stops itself, as it is never
 /// marked done. A list of what it
 /// gets, not of what it does not: it runs with no human there, and a tool
@@ -206,6 +208,7 @@ const STANDING_TOOLS: &[&str] = &[
     WAKE_ME,
     CANCEL_WAKE,
     HELD_REPORTS,
+    SEE_SCREEN,
     habits::KEEP_HABIT,
     habits::DROP_HABIT,
     WIKI_SEARCH,
@@ -219,8 +222,9 @@ const STANDING_TOOLS: &[&str] = &[
 /// The names of the tools a chat gets, where it sits, as `seat` says:
 /// of those named in `only`, or of all of them, a chat of a project gets
 /// all but the one that proposes a project to make of the chat and those
-/// that pass the human's answers on, show them a chat, book a wake and
-/// keep the human's habits, which are the standing thread's; a chat in
+/// that pass the human's answers on, show them a chat, book a wake,
+/// see the human's screen and keep the human's habits, which are the
+/// standing thread's; a chat in
 /// none, all but those and the ones that propose a
 /// name for the chat's project, what it is and its icon, and the one that
 /// reads the project's other chats; and the standing thread, only
@@ -234,6 +238,7 @@ pub(super) fn for_chat(only: Option<&[String]>, seat: Seat) -> Vec<String> {
             WAKE_ME,
             CANCEL_WAKE,
             HELD_REPORTS,
+            SEE_SCREEN,
             habits::KEEP_HABIT,
             habits::DROP_HABIT,
         ]
@@ -248,6 +253,7 @@ pub(super) fn for_chat(only: Option<&[String]>, seat: Seat) -> Vec<String> {
             WAKE_ME,
             CANCEL_WAKE,
             HELD_REPORTS,
+            SEE_SCREEN,
             habits::KEEP_HABIT,
             habits::DROP_HABIT,
         ]
@@ -360,6 +366,7 @@ fn all_tools() -> Value {
     wake_me_tool(),
     cancel_wake_tool(),
     held_reports_tool(),
+    see_screen_tool(),
     resolve_chat_tool(),
     rename_chat_tool(),
     show_media_tool(),
@@ -1045,6 +1052,36 @@ fn held_reports_tool() -> Value {
     })
 }
 
+/// The tool that tells what the human has open in Cox's window, as the
+/// standing thread's agent, which alone gets it, learns of it.
+fn see_screen_tool() -> Value {
+    json!(
+    {
+        "name": SEE_SCREEN,
+        "description": "Shows you what the human has open in Cox's window on the Mac now: \
+            the project chosen, the chat shown, what is open over the window, and what the \
+            tab shown on the stage shows. Use it when the human speaks of what is on their \
+            screen, as \"this page\", \"the map I have open\" or \"this looks broken\", \
+            before you ask them what they mean. A page, a map, and a window or a device \
+            mirrored come as a picture; a terminal as its last lines; a file, a Markdown \
+            file and what changed as text. With `whole` true, it answers a picture of the \
+            whole window instead, as the human sees it, for what is on no tab: a \
+            conversation, the lists, the settings. It only reads: nothing is opened, \
+            clicked or typed in the window, and the human sees nothing of the call. With \
+            no window open, as when the human writes from their phone, it says so.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "whole": {
+                    "type": "boolean",
+                    "description": "True for a picture of the whole window; left out or \
+                        false for what the tab shown on the stage shows.",
+                },
+            },
+        },
+    })
+}
+
 /// The tool that passes the human's answer on to what a chat asks them,
 /// as the standing thread's agent, which alone gets it, learns of it.
 fn answer_chat_tool() -> Value {
@@ -1270,6 +1307,9 @@ pub(super) async fn call(
             Ok(seen) => answered_with_picture(&seen.text, seen.png.as_deref()),
             Err(text) => answered(&text, true),
         });
+    }
+    if name == SEE_SCREEN {
+        return Ok(see_screen(arguments, chats).await);
     }
     let done = match name {
         SHOW_MARKDOWN => show_markdown(arguments, cwd, requests),
@@ -1860,6 +1900,29 @@ async fn held_reports(
         .map_err(|_| "the chat has closed".to_owned())?;
     told.await
         .map_err(|_| "the chat closed before it read what is held".to_owned())?
+}
+
+/// Asks the window what the human has open in it, of the tab shown or,
+/// as `arguments` say, of the whole window, and answers the agent what
+/// it shows, with a picture of it if there is one.
+async fn see_screen(arguments: &Value, chats: &UnboundedSender<ChatRequest>) -> Value {
+    let what = match arguments.get("whole") {
+        None | Some(Value::Null | Value::Bool(false)) => Sees::Tab,
+        Some(Value::Bool(true)) => Sees::Window,
+        Some(_) => return answered("`whole` is true or false", true),
+    };
+    let (answer, seen) = oneshot::channel();
+    if chats.send(ChatRequest::SeeScreen { what, answer }).is_err() {
+        return answered("the chat has closed", true);
+    }
+    match seen.await {
+        Ok(Ok(sight)) => answered_with_image(
+            &sight.text,
+            sight.jpeg.as_deref().map(|jpeg| (jpeg, "image/jpeg")),
+        ),
+        Ok(Err(why)) => answered(&why, true),
+        Err(_) => answered("the chat closed before it saw the screen", true),
+    }
 }
 
 /// Asks the window to mark the chat of the project `arguments` name
@@ -2552,6 +2615,7 @@ mod tests {
             "wake_me",
             "cancel_wake",
             "held_reports",
+            "see_screen",
             "resolve_chat",
             "rename_chat",
             "show_media",
@@ -3301,6 +3365,68 @@ mod tests {
         // No number asks nothing.
         let none = show(json!({ "chat": "Cart" })).await;
         assert_eq!(none["isError"], true);
+    }
+
+    #[tokio::test]
+    async fn only_the_standing_thread_sees_the_human_s_screen_as_text_and_a_picture() {
+        use crate::agent::mcp::Sight;
+
+        assert!(
+            for_chat(None, Seat::Standing)
+                .iter()
+                .any(|name| name == SEE_SCREEN)
+        );
+        for seat in [Seat::Project, Seat::Home] {
+            assert!(!for_chat(None, seat).iter().any(|name| name == SEE_SCREEN));
+        }
+
+        let (sent, _requests) = unbounded_channel();
+        let (chats, mut asked) = unbounded_channel();
+        let window = tokio::spawn(async move {
+            let mut whats = Vec::new();
+            while let Some(ChatRequest::SeeScreen { what, answer }) = asked.recv().await {
+                whats.push(what);
+                let _ = answer.send(match what {
+                    Sees::Tab => Ok(Sight {
+                        text: "$ make".to_owned(),
+                        jpeg: None,
+                    }),
+                    Sees::Window => Ok(Sight {
+                        text: "The window.".to_owned(),
+                        jpeg: Some("anBlZw==".to_owned()),
+                    }),
+                });
+            }
+            whats
+        });
+        let see = move |arguments: Value| {
+            let params = json!({ "name": SEE_SCREEN, "arguments": arguments });
+            let (sent, chats) = (sent.clone(), chats.clone());
+            async move {
+                call(&params, Path::new("/work"), None, false, &sent, &chats)
+                    .await
+                    .unwrap()
+            }
+        };
+        let tab = see(json!({})).await;
+        assert_eq!(
+            tab,
+            json!({ "content": [{ "type": "text", "text": "$ make" }], "isError": false })
+        );
+        assert_eq!(see(json!({ "whole": false })).await, tab);
+        let whole = see(json!({ "whole": true })).await;
+        assert_eq!(
+            whole["content"],
+            json!([
+                { "type": "text", "text": "The window." },
+                { "type": "image", "data": "anBlZw==", "mimeType": "image/jpeg" },
+            ])
+        );
+        // What is neither asks nothing.
+        let neither = see(json!({ "whole": "yes" })).await;
+        assert_eq!(neither["isError"], true);
+        drop(see);
+        assert_eq!(window.await.unwrap(), [Sees::Tab, Sees::Tab, Sees::Window]);
     }
 
     #[test]

@@ -283,6 +283,14 @@ pub enum ChatRequest {
         chats: Option<Vec<i64>>,
         answer: oneshot::Sender<Result<String, String>>,
     },
+    /// Tell the standing thread's agent, which asks, what the human has
+    /// open in Cox's window now: what the tab shown shows, or the whole
+    /// window, as `what` says; answer it, or why nothing of it is told.
+    /// Nothing in the window is opened, clicked or typed for it.
+    SeeScreen {
+        what: Sees,
+        answer: oneshot::Sender<Result<Sight, String>>,
+    },
     /// Do `edit` to the human's habits, as the standing thread's agent
     /// asks, from the human's words `said`; answer what was done, with
     /// the habits as they stand, or why nothing was.
@@ -1008,12 +1016,36 @@ pub fn answered(text: &str, is_error: bool) -> Value {
     })
 }
 
+/// What the standing thread's agent asks to see of the human's screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sees {
+    /// What the tab shown on the stage shows.
+    Tab,
+    /// The whole window, as the human sees it.
+    Window,
+}
+
+/// What the standing thread's agent sees of the human's screen: what
+/// it is told of it, and a picture of it, JPEG in base64, if there is
+/// one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sight {
+    pub text: String,
+    pub jpeg: Option<String>,
+}
+
 /// The result of a call that answers with `text`, and the picture `png`,
 /// PNG in base64, if there is one.
 pub(crate) fn answered_with_picture(text: &str, png: Option<&str>) -> Value {
+    answered_with_image(text, png.map(|png| (png, "image/png")))
+}
+
+/// The result of a call that answers with `text`, and the picture
+/// `image`, in base64, of the media type it names, if there is one.
+pub(crate) fn answered_with_image(text: &str, image: Option<(&str, &str)>) -> Value {
     let mut content = vec![json!({ "type": "text", "text": text })];
-    if let Some(png) = png {
-        content.push(json!({ "type": "image", "data": png, "mimeType": "image/png" }));
+    if let Some((data, mime)) = image {
+        content.push(json!({ "type": "image", "data": data, "mimeType": mime }));
     }
     json!({ "content": content, "isError": false })
 }
@@ -1404,7 +1436,7 @@ mod tests {
         let cwd = Path::new("/");
         let listed = answer_now(&ask("tools/list", &json!({})), cwd, &sent).unwrap();
         // Cox's own, the Android emulator's, and the Mac's windows' on macOS.
-        let tools = 36 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
+        let tools = 37 + 7 + if cfg!(target_os = "macos") { 6 } else { 0 };
         assert_eq!(listed["result"]["tools"].as_array().unwrap().len(), tools);
         let called = ask("tools/call", &json!({ "name": "no_such_tool" }));
         let called = answer_now(&called, cwd, &sent).unwrap();
