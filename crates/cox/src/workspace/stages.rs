@@ -26,7 +26,7 @@ use crate::vim::Region;
 use coxd::agent::mcp::ToolRequest;
 use coxd::chats::chat::conversation::State;
 use coxd::daemon::Link;
-use coxd::daemon::wire::{FromDaemon, ProjectRow, StageAsk, ToDaemon, Unlooked};
+use coxd::daemon::wire::{FromDaemon, Looked, ProjectRow, StageAsk, ToDaemon, Unlooked};
 
 /// A chat's stage, and what it hears of the agent's tools through.
 struct Staged {
@@ -541,6 +541,37 @@ impl Staging {
         });
         self.running.insert(id, waits);
         stage.update(cx, |stage, cx| stage.look(tab, after, width, answer, cx));
+    }
+
+    /// Answers the daemon's look `id` at the whole window with a picture
+    /// of it, as the screen shows it, `width` pixels wide at the most, or
+    /// that the window has none, as when the screen may not be recorded.
+    pub(super) fn look_at_window(
+        &mut self,
+        id: u64,
+        width: u32,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        let capture = crate::ui::screen::pictures(window, cx);
+        let link = self.link.clone();
+        let waits = cx.spawn(async move |this, cx| {
+            let pictured = cx
+                .background_executor()
+                .spawn(async move {
+                    let png = capture()?;
+                    crate::stage::look::pack_png(&png, width)
+                        .ok_or_else(|| "what the screen answered is no picture".to_owned())
+                })
+                .await;
+            let looked = pictured.map(|view| Looked { seq: 0, view }).map_err(|why| {
+                tracing::warn!("the window is not pictured: {why}");
+                Unlooked::NotLive
+            });
+            link.send(ToDaemon::Looked { id, looked });
+            let _ = this.update(cx, |workspace, _| workspace.staging.running.remove(&id));
+        });
+        self.running.insert(id, waits);
     }
 
     /// Opens the link clicked in the standing thread, if one waits, on

@@ -2,7 +2,9 @@
 //! the human's phone, which coxd asks the window for (see
 //! `FromDaemon::Look`): a look names a tab, and is answered what the tab
 //! shows, or why nothing of it is shown. The window opens nothing for a
-//! look, and shows the human nothing of it.
+//! look, and shows the human nothing of it. A look at the whole window
+//! (see `FromDaemon::LookAtWindow`) is answered a picture of it, as the
+//! screen shows it ([`pack_png`]).
 //!
 //! A tab that tells what it shows as it goes has [`Looks`]. It counts
 //! how often what it shows changed, its `seq`, and a look names the
@@ -493,6 +495,21 @@ pub fn pack((width, height, bgra): &Bgra, most: u32) -> Option<View> {
     })
 }
 
+/// The picture `png`, a PNG, as a look is answered it (see [`pack`]): the
+/// whole window's, which the screen is asked for.
+#[must_use]
+pub fn pack_png(png: &[u8], most: u32) -> Option<View> {
+    let picture = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+        .ok()?
+        .into_rgba8();
+    let (width, height) = picture.dimensions();
+    let mut bgra = picture.into_raw();
+    for pixel in bgra.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    pack(&(width, height, bgra), most)
+}
+
 impl Stage {
     /// Answers `answer` what the tab named `tab` shows, for a look from
     /// away from the window, as the human's phone's, which saw it at
@@ -792,6 +809,33 @@ mod tests {
         // No picture comes of none, or of one cut short.
         assert_eq!(pack(&(0, 0, Vec::new()), 100), None);
         assert_eq!(pack(&(4, 4, vec![0; 12]), 100), None);
+    }
+
+    #[test]
+    fn a_png_of_the_whole_window_is_packed_as_a_tab_s_picture_is() {
+        let mut red = image::RgbaImage::new(400, 200);
+        for pixel in red.pixels_mut() {
+            *pixel = image::Rgba([255, 0, 0, 255]);
+        }
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(red)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+
+        let view = pack_png(&png, 100).unwrap();
+        assert_eq!(unpacked(&view), ((100, 50), (100, 50)));
+        let View::Picture { jpeg, .. } = view else {
+            panic!("no picture");
+        };
+        let jpeg = base64::engine::general_purpose::STANDARD
+            .decode(jpeg)
+            .unwrap();
+        let pixel = image::load_from_memory(&jpeg).unwrap().to_rgb8()[(8, 8)];
+        assert!(
+            pixel[0] > 200 && pixel[1] < 60 && pixel[2] < 60,
+            "the colours keep their places: {pixel:?}"
+        );
+        assert_eq!(pack_png(b"no png", 100), None);
     }
 
     #[test]
