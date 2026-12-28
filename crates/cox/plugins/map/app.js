@@ -393,11 +393,13 @@ function bar() {
   const label = (m) => m.says || m.name;
   const title = over.title();
   const open = title ? `<span>›</span><span class="here of">${esc(title)}</span>` : "";
-  if (!told.map) {
+  // With no map drawn, as when the hash names one the project has not,
+  // the tabs stay: they are the way to one it has.
+  if (!told.map && !told.maps.length) {
     crumb.innerHTML = `<b>${esc(told.project)}</b>${open}`;
     return;
   }
-  if (view.stack.length <= 1) {
+  if (!told.map || view.stack.length <= 1) {
     crumb.innerHTML =
       project +
       told.maps
@@ -468,7 +470,7 @@ function why() {
   if (told.state === "invalid" && told.name)
     return `<div class="card"><h2>The map <code>${esc(told.name)}</code> does not read</h2><p>The specification it is drawn from, <code>${esc(relative(told.file))}</code>, has these problems. Ask the agent to fix it, or fix it yourself: the map is drawn again as it is saved.</p><ul>${problems}</ul></div>`;
   if (told.state === "none" && told.maps?.length)
-    return `<div class="card"><h2>No such map</h2><p>The project has ${told.maps.map((m) => `<code>${esc(m.name)}</code>`).join(", ")}.</p><ul>${problems}</ul></div>`;
+    return `<div class="card"><h2>No such map</h2><p>The project has ${told.maps.map((m) => `<button class="tab" data-map="${esc(m.name)}" title="${esc(m.says || m.name)}">${esc(m.name)}</button>`).join(" ")}</p><ul>${problems}</ul></div>`;
   if (told.state === "none")
     return `<div class="card"><h2>The project has no map yet</h2><p>A map is drawn from a repository's specification: its components, in AEL, in <code>.ael/</code>, and beside it, in <code>.cox/</code>, what each component is and where it runs; Cox reads the types from the code. Ask the agent to make one with you, with its prompt <code>draft_map</code> or <code>make_map</code>.</p></div>`;
   return `<div class="card"><h2>The map could not be drawn</h2><ul>${problems}</ul></div>`;
