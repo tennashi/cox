@@ -43,11 +43,10 @@ use hyper::header::{HeaderName, HeaderValue};
 use hyper::{Request, Response, StatusCode};
 use sha2::{Digest as _, Sha256};
 
+use super::answers::{Body, TEXT, answer};
 use super::chosen::{Chosen, Tab, Unchosen};
-use super::{
-    Body, MOST_LINES, Page, Refused, Staged, TEXT, WhoseFolder, answer, drawn, text_asked,
-    told_changes,
-};
+use super::reads::{MOST_LINES, drawn, told_changes};
+use super::{Page, Refused, Staged, WhoseFolder, text_asked};
 use crate::daemon::wire::{Looked, Unlooked, View};
 use crate::daemon::{Glance, Internal};
 use crate::host::logs::flow;

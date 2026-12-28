@@ -11,10 +11,11 @@
 //! serve` as of the Mac's login. So every phone pairs, the human's own
 //! too (see [`super::Phones`]).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 use std::time::Duration;
 
+use super::chosen::{Chosen, Handing};
 use crate::programs::process::{Output, run_with_deadline};
 
 /// Where `tailscale` is: on `PATH`, as Homebrew's or the app's own
@@ -284,6 +285,130 @@ fn said(ran: &Output) -> String {
 fn run(program: &str, args: &[&str], time: Duration) -> Option<Output> {
     run_with_deadline(Command::new(program).args(args), None, time, |_| {}).ok()
 }
+
+/// Has the tailnet hand the page on `port` to the phone, at the Mac's
+/// name there, and each port the relay passes on to, as the tabs chosen
+/// of `relayed` are at them, at that port of it, to the relay, asking
+/// Tailscale again every few minutes: what an earlier coxd left handed
+/// to the relay, it has the tailnet hand no more, as nothing is chosen
+/// when coxd starts.
+pub(super) async fn follow_tailnet(port: u16, relayed: Option<(Chosen, Handing)>) {
+    let mut page = (false, None);
+    // What the tailnet hands to the relay, once read, as an earlier coxd
+    // may have left it, and why it does not hand each port it does not.
+    let mut handed: Option<BTreeSet<u16>> = None;
+    let mut why_not: BTreeMap<u16, String> = BTreeMap::new();
+    let mut changes = relayed.as_ref().map(|(chosen, _)| chosen.clone());
+    let mut told_dns = false;
+    loop {
+        let status = tokio::task::spawn_blocking(status).await.ok().flatten();
+        if let Some((program, status)) = status {
+            if !status.magic_dns && !told_dns {
+                told_dns = true;
+                tracing::warn!(
+                    "MagicDNS is off in the tailnet: a phone finds the Mac by its name only with it on"
+                );
+            }
+            // Again until it does, as once Serve is on in the
+            // tailnet, saying why not only when that changes.
+            if !page.0 {
+                match serve_in_the_tailnet(program, port, 443).await {
+                    Ok(done) => {
+                        page.0 = true;
+                        tracing::info!("{done}");
+                    }
+                    Err(why) => {
+                        if page.1.as_ref() != Some(&why) {
+                            tracing::warn!("the tailnet does not serve the phone: {why}");
+                        }
+                        page.1 = Some(why);
+                    }
+                }
+            }
+            if let Some((chosen, handing)) = &relayed {
+                let relay = chosen.relay();
+                if handed.is_none() {
+                    handed = tokio::task::spawn_blocking(move || self::relayed(program, relay))
+                        .await
+                        .ok();
+                }
+                if let Some(handed) = &mut handed {
+                    let wanted = chosen.ports();
+                    relay_in_the_tailnet(program, relay, &wanted, handed, &mut why_not).await;
+                    handing.say(handed.clone());
+                }
+            }
+        }
+        match &mut changes {
+            Some(changes) => {
+                tokio::select! {
+                    () = tokio::time::sleep(LOOKS_AT_THE_TAILNET) => {}
+                    () = changes.changed() => {}
+                }
+            }
+            None => tokio::time::sleep(LOOKS_AT_THE_TAILNET).await,
+        }
+    }
+}
+
+/// Has `tailscale serve`, through `program`, hand what coxd serves on
+/// `port` to the tailnet, at its port `https`.
+async fn serve_in_the_tailnet(
+    program: &'static str,
+    port: u16,
+    https: u16,
+) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || serve(program, port, https))
+        .await
+        .map_err(|error| format!("cannot ask tailscale: {error}"))?
+}
+
+/// Has the tailnet, through `program`, hand to the relay, on `relay`,
+/// each port of `wanted`, and no other, where `relayed` are those it
+/// does: saying why it does not hand a port only when that changes, in
+/// `why_not`.
+async fn relay_in_the_tailnet(
+    program: &'static str,
+    relay: u16,
+    wanted: &BTreeSet<u16>,
+    relayed: &mut BTreeSet<u16>,
+    why_not: &mut BTreeMap<u16, String>,
+) {
+    for &port in wanted.difference(&relayed.clone()) {
+        match serve_in_the_tailnet(program, relay, port).await {
+            Ok(done) => {
+                relayed.insert(port);
+                why_not.remove(&port);
+                tracing::info!(port, "{done}, to the relay");
+            }
+            Err(why) => {
+                if why_not.get(&port) != Some(&why) {
+                    tracing::warn!(
+                        port,
+                        "the tailnet does not hand the port to the phone: {why}"
+                    );
+                }
+                why_not.insert(port, why);
+            }
+        }
+    }
+    for &port in relayed.clone().difference(wanted) {
+        match tokio::task::spawn_blocking(move || unserve(program, port)).await {
+            Ok(Ok(())) => {
+                relayed.remove(&port);
+                tracing::info!(port, "the tailnet hands the port to the phone no more");
+            }
+            Ok(Err(why)) => {
+                tracing::warn!(port, "the tailnet still hands the port to the phone: {why}");
+            }
+            Err(error) => tracing::error!("cannot ask tailscale: {error}"),
+        }
+    }
+    why_not.retain(|port, _| wanted.contains(port));
+}
+
+/// How often coxd asks Tailscale again of the tailnet.
+const LOOKS_AT_THE_TAILNET: Duration = Duration::from_mins(5);
 
 #[cfg(test)]
 mod tests {

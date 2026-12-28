@@ -11,7 +11,9 @@
 //! `state/pushes.json`, and only to the push services of the browsers,
 //! since the page names it.
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context as _;
@@ -25,6 +27,9 @@ use ring::hmac::{self, HMAC_SHA256};
 use ring::rand::{SecureRandom, SystemRandom};
 use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair as _};
 use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc::UnboundedReceiver;
+
+use crate::host::telemetry::{Counter, Telemetry};
 
 /// How long a push service keeps what coxd pushes for a phone it cannot
 /// reach, as one switched off: a chat that waited a day is in the list.
@@ -445,6 +450,43 @@ fn derive(
     let mut nonce_bytes = [0; 12];
     nonce_bytes.copy_from_slice(&nonce.as_ref()[..12]);
     (key_bytes, nonce_bytes)
+}
+
+/// Pushes each of the `notices` to the phones that asked, forgetting a
+/// phone whose push service says it is gone.
+pub(super) async fn push_all(
+    pushes: Rc<RefCell<Pushes>>,
+    mut notices: UnboundedReceiver<Notice>,
+    telemetry: Telemetry,
+) {
+    while let Some(notice) = notices.recv().await {
+        let ready = pushes.borrow().pushes(&notice);
+        let chat = notice.kept.map(ChatId::number);
+        for ready in ready {
+            let pushes = Rc::clone(&pushes);
+            let telemetry = telemetry.clone();
+            tokio::task::spawn_local(async move {
+                let endpoint = ready.endpoint.clone();
+                let service = service(&endpoint);
+                let went = tokio::task::spawn_blocking(move || send(&ready)).await;
+                let result = match &went {
+                    Ok(Pushed::Done) => "done",
+                    Ok(Pushed::Gone) => "gone",
+                    Ok(Pushed::Failed(_)) | Err(_) => "failed",
+                };
+                telemetry.count(Counter::PushSends, &[result]);
+                match went {
+                    Ok(Pushed::Done) => tracing::info!(service, chat, "pushed"),
+                    Ok(Pushed::Gone) => {
+                        tracing::info!(service, "a phone takes pushes no more");
+                        pushes.borrow_mut().unsubscribe(&endpoint);
+                    }
+                    Ok(Pushed::Failed(why)) => tracing::error!(service, "cannot push: {why}"),
+                    Err(error) => tracing::error!(service, "cannot push: {error}"),
+                }
+            });
+        }
+    }
 }
 
 #[cfg(test)]
