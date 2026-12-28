@@ -1,14 +1,16 @@
 //! The lines of the map, and what crosses them: from each container to
 //! the stores it uses, as the facts say; between the system and what is
 //! around it, and between its containers, as the meaning says, each
-//! checked against the facts; and between the parts of a container, as
-//! its folders import each other.
+//! checked against the facts; and between the parts of a container or
+//! of a library, as their files import each other.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::owns::{holders, reach};
 use super::stores::Kept;
-use super::{Around, Container, Draft, Interface, Line, Named, Plan, Rules, free, left_out};
+use super::{
+    Around, Container, Draft, Interface, Line, Named, Owners, Plan, Rules, free, left_out,
+};
 use crate::map::ael::draft::facts::{Facts, OutsideKind, OutsideTrace, within};
 use crate::map::ael::draft::meaning::{self, Role};
 
@@ -605,6 +607,44 @@ fn owner<'p>(plan: &'p Plan, file: &str) -> Option<&'p Container> {
     owned.max_by_key(|(reach, _)| *reach).map(|(_, of)| of)
 }
 
+/// The file the evidence `evidence` of a line names, as `path` or
+/// `path:line`.
+///
+/// # Errors
+///
+/// Where it is wrong: a file that is not tracked, or a line it has not.
+fn placed<'e>(
+    rules: &Rules<'_>,
+    evidence: &'e str,
+    read: &dyn Fn(&str) -> Option<String>,
+) -> Result<&'e str, String> {
+    let facts = rules.facts;
+    let numbered = |line: &str| !line.is_empty() && line.bytes().all(|c| c.is_ascii_digit());
+    let (file, line) = match evidence.rsplit_once(':') {
+        Some((file, line)) if numbered(line) => (file, Some(line)),
+        _ => (evidence, None),
+    };
+    if !facts.files.iter().any(|tracked| tracked == file) {
+        let nearest = meaning::nearest(file, facts.files.iter().map(String::as_str));
+        return Err(format!(
+            "names \"{file}\", which is no file of the repository. The nearest are: {}",
+            nearest.join(", ")
+        ));
+    }
+    if let Some(line) = line {
+        let lines = read(file).map_or(0, |text| text.lines().count());
+        let within = line
+            .parse::<usize>()
+            .is_ok_and(|line| (1..=lines).contains(&line));
+        if !within {
+            return Err(format!(
+                "names line {line} of {file}, which has {lines} lines"
+            ));
+        }
+    }
+    Ok(file)
+}
+
 /// Where the evidence `evidence` of a line from `from` is wrong: a
 /// file that is not tracked, a line it has not, or a file that is none
 /// of the caller's, as one of another container.
@@ -616,29 +656,10 @@ fn unfounded(
     read: &dyn Fn(&str) -> Option<String>,
 ) -> Option<String> {
     let facts = rules.facts;
-    let numbered = |line: &str| !line.is_empty() && line.bytes().all(|c| c.is_ascii_digit());
-    let (file, line) = match evidence.rsplit_once(':') {
-        Some((file, line)) if numbered(line) => (file, Some(line)),
-        _ => (evidence, None),
+    let file = match placed(rules, evidence, read) {
+        Ok(file) => file,
+        Err(wrong) => return Some(wrong),
     };
-    if !facts.files.iter().any(|tracked| tracked == file) {
-        let nearest = meaning::nearest(file, facts.files.iter().map(String::as_str));
-        return Some(format!(
-            "names \"{file}\", which is no file of the repository. The nearest are: {}",
-            nearest.join(", ")
-        ));
-    }
-    if let Some(line) = line {
-        let lines = read(file).map_or(0, |text| text.lines().count());
-        let within = line
-            .parse::<usize>()
-            .is_ok_and(|line| (1..=lines).contains(&line));
-        if !within {
-            return Some(format!(
-                "names line {line} of {file}, which has {lines} lines"
-            ));
-        }
-    }
     let container = plan
         .container(from.1)
         .filter(|_| from.0 == End::Container)?;
@@ -666,8 +687,17 @@ fn unfounded(
     })
 }
 
+/// An end of a line of `lines` that is no component the lines are
+/// drawn between, told once the parts are known.
+pub(crate) struct NoEnd {
+    path: String,
+    id: String,
+    told: String,
+}
+
 /// Draws the lines of `plan`: to each store of `kept` from its users,
-/// and those the meaning says, each checked against the facts.
+/// and those the meaning says, each checked against the facts. It
+/// answers the ends of `lines` that are none of these components.
 #[expect(clippy::too_many_lines, reason = "one kind of line after another")]
 pub(crate) fn drawn<'m>(
     rules: &mut Rules<'m>,
@@ -675,7 +705,8 @@ pub(crate) fn drawn<'m>(
     drafts: &[Draft],
     kept: &[Kept],
     read: &dyn Fn(&str) -> Option<String>,
-) {
+) -> Vec<NoEnd> {
+    let mut no_ends: Vec<NoEnd> = Vec::new();
     let outers = outers(rules, plan);
     around(rules, plan, &outers);
     let meaning = rules.meaning;
@@ -775,7 +806,8 @@ pub(crate) fn drawn<'m>(
                 let ids = ids.iter().map(String::as_str);
                 let path = format!("{path}.{field}");
                 let told = meaning::unknown(&path, id, "component's id", ids);
-                rules.wrong("", told);
+                let id = id.to_owned();
+                no_ends.push(NoEnd { path, id, told });
             }
             found
         };
@@ -834,45 +866,186 @@ pub(crate) fn drawn<'m>(
     interfaces.sort_by(|one, other| one.named.id.cmp(&other.named.id));
     plan.lines = drawn.lines.into_values().collect();
     plan.interfaces = interfaces;
+    no_ends
 }
 
-/// Draws the lines between the parts of each container of `plan`: one
-/// where the files of a part import those of another.
+/// Draws the lines between the parts of each container, and of each
+/// library that is a box, of `plan`: one from the deepest part that
+/// owns a file to the deepest that owns what the file imports, but
+/// where one of the two is inside the other. What the container or the
+/// library owns itself, as its entry points, is no end of a line.
 pub(crate) fn parted(rules: &Rules<'_>, plan: &mut Plan) {
-    let mut lines: BTreeSet<Line> = BTreeSet::new();
-    for parts in plan.parts.values() {
-        let part_of = |path: &str| {
-            let holding = parts.iter().filter_map(|part| {
-                let folders = part.folders.iter();
-                let longest = folders.filter(|folder| *folder == path || within(folder, path));
-                Some((longest.map(String::len).max()?, part))
-            });
-            holding
-                .max_by_key(|(longest, _)| *longest)
-                .map(|(_, part)| part)
-        };
-        for reference in &rules.facts.references {
-            let (Some(from), Some(to)) = (part_of(&reference.from), part_of(&reference.to)) else {
-                continue;
-            };
-            if from.named.id != to.named.id {
-                lines.insert(Line {
-                    from: from.named.id.clone(),
-                    to: to.named.id.clone(),
-                    purpose: format!("{} uses {}.", from.named.title, to.named.title),
-                    via: None,
-                });
-            }
+    let owners = Owners::of(plan);
+    let mut between: BTreeSet<(&str, &str)> = BTreeSet::new();
+    for reference in &rules.facts.references {
+        let from = owners.part(&reference.from);
+        let to = owners.part(&reference.to);
+        if let (Some(from), Some(to)) = (from, to)
+            && owners.apart(from, to).is_some()
+        {
+            between.insert((from, to));
         }
     }
+    let line = |(from, to): (&str, &str)| Line {
+        from: from.to_owned(),
+        to: to.to_owned(),
+        purpose: format!("{} uses {}.", plan.title(from), plan.title(to)),
+        via: None,
+    };
+    let lines: Vec<Line> = between.into_iter().map(line).collect();
     plan.lines.extend(lines);
 }
 
+/// Draws the lines of `uses` of the meaning on `plan`: each from a part
+/// to another under the same container or library, or to a library
+/// that is a box, with evidence in a file the part owns. A line the
+/// rules drew already takes the purpose said. It tells the ends of
+/// `lines`, `no_ends`, that are no component: one that is a part is
+/// said in `uses`.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one check of a line after another, each with its sentence"
+)]
+pub(crate) fn used(
+    rules: &mut Rules<'_>,
+    plan: &mut Plan,
+    no_ends: Vec<NoEnd>,
+    read: &dyn Fn(&str) -> Option<String>,
+) {
+    let meaning = rules.meaning;
+    let owners = Owners::of(plan);
+    for NoEnd { path, id, told } in no_ends {
+        if owners.known(&id).is_some() {
+            let told = format!(
+                "`{path}` names `{id}`, which is a part: a line of `lines` is between \
+                 containers, stores and what is around the system. A line between parts that \
+                 the scan did not see is said in `uses`, with its `evidence`"
+            );
+            rules.wrong(&id, told);
+        } else {
+            rules.wrong("", told);
+        }
+    }
+    let library = |id: &str| plan.libraries.iter().find(|one| one.named.id == id);
+    let mut said: Vec<(&str, &str, Option<&String>)> = Vec::new();
+    for (at, uses) in meaning.uses.iter().enumerate() {
+        let path = format!("uses[{at}]");
+        let Some(from) = owners.known(&uses.from) else {
+            let told = meaning::unknown(
+                &format!("{path}.from"),
+                &uses.from,
+                "part's id",
+                owners.ids(),
+            );
+            rules.wrong("", told);
+            continue;
+        };
+        let top = owners.outwards(from).last().unwrap_or(from);
+        let to = match (owners.known(&uses.to), library(&uses.to)) {
+            (Some(to), _) => {
+                let tops = (top, owners.outwards(to).last().unwrap_or(to));
+                if tops.0 != tops.1 {
+                    let told = format!(
+                        "`{path}` is from `{from}`, a part of `{}`, to `{to}`, a part of \
+                         `{}`: a line of `uses` is between two parts of one container or of \
+                         one library. Between two containers it is a line of `lines`, from \
+                         the one container to the other",
+                        tops.0, tops.1
+                    );
+                    rules.wrong(from, told);
+                    continue;
+                }
+                if owners.apart(from, to).is_none() {
+                    let told = format!(
+                        "`{path}` is from `{from}` to `{to}`, and one of the two is the other \
+                         or inside it: a part uses what it is inside of with no line. Name \
+                         the two parts that are apart, each the deepest that owns the code"
+                    );
+                    rules.wrong(from, told);
+                    continue;
+                }
+                to
+            }
+            (None, Some(to)) if library(top).is_none() => to.named.id.as_str(),
+            (None, Some(to)) => {
+                let told = format!(
+                    "`{path}` is from `{from}`, a part of the library `{top}`, to the library \
+                     `{}`: a part of a container uses a library that is a box, and a library \
+                     uses another as a whole, which the rules draw from its imports",
+                    to.named.id
+                );
+                rules.wrong(from, told);
+                continue;
+            }
+            (None, None) => {
+                let libraries = plan.libraries.iter().map(|one| one.named.id.as_str());
+                let what = "part's id, and no id of a library that is a box";
+                let ids = owners.ids().chain(libraries);
+                let told = meaning::unknown(&format!("{path}.to"), &uses.to, what, ids);
+                rules.wrong(from, told);
+                continue;
+            }
+        };
+        let Some(evidence) = &uses.evidence else {
+            let told = format!(
+                "`{path}.evidence` is missing: a line of `uses` is drawn for a use found in \
+                 the code, so name the file of `{from}` that makes it, as \"path\" or \
+                 \"path:line\""
+            );
+            rules.wrong(from, told);
+            continue;
+        };
+        let file = match placed(rules, evidence, read) {
+            Ok(file) => file,
+            Err(wrong) => {
+                rules.wrong(from, format!("`{path}.evidence` {wrong}"));
+                continue;
+            }
+        };
+        let owner = owners.part(file);
+        if !owner.is_some_and(|owner| owners.outwards(owner).any(|at| at == from)) {
+            let whose = owner.map_or_else(
+                || "no part's".to_owned(),
+                |owner| format!("the code of the part `{owner}`"),
+            );
+            let told = format!(
+                "`{path}.evidence` is {file}, which is {whose}, and none of `{from}`: the \
+                 evidence of a line is in a file its starting end owns, so draw the line from \
+                 the part that owns the file, or name the file of `{from}` that makes the use"
+            );
+            rules.wrong(from, told);
+            continue;
+        }
+        said.push((from, to, uses.purpose.as_ref()));
+    }
+    let mut lines: Vec<(Line, bool)> = Vec::new();
+    for (from, to, purpose) in said {
+        let made = format!("{} uses {}.", plan.title(from), plan.title(to));
+        let line = Line {
+            from: from.to_owned(),
+            to: to.to_owned(),
+            purpose: purpose.cloned().unwrap_or(made),
+            via: None,
+        };
+        lines.push((line, purpose.is_some()));
+    }
+    for (line, purposed) in lines {
+        let ends = |one: &&mut Line| one.from == line.from && one.to == line.to;
+        match plan.lines.iter_mut().find(ends) {
+            Some(drawn) if purposed => drawn.purpose = line.purpose,
+            Some(_) => {}
+            None => plan.lines.push(line),
+        }
+    }
+}
+
 /// Draws the lines to each library of `plan` that is a box: one from
-/// each part of a container whose files import the library's, which is
-/// what puts the library inside that container, and one from another
-/// such library that does. A library no part imports would be on the
-/// map nowhere, which is told as wrong with the meaning.
+/// the deepest part of a container that owns a file that imports the
+/// library's, which is what puts the library inside that container, and
+/// one from another such library that does. A line of `uses` from a
+/// part to the library puts it inside that container as well. A library
+/// no part uses would be on the map nowhere, which is told as wrong
+/// with the meaning.
 pub(crate) fn shared(rules: &mut Rules<'_>, plan: &mut Plan) {
     let holds = |own: &String, path: &str| own == "." || own == path || within(own, path);
     let library_of = |path: &str| {
@@ -884,52 +1057,57 @@ pub(crate) fn shared(rules: &mut Rules<'_>, plan: &mut Plan) {
             .max_by_key(|(longest, _)| *longest)
             .map(|(_, library)| library)
     };
-    let part_of = |path: &str| {
-        let holding = plan.parts.values().flatten().filter_map(|part| {
-            let folders = part.folders.iter().filter(|folder| holds(folder, path));
-            Some((folders.map(String::len).max()?, part))
-        });
-        holding
-            .max_by_key(|(longest, _)| *longest)
-            .map(|(_, part)| part)
-    };
-    let mut lines: BTreeSet<Line> = BTreeSet::new();
+    let owners = Owners::of(plan);
+    let mut between: BTreeSet<(&str, &str)> = BTreeSet::new();
     let mut held: BTreeSet<&str> = BTreeSet::new();
+    for library in &plan.libraries {
+        let id = library.named.id.as_str();
+        let said = |line: &Line| line.to == id && owners.known(&line.from).is_some();
+        if plan.lines.iter().any(said) {
+            held.insert(id);
+        }
+    }
     for reference in &rules.facts.references {
         let Some(to) = library_of(&reference.to) else {
             continue;
         };
+        let to = to.named.id.as_str();
         let from = match library_of(&reference.from) {
-            Some(from) => &from.named,
-            None => match part_of(&reference.from) {
+            Some(from) => from.named.id.as_str(),
+            None => match owners.part(&reference.from) {
                 Some(part) => {
-                    held.insert(&to.named.id);
-                    &part.named
+                    held.insert(to);
+                    part
                 }
                 None => continue,
             },
         };
-        if from.id != to.named.id {
-            lines.insert(Line {
-                from: from.id.clone(),
-                to: to.named.id.clone(),
-                purpose: format!("{} uses {}.", from.title, to.named.title),
-                via: None,
-            });
+        if from != to {
+            between.insert((from, to));
         }
     }
+    between.retain(|(from, to)| {
+        let drawn = |line: &Line| line.from == *from && line.to == *to;
+        !plan.lines.iter().any(drawn)
+    });
     let unheld = plan.libraries.iter();
     let unheld = unheld.filter(|library| !held.contains(library.named.id.as_str()));
     let unheld: Vec<(String, String)> = unheld
         .map(|library| (library.named.id.clone(), library.key.clone()))
         .collect();
+    let line = |(from, to): (&str, &str)| Line {
+        from: from.to_owned(),
+        to: to.to_owned(),
+        purpose: format!("{} uses {}.", plan.title(from), plan.title(to)),
+        via: None,
+    };
+    let lines: Vec<Line> = between.into_iter().map(line).collect();
     for (id, key) in unheld {
         let told = format!(
             "`roles` says `{key}` a \"shared_library\", and no part of a container imports \
-             it: a library is drawn inside the containers whose parts use it, and only a \
-             container that owns more than {} source files has parts. Say \"library\" of it, \
-             which leaves its code the system's",
-            super::LARGE
+             it: a library is drawn inside a container that has parts, by the parts that use \
+             it. Name a container that links it in `split`, which gives that container parts, \
+             or say \"library\" of it, which leaves its code the system's"
         );
         rules.wrong(&id, told);
     }

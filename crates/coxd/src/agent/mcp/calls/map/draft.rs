@@ -26,8 +26,9 @@ pub(in crate::agent::mcp::calls) fn tool() -> Value {
         "description": "Drafts the C4 map of the repository the chat is in, for one whose \
             `.ael/` nobody committed yet: Cox reads what the repository's files say is there, its \
             packages, programs, deployments, stores and the systems outside it calls, works \
-            out by rule which of them is a box and which code each owns, and writes `.ael/` \
-            and `.cox/` itself, so you write no KCL. Call it with no `meaning` first: it \
+            out by rule which of them is a box, which code each owns and which parts it has, \
+            one for each module of its source, and writes `.ael/` and `.cox/` itself, so you \
+            write no KCL. Call it with no `meaning` first: it \
             answers every candidate with its role by rule and why, and the form of the \
             meaning. Read the documents it names and the code, then call it with the \
             `meaning`: what the rules have wrong, and what no file says, as who uses the \
@@ -44,8 +45,11 @@ pub(in crate::agent::mcp::calls) fn tool() -> Value {
                     "type": "object",
                     "description": "What the files cannot say, in the form the tool answers \
                         when called without it: the roles to change, each with why, and the \
-                        titles and statements of the system, its containers, its stores, the \
-                        people and the systems outside. The whole meaning each time.",
+                        titles and statements of the system, its containers, their parts, its \
+                        stores, the people and the systems outside, the boxes the rules \
+                        left whole that are to be split into parts, and the lines between \
+                        parts that the rules did not see. The whole meaning each \
+                        time.",
                 },
             },
         },

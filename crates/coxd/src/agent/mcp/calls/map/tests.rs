@@ -1072,20 +1072,7 @@ fn the_map_prompt_is_filled_with_its_argument_or_its_default() {
 }
 
 #[test]
-fn the_format_of_a_c4_map_names_the_package_cox_by_the_versions_a_draft_writes() {
-    let module = include_str!("../../../../../../../kcl/cox/kcl.mod");
-    let version = module
-        .lines()
-        .find_map(|line| line.strip_prefix("version = "))
-        .unwrap()
-        .trim_matches('"');
-    // The package's own version is the one a map with a library needs,
-    // which the format names beside the role.
-    assert_eq!(version, crate::map::ael::draft::PACKAGE_WITH_LIBRARIES);
-    assert!(
-        C4_FORMAT.contains(&format!("the package `cox` of `kcl-cox-v{version}`")),
-        "what a library needs"
-    );
+fn the_format_of_a_c4_map_names_the_package_cox_by_the_version_a_draft_writes() {
     let version = crate::map::ael::draft::PACKAGE;
     let depends = format!(
         "cox = {{ git = \"https://github.com/tennashi/cox\", tag = \"kcl-cox-v{version}\", \

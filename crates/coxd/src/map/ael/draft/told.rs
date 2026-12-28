@@ -8,18 +8,23 @@ use std::fmt::Write as _;
 
 use super::Drafted;
 use super::facts::known::tool;
-use super::facts::{Facts, Folder, OutsideKind, OutsideTrace, Outsider, within};
+use super::facts::{Facts, OutsideKind, OutsideTrace, Outsider};
 use super::meaning::{ICONS, Role};
-use super::plan::{Candidate, CandidateKind, Container, LARGE, Plan, Refused, splittable};
+use super::plan::{Candidate, CandidateKind, Container, Owners, Plan, Refused, Size};
+use crate::map::ael::structure::{PARTS_MOST, TYPES_MOST};
 
 /// How many traces of what is outside, programs the code starts,
-/// systems and globs left out, references between the folders of one
-/// container, and documents are told, at most.
+/// systems and globs left out, imports between the parts of one box,
+/// and documents are told, at most.
 const OUTSIDE: usize = 40;
 const PROGRAMS: usize = 40;
 const LEFT: usize = 30;
 const REFERENCES: usize = 30;
 const DOCUMENTS: usize = 20;
+
+/// What stands in [`FORM`] for how many types a box shows at most
+/// before it is split.
+const TYPES: &str = "{TYPES_MOST}";
 
 /// The form of the meaning, as the agent is told it.
 const FORM: &str = r#"Answer with `draft_map {"meaning": {...}}`. Every field is optional but what is said below; say only what the rules cannot know, and leave a rule's answer that is right alone.
@@ -36,21 +41,25 @@ const FORM: &str = r#"Answer with `draft_map {"meaning": {...}}`. Every field is
                  "from": ["<container id>", { "id": "<container id>", "purpose": "...", "irreversible": true }], "to": ["<container id>"], "purpose": "...",
                  "interface": { "title": "...", "statement": "...", "mechanism": "api", "protocol": "HTTPS", "direction": "both", "sync": "sync" } } ],
   "lines": [ { "from": "<id>", "to": "<id>", "purpose": "...", "evidence": "apps/web/src/api.ts:12", "interface": { ... } } ],
-  "parts": { "<container id>": [ { "title": "...", "statement": "...", "folders": ["apps/api/src/orders", "apps/api/src/menu"] } ] }
+  "parts": { "<part id>": { "title": "...", "statement": "..." } },
+  "split": ["<box id>"],
+  "uses": [ { "from": "<part id>", "to": "<part id, or the id of a library that is a box>", "purpose": "...", "evidence": "crates/shop/src/orders/paid.rs:71" } ]
 }
 
 What is checked, and answered as problems with nothing written:
 - A key, an id or a folder is one told above. A role's key may also be a folder or a file of the repository, to make it a container of its own or to leave it out.
 - Each role has a `why`. `part_of` names the key of a container. `outside` is for a store another system owns, and for a system outside the rules left out that the system does call or start, as a program told above that is another product's; `left_out` takes a system outside off the map, as a host that is only an example.
-- `library` is the rule's answer for a package nothing starts: no box, its code its one user's or the system's. Say `shared_library` of such a package only when it has a responsibility and a structure of its own and two or more containers depend on it: it is then a box inside each container whose parts import it, the same box in each, named in `libraries` by the id told back. A thin one, as shared types or helpers, stays `library`. A container has parts when it owns more than 40 source files, and a `shared_library` no part imports is a problem.
-- The system, each container, store, person and system outside that is drawn has a `title`, of two to six words, and a `statement`, one sentence in the present tense of 10 to 25 words that says what it is responsible for. `containers` and `stores` are named by the ids told above. Those ids are made by rule and none is yours to change: the `title` is what a reader sees.
+- `library` is the rule's answer for a package nothing starts: no box, its code its one user's or the system's. Say `shared_library` of such a package only when it has a responsibility and a structure of its own and two or more containers depend on it: it is then a box inside each container whose parts import it, the same box in each, named in `libraries` by the id told back. It has parts of its own as a container has. A thin one, as shared types or helpers, stays `library`. A `shared_library` no part of a container imports is a problem: `split` gives a container parts.
+- The system, each container, store, library that is a box, part, person and system outside that is drawn has a `title`, of two to six words, and a `statement`, one sentence in the present tense of 10 to 25 words that says what it is responsible for. `containers`, `stores`, `libraries` and `parts` are named by the ids told above. Those ids are made by rule and none is yours to change: the `title` is what a reader sees.
 - A system outside is a candidate told above, with the id told there: you do not name it. An entry of `outside` says more of the candidates in its `of`: one candidate, to give it its title and statement, or several the system treats alike, as one box. It takes an `id` only with two or more candidates in `of`, where the `id` says what they are together, or with none: one candidate keeps its id, and an `id` given for it is a problem. A candidate is in one entry. An entry with no `of` is a system that leaves no trace in the dependencies or the hosts, drawn on your word: it has an `id`, and either a `to`, when it calls in, or a line of `lines` from the container that starts or calls it, as a child process that speaks a protocol on its standard streams, with its `evidence` as any line has. A problem at `outside[of <key>]` asks for an entry of `outside` with that key in its `of`.
 - `outside[].from` is the containers that call a system outside, and `stores.<id>.used_by` the containers that use a store: each one whose code, or code it depends on, holds a trace of it. Left out, it is the container whose own code holds the trace, and it is asked for, as a problem, when the trace is in code several containers share. A store the infrastructure declares and no code reaches takes any container in `used_by`. `to` is the containers a system outside calls: no trace is asked for that, and it is taken on your word.
 - An entry of `from` or of `to` is a container's id, or an object { "id", "purpose", "irreversible", "interface" } that says what holds of that container's line alone. The `purpose` and the `interface` of the entry of `outside` hold of each of its lines that says nothing of its own. `irreversible` is one line's: say it in the object, or in the `interface` of a line of `lines`. Said in the `interface` of an entry of `outside` that has several lines, it is a problem. The lines to one end that cross alike share an interface, and one that cannot be taken back has its own.
 - `people[].uses[].to` is a container, or a system outside through which the person uses the system.
 - `more_stores` adds a store no file tells of, of one container, with the id `<container id>_<kind>`: one of a kind for a container, so all the files a program keeps are one store of the kind `files`.
 - `lines` draws a line the rules did not: from a container to a container or an outside system, or from a store to the container it delivers to. Its `evidence` is the file, or `file:line`, of the starting end's code that makes the exchange. A line the rules drew may be named by its two ends to give it a `purpose`.
-- `parts` groups the folders of a container that owns more than 40 source files into two to nine parts, each folder in one. Left out, the largest folders are a part each.
+- A part is one module of its box: one folder of its source with the file that enters it, one file that is a module by itself, or one package the box owns. The rules make the parts, and none is yours to group, to add or to take away: a box with two or more modules has a part for each when the scan counts more than {TYPES_MOST} types in it, and each part is split the same way, to any depth. `parts` says the `title` and the `statement` of each part, by its id told above.
+- `split` names boxes the rules left whole that are to have a part for each module too: a container, a library that is a box or a part, of those told above with two or more modules. It is for a `large-leaf` that `show_map` tells of such a box and the scan did not count: there the map is fixed. One module with none under it, as one file or one flat folder, has nothing to split by, and naming it is a problem: that it holds more than {TYPES_MOST} types is true of the code, as is a box with more modules right under it than a level shows. The map is as the code is there, so tell the human: nothing in the meaning makes it go away, and no part is left out to hide it.
+- `uses` draws a line between parts that the scan of the imports did not see and `show_map` tells as `undeclared-dependency`, as a call of a method with no import. `from` is a part, and `to` a part under the same container or the same library, or a library that is a box when `from` is under a container: the two differ and neither is inside the other. Its `evidence` is the file, or `file:line`, that makes the use, in the code `from` owns. A line the rules drew may be named to give it a `purpose`. A line between containers is in `lines`, where a part is no end.
 - Every container, person and outside system has a line.
 - `mechanism` is api, wire, format, plugin or stream; `direction` is one_way or both; `sync` is sync or async."#;
 
@@ -67,54 +76,131 @@ fn candidate(text: &mut String, candidate: &Candidate, id: Option<&str>) {
     );
 }
 
-/// The folders of `container` its parts are taken from, and the imports
-/// between them.
-fn folders(text: &mut String, facts: &Facts, plan: &Plan, container: &Container) {
-    let based: Vec<&Folder> = splittable(facts, plan, container);
-    if based.len() < 2 {
-        return;
-    }
-    let _ = writeln!(
-        text,
-        "`{}`, {} source files:",
-        container.named.id, container.files
-    );
-    let listed = based
-        .iter()
-        .map(|folder| format!("{} ({})", folder.path, folder.files));
-    let _ = writeln!(text, "  folders: {}", listed.collect::<Vec<_>>().join(", "));
-    let of = |path: &str| {
-        let holding = based
-            .iter()
-            .filter(|folder| folder.path == path || within(&folder.path, path));
-        holding
-            .max_by_key(|folder| folder.path.len())
-            .map(|folder| folder.path.as_str())
-    };
-    let mut between: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+/// How often the parts right inside each box of `plan` import one
+/// another, by the box's id.
+type Imports<'p> = BTreeMap<&'p str, BTreeMap<(&'p str, &'p str), usize>>;
+
+fn imports<'p>(facts: &Facts, plan: &'p Plan) -> Imports<'p> {
+    let owners = Owners::of(plan);
+    let mut imports: Imports<'p> = BTreeMap::new();
     for reference in &facts.references {
-        if let (Some(from), Some(to)) = (of(&reference.from), of(&reference.to))
-            && from != to
-        {
+        let from = owners.part(&reference.from);
+        let to = owners.part(&reference.to);
+        let apart = from.zip(to).and_then(|(from, to)| owners.apart(from, to));
+        if let Some((around, from, to)) = apart {
+            let between = imports.entry(around).or_default();
             *between.entry((from, to)).or_default() += reference.count;
         }
     }
-    let mut between: Vec<((&str, &str), usize)> = between.into_iter().collect();
-    between.sort_by(|one, other| other.1.cmp(&one.1).then(one.0.cmp(&other.0)));
+    imports
+}
+
+/// The source files and the types of the box `id` of `plan`, in words.
+fn sized(plan: &Plan, id: &str) -> String {
+    let Size { files, types, .. } = plan.sizes.get(id).copied().unwrap_or_default();
+    format!("{files} source files, {types} types")
+}
+
+/// The parts of the box `id` of `plan`, each in a line under `indent`
+/// with what it owns and how much it holds, its own parts under it,
+/// then how often the parts of `id` import one another.
+fn parts(text: &mut String, plan: &Plan, imports: &Imports<'_>, id: &str, indent: &str) {
+    for part in plan.parts.get(id).into_iter().flatten() {
+        let _ = writeln!(
+            text,
+            "{indent}- `{}`: {}; {}",
+            part.named.id,
+            part.owns.join(", "),
+            sized(plan, &part.named.id)
+        );
+        parts(text, plan, imports, &part.named.id, &format!("{indent}  "));
+    }
+    let Some(between) = imports.get(id) else {
+        return;
+    };
+    let mut between: Vec<(&(&str, &str), &usize)> = between.iter().collect();
+    between.sort_by(|one, other| other.1.cmp(one.1).then(one.0.cmp(other.0)));
     let more = between.len().saturating_sub(REFERENCES);
     between.truncate(REFERENCES);
-    let short = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
-    let imports = between
+    let within = format!("{id}_");
+    let short = |part: &str| part.strip_prefix(&within).unwrap_or(part).to_owned();
+    let told = between
         .iter()
         .map(|((from, to), count)| format!("{} → {} {count}", short(from), short(to)));
-    let imports: Vec<String> = imports.collect();
-    if !imports.is_empty() {
-        let more = if more > 0 {
-            format!(", and {more} more")
-        } else {
-            String::new()
-        };
-        let _ = writeln!(text, "  imports: {}{more}", imports.join(", "));
+    let told: Vec<String> = told.collect();
+    let more = if more > 0 {
+        format!(", and {more} more")
+    } else {
+        String::new()
+    };
+    let _ = writeln!(text, "{indent}imports: {}{more}", told.join(", "));
+}
+
+/// The ids of the containers and the libraries that are boxes of
+/// `plan`, in the order they are told.
+fn tops(plan: &Plan) -> impl Iterator<Item = &str> {
+    let containers = plan.containers.iter().map(|one| one.named.id.as_str());
+    containers.chain(plan.libraries.iter().map(|one| one.named.id.as_str()))
+}
+
+/// The boxes of `plan` that show more parts than a level of the map
+/// does at a glance, each as a sentence.
+fn crowded(plan: &Plan) -> Vec<String> {
+    let crowded = plan
+        .parts
+        .iter()
+        .filter(|(_, parts)| parts.len() > PARTS_MOST);
+    let told = |(id, parts): (&String, &Vec<_>)| {
+        format!(
+            "`{id}` has {} modules right under it, and a part for each, more than the \
+             {PARTS_MOST} a level shows at a glance. That is true of the code, and the map is \
+             as the code is: it is left as it is, no part is left out to hide it, and nothing \
+             in the meaning makes it go away. Tell the human.",
+            parts.len()
+        )
+    };
+    crowded.map(told).collect()
+}
+
+/// The boxes of `plan` that have parts, as a tree, and those the rules
+/// left whole that `split` can split.
+fn split(text: &mut String, facts: &Facts, plan: &Plan) {
+    let imports = imports(facts, plan);
+    let parted: Vec<&str> = tops(plan)
+        .filter(|id| plan.parts.contains_key(*id))
+        .collect();
+    if !parted.is_empty() {
+        let _ = writeln!(
+            text,
+            "\nBoxes with parts, as a tree: a box with two or more modules has a part for each \
+             when the scan counts more than {TYPES_MOST} types in it, and so has each part (id: \
+             what it owns; how much it holds). Under the parts of a box, how often one imports \
+             another."
+        );
+    }
+    for id in parted {
+        let _ = writeln!(text, "`{id}`: {}", sized(plan, id));
+        parts(text, plan, &imports, id, "  ");
+    }
+    for crowded in crowded(plan) {
+        let _ = writeln!(text, "{crowded}");
+    }
+    let whole = plan.sizes.iter();
+    let whole = whole.filter(|(id, size)| size.modules >= 2 && !plan.parts.contains_key(*id));
+    let whole: Vec<String> = whole
+        .map(|(id, size)| format!("- `{id}`: {} modules, {}", size.modules, sized(plan, id)))
+        .collect();
+    if !whole.is_empty() {
+        let _ = writeln!(
+            text,
+            "\nBoxes the rules leave whole that have two or more modules (id: its modules, how \
+             much it holds). Where `show_map` tells `large-leaf` of one of these, the map is \
+             to be fixed: name it in `split`, which gives it a part for each module. A box \
+             told so that is none of these is one module, as one file or one flat folder: \
+             that is true of the code, so tell the human, and nothing in the meaning makes it \
+             go away.\n{}",
+            whole.join("\n")
+        );
     }
 }
 
@@ -301,7 +387,7 @@ fn outside(text: &mut String, facts: &Facts, plan: &Plan) {
 /// What the agent is told of the repository whose facts are `facts`,
 /// with `plan` what the rules alone make of them: every candidate with
 /// its role and why, the stores, the traces of what is outside, the
-/// folders of each large container, the documents to read, and the form
+/// parts of each box that has some, the documents to read, and the form
 /// of the meaning.
 #[expect(
     clippy::too_many_lines,
@@ -407,27 +493,7 @@ pub(crate) fn facts(facts: &Facts, plan: &Result<Plan, Refused>) -> String {
     }
     outside(&mut text, facts, plan);
     programs(&mut text, facts, plan);
-    let large: Vec<&Container> = (plan.containers.iter())
-        .filter(|container| container.files > LARGE)
-        .collect();
-    if !large.is_empty() {
-        let _ = writeln!(
-            text,
-            "\nContainers of more than {LARGE} source files, which have parts: their folders, \
-             with how many source files each holds, and how often one imports another."
-        );
-        for container in large {
-            folders(&mut text, facts, plan, container);
-            if let Some(parts) = plan.parts.get(&container.named.id) {
-                let parts = parts.iter().map(|part| part.folders.join("+"));
-                let _ = writeln!(
-                    text,
-                    "  parts by rule: {}",
-                    parts.collect::<Vec<_>>().join(", ")
-                );
-            }
-        }
-    }
+    split(&mut text, facts, plan);
     if !plan.notes.is_empty() {
         text.push_str("\nWhat the rules could not settle, each for the meaning to say:\n");
         for note in &plan.notes {
@@ -442,7 +508,8 @@ pub(crate) fn facts(facts: &Facts, plan: &Result<Plan, Refused>) -> String {
             shown.collect::<Vec<_>>().join(", ")
         );
     }
-    let _ = write!(text, "\n{FORM}\n- `icon` is one of {}.", ICONS.join(", "));
+    let form = FORM.replace(TYPES, &TYPES_MOST.to_string());
+    let _ = write!(text, "\n{form}\n- `icon` is one of {}.", ICONS.join(", "));
     text
 }
 
@@ -498,18 +565,27 @@ fn ids(plan: &Plan, kind: Kind) -> Vec<&str> {
 }
 
 /// The box of `plan` a problem about `about` is told under: the one
-/// with that id, or whose part has it.
+/// with that id, or the container or the library a part with it is
+/// inside of.
 fn told_under<'p>(plan: &'p Plan, about: &str) -> Option<&'p str> {
     let around = plan.around.iter().find(|one| one.named.id == about);
-    let parted = plan.parts.iter().find_map(|(container, parts)| {
-        let has = parts.iter().any(|part| part.named.id == about);
-        has.then_some(container.as_str())
-    });
+    let parted = |id: &&'p str| {
+        let mut parts = plan.parts.iter();
+        parts.find_map(|(around, parts)| {
+            let has = parts.iter().any(|part| part.named.id == *id);
+            has.then_some(around.as_str())
+        })
+    };
+    let own = plan.parts.values().flatten();
+    let part = own
+        .map(|part| part.named.id.as_str())
+        .find(|id| *id == about);
+    let top = part.and_then(|part| std::iter::successors(Some(part), parted).last());
     let library = plan.libraries.iter().find(|one| one.named.id == about);
     (plan.container(about).map(|one| one.named.id.as_str()))
         .or(library.map(|one| one.named.id.as_str()))
         .or(around.map(|one| one.named.id.as_str()))
-        .or(parted)
+        .or(top)
 }
 
 /// What is wrong with a meaning, as the agent is told it: the boxes as
@@ -564,6 +640,18 @@ pub(crate) fn problems(refused: &Refused) -> String {
     text
 }
 
+/// The box `id` of `plan` that has parts, in a line under `indent`
+/// with how many it has, and each of its parts that has some under it.
+fn counted(text: &mut String, plan: &Plan, id: &str, indent: &str) {
+    let Some(parts) = plan.parts.get(id) else {
+        return;
+    };
+    let _ = write!(text, "\n{indent}- `{id}`: {} parts", parts.len());
+    for part in parts {
+        counted(text, plan, &part.named.id, &format!("{indent}  "));
+    }
+}
+
 /// What was written, as the agent is told it.
 pub(crate) fn written(drafted: &Drafted) -> String {
     let plan = &drafted.plan;
@@ -574,11 +662,14 @@ pub(crate) fn written(drafted: &Drafted) -> String {
         drafted.files.join(", ")
     );
     boxes(&mut text, plan);
-    let parted: Vec<String> = (plan.parts.iter())
-        .map(|(container, parts)| format!("`{container}` ({})", parts.len()))
-        .collect();
-    if !parted.is_empty() {
-        let _ = write!(text, "\nWith parts: {}.", parted.join(", "));
+    if !plan.parts.is_empty() {
+        text.push_str("\nWith parts, each box with how many are right inside it:");
+    }
+    for id in tops(plan) {
+        counted(&mut text, plan, id, "");
+    }
+    for crowded in crowded(plan) {
+        let _ = write!(text, "\n{crowded}");
     }
     let _ = write!(
         text,

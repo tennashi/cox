@@ -14,8 +14,9 @@ use crate::map::ael::draft::write::MARK;
 use crate::map::ael::draft::{drafted, refused, told};
 use crate::testing::{TempDir, run_git};
 
-/// A workspace whose one server, `name`, has fifteen files in each of
-/// the folders `folders` of its source, with `more` beside it.
+/// A workspace whose one server, `name`, has fifteen files of a type
+/// each in each of the folders `folders` of its source, with `more`
+/// beside it.
 fn server(name: &str, folders: &[&str], more: &[(&str, &str)]) -> Repo {
     let mut files = vec![
         (
@@ -37,7 +38,7 @@ fn server(name: &str, folders: &[&str], more: &[(&str, &str)]) -> Repo {
     for folder in folders {
         for nth in 0..15 {
             let file = format!("apps/{name}/src/{folder}/f{nth}.ts");
-            files.push((file, "export const one = 1;\n".to_owned()));
+            files.push((file, "export type One = 1;\n".to_owned()));
         }
     }
     let files = files.iter().map(|(path, text)| (&**path, &**text));
@@ -165,7 +166,7 @@ fn a_path_with_characters_a_glob_reads_is_written_as_itself() {
         ),
     ];
     for nth in 0..25 {
-        let page = "export default function Page() {}\n".to_owned();
+        let page = "export interface Props {}\nexport default function Page() {}\n".to_owned();
         files.push((
             format!("apps/web/src/app/[locale]/p{nth}.tsx"),
             page.clone(),

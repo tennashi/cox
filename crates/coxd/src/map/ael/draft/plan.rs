@@ -2,16 +2,18 @@
 //! facts, and from what the agent says where a rule's answer is wrong
 //! or the files cannot say. Every rule of what is a container, a
 //! library or a store, of how ids are made, who owns which files and
-//! which lines are drawn is here, so that the same facts and the same
-//! meaning give the same plan.
+//! which lines are drawn, and of which box has which parts, is here, so
+//! that the same facts and the same meaning give the same plan.
 
 mod lines;
 mod owns;
+mod parts;
 mod roles;
 mod stores;
 
 pub(crate) use self::lines::reaching;
 pub(crate) use self::owns::glob;
+pub(crate) use self::parts::{Owners, Part, Size};
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -109,14 +111,6 @@ pub(crate) struct Line {
     pub via: Option<String>,
 }
 
-/// A part of a container: folders of its source.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct Part {
-    #[serde(flatten)]
-    pub named: Named,
-    pub folders: Vec<String>,
-}
-
 /// A library that is a box: one with a responsibility and a structure
 /// of its own, drawn inside each container whose parts use it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -144,7 +138,8 @@ pub(crate) struct Plan {
     pub around: Vec<Around>,
     pub interfaces: Vec<Interface>,
     pub lines: Vec<Line>,
-    /// The parts of each container that has some, by its id.
+    /// The parts of each box that has some, by its id: of a container,
+    /// of a library that is a box, and of a part.
     pub parts: BTreeMap<String, Vec<Part>>,
     pub ignore: Vec<String>,
     /// What was taken on the agent's word, and what the rules left
@@ -155,6 +150,10 @@ pub(crate) struct Plan {
     /// drawn.
     #[serde(skip)]
     pub starters: BTreeMap<String, Vec<String>>,
+    /// How much each container, library that is a box and part holds,
+    /// by its id: told, and not part of what is drawn.
+    #[serde(skip)]
+    pub sizes: BTreeMap<String, Size>,
 }
 
 /// Why no plan was made of a meaning.
@@ -196,13 +195,6 @@ pub(crate) fn free(taken: &mut BTreeSet<String>, wanted: &str, word: &str) -> St
     taken.insert(id.clone());
     id
 }
-
-/// How many source files a container owns before it is split into
-/// parts.
-pub(crate) const LARGE: usize = 40;
-
-/// The most parts a container has.
-const PARTS: usize = 9;
 
 /// What a rule is given to work with, and what it tells.
 pub(crate) struct Rules<'f> {
@@ -424,9 +416,10 @@ impl Plan {
         libraries(&mut rules, &mut plan, &chosen, &drafts);
         owns::claimed(&mut rules, &mut plan, &chosen, &drafts);
         let kept = stores::planned(&mut rules, &mut plan, &drafts, &stores);
-        lines::drawn(&mut rules, &mut plan, &drafts, &kept, read);
-        parts(&mut rules, &mut plan);
+        let no_ends = lines::drawn(&mut rules, &mut plan, &drafts, &kept, read);
+        parts::parted(&mut rules, &mut plan);
         lines::parted(&rules, &mut plan);
+        lines::used(&mut rules, &mut plan, no_ends, read);
         lines::shared(&mut rules, &mut plan);
         lines::lonely(&mut rules, &plan);
 
@@ -482,9 +475,9 @@ impl Plan {
             };
             (&one.named.id, what.to_owned())
         });
-        let parts = self.parts.iter().flat_map(|(container, parts)| {
+        let parts = self.parts.iter().flat_map(|(around, parts)| {
             let ids = parts.iter().map(|part| &part.named.id);
-            ids.map(move |id| (id, format!("a part of `{container}`")))
+            ids.map(move |id| (id, format!("a part of `{around}`")))
         });
         let mut given: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (id, what) in system
@@ -669,239 +662,4 @@ fn ids(drafts: &mut [Draft], system: &str) {
     for (draft, id) in drafts.iter_mut().zip(distinct(&names, &taken)) {
         draft.id = id;
     }
-}
-
-/// The folders of `folders`, of a container whose source starts at
-/// `root`, that its parts are taken from: those directly under the
-/// source that are no folder of helpers, or, where fewer than three
-/// are, those under the largest of them.
-fn bases<'f>(folders: &[&'f super::facts::Folder], root: &str) -> Vec<&'f super::facts::Folder> {
-    const HELPERS: [&str; 12] = [
-        "lib", "libs", "util", "utils", "shared", "common", "helpers", "ui", "kit", "types",
-        "styles", "assets",
-    ];
-    let helps = |folder: &&super::facts::Folder| {
-        HELPERS.contains(&base(&folder.path))
-            || !super::facts::known::hints(&folder.path[root.len()..], "").is_empty()
-    };
-    let under = |at: &str| -> Vec<&'f super::facts::Folder> {
-        let directly = folders.iter().filter(|folder| {
-            super::facts::folder(&folder.path) == at && super::facts::within(at, &folder.path)
-        });
-        directly.filter(|folder| !helps(folder)).copied().collect()
-    };
-    let first = under(root);
-    if first.len() >= 3 {
-        return first;
-    }
-    let largest = first
-        .iter()
-        .max_by_key(|folder| (folder.files, &folder.path));
-    let second = largest.map_or_else(Vec::new, |largest| under(&largest.path));
-    if second.len() >= 2 { second } else { first }
-}
-
-/// The folder the owned path `own` names, the root as the empty path.
-fn dir(own: &str) -> &str {
-    if own == "." { "" } else { own }
-}
-
-/// The folders of the container `container` of `plan` a part may be:
-/// those of its source it owns, but one whose every source file is
-/// another container's, or a library's that is a box.
-fn owned<'f>(
-    facts: &'f Facts,
-    plan: &Plan,
-    container: &Container,
-) -> Vec<&'f super::facts::Folder> {
-    use super::facts::within;
-    let libraries = plan.libraries.iter().flat_map(|library| &library.owns);
-    let others: Vec<&String> = (plan.containers.iter())
-        .filter(|other| other.named.id != container.named.id)
-        .flat_map(|other| &other.owns)
-        .chain(libraries)
-        .collect();
-    // A file of the folder is another's when that one owns it by a path
-    // at or under the folder.
-    let taken = |folder: &str, file: &str| {
-        others.iter().any(|own| {
-            let own = dir(own);
-            (own == folder || within(folder, own)) && (own == file || within(own, file))
-        })
-    };
-    let own = |folder: &&super::facts::Folder| {
-        let holds = |owned: &String| dir(owned) == folder.path || within(dir(owned), &folder.path);
-        container.owns.iter().any(holds)
-            && (facts.sources.iter())
-                .any(|file| within(&folder.path, file) && !taken(&folder.path, file))
-    };
-    facts.folders.iter().filter(own).collect()
-}
-
-/// Where the source of `container` starts: the `src` of its package,
-/// when `folders`, its folders, has some there.
-fn root(container: &Container, folders: &[&super::facts::Folder]) -> String {
-    (container.code.as_deref()).map_or_else(String::new, |code| {
-        let src = super::facts::join(code, "src");
-        let has = folders
-            .iter()
-            .any(|folder| super::facts::within(&src, &folder.path));
-        if has { src } else { code.to_owned() }
-    })
-}
-
-/// The folders of `container` its parts are taken from by rule.
-pub(crate) fn splittable<'f>(
-    facts: &'f Facts,
-    plan: &Plan,
-    container: &Container,
-) -> Vec<&'f super::facts::Folder> {
-    let folders = owned(facts, plan, container);
-    bases(&folders, &root(container, &folders))
-}
-
-/// Splits each large container of `plan` into parts: as the meaning
-/// groups its folders, or else one for each of its largest folders.
-#[expect(
-    clippy::too_many_lines,
-    reason = "the checks of what the meaning says, then the parts by rule"
-)]
-fn parts(rules: &mut Rules<'_>, plan: &mut Plan) {
-    let facts = rules.facts;
-    for (id, groups) in &rules.meaning.parts {
-        if plan
-            .container(id)
-            .is_none_or(|container| container.store.is_some())
-        {
-            let ids = plan
-                .containers
-                .iter()
-                .map(|container| container.named.id.as_str());
-            let path = format!("parts.{id}");
-            let told = meaning::unknown(&path, id, "container's id", ids);
-            rules.problems.push(Problem::whole(told));
-            continue;
-        }
-        if !(2..=PARTS).contains(&groups.len()) {
-            let told = format!(
-                "`parts.{id}` has {} groups: a container has two to nine parts, or none",
-                groups.len()
-            );
-            rules.problems.push(Problem::of(id, told));
-        }
-    }
-    // A part's id gives way to every id made before it.
-    let around = plan.around.iter().map(|around| &around.named.id);
-    let around = around.chain(plan.libraries.iter().map(|library| &library.named.id));
-    let containers = plan.containers.iter().map(|container| &container.named.id);
-    let mut taken: BTreeSet<String> = (containers.chain(around).chain([&plan.system.id]))
-        .cloned()
-        .collect();
-    let mut all = BTreeMap::new();
-    for container in &plan.containers {
-        let said = rules.meaning.parts.get(&container.named.id);
-        let id = &container.named.id;
-        let folders = owned(facts, plan, container);
-        if container.files <= LARGE {
-            if said.is_some() {
-                let told = format!(
-                    "`parts.{id}` splits a container that owns {} source files: only one of \
-                     more than {LARGE} has parts, so take it out",
-                    container.files
-                );
-                rules.problems.push(Problem::of(id, told));
-            }
-            continue;
-        }
-        let mut parts: Vec<Part> = Vec::new();
-        let mut part = |rules: &mut Rules<'_>, at: usize, said: Option<&meaning::Group>| {
-            let listed: Vec<&super::facts::Folder> = match said {
-                Some(group) => (group.folders.iter())
-                    .filter_map(|path| folders.iter().find(|folder| folder.path == *path))
-                    .copied()
-                    .collect(),
-                None => vec![folders[at]],
-            };
-            let largest = listed
-                .iter()
-                .max_by_key(|folder| (folder.files, &folder.path))?;
-            let folder = Some(snake(base(&largest.path))).filter(|folder| !folder.is_empty());
-            let folder = folder.unwrap_or_else(|| "part".to_owned());
-            let part = free(&mut taken, &format!("{id}_{folder}"), "part");
-            let path = format!("parts.{id}[{at}]");
-            let named = match said {
-                Some(group) => rules.named(
-                    &path,
-                    &part,
-                    "part",
-                    &container.named.title,
-                    group.title.as_ref(),
-                    group.statement.as_ref(),
-                ),
-                // A part the rules made is named after its folder: what
-                // it is for is the meaning's to say, and no problem
-                // when it does not.
-                None => Named {
-                    title: titled(&folder),
-                    statement: format!(
-                        "The code of {} under the folder {}, which Cox made a part of it by \
-                         rule and nobody has described yet.",
-                        container.named.title, largest.path
-                    ),
-                    id: part,
-                },
-            };
-            Some(Part {
-                named,
-                folders: listed.iter().map(|folder| folder.path.clone()).collect(),
-            })
-        };
-        if let Some(groups) = said {
-            let mut seen: BTreeSet<&str> = BTreeSet::new();
-            for (at, group) in groups.iter().enumerate() {
-                for (nth, path) in group.folders.iter().enumerate() {
-                    let known = folders.iter().any(|folder| folder.path == *path);
-                    let at = format!("parts.{id}[{at}].folders[{nth}]");
-                    if !known {
-                        let folders = folders.iter().map(|folder| folder.path.as_str());
-                        let what = "folder of the container's source";
-                        let told = meaning::unknown(&at, path, what, folders);
-                        rules.problems.push(Problem::of(id, told));
-                    } else if !seen.insert(path) {
-                        let told = format!(
-                            "`{at}` names \"{path}\" a second time: a folder is in one part"
-                        );
-                        rules.problems.push(Problem::of(id, told));
-                    }
-                }
-                if group.folders.is_empty() {
-                    let told = format!(
-                        "`parts.{id}[{at}].folders` is empty: a part is one folder or more"
-                    );
-                    rules.problems.push(Problem::of(id, told));
-                }
-                parts.extend(part(rules, at, Some(group)));
-            }
-        } else {
-            let mut based = bases(&folders, &root(container, &folders));
-            based.sort_by(|one, other| {
-                (other.files.cmp(&one.files)).then_with(|| one.path.cmp(&other.path))
-            });
-            based.truncate(PARTS);
-            based.sort_by(|one, other| one.path.cmp(&other.path));
-            if based.len() >= 2 {
-                let at = |folder: &super::facts::Folder| {
-                    folders.iter().position(|one| one.path == folder.path)
-                };
-                let made = based
-                    .iter()
-                    .filter_map(|folder| part(rules, at(folder)?, None));
-                parts.extend(made);
-            }
-        }
-        if !parts.is_empty() {
-            all.insert(id.clone(), parts);
-        }
-    }
-    plan.parts = all;
 }

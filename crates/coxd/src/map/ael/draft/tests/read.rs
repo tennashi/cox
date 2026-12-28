@@ -205,8 +205,8 @@ fn a_schedule_starts_the_job_it_names_and_a_job_that_migrates_only_prepares() {
     assert_eq!(sweep.icon, "clock");
 }
 
-/// A crate of more than forty files in three folders, whose folder
-/// `menu` imports the two others as `imports` writes it.
+/// A crate of three folders of fifteen files each, whose folder `menu`
+/// imports the two others as `imports` writes it.
 fn listing(imports: &str) -> Repo {
     let mut files = vec![
         (

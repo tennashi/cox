@@ -1,33 +1,35 @@
 //! What the source files of a repository's packages import, read line
-//! by line with no index of the code: the folders of each package's
-//! source and the imports between them, and where a driver of a store
-//! or a client of a service outside is used. It stands behind
+//! by line with no index of the code: the types each file declares,
+//! what of the repository's source each imports, and where a driver of
+//! a store or a client of a service outside is used. It stands behind
 //! [`scan`] alone, so that an index of the code can take its place.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::known::{self, Known};
 use super::{
-    Ecosystem, Folder, Found, OutsideKind, Package, Reference, StoreSource, StoreTrace, Tree,
-    folder, join, key_of, within,
+    Ecosystem, Found, OutsideKind, Package, Reference, StoreSource, StoreTrace, Tree, folder, join,
+    key_of, within,
 };
 
 /// What the imports of a repository's source say.
 pub(super) struct Scanned {
     pub stores: Vec<StoreTrace>,
     pub outside: Vec<Found>,
-    pub folders: Vec<Folder>,
+    pub types: BTreeMap<String, usize>,
     pub references: Vec<Reference>,
 }
 
 /// How many places a driver of a store is told with.
 const PLACES: usize = 5;
 
-/// Where the packages' source is, to tell an import's folder from.
+/// Where the packages' source is, to tell what an import names from.
 struct Places<'p> {
     packages: &'p [Package],
     /// Every folder with a source file under it.
     folders: BTreeSet<String>,
+    /// Every source file.
+    files: BTreeSet<&'p str>,
 }
 
 impl Places<'_> {
@@ -49,35 +51,35 @@ impl Places<'_> {
         }
     }
 
-    /// The folders of its package's source the file or folder `path` is
-    /// in: the one directly under the source, and the one under that.
-    fn folders_of(&self, path: &str) -> (Option<String>, Option<String>) {
-        let Some(package) = self.holder(path) else {
-            return (None, None);
-        };
-        let root = self.root(&package.dir);
-        let from = if within(&root, path) {
-            root.as_str()
-        } else {
-            package.dir.as_str()
-        };
-        let below = path[from.len()..].trim_start_matches('/');
-        let mut parts: Vec<&str> = below.split('/').collect();
-        // A file's own name is no folder.
-        if !self.folders.contains(path) {
-            parts.pop();
+    /// The source file `path` names, with its extension or without, or
+    /// the folder of source it names.
+    fn named(&self, path: &str) -> Option<String> {
+        if self.files.contains(path) {
+            return Some(path.to_owned());
         }
-        let first = parts.first().map(|first| join(from, first));
-        let second = (parts.get(1)).map(|second| join(from, &format!("{}/{second}", parts[0])));
-        (first, second)
+        let stem = format!("{path}.");
+        let after = self.files.range(stem.as_str()..).next();
+        let file = after.filter(|file| {
+            let extension = file.strip_prefix(stem.as_str());
+            extension.is_some_and(|extension| !extension.contains('/'))
+        });
+        let folder = || self.folders.contains(path).then(|| path.to_owned());
+        file.map(|file| (*file).to_owned()).or_else(folder)
     }
 
-    /// What stands for `path` among the folders: the deepest that is
-    /// told of it, or its package.
+    /// What stands for `path`, which an import names, among the source:
+    /// the file or the folder it names, or else the nearest above it in
+    /// its package that is one, or the package.
     fn stands(&self, path: &str) -> Option<String> {
-        let (first, second) = self.folders_of(path);
-        let package = || self.holder(path).map(|package| key_of(&package.dir));
-        second.or(first).or_else(package)
+        let package = self.holder(path)?;
+        let mut at = path;
+        while !at.is_empty() && within(&package.dir, at) {
+            if let Some(named) = self.named(at) {
+                return Some(named);
+            }
+            at = folder(at);
+        }
+        Some(key_of(&package.dir))
     }
 }
 
@@ -146,64 +148,119 @@ fn of_name(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
 }
 
-/// The names that start the items of a list in braces, of which `said`
-/// is what follows its `{`, or a later line. `depth` is how deep in
-/// braces the reading is: one directly in the list, and none once the
-/// list ends.
-fn listed<'l>(said: &'l str, depth: &mut usize) -> Vec<&'l str> {
-    let mut found = Vec::new();
-    let mut starts = true;
-    let mut named = 0;
-    for (at, c) in said.char_indices() {
-        if at < named {
-            continue;
-        }
-        match c {
-            '{' => *depth += 1,
-            '}' => {
-                *depth -= 1;
-                if *depth == 0 {
-                    break;
-                }
-            }
-            ',' if *depth == 1 => starts = true,
-            c if starts && *depth == 1 && of_name(c) => {
-                let rest = &said[at..];
-                let end = rest.find(|c: char| !of_name(c)).unwrap_or(rest.len());
-                found.push(&rest[..end]);
-                named = at + end;
-                starts = false;
-            }
-            c if !c.is_whitespace() => starts = false,
-            _ => {}
-        }
-    }
-    found
+/// The words a Rust path of a file's own crate starts with.
+const STARTS: [&str; 3] = ["crate::", "super::", "self::"];
+
+/// Where the first path of its own crate starts in the Rust line `said`.
+fn starts(said: &str) -> Option<usize> {
+    let start = |word: &str| {
+        let found = said.match_indices(word).find(|(at, _)| {
+            let before = said[..*at].chars().next_back();
+            !before.is_some_and(of_name)
+        });
+        found.map(|(at, _)| at)
+    };
+    STARTS.iter().filter_map(|word| start(word)).min()
 }
 
-/// The names after each `name::` in the Rust line `line`: the one that
-/// follows it, or each that starts an item of the list in braces that
-/// does, as `use name::{one::A, other}` names two. `open` is how deep
-/// in such a list the line starts, and then ends: a list goes on over
-/// the lines that follow.
-fn pathed<'l>(line: &'l str, name: &'l str, open: &mut usize) -> Vec<&'l str> {
-    if *open > 0 {
-        return listed(line, open);
-    }
-    let mut found = Vec::new();
-    for after in after(line, name) {
-        if let Some(list) = after.strip_prefix('{') {
-            *open = 1;
-            found.extend(listed(list, open));
-            if *open > 0 {
-                break;
+/// The paths of its own crate a Rust file names, read line by line: a
+/// list in braces goes on over the lines that follow.
+#[derive(Default)]
+struct Paths {
+    /// The path each list in braces that is open follows, the outermost
+    /// first.
+    open: Vec<Vec<String>>,
+}
+
+impl Paths {
+    /// The paths the line `line` names, each by its names from `crate`,
+    /// `super` or `self` on: the path that follows one of them, and
+    /// each a list in braces after it names, as `crate::{one::A,
+    /// other}` names two.
+    fn read(&mut self, line: &str) -> Vec<Vec<String>> {
+        let mut found = Vec::new();
+        let mut said = line.split("//").next().unwrap_or_default();
+        while !said.is_empty() {
+            if self.open.is_empty() {
+                let Some(at) = starts(said) else {
+                    break;
+                };
+                said = &said[at..];
             }
-        } else {
-            let end = after.find(|c: char| !of_name(c));
-            found.push(&after[..end.unwrap_or(after.len())]);
+            said = self.tree(said, &mut found);
         }
+        found
     }
-    found
+
+    /// Reads the path `said` starts with, or goes on with, into
+    /// `found`, with all a list in braces names, and answers what
+    /// follows it on the line.
+    fn tree<'l>(&mut self, said: &'l str, found: &mut Vec<Vec<String>>) -> &'l str {
+        // The names of the path that is read, after those its list
+        // follows, and whether it is one: `self` in a list names the
+        // list's own path.
+        let mut path: Vec<String> = Vec::new();
+        let mut named = false;
+        let mut renamed = false;
+        let mut before = ' ';
+        let mut at = 0;
+        let whole = |open: &[Vec<String>], path: &[String]| {
+            let around = open.last().map_or(&[][..], Vec::as_slice);
+            [around, path].concat()
+        };
+        while let Some(c) = said[at..].chars().next() {
+            let here = at;
+            at += c.len_utf8();
+            let listed = !self.open.is_empty();
+            if of_name(c) {
+                let rest = &said[here..];
+                let end = rest.find(|c: char| !of_name(c)).unwrap_or(rest.len());
+                let name = &rest[..end];
+                at = here + end;
+                if name == "as" && named {
+                    renamed = true;
+                } else if !std::mem::take(&mut renamed) {
+                    if !(listed && name == "self") {
+                        path.push(name.to_owned());
+                    }
+                    named = true;
+                }
+            } else if c == '{' && before == ':' {
+                self.open.push(whole(&self.open, &path));
+                path.clear();
+                named = false;
+            } else if c != ':' && (listed || !c.is_whitespace() || named) {
+                let ends = !listed || matches!(c, ',' | '}');
+                if ends && std::mem::take(&mut named) {
+                    found.push(whole(&self.open, &path));
+                    path.clear();
+                }
+                if listed && c == '}' {
+                    self.open.pop();
+                }
+                if !listed || self.open.is_empty() {
+                    return &said[at..];
+                }
+            }
+            before = c;
+        }
+        if named {
+            found.push(whole(&self.open, &path));
+        }
+        ""
+    }
+}
+
+/// The folder the modules of the Rust file `file` are in: its own,
+/// where it is what a folder or a crate is entered by.
+fn modules_of(file: &str) -> &str {
+    let stem = file.strip_suffix(".rs").unwrap_or(file);
+    let name = stem.rsplit('/').next().unwrap_or(stem);
+    if matches!(name, "mod" | "lib" | "main") {
+        folder(file)
+    } else {
+        stem
+    }
 }
 
 /// The engine the Prisma schemas of the package in `dir` of `tree` name
@@ -404,7 +461,8 @@ fn declares(line: &str) -> bool {
 /// What a file's imports are told into as they are read.
 #[derive(Default)]
 struct Told {
-    folders: BTreeMap<String, Folder>,
+    /// How many types each file declares.
+    types: BTreeMap<String, usize>,
     references: BTreeMap<(String, String), usize>,
     /// The files that use each known dependency of each package, by the
     /// package's folder and the name the dependency is known by.
@@ -466,7 +524,11 @@ pub(super) fn scan(tree: &Tree<'_>, packages: &[Package], sources: &[String]) ->
             at = folder(at);
         }
     }
-    let places = Places { packages, folders };
+    let places = Places {
+        packages,
+        folders,
+        files: sources.iter().map(String::as_str).collect(),
+    };
     let mut told = Told::default();
     for file in sources {
         let Some(package) = places.holder(file) else {
@@ -543,7 +605,7 @@ pub(super) fn scan(tree: &Tree<'_>, packages: &[Package], sources: &[String]) ->
     Scanned {
         stores: stores.into_values().collect(),
         outside: told.outside,
-        folders: told.folders.into_values().collect(),
+        types: told.types,
         references: references
             .map(|((from, to), count)| Reference { from, to, count })
             .collect(),
@@ -558,8 +620,6 @@ pub(super) fn scan(tree: &Tree<'_>, packages: &[Package], sources: &[String]) ->
 )]
 fn read(places: &Places<'_>, package: &Package, file: &str, text: &str, told: &mut Told) {
     let extension = file.rsplit('.').next().unwrap_or_default();
-    let (first, second) = places.folders_of(file);
-    let from = places.stands(file);
     let root = places.root(&package.dir);
     // A folder of the package's own source is the product's whatever
     // it is called, as its `tools`, unless it is of the tests; beside
@@ -577,26 +637,22 @@ fn read(places: &Places<'_>, package: &Package, file: &str, text: &str, told: &m
     let drivers: Vec<(String, &'static str)> = (package.needs.iter())
         .filter_map(|need| Some((need.replace('-', "_"), known::dependency(need)?.0)))
         .collect();
-    let mut lines = 0;
     let mut types = 0;
     let mut listing = false;
     // What a Rust file marks as its tests: the item after the mark,
     // and all that follows once that is a module written out there.
     let mut marked = false;
     let mut tested = false;
-    let mut grouped = 0;
+    let mut paths = Paths::default();
     let refer = |to: Option<String>, told: &mut Told| {
-        if let (Some(from), Some(to)) = (&from, to)
-            && *from != to
-        {
-            *told.references.entry((from.clone(), to)).or_default() += 1;
+        if let Some(to) = to.filter(|to| to != file) {
+            *told.references.entry((file.to_owned(), to)).or_default() += 1;
         }
     };
     for (at, line) in text.lines().enumerate() {
         if line.trim().is_empty() {
             continue;
         }
-        lines += 1;
         types += usize::from(declares(line));
         let here = format!("{file}:{}", at + 1);
         let said = line.trim();
@@ -640,16 +696,20 @@ fn read(places: &Places<'_>, package: &Package, file: &str, text: &str, told: &m
             (told.outside).extend(direct.map(|name| program(&package.dir, name, here.clone())));
         }
         if extension == "rs" {
-            for module in pathed(line, "crate", &mut grouped) {
-                let to = join(&root, module);
-                refer(
-                    places
-                        .folders
-                        .contains(&to)
-                        .then(|| places.stands(&to))
-                        .flatten(),
-                    told,
-                );
+            for path in paths.read(line) {
+                let mut names = path.iter().map(String::as_str).peekable();
+                let own = modules_of(file);
+                let mut at = match names.next() {
+                    Some("crate") => root.as_str(),
+                    Some("self") => own,
+                    Some("super") => folder(own),
+                    _ => continue,
+                };
+                while names.next_if_eq(&"super").is_some() {
+                    at = folder(at);
+                }
+                let to = names.fold(at.to_owned(), |at, name| join(&at, name));
+                refer(places.stands(&to), told);
             }
             for (name, other) in &crates {
                 if after(line, name).next().is_some() {
@@ -701,16 +761,5 @@ fn read(places: &Places<'_>, package: &Package, file: &str, text: &str, told: &m
             refer(to, told);
         }
     }
-    for path in [first, second].into_iter().flatten() {
-        let folder = told.folders.entry(path.clone()).or_insert_with(|| Folder {
-            package: package.dir.clone(),
-            path,
-            files: 0,
-            types: 0,
-            lines: 0,
-        });
-        folder.files += 1;
-        folder.types += types;
-        folder.lines += lines;
-    }
+    told.types.insert(file.to_owned(), types);
 }
