@@ -409,13 +409,14 @@ const SLOW: Duration = Duration::from_millis(100);
 
 /// Has `serve` answer `url` for `asker`, keeping the answer in `told`,
 /// and says in the log how long it took, so that what answers slowly is
-/// found there.
+/// found there: but for its query, which may carry what the page shows.
 fn answer(serve: &Serve, url: &str, asker: Asker, told: &OnceLock<Option<Resource>>) {
     let started = Instant::now();
     let resource = serve(url, asker);
     let took = started.elapsed();
     let took_ms = took.as_millis();
     if took >= SLOW {
+        let url = url.split_once('?').map_or(url, |(address, _)| address);
         tracing::warn!(url, took_ms, "{url} took {took_ms} ms to answer");
     } else {
         // The plugins of the stage ask a thousand times a minute: at
