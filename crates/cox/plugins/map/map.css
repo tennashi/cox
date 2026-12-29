@@ -425,6 +425,22 @@ svg .mono {
   stroke-width: 1.2;
   pointer-events: none;
 }
+/* A folder or a file: shut, with another card's edge under its own, and
+   opened, where it stands, around what it holds. */
+#w .obj .more {
+  fill: var(--ground);
+  stroke: var(--border-strong);
+}
+#w .hold .ground {
+  fill: color-mix(in srgb, var(--foreground) 3%, transparent);
+  stroke: var(--border-strong);
+  stroke-width: 1.2;
+}
+#w .hold.on .ground {
+  fill: color-mix(in srgb, var(--accent) 7%, transparent);
+  stroke: var(--accent);
+  stroke-width: 2;
+}
 #w .asidehead {
   fill: var(--dim);
 }

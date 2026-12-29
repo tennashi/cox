@@ -8,8 +8,9 @@
 // state opened lights the box it is kept in and the boxes that write it;
 // a writer pointed at lights its own, and pressed, the page goes to it.
 
-import { canOpen, center, draw, esc, fitAbove, fitAll, goTo, node, parentOf, placed, render, view } from "./canvas.js";
+import { canOpen, center, draw, fitAbove, fitAll, goTo, node, parentOf, placed, render, view } from "./canvas.js";
 import { showCard } from "./detail.js";
+import { esc } from "./dom.js";
 import { cardsOf } from "./owned.js";
 
 const button = document.getElementById("stb");

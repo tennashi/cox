@@ -18,19 +18,26 @@ export const isRoute = (p) => isFunction(p.kind) && p.code === "route";
 /// around one.
 export const ofCode = (kind) => kind === "type" || isFunction(kind);
 
+/// Whether a node of `kind` is a folder or a file that types and functions
+/// of a box are gathered in (see folders.js).
+export const isHolder = (kind) => kind === "folder" || kind === "file";
+
 /// The types of `map` and its functions of no type, by id.
 export const cardsOf = (map) => ({ ...map.types, ...map.functions });
 
 /// The id of what of `map` has the card that `key` is told on: of a
-/// function of no type, itself, its key being its id; of a type's
-/// member, the type, whose id the key is, then `::` or `.`, and the
-/// member's name. The key of a field may be the id of a type inside its
-/// own, and is the field's still.
+/// function of no type, itself, its key being its id; of a member of a
+/// type, or of what a function hands out, the type or the function, whose
+/// id the key is, then `::` or `.`, and the member's name. The key of a
+/// field may be the id of a type inside its own, and is the field's still.
+/// A route has no members: one the map has no card of, whose path goes on
+/// from another's, is not on that one's.
 export function ownerIn(map, key) {
   if (map.functions?.[key]) return key;
+  const has = (id) => map.types?.[id] ?? (map.functions?.[id] && map.nodes?.[id]?.code !== "route");
   for (let at = key.length; at > 0; ) {
     at = Math.max(key.lastIndexOf("::", at - 1), key.lastIndexOf(".", at - 1));
-    if (at > 0 && map.types?.[key.slice(0, at)]) return key.slice(0, at);
+    if (at > 0 && has(key.slice(0, at))) return key.slice(0, at);
   }
   return null;
 }

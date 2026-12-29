@@ -45,13 +45,14 @@ function free(of, y, x0, x1, taken) {
 
 /// Reads where lines may turn among `cards`, each a rectangle by its id,
 /// with the `edges` some of them are in, each a rectangle with the `ids`
-/// in it. A line passes an edge it does not go into as it passes a card.
-/// Gives, of a line from the card `from` to the card `to`, at the points
+/// in it, and an `id` where a line may end at the edge itself. A line passes
+/// an edge it does not go into, or ends at, as it passes a card. Gives, of a
+/// line from the card `from` to the card `to`, at the points
 /// `a` and `b`, `a` the further left, the way it takes: its path, `d`, and
 /// the middle of it.
 export function gutters(cards, edges) {
   const around = (id) => edges.filter((edge) => edge.ids.includes(id));
-  const at = new Map(Object.keys(cards).map((id) => [id, around(id)]));
+  const at = new Map([...Object.keys(cards), ...edges.map((edge) => edge.id)].map((id) => [id, around(id)]));
   const kept = new Map();
   // A line to what is beside the box leaves it there, not over or under
   // the cards on its way.

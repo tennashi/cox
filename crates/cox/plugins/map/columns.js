@@ -21,8 +21,10 @@ export const CARD = { w: 216, h: 56 };
 const SHALLOW = { w: CARD.w, down: 18, beside: 44, across: 76, ring: 64 };
 const DEEP = { w: 156, down: 38, beside: 40, across: 58, ring: 52 };
 const MANY_LEVELS = 7;
-// The room a box has around them, under its name at the top.
-const PAD = { side: 28, top: 58, bottom: 28 };
+// The room a box has around them, under its name at the top, and a
+// container opened in it.
+export const BOX = { side: 28, top: 58, bottom: 28 };
+export const HOLD = { side: 18, top: 48, bottom: 20 };
 // The same inside the edge of a ring, and of a part opened.
 const RING = { side: 20, top: 44, bottom: 26 };
 const NEST = { side: 14, top: 14, bottom: 14 };
@@ -81,18 +83,25 @@ function edged(levels, limit, pad, across, gap) {
 
 /// Where the parts of a box stand that hang together as `read`, by
 /// `lines`, with those of `open` opened on what they have to themselves:
-/// the box about `aspect` times as wide as tall. Gives the `size` of the box
-/// and of each `card`, where each card is, `at`, from the top left of the box, the edges of the `nests` opened and of the `rings`, each with
-/// the `ids` in it, of a ring's with what is opened there, of the `count`
-/// that are the ring, and where
-/// the heading of what stands `aside` is, if there is more than that.
-export function columns(read, lines, open, aspect) {
+/// the box about `aspect` times as wide as tall, with the room `pad` around
+/// them. `sizes` says how wide and tall those are that are containers
+/// opened: what they hold grows where their cards stand. Gives the `size`
+/// of the box and of each `card`, where each part is, `at`, from the top
+/// left of the box, the edges of the `nests` opened and of the `rings`, each
+/// with the `ids` in it, of a ring's with what is opened there, of the
+/// `count` that are the ring, and where the heading of what stands `aside`
+/// is, if there is more than that.
+export function columns(read, lines, open, aspect, { sizes = new Map(), pad = BOX } = {}) {
   const deep = read.levels.reduce((sum, blocks) => sum + Math.max(...blocks.map((block) => block.levels?.length ?? 1)), 0) > MANY_LEVELS;
   const gap = deep ? DEEP : SHALLOW;
   const { w } = gap;
   const { h } = CARD;
   const nests = new Map([...open].filter((id) => read.held.has(id)).map((id) => [id, openedOf(id, read.held.get(id), lines)]));
-  const card = (id) => ({ id, w, h, shut: h });
+  const shut = (id) => ({ id, w, h, shut: h });
+  const card = (id) => {
+    const [wide, tall] = sizes.get(id) ?? [w, h];
+    return { id, w: wide, h: tall, shut: h };
+  };
   // A part as it stands in its level: its card, or its edge while opened.
   const part = (id) => {
     const nest = nests.get(id);
@@ -105,7 +114,7 @@ export function columns(read, lines, open, aspect) {
       blocks.map((block) => {
         if (!block.levels) return part(block.ids[0]);
         const closed = edged(
-          block.levels.map((ids) => ids.map(card)),
+          block.levels.map((ids) => ids.map(shut)),
           limit,
           RING,
           gap.ring,
@@ -123,13 +132,13 @@ export function columns(read, lines, open, aspect) {
   const scale = (size) => Math.min(aspect / size.w, 1 / size.h);
   const ways = [];
   const closedOf = (limit) => {
-    const shut = read.levels.map((blocks) =>
+    const closed = read.levels.map((blocks) =>
       blocks.map((block) => {
-        const size = block.levels ? edged(block.levels.map((ids) => ids.map(card)), limit, RING, gap.ring, gap) : card(block.ids[0]);
+        const size = block.levels ? edged(block.levels.map((ids) => ids.map(shut)), limit, RING, gap.ring, gap) : shut(block.ids[0]);
         return { ...size, shut: size.h };
       }),
     );
-    return side(shut, limit, gap.across, gap);
+    return side(closed, limit, gap.across, gap);
   };
   for (let rows = 1; rows <= most; rows = Math.max(rows + 1, Math.floor(rows * 1.15))) {
     const limit = rows * (h + gap.down);
@@ -153,7 +162,7 @@ export function columns(read, lines, open, aspect) {
       }
     }
   };
-  set(flow.levels.flat(), PAD.side, PAD.top);
+  set(flow.levels.flat(), pad.side, pad.top);
 
   // Under them, in rows as wide as they are; alone, as wide as shows them
   // largest.
@@ -165,7 +174,7 @@ export function columns(read, lines, open, aspect) {
     const alone = Math.max(1, Math.round(Math.sqrt((count * aspect * step[1]) / step[0])));
     const across = Math.min(count, read.levels.length ? Math.max(1, Math.floor((wide + gap.down) / step[0])) : alone);
     const from = read.levels.length ? tall + ASIDE.over : 0;
-    if (read.levels.length) aside = [PAD.side, PAD.top + from - ASIDE.heading];
+    if (read.levels.length) aside = [pad.side, pad.top + from - ASIDE.heading];
     let y = from;
     for (let n = 0; n < count; n += across) {
       const row = read.aside.slice(n, n + across).map(part);
@@ -174,13 +183,13 @@ export function columns(read, lines, open, aspect) {
         Object.assign(item, { x, y });
         x += item.w + gap.down;
       }
-      set(row, PAD.side, PAD.top);
+      set(row, pad.side, pad.top);
       wide = Math.max(wide, x - gap.down);
       y += Math.max(...row.map((item) => item.h)) + gap.down;
     }
     tall = y - gap.down;
   }
-  return { card: [w, h], size: [wide + 2 * PAD.side, tall + PAD.top + PAD.bottom], at, ...edges, aside };
+  return { card: [w, h], size: [wide + 2 * pad.side, tall + pad.top + pad.bottom], at, ...edges, aside };
 }
 
 /// The lines of a box as they are drawn with those of `open` opened: the

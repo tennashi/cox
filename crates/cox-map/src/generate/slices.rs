@@ -265,7 +265,7 @@ impl<'m> Ground<'m> {
                 for function in code.owners(document, &occurrence.span) {
                     if code.is_test(document, function, Some(line))
                         || occurrence.roles & role::TEST != 0
-                        || (function.is_none() && code.is_import(document, occurrence))
+                        || (function.is_none() && code.passes_on(document, occurrence))
                     {
                         continue;
                     }

@@ -7,22 +7,27 @@ use std::collections::HashMap;
 
 use tree_sitter::{Language, Node, Parser, Point, Tree};
 
-use crate::scip::{Document, Index, Span, role};
+use crate::scip::symbol::{self, Suffix};
+use crate::scip::{Document, Index, Span, SymbolInformation, role};
 
 /// A name's place in a file: its line, and the characters it is from and
 /// to, as the index counts them.
 type At = (usize, usize, usize);
 
 /// The files of an index, each parsed once something asks for it.
-pub(super) struct Files<'a> {
+pub(in crate::generate) struct Files<'a> {
     pub index: &'a Index,
     parsed: Vec<OnceCell<Option<File<'a>>>>,
     /// The file each symbol is defined in, by its place in the index.
     homes: OnceCell<HashMap<&'a str, usize>>,
+    /// What the index says of each symbol, but the local ones.
+    information: OnceCell<HashMap<&'a str, &'a SymbolInformation>>,
 }
 
 /// A file, parsed.
-pub(super) struct File<'a> {
+pub(in crate::generate) struct File<'a> {
+    /// Its place in the index.
+    pub at: usize,
     pub document: &'a Document,
     /// Its text, without the mark of its encoding it may start with, which
     /// an index counts no character for.
@@ -42,7 +47,7 @@ struct Line<'a> {
 
 /// The grammar of the file at `path`, by its extension, if it is of
 /// TypeScript or JavaScript. JavaScript may have JSX in any file.
-pub(super) fn grammar(path: &str) -> Option<Language> {
+pub(in crate::generate) fn grammar(path: &str) -> Option<Language> {
     match path.rsplit_once('.')?.1 {
         "ts" | "mts" | "cts" => Some(tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()),
         "tsx" | "jsx" | "js" | "mjs" | "cjs" => Some(tree_sitter_typescript::LANGUAGE_TSX.into()),
@@ -56,12 +61,13 @@ impl<'a> Files<'a> {
             index,
             parsed: index.documents.iter().map(|_| OnceCell::new()).collect(),
             homes: OnceCell::new(),
+            information: OnceCell::new(),
         }
     }
 
     /// The file at `at` of the index, if it has a text a grammar reads.
     pub fn get(&self, at: usize) -> Option<&File<'a>> {
-        let parsed = self.parsed[at].get_or_init(|| File::parse(&self.index.documents[at]));
+        let parsed = self.parsed[at].get_or_init(|| File::parse(at, &self.index.documents[at]));
         parsed.as_ref()
     }
 
@@ -72,15 +78,56 @@ impl<'a> Files<'a> {
         file: &'f File<'a>,
         name: Node<'_>,
     ) -> Option<(&'f File<'a>, Node<'f>)> {
-        if let Some(here) = file.declaration(name) {
-            return Some((file, here));
+        self.found(file, name, File::declared)
+    }
+
+    /// What writes the property `name` names in an object, in `file` or
+    /// another one of the index, and the file: a pair, a method, or the
+    /// name alone that stands for both.
+    pub fn property<'f>(
+        &'f self,
+        file: &'f File<'a>,
+        name: Node<'_>,
+    ) -> Option<(&'f File<'a>, Node<'f>)> {
+        self.found(file, name, File::written)
+    }
+
+    fn found<'f>(
+        &'f self,
+        file: &'f File<'a>,
+        name: Node<'_>,
+        find: impl Fn(&'f File<'a>, &str) -> Option<Node<'f>>,
+    ) -> Option<(&'f File<'a>, Node<'f>)> {
+        let symbols = file.named(name);
+        let here = symbols.iter().find_map(|symbol| find(file, symbol));
+        let there = || {
+            symbols.iter().find_map(|symbol| {
+                let home = self.get(self.home(symbol)?)?;
+                Some((home, find(home, symbol)?))
+            })
+        };
+        here.map(|here| (file, here)).or_else(there)
+    }
+
+    /// The file that defines `symbol`, by its place in the index.
+    pub fn home(&self, symbol: &str) -> Option<usize> {
+        self.homes().get(symbol).copied()
+    }
+
+    /// What the index says of `symbol`, which `file` names.
+    pub fn information(&self, file: &File<'a>, symbol: &str) -> Option<&'a SymbolInformation> {
+        if is_local(symbol) {
+            let mut own = file.document.symbols.iter();
+            return own.find(|information| information.symbol == symbol);
         }
-        let mut symbols = file.symbols(name).iter();
-        let home = symbols.find_map(|symbol| self.homes().get(symbol))?;
-        let home = self.get(*home)?;
-        let mut symbols = file.symbols(name).iter();
-        let there = symbols.find_map(|symbol| home.declared(symbol))?;
-        Some((home, there))
+        let all = self.information.get_or_init(|| {
+            let documents = self.index.documents.iter();
+            let all = documents.flat_map(|document| &document.symbols);
+            all.filter(|information| !is_local(&information.symbol))
+                .map(|information| (information.symbol.as_str(), information))
+                .collect()
+        });
+        all.get(symbol).copied()
     }
 
     fn homes(&self) -> &HashMap<&'a str, usize> {
@@ -102,12 +149,38 @@ impl<'a> Files<'a> {
 }
 
 /// Whether `symbol` is one of its file alone, as `local 7`.
-pub(super) fn is_local(symbol: &str) -> bool {
+pub(in crate::generate) fn is_local(symbol: &str) -> bool {
     symbol.starts_with("local ")
 }
 
+/// Whether `symbol` is a property of an object, or a member of a type.
+fn is_member(symbol: &str) -> bool {
+    symbol::parse(symbol).is_some_and(|parsed| {
+        let mut of = parsed.descriptors.iter().rev();
+        let own = of.next().is_some_and(|own| own.suffix == Suffix::Meta);
+        own || of.any(|of| of.suffix == Suffix::Type)
+    })
+}
+
+/// The start of the symbols of what `document` itself defines, up to its
+/// own namespaces: the shortest of those it defines in some.
+pub(in crate::generate) fn namespace(document: &Document) -> Option<&str> {
+    let defined = document.occurrences.iter();
+    let defined = defined.filter(|occurrence| occurrence.is(role::DEFINITION));
+    let namespaces = defined.filter_map(|occurrence| {
+        let parsed = symbol::parse(&occurrence.symbol)?;
+        let mut namespaces = parsed.descriptors.iter();
+        let own = namespaces
+            .by_ref()
+            .take_while(|descriptor| descriptor.suffix == Suffix::Namespace)
+            .last()?;
+        Some(&occurrence.symbol[..own.end])
+    });
+    namespaces.min_by_key(|namespace| namespace.len())
+}
+
 impl<'a> File<'a> {
-    fn parse(document: &'a Document) -> Option<Self> {
+    fn parse(at: usize, document: &'a Document) -> Option<Self> {
         let text = &document.text;
         let text = text.strip_prefix('\u{feff}').unwrap_or(text);
         if text.is_empty() {
@@ -135,6 +208,7 @@ impl<'a> File<'a> {
             }
         }
         Some(Self {
+            at,
             document,
             text,
             tree,
@@ -179,6 +253,17 @@ impl<'a> File<'a> {
         self.symbols.get(&at).map_or(&[], Vec::as_slice)
     }
 
+    /// The symbols of what `name` names: of one that stands alone in an
+    /// object, as `{ list }`, not the property's, nor that of a type the
+    /// object is to be of.
+    fn named(&self, name: Node<'_>) -> Vec<&'a str> {
+        let alone = name.kind() == "shorthand_property_identifier";
+        let symbols = self.symbols(name).iter().copied();
+        symbols
+            .filter(|symbol| !(alone && is_member(symbol)))
+            .collect()
+    }
+
     /// What declares the name `name`, if this file does.
     pub fn declaration(&self, name: Node<'_>) -> Option<Node<'_>> {
         let mut symbols = self.symbols(name).iter();
@@ -188,6 +273,26 @@ impl<'a> File<'a> {
     /// What declares `symbol` in this file: what it is the name of, as a
     /// variable, a parameter, a function or a type.
     fn declared(&self, symbol: &str) -> Option<Node<'_>> {
+        let name = self.definition(symbol)?;
+        let around = name.parent()?;
+        let names = |field| around.child_by_field_name(field) == Some(name);
+        (names("name") || names("pattern")).then_some(around)
+    }
+
+    /// What writes the property `symbol` in an object of this file (see
+    /// [`Files::property`]).
+    fn written(&self, symbol: &str) -> Option<Node<'_>> {
+        let name = self.definition(symbol)?;
+        let around = name.parent()?;
+        match (name.kind(), around.kind()) {
+            ("shorthand_property_identifier", _) => Some(name),
+            (_, "pair" | "method_definition") => Some(around),
+            _ => None,
+        }
+    }
+
+    /// Where this file defines `symbol`: the name.
+    pub(in crate::generate) fn definition(&self, symbol: &str) -> Option<Node<'_>> {
         let &(line, start, end) = self.defined.get(symbol)?;
         let line_of = self.lines.get(line)?;
         let point = |character| Point {
@@ -195,10 +300,22 @@ impl<'a> File<'a> {
             column: self.document.encoding().byte(line_of.text, character),
         };
         let root = self.tree.root_node();
-        let name = root.descendant_for_point_range(point(start), point(end))?;
-        let around = name.parent()?;
-        let names = |field| around.child_by_field_name(field) == Some(name);
-        (names("name") || names("pattern")).then_some(around)
+        root.descendant_for_point_range(point(start), point(end))
+    }
+
+    /// The `JSDoc` comment right above `statement`, up to its tags.
+    pub fn documentation(&self, statement: Node<'_>) -> Option<String> {
+        let above = statement.prev_sibling()?;
+        if above.kind() != "comment"
+            || above.end_position().row + 1 != statement.start_position().row
+        {
+            return None;
+        }
+        let comment = self.text_of(above).strip_prefix("/**")?;
+        let lines = comment.trim_end_matches("*/").lines();
+        let lines = lines.map(|line| line.trim_start().trim_start_matches('*').trim());
+        let lines: Vec<&str> = lines.take_while(|line| !line.starts_with('@')).collect();
+        Some(lines.join("\n"))
     }
 
     /// Goes to each node of the tree, one before those inside it.
@@ -220,7 +337,7 @@ impl<'a> File<'a> {
 
 /// The nodes right inside `node` that have a name in the grammar, without
 /// the comments.
-pub(super) fn inside(node: Node<'_>) -> Vec<Node<'_>> {
+pub(in crate::generate) fn inside(node: Node<'_>) -> Vec<Node<'_>> {
     let mut cursor = node.walk();
     let inside = node.named_children(&mut cursor);
     inside.filter(|node| !node.is_extra()).collect()
@@ -228,7 +345,7 @@ pub(super) fn inside(node: Node<'_>) -> Vec<Node<'_>> {
 
 /// The expression `node` is, without the parentheses around it and what
 /// TypeScript alone reads of it, as `as const`.
-pub(super) fn bare(mut node: Node<'_>) -> Node<'_> {
+pub(in crate::generate) fn bare(mut node: Node<'_>) -> Node<'_> {
     loop {
         let within = match node.kind() {
             "parenthesized_expression"
@@ -245,9 +362,18 @@ pub(super) fn bare(mut node: Node<'_>) -> Node<'_> {
     }
 }
 
+/// Whether `node` is a function written where it is, without a name of a
+/// module's.
+pub(in crate::generate) fn is_function(node: Node<'_>) -> bool {
+    matches!(
+        node.kind(),
+        "arrow_function" | "function_expression" | "generator_function"
+    )
+}
+
 /// A call of a method, as `app.get("/", list)`.
 #[derive(Clone, Copy)]
-pub(super) struct Call<'t> {
+pub(in crate::generate) struct Call<'t> {
     pub receiver: Node<'t>,
     /// The method's name.
     pub method: Node<'t>,

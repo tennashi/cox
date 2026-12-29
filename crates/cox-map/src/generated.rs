@@ -19,7 +19,9 @@
 //! name; a function is its type's id, `::` and its name, as
 //! `cox/daemon/chat/Chat::attach`, and a function of no type its module's,
 //! as `cox/daemon/chat::spawn`, as is a route a program registers, as
-//! `shop/src/main.ts::GET /brands`.
+//! `shop/src/main.ts::GET /brands`, and a name bound to what holds
+//! functions. What such a card holds or hands out is keyed after it as a
+//! type's members are, as `shop/src/model.ts::useShop::orders.useAll`.
 
 pub mod found;
 
@@ -54,7 +56,8 @@ pub struct Generated {
     /// The types of the boxes that open, by id.
     pub types: BTreeMap<String, Type>,
     /// The functions of the boxes that open which are of no type and in
-    /// no other function, by id: each has a card beside the types.
+    /// no other function, by id, and what a module binds that holds some:
+    /// each has a card beside the types.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub functions: BTreeMap<String, FreeFunction>,
     /// Where what tells the map and the code disagree.
@@ -170,18 +173,28 @@ impl<'m> Card<'m> {
         }
     }
 
-    /// Its functions: a type's, or the function it is.
+    /// Its functions: the one it is, if it is one, then its members.
+    pub fn functions(self) -> impl Iterator<Item = &'m Function> {
+        let (own, members) = match self {
+            Self::Type(ty) => (None, &ty.functions),
+            Self::Function(free) => (Some(&free.function), &free.functions),
+        };
+        own.into_iter().chain(members)
+    }
+
+    /// Its fields: a type's, or those of what a function of no type holds
+    /// or hands out.
     #[must_use]
-    pub fn functions(self) -> &'m [Function] {
+    pub fn fields(self) -> &'m [Field] {
         match self {
-            Self::Type(ty) => &ty.functions,
-            Self::Function(free) => std::slice::from_ref(&free.function),
+            Self::Type(ty) => &ty.fields,
+            Self::Function(free) => &free.fields,
         }
     }
 }
 
 /// The detail of a type or a function: all of it, and, for what its
-/// functions relate to, the nodes that each field of another type they
+/// functions relate to, the nodes that each field of another card they
 /// use names (see [`Field::to`]), by the field's key, of the fields that
 /// name some.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -227,9 +240,11 @@ impl Generated {
         self.types.get(id).map(Card::Type).or_else(free)
     }
 
-    /// What the function `key` is, as its card says it: a `function`, or a
-    /// `route` the program registers. One of a type is on no card, and is
-    /// a function.
+    /// What the function `key` is, as its card says it: a `function`, a
+    /// `route` the program registers, or what a module binds that holds
+    /// functions, a `binding`, an `object` or the `re-exports` of a
+    /// package. A member of a card is on none of its own, and is a
+    /// function.
     #[must_use]
     pub fn function_kind(&self, key: &str) -> &str {
         let code = self.nodes.get(key).and_then(|node| node.code.as_deref());
@@ -242,23 +257,38 @@ impl Generated {
         let card = self.card(id)?;
         let to = card
             .functions()
-            .iter()
             .flat_map(|function| &function.calls)
             .filter(|call| call.kind == CallKind::Field)
             .filter_map(|call| self.field(call.key.as_deref()?))
-            .filter(|(owner, field)| owner.id != id && !field.to.is_empty())
+            .filter(|(owner, field)| owner.id() != id && !field.to.is_empty())
             .map(|(_, field)| (field.key.as_str(), field.to.as_slice()))
             .collect();
         Some(Detail { card, to })
     }
 
-    /// The field keyed `key`, and its type: a field's key is its type's
+    /// The field keyed `key`, and its card: a field's key is its card's
     /// id, `.` and its name.
-    fn field(&self, key: &str) -> Option<(&Type, &Field)> {
+    fn field(&self, key: &str) -> Option<(Card<'_>, &Field)> {
         key.rmatch_indices('.').find_map(|(at, _)| {
-            let ty = self.types.get(&key[..at])?;
-            let field = ty.fields.iter().find(|field| field.key == key)?;
-            Some((ty, field))
+            let card = self.card(&key[..at])?;
+            let field = card.fields().iter().find(|field| field.key == key)?;
+            Some((card, field))
+        })
+    }
+
+    /// The card that the member keyed `key` is of: what its id, `::` or
+    /// `.`, and the member's name make.
+    #[must_use]
+    pub fn member_card(&self, key: &str) -> Option<Card<'_>> {
+        if let Some((card, _)) = self.field(key) {
+            return Some(card);
+        }
+        key.rmatch_indices("::").find_map(|(at, _)| {
+            let card = self.card(&key[..at])?;
+            let mut functions = card.functions();
+            functions
+                .any(|function| function.key == key)
+                .then_some(card)
         })
     }
 }
@@ -315,8 +345,12 @@ pub struct Node {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub place: Option<String>,
     /// What it is to the code, drawn under its name: for a type, what
-    /// kind of type, as `struct`, and for a function, `function`, or
-    /// `route` for an HTTP route.
+    /// kind of type, as `struct`; for a function, `function`, or `route`
+    /// for an HTTP route; and for what has a card as a function does,
+    /// `binding` for a name bound to what a call answers that is given
+    /// functions, `object` for one bound to an object that holds some, and
+    /// `re-exports` for what a box passes on of a package outside the
+    /// project.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
     /// The folders and files it owns, told where it is chosen or
@@ -357,6 +391,13 @@ impl NodeKind {
 pub(crate) const FUNCTION: &str = "function";
 /// The same of a route a program registers, as `GET /brands`.
 pub(crate) const ROUTE: &str = "route";
+/// The same of a name bound to what a call answers that is given
+/// functions, as `memo(..)`.
+pub(crate) const BINDING: &str = "binding";
+/// The same of one bound to an object that holds functions.
+pub(crate) const OBJECT: &str = "object";
+/// The same of what a box passes on of a package outside the project.
+pub(crate) const RE_EXPORTS: &str = "re-exports";
 
 /// The top level: the project in the middle, and what is around it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -471,12 +512,16 @@ pub struct Type {
     pub uses: Vec<Use>,
 }
 
-/// A field of a type, or a variant of an enum.
+/// A field of a type, or a variant of an enum; or what is no function of
+/// what a function of no type holds or hands out.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Field {
     pub key: String,
     pub name: String,
     pub sig: String,
+    /// Its file, where that is not its card's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
     pub line: usize,
     pub doc: String,
     pub uses: Vec<Use>,
@@ -486,7 +531,14 @@ pub struct Field {
 }
 
 /// A function of no type and in no other function, which has a card of
-/// its own in the level of the box that owns it.
+/// its own in the level of the box that owns it; or, as one, a name a
+/// module binds to what holds functions, or what a box passes on of a
+/// package outside the project.
+///
+/// Its members are the properties of the record it holds, as the options
+/// a call is given, or hands out, as what a function answers. Each has its
+/// name in that record, as `getDetail.useExecute`, and of what one of
+/// them answers, as `use().getDetail`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FreeFunction {
     pub module: String,
@@ -496,9 +548,15 @@ pub struct FreeFunction {
     /// It, its key being its id.
     #[serde(flatten)]
     pub function: Function,
+    /// Its members that are no function.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<Field>,
+    /// Its members that are functions, or components.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub functions: Vec<Function>,
 }
 
-/// A function of a type, or of none (see [`FreeFunction`]).
+/// A function of a card, or that is one itself (see [`FreeFunction`]).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Function {
     pub key: String,

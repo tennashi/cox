@@ -9,7 +9,7 @@ use cox_map::boxes::{self, Boxes};
 use cox_map::generate::generate;
 use cox_map::generated::found::{Counted, Drift, DriftKind, Grain, GrainKind, Site};
 use cox_map::generated::{
-    Allowed, FreeFunction, Level, Node, NodeKind, Outer, Place, Side, Top, Use, Write, Writer,
+    Allowed, FreeFunction, Level, Node, NodeKind, Outer, Place, Side, Top, Type, Use, Write, Writer,
 };
 use cox_map::scip::Index;
 use prost::Message as _;
@@ -1536,6 +1536,8 @@ fn with_one(name: &str, what: &str) -> Told {
         module: "shop".to_owned(),
         owner: "cart".to_owned(),
         function,
+        fields: Vec::new(),
+        functions: Vec::new(),
     };
     map.functions.insert(pay.clone(), free);
     let node = Node {
@@ -1611,4 +1613,106 @@ async fn a_route_is_told_as_one_and_opened_by_its_id_whatever_its_path_is_writte
             assert!(answered.contains(&told), "{answered}");
         }
     }
+}
+
+/// The shop driven, whose cart has beside its type `useCart`, a function
+/// that hands out a record: `total`, and `lines` with its `useAll`, which
+/// another file has.
+fn with_members() -> Told {
+    let mut told = with_one("useCart", "function");
+    let mut map = std::sync::Arc::unwrap_or_clone(told.map.take().unwrap());
+    let free = map.functions.get_mut("shop::useCart").unwrap();
+    let used = Use {
+        file: "src/page.rs".to_owned(),
+        line: 7,
+        within: "page".to_owned(),
+        declaration: false,
+        function: None,
+        module: "shop".to_owned(),
+        node: Some("shop".to_owned()),
+        test: false,
+        writes: false,
+    };
+    let field = |name: &str, sig: &str, file: Option<&str>| Field {
+        key: format!("shop::useCart.{name}"),
+        name: name.to_owned(),
+        sig: sig.to_owned(),
+        file: file.map(str::to_owned),
+        line: 3,
+        doc: String::new(),
+        uses: vec![used.clone()],
+        to: Vec::new(),
+    };
+    free.fields = vec![
+        field("total", "total: number", None),
+        field("lines", "{ useAll }", Some("src/model.rs")),
+    ];
+    free.functions = vec![Function {
+        key: "shop::useCart::lines.useAll".to_owned(),
+        name: "lines.useAll".to_owned(),
+        sig: "useAll: () => Line[]".to_owned(),
+        file: "src/model.rs".to_owned(),
+        line: 4,
+        uses: vec![used.clone()],
+        ..free.function.clone()
+    }];
+    told_as(map, &[])
+}
+
+#[tokio::test]
+async fn the_members_a_function_hands_out_are_told_with_it_as_a_types_are() {
+    let at = json!({ "at": ["shop::useCart"] });
+    let (answered, _) = shown(at, with_members()).await;
+    let answered = answered.unwrap();
+    for told in [
+        "\n`shop::useCart` function useCart: used in 0 places, 2 fields, 1 function; Pays",
+        "\nCalled from: nowhere\nCalls: none\nUses fields: none\n\
+         - field `total`: number; used in 1 place, written in 0\n\
+         - field `lines`: { useAll }; used in 1 place, written in 0\n\
+         - function `lines.useAll`: useAll: () => Line[]; called from 1 place, calls 0",
+    ] {
+        assert!(answered.contains(told), "{answered}");
+    }
+    // One that hands out none has no word of them.
+    let (answered, _) = shown(json!({ "at": ["cart"] }), with_a_function()).await;
+    let answered = answered.unwrap();
+    assert!(answered.contains("used in 0 places; Pays"), "{answered}");
+}
+
+#[tokio::test]
+async fn a_member_opens_its_card_and_is_told_after_it() {
+    for (key, told) in [
+        (
+            "shop::useCart::lines.useAll",
+            "\nThe function `shop::useCart::lines.useAll`: useAll: () => Line[], at \
+             src/model.rs:4; Pays for the cart.\nCalled from: page at src/page.rs:7\n",
+        ),
+        (
+            "shop::useCart.lines",
+            "\nThe field `shop::useCart.lines`: { useAll }, at src/model.rs:3\n\
+             Used from: page at src/page.rs:7",
+        ),
+        (
+            "shop::useCart.total",
+            "\nThe field `shop::useCart.total`: total: number, at src/lib.rs:3\n",
+        ),
+    ] {
+        let (answered, asked) = shown(json!({ "at": [key] }), with_members()).await;
+        assert_eq!(
+            opened_at(&asked).unwrap().1,
+            ["buyer", "shop", "cart", "shop::useCart", key]
+        );
+        let answered = answered.unwrap();
+        assert!(answered.contains(told), "{answered}");
+        assert!(
+            answered.contains("\nChosen: The function `shop::useCart`: "),
+            "{answered}"
+        );
+    }
+    let (answered, _) = shown(json!({ "at": ["shop::useCart.none"] }), with_members()).await;
+    let answered = answered.unwrap_err();
+    assert!(
+        answered.starts_with("the map has no node or function `shop::useCart.none`;"),
+        "{answered}"
+    );
 }

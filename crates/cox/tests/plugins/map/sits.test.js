@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { tree } from "../../../plugins/map/folders.js";
 import { shownIn } from "../../../plugins/map/owned.js";
 import { levelsOf, sitting } from "../../../plugins/map/sits.js";
 
@@ -242,4 +243,31 @@ test("a map with no box several boxes hold reads as one parent for each node", (
   assert.equal(one.holders("w_view"), null);
   assert.equal(one.level("window", TOP), plain.levels.window);
   assert.deepEqual(one.kept(["root", "app", "window", "w_view"]), ["root", "app", "window"]);
+});
+
+// The files of the view's code: two cards in one, and one in another. Its
+// folders and files sit in the level of its box, as the page has them.
+const files = { "window/View": "view/view.ts", "window/Draw": "view/view.ts", "window/Hit": "view/hit.ts" };
+const filed = { ...map, levels: { ...map.levels, w_view: { size: [400, 200], parts: Object.fromEntries(Object.keys(files).map((id) => [id, [0, 0]])), lines: [] } } };
+const holders = Object.fromEntries([...tree("w_view", Object.keys(files), (id) => files[id]).by.keys()].map((id) => [id, "w_view"]));
+
+test("a folder or a file of a box sits in that box's level, and its address leads back to it", () => {
+  const FILE = "w_view@view/view.ts";
+  assert.deepEqual(Object.keys(holders), [FILE]);
+  const of = sitting(filed, holders);
+  assert.equal(of.placed(FILE), true);
+  assert.equal(of.canOpen(FILE), false);
+  for (const stack of [TOP, IN_DAEMON, [...IN_WINDOW, "w_view"]]) {
+    assert.equal(of.parent(FILE, stack), "w_view");
+    assert.deepEqual(of.chain(FILE, stack), ["app", "window", "w_view", FILE]);
+  }
+  assert.equal(of.within(FILE, "window", TOP), true);
+  assert.equal(of.within("window/View", FILE, TOP), false);
+});
+
+test("a file of which a slice has no card is not in the slice", () => {
+  const FILE = "w_view@view/view.ts";
+  const { [FILE]: _, ...rest } = holders;
+  assert.equal(sitting({ ...slice, nodes: map.nodes }, rest).placed(FILE), false);
+  assert.deepEqual([...tree("w_view", ["window/View", "window/Hit"], (id) => files[id]).by.keys()], []);
 });

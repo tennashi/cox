@@ -3,23 +3,26 @@
 // signature, where it is called from, what it calls and the fields it
 // uses. A type: where it is used, its fields, each opening on where it is
 // used, and its functions, each of which opens on where it is called
-// from, what it calls and the fields it uses. A type's function opened
-// lights the fields it uses, and on the map takes what it relates to in
-// the open box to an area at its top. A function's name, wherever it is,
-// goes to it: to its row of its type, or to its own card. In a map with
-// drivers, the head names the drivers that reach what is chosen,
-// whichever one's slice is drawn. On a narrow screen, all of it is in a
-// drawer from below.
+// from, what it calls and the fields it uses. A function that hands out a
+// record of functions, or a value of no type that is one, has fields and
+// functions as a type has. One of a card's functions opened lights the
+// fields it uses, and on the map takes what it relates to in the open box to
+// an area at its top. A function's name, wherever it is, goes to it: to its
+// row of its card, or to its own card. In a map with drivers, the head names
+// the drivers that reach what is chosen, whichever one's slice is drawn. On
+// a narrow screen, all of it is in a drawer from below.
 //
 // The map comes without the details of its types and functions, megabytes
 // of a large project's: the detail of one is read as it is chosen, and
 // kept while the map is the same.
 
+import { cardOf, telling } from "./card.js";
+import { esc } from "./dom.js";
 import * as drawer from "./drawer.js";
 import { iconOf } from "./icons.js";
-import { besideRow, cardsOf, ownerIn } from "./owned.js";
+import { cardsOf, ownerIn } from "./owned.js";
 import { levelsOf } from "./sits.js";
-import { afterRender, draw, esc, fitAbove, fitAll, focus, goTo, moving, node, parentOf, placed, render, view, whenStill } from "./canvas.js";
+import { afterRender, draw, fitAbove, fitAll, focus, goTo, moving, node, parentOf, placed, render, view, whenStill } from "./canvas.js";
 
 const dt = document.getElementById("dt");
 
@@ -40,8 +43,8 @@ let read = async () => null;
 // The names of the drivers whose slices show each card, in the map's
 // order: empty for a map with no drivers.
 let reachedFrom = {};
-// Where a file opens on a tab of the stage, where there is one.
-let opens = null;
+// What tells of the cards (see card.js).
+let tells = null;
 
 /// Reads the types and functions of `next`, a map tagged `of`, whose
 /// details `reader` reads, each by its id, with the files of the project
@@ -64,7 +67,8 @@ export function setCards(next, of, reader, root, link) {
     // biome-ignore lint/suspicious/noAssignInExpressions: the list is made where its first one is added
     for (const level of levelsOf(slice)) for (const id in level.parts) if (id in cards) (reachedFrom[id] ??= []).push(name);
   }
-  opens = link ? (file, line) => `cox://open${root}/${file}#L${line}` : null;
+  const opens = link ? (file, line) => `cox://open${root}/${file}#L${line}` : null;
+  tells = telling({ cards, owner: ownerOf, name: (at) => node(at).name, opens });
   stale = true;
 }
 
@@ -92,7 +96,7 @@ function want(id) {
     if (of !== tag) return null;
     reading.delete(id);
     if (detail) {
-      const card = detail.type ?? detail.function;
+      const card = cardOf(id, detail);
       details.set(id, { tag: of, card, to: detail.to ?? {}, text: JSON.stringify([card, detail.to]) });
     } else failed.add(id);
     whenStill(() => {
@@ -106,131 +110,14 @@ function want(id) {
   return asked;
 }
 
-// The function of a type keyed `key` and its type, once its type's detail
-// is read: nothing of a function of no type, which is no member.
+// The function keyed `key` of a type, or of what a function of no type hands
+// out, and the card it is on, once that card's detail is read: nothing of a
+// function of no type itself, which is no member.
 function functionOf(key) {
   const detail = details.get(ownerOf(key));
   const f = detail?.card.functions?.find((one) => one.key === key);
   return f ? { detail, t: detail.card, f } : null;
 }
-
-// A file and a line, short, opening on the stage where it can.
-function place(file, line) {
-  const short = file.replace(/^crates\//, "").replace(/^([^/]+\/)src\//, "$1").replace(/^src\//, "");
-  const text = `${esc(short)}:${line}`;
-  return opens ? `<a href="${esc(opens(file, line))}" title="${esc(file)}">${text}</a>` : `<span title="${esc(file)}">${text}</span>`;
-}
-
-// A function's name, which goes to it when it is one of the map's.
-const fnSpan = (key, shown) =>
-  key && ownerOf(key) ? `<span class="f jump" data-jump="${esc(key)}">${esc(shown)}</span>` : `<span class="f">${esc(shown)}</span>`;
-
-// What a row that goes to `key`, of the node `nd`, says of where that is
-// (see `besideRow` of owned.js).
-function chip(nd, key, self) {
-  const at = besideRow(nd, key, self, cards);
-  return at ? `<span class="chip">${esc(node(at).name)}</span>` : "";
-}
-
-// Where something is used, a row for each function, however often that
-// uses it, and the tests apart.
-function usesHTML(uses, self) {
-  const real = uses.filter((u) => !u.test);
-  const tests = uses.length - real.length;
-  const by = new Map();
-  for (const u of real) {
-    const k = u.fn ?? `${u.module}|${u.in}`;
-    if (!by.has(k)) by.set(k, { ...u, n: 0, writes: false });
-    const x = by.get(k);
-    x.n++;
-    x.writes ||= Boolean(u.writes);
-  }
-  const rows = [...by.values()]
-    .map(
-      (u) =>
-        `<div class="u" data-in="${esc(u.fn ?? u.in)}" data-node="${esc(u.node ?? "")}">${fnSpan(u.fn, u.in)}${u.writes ? '<span class="tag w">writes</span>' : ""}${u.n > 1 ? `<span class="tag">${u.n}</span>` : ""}<span class="at">${place(u.file, u.line)}</span>${chip(u.node, u.fn, self)}</div>`,
-    )
-    .join("");
-  return (
-    (rows || '<div class="none">Not used outside tests</div>') +
-    (tests ? `<div class="none">${tests} place${tests === 1 ? "" : "s"} in tests</div>` : "")
-  );
-}
-
-// How many functions use something, outside tests: in the accent when
-// some are another node's.
-function count(uses, self) {
-  const real = uses.filter((u) => !u.test);
-  const fns = new Set(real.map((u) => u.fn ?? u.module + u.in));
-  const out = real.some((u) => u.node && u.node !== self);
-  return `<span class="n${out ? " out" : ""}" title="Used in ${fns.size} function${fns.size === 1 ? "" : "s"} outside tests">${fns.size} fn</span>`;
-}
-
-// What a function opened calls, and the fields it uses, by their type.
-function callsHTML(calls, self) {
-  const fns = calls.filter((c) => c.kind === "function");
-  const flds = calls.filter((c) => c.kind === "field");
-  const by = new Map();
-  for (const c of flds) {
-    const dot = c.name.lastIndexOf(".");
-    const owner = dot < 0 ? c.name : c.name.slice(0, dot);
-    const name = dot < 0 ? c.name : c.name.slice(dot + 1);
-    if (!by.has(owner)) by.set(owner, { node: c.node, fs: [] });
-    by.get(owner).fs.push({ name, writes: c.writes, key: c.key });
-  }
-  const fr = fns
-    .map(
-      (c) =>
-        `<div class="u" data-node="${esc(c.node ?? "")}">${fnSpan(c.key, c.name)}${c.count > 1 ? `<span class="tag">${c.count}</span>` : ""}<span class="at">:${c.line}</span>${chip(c.node, c.key, self)}</div>`,
-    )
-    .join("");
-  const dr = [...by]
-    .map(
-      ([owner, g]) =>
-        `<div class="u wraps" data-node="${esc(g.node ?? "")}"><span class="f">${esc(owner)}</span>${chip(g.node, null, self)}<span class="break"></span>${g.fs
-          .map(
-            (x) =>
-              `<span class="fc${x.writes ? " w" : ""}${x.key ? "" : " other"}"${x.key ? ` data-go="${esc(x.key)}"` : ""}>${esc(x.name)}</span>`,
-          )
-          .join("")}</div>`,
-    )
-    .join("");
-  return `<div class="sub">Calls ${fns.length}</div>${fr || '<div class="none">None</div>'}<div class="sub">Uses fields ${flds.length}</div>${dr || '<div class="none">None</div>'}`;
-}
-
-// A member's signature, but for a field's name, which its row shows.
-const signature = (m, isFunction) => (!isFunction && m.sig.startsWith(`${m.name}: `) ? m.sig.slice(m.name.length + 2) : m.sig);
-
-// The members of `t`, of `list`, its fields or its functions, under `title`.
-function members(t, title, list, isFunction) {
-  if (!list.length) return "";
-  return (
-    `<h4>${title}</h4>` +
-    list
-      .map(
-        (m, i) =>
-          `<div class="m ${isFunction ? "fn" : "fld"}" data-m="${isFunction ? "fn" : "fld"}${i}" ${isFunction ? `data-fn="${esc(m.key)}"` : `data-f="${esc(m.key)}"`}><div class="row"><span class="nm">${esc(m.name)}</span>${isFunction ? "" : '<span class="tag w hw">writes</span>'}<span class="sig">${esc(signature(m, isFunction))}</span>${count(m.uses, t.id)}</div><div class="us">${
-            isFunction
-              ? relations(m, t.id)
-              : usesHTML(m.uses, t.id)
-          }</div></div>`,
-      )
-      .join("")
-  );
-}
-
-// What a function tells of itself: where it is called from, what it calls
-// and the fields it uses, in the detail of `self`.
-const relations = (f, self) => `<div class="sub">Called from</div>${usesHTML(f.uses, self)}${callsHTML(f.calls, self)}`;
-
-// The detail of the type `t` under its head.
-const typeHTML = (t) => `<h4>Where it is used</h4><div class="m open"><div class="us">${usesHTML(t.uses, t.id)}</div></div>
-  ${members(t, t.kind === "enum" ? "Variants" : "Fields", t.fields, false)}
-  ${members(t, "Functions", t.functions, true)}`;
-
-// The detail of the function of no type `f` under its head.
-const functionHTML = (f) => `${f.sig ? `<h4>Signature</h4><div class="m open"><div class="sig whole">${esc(f.sig)}</div></div>` : ""}
-  <div class="m open"><div class="us">${relations(f, f.key)}</div></div>`;
 
 // The card the detail is of, what it was drawn from, and whether the map
 // was read again since.
@@ -240,7 +127,7 @@ let stale = false;
 let actFn = null;
 let focusMark = new Set();
 
-/// The function of a type opened in the detail, if one is.
+/// The function of a card opened in the detail, if one is.
 export const chosenFunction = () => actFn;
 
 // The detail of the card chosen, if one is, drawn once for each.
@@ -283,7 +170,7 @@ function panel() {
   const t = cards[id];
   const head = (doc) =>
     `<div class="hd"><div class="ttl"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round">${iconOf(node(id))}</svg></span><b>${esc(t.name)}</b><span class="k">${esc(t.kind)}</span></div>
-  <div class="k where">${esc(t.id)} · ${place(t.file, t.line)}</div>${reached.length ? `<div class="reached">Reached from: ${esc(reached.join(", "))}</div>` : ""}${doc ? `<div class="doc">${esc(doc)}</div>` : ""}</div>`;
+  <div class="k where">${esc(t.id)} · ${tells.place(t.file, t.line)}</div>${reached.length ? `<div class="reached">Reached from: ${esc(reached.join(", "))}</div>` : ""}${doc ? `<div class="doc">${esc(doc)}</div>` : ""}</div>`;
   if (!detail) {
     // Its detail is being read: what the map says of it meanwhile.
     const says = failed.has(id) ? "Where it is used could not be read. Choose it again to read it." : "Reading where it is used…";
@@ -291,7 +178,7 @@ function panel() {
     return;
   }
   dt.innerHTML = `${head(detail.card.doc)}
-  ${map.functions?.[id] ? functionHTML(detail.card) : typeHTML(detail.card)}`;
+  ${tells.detailed(detail.card)}`;
   // Drawn again, the function that was open stays open, and so do the
   // rows that were, where the panels were scrolled to.
   if (again && functionOf(again)?.t.id === id) {
@@ -365,9 +252,9 @@ function focusFn(fn) {
   render();
 }
 
-/// Goes to the function `fn`: shows its type, in the level of the box
-/// that owns it, and opens it there; or shows its own card, of one of no
-/// type.
+/// Goes to the function or the field `fn`: shows the card it is a member of,
+/// in the level of the box that owns it, and opens it there; or shows its
+/// own card, of a function of no type.
 export function jump(fn) {
   whenStill(() => jumpNow(fn));
 }
@@ -388,10 +275,12 @@ function jumpNow(fn) {
     return;
   }
   dt.querySelectorAll(".m.fn.open").forEach((r) => r.classList.remove("open"));
-  const row = [...dt.querySelectorAll(".m.fn")].find((x) => x.dataset.fn === fn);
+  const row = [...dt.querySelectorAll(".m[data-m]")].find((x) => rowKey(x) === fn);
   if (!row) return;
   row.classList.add("open");
-  focusFn(fn);
+  if (row.dataset.fn) focusFn(fn);
+  // Under the head, which stays over what is scrolled.
+  row.style.scrollMarginTop = `${dt.querySelector(".hd").offsetHeight}px`;
   row.scrollIntoView({ block: "start", behavior: "smooth" });
   row.classList.add("flash");
   setTimeout(() => row.classList.remove("flash"), 900);
@@ -425,7 +314,7 @@ function onClick(e) {
   if (go) {
     const row = [...dt.querySelectorAll(".m.fld")].find((x) => x.dataset.f === go.dataset.go);
     if (row) row.scrollIntoView({ block: "center", behavior: "smooth" });
-    else if (ownerOf(go.dataset.go)) showCard(ownerOf(go.dataset.go));
+    else jump(go.dataset.go);
     return;
   }
   const m = e.target.closest(".m[data-m]");

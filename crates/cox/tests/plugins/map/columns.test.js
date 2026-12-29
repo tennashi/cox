@@ -92,3 +92,19 @@ test("every line is told, drawn or quiet, from what stands for its ends", () => 
   const told = new Set(wired(READ, LINES, new Set()).wires.map(({ from, to }) => `${from}>${to}`));
   for (const [a, b] of LINES) if (shown(a) !== shown(b)) assert.ok(told.has(`${shown(a)}>${shown(b)}`), `${a}>${b}`);
 });
+
+test("a part that is larger, as a container opened, grows where it stands, clear of the others, in a box with the room asked", () => {
+  const was = placed();
+  const pad = { side: 10, top: 40, bottom: 12 };
+  const at = columns(READ, LINES, new Set(), 1.5, { sizes: new Map([["x", [600, 400]]]), pad });
+  const [x, y] = at.at.get("x");
+  const [w, h] = at.card;
+  for (const [id, [left, top]] of at.at) {
+    assert.ok(left >= pad.side && top >= pad.top && left + w <= at.size[0] - pad.side && top + h <= at.size[1] - pad.bottom, id);
+    if (id !== "x") assert.ok(left >= x + 600 || left + w <= x || top >= y + 400 || top + h <= y, id);
+  }
+  // It is in the step it was in shut, between those that were beside it.
+  const order = ({ at: of }) => ["m", "x", "d"].map((id) => of.get(id)[0]);
+  assert.deepEqual(order(at), order(at).toSorted((a, b) => a - b));
+  assert.deepEqual(order(was), order(was).toSorted((a, b) => a - b));
+});

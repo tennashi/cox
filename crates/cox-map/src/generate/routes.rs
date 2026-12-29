@@ -10,16 +10,16 @@
 //! it, so that the map reads it as any function's (see
 //! [`super::code::Code::read`]).
 
-mod source;
+pub(super) mod source;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use tree_sitter::Node;
 
-use self::source::{Call, File, Files, bare, grammar, inside, is_local};
+use self::source::{Call, File, Files, bare, grammar, inside, is_function, is_local, namespace};
 use super::conventions;
 use crate::scip::symbol::{self, Suffix};
-use crate::scip::{Document, Index, Signature, Span, SymbolInformation, innermost, kind, role};
+use crate::scip::{Document, Signature, Span, SymbolInformation, innermost, kind, role};
 
 /// A web framework whose routes are found, by its router: the type whose
 /// methods register them, each answering the router itself.
@@ -89,11 +89,10 @@ pub(super) struct Shared {
     pub around: bool,
 }
 
-/// What each file of `index` registers, in the order of its documents.
-pub(super) fn find(index: &Index) -> Vec<Registered> {
-    let files = Files::of(index);
-    (0..index.documents.len())
-        .map(|at| registered(&files, at).unwrap_or_default())
+/// What each of `files` registers, in the order of the index.
+pub(super) fn find(files: &Files<'_>) -> Vec<Registered> {
+    (0..files.index.documents.len())
+        .map(|at| registered(files, at).unwrap_or_default())
         .collect()
 }
 
@@ -135,23 +134,6 @@ fn registered(files: &Files<'_>, at: usize) -> Option<Registered> {
         .collect();
     let shared = shared(file, &routes);
     Some(Registered { routes, shared })
-}
-
-/// The start of the symbols of what `document` itself defines, up to its
-/// own namespaces: the shortest of those it defines in some.
-fn namespace(document: &Document) -> Option<&str> {
-    let defined = document.occurrences.iter();
-    let defined = defined.filter(|occurrence| occurrence.is(role::DEFINITION));
-    let namespaces = defined.filter_map(|occurrence| {
-        let parsed = symbol::parse(&occurrence.symbol)?;
-        let mut namespaces = parsed.descriptors.iter();
-        let own = namespaces
-            .by_ref()
-            .take_while(|descriptor| descriptor.suffix == Suffix::Namespace)
-            .last()?;
-        Some(&occurrence.symbol[..own.end])
-    });
-    namespaces.min_by_key(|namespace| namespace.len())
 }
 
 /// A route as its file tells it, before it is a symbol.
@@ -365,7 +347,7 @@ impl<'f, 'a> Reader<'f, 'a> {
         Some(Found {
             name: name.split_whitespace().collect::<Vec<_>>().join(" "),
             signature: self.signature(node, call, handler),
-            documentation: statement.and_then(|statement| self.documentation(statement)),
+            documentation: statement.and_then(|statement| self.file.documentation(statement)),
             registered: self.file.span(call.method),
             code: Span::between((line, open + 1), (end, close.saturating_sub(1))),
         })
@@ -600,21 +582,6 @@ impl<'f, 'a> Reader<'f, 'a> {
         let end = given_to(handler).unwrap_or(node.end_byte());
         format!("{receiver}{}", self.file.text[start..end].trim_end())
     }
-
-    /// The `JSDoc` comment right above `statement`, up to its tags.
-    fn documentation(&self, statement: Node<'f>) -> Option<String> {
-        let above = statement.prev_sibling()?;
-        if above.kind() != "comment"
-            || above.end_position().row + 1 != statement.start_position().row
-        {
-            return None;
-        }
-        let comment = self.file.text_of(above).strip_prefix("/**")?;
-        let lines = comment.trim_end_matches("*/").lines();
-        let lines = lines.map(|line| line.trim_start().trim_start_matches('*').trim());
-        let lines: Vec<&str> = lines.take_while(|line| !line.starts_with('@')).collect();
-        Some(lines.join("\n"))
-    }
 }
 
 /// The calls `statement` is a chain of, by their nodes' ids.
@@ -659,13 +626,6 @@ fn given_to(handler: Node<'_>) -> Option<usize> {
     }
     let body = handler.child_by_field_name("body")?;
     is_function(handler).then_some(body.prev_sibling()?.end_byte())
-}
-
-fn is_function(node: Node<'_>) -> bool {
-    matches!(
-        node.kind(),
-        "arrow_function" | "function_expression" | "generator_function"
-    )
 }
 
 /// `path` from the root, as Hono puts it there, unless code gives how it

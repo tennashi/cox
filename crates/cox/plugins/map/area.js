@@ -233,6 +233,7 @@ export function pulled(g, of) {
     id: g.id,
     r,
     frames: Object.fromEntries(Object.entries(g.frames).map(([id, q]) => [id, lower(q)])),
+    holds: (g.holds ?? []).map(lower),
     taken: ids,
     own: new Set(mine.map(([a, b]) => pairKey(a, b))),
     lines: null,

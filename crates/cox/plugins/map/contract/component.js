@@ -1,10 +1,11 @@
 // What a part of the map answers for: of a box that opens, its numbers
 // and a line for each box inside it; of one that does not, each property
-// it has a part in and how it is tried; of a state and a line, what they
-// are between. With a contract open, only what that one rests on comes
-// first, and the others are folded.
+// it has a part in and how it is tried; of a folder or a file the cards of a
+// box are gathered in, what it holds and what uses it and it uses; of a
+// state and a line, what they are between. With a contract open, only what
+// that one rests on comes first, and the others are folded.
 
-import { canOpen, inBox, node, partsOf, placeOf, placesDrawn, stateOf, statesDrawn, tiesOf } from "../canvas.js";
+import { canOpen, holderAt, inBox, node, partsOf, placeOf, placesDrawn, stateOf, statesDrawn, tiesOf, tiesOfHolder } from "../canvas.js";
 import { h } from "../dom.js";
 import { foundIn, rowOf } from "../drift.js";
 import { CLASSES } from "../found.js";
@@ -48,6 +49,25 @@ function insides(id) {
   if (composed(id)) return listed("Components", all);
   const functions = all.filter((inner) => isFunction(node(inner).kind));
   return [listed("Types", all.filter((inner) => !functions.includes(inner))), listed("Functions", functions)];
+}
+
+// How many names a row says before it counts the rest.
+const NAMED = 3;
+const names = (ids) => [...ids.slice(0, NAMED).map((id) => node(id).name), ...(ids.length > NAMED ? [`${ids.length - NAMED} more`] : [])].join(", ");
+
+// What the folder or the file `id` holds, and what its cards are used by
+// and use, of the box and around it.
+function gathered(id) {
+  const one = holderAt(id);
+  const { by, uses, rounds } = tiesOfHolder(id);
+  const row = (to, says) => h("p.tie", named(to), says ? h("small", says) : null);
+  const listed = (name, count, rows) => h("section.part", h("h3", `${name} `, h("small", count)), rows.length ? rows : h("p.dim", "None"));
+  return [
+    rounds.length ? h("p.around", `It and ${names(rounds)} depend on each other both ways, directly or through one another, though none of their code is a ring.`) : null,
+    listed("Holds", one.all.length, one.within.map((kid) => row(kid, node(kid).code))),
+    listed("Used by", by.length, by.map(({ id: other, cards }) => row(other, `uses ${names(cards)}`))),
+    listed("Uses", uses.length, uses.map(({ id: other, cards }) => row(other, `in ${names(cards)}`))),
+  ];
 }
 
 // The card of a contract: its title on top, and in it what is of it here.
@@ -198,7 +218,7 @@ function head(target, close) {
   const where = id && placeOf(id);
   return h(
     "div.hd",
-    h("div.ttl", id ? icon(id) : null, h("b", name), id ? null : h("span.tag", target.kind === "state" ? "Shared state" : "Connection"), where ? h("span.tag", placesDrawn().find((one) => one.id === where)?.name) : null, h("span.grow"), h("button.close", { "aria-label": "Close details", onclick: close }, "×")),
+    h("div.ttl", id ? icon(id) : null, h("b", name), id && holderAt(id) ? h("span.tag", node(id).kind) : null, id ? null : h("span.tag", target.kind === "state" ? "Shared state" : "Connection"), where ? h("span.tag", placesDrawn().find((one) => one.id === where)?.name) : null, h("span.grow"), h("button.close", { "aria-label": "Close details", onclick: close }, "×")),
     id && node(id).says ? h("p.doc", node(id).says) : null,
     id ? ownedBy(node(id)).map((path) => h("p.k.where", path)) : null,
   );
@@ -208,6 +228,7 @@ function head(target, close) {
 /// `all` those read; `open` opens one, and `close` lets go of the target.
 export function draw(target, x, all, { open, close }) {
   const box = target.kind === "node" && composed(target.id) ? target.id : null;
+  const held = target.kind === "node" && Boolean(holderAt(target.id));
   const there = all.map((one) => ({ x: one, at: standing(one, target) })).filter(({ at }) => at.any);
   const of = ({ x: one, at }) => (partsAlone(one) ? brief(one, open, at) : box ? composite(one, open, box, kidsOf(one, box)) : leaf(one, open, at));
   // The numbers of a box count pairs and what was tried of them.
@@ -222,13 +243,14 @@ export function draw(target, x, all, { open, close }) {
     h(
       "div.body",
       x ? null : here,
+      held ? gathered(target.id) : null,
       summed ? sums(x, counted, box) : null,
       mine && !box ? rested(x, mine.at) : null,
       mine ? of(mine) : x ? h("p.dim", "No part in this contract") : null,
       mine && box ? fold(`rested-${keyOf(target)}`, [h("b", "Settings"), h("small", mine.at.settings.length)], mine.at.settings.map((one) => settingRow(x, one))) : null,
       rest.length ? fold(`rest-${keyOf(target)}`, [h("b", "Components with no part in this contract"), h("small", rest.length)], h("p.refs", rest.map(named))) : null,
-      others.length ? (x ? fold(`others-${keyOf(target)}`, [h("b", "Other contracts"), h("small", others.length)], others.map(of)) : others.map(of)) : x ? null : h("p.dim", "No contracts"),
-      target.kind === "node" && !x && !there.length ? insides(target.id) : null,
+      others.length ? (x ? fold(`others-${keyOf(target)}`, [h("b", "Other contracts"), h("small", others.length)], others.map(of)) : others.map(of)) : x || held ? null : h("p.dim", "No contracts"),
+      target.kind === "node" && !held && !x && !there.length ? insides(target.id) : null,
       x ? here : null,
       tied(target),
     ),
