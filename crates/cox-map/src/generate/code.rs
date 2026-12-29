@@ -8,6 +8,7 @@ use prost::Message;
 
 use super::conventions::{self, Language};
 use super::handed::Handed;
+use super::routes::Route;
 use super::syntax::Binding;
 use super::syntax::Told;
 use crate::scip::symbol::{self, Descriptor, Suffix, Symbol};
@@ -52,6 +53,8 @@ pub(super) struct Doc<'a> {
     /// The routes it registers, each by the lines from where it is
     /// registered to the end of its code.
     pub routes: Vec<Spanned>,
+    /// The same routes, in the same order, as the syntax tells them.
+    pub registered: &'a [Route],
     /// What it binds that has a card though it is no function by the
     /// index (see [`super::bindings`]).
     pub bindings: Vec<(SymbolId, &'a Binding)>,
@@ -357,6 +360,7 @@ impl<'a> Code<'a> {
                 occurrences,
                 functions: Vec::new(),
                 routes,
+                registered: &told.registered.routes,
                 bindings: Vec::new(),
                 parts: Vec::new(),
                 passes: &told.passes,

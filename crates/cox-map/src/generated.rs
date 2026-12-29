@@ -26,6 +26,7 @@
 pub mod found;
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde::Serialize;
 
@@ -283,12 +284,23 @@ impl Generated {
         if let Some((card, _)) = self.field(key) {
             return Some(card);
         }
+        self.member_function(key).map(|(card, _)| card)
+    }
+
+    /// The function keyed `key`: a card's own, or a member of one.
+    #[must_use]
+    pub fn function(&self, key: &str) -> Option<&Function> {
+        let own = self.functions.get(key).map(|free| &free.function);
+        own.or_else(|| self.member_function(key).map(|(_, function)| function))
+    }
+
+    /// The function keyed `key` that is a member of a card, and that card:
+    /// its key is its card's id, `::` and its name.
+    fn member_function(&self, key: &str) -> Option<(Card<'_>, &Function)> {
         key.rmatch_indices("::").find_map(|(at, _)| {
             let card = self.card(&key[..at])?;
-            let mut functions = card.functions();
-            functions
-                .any(|function| function.key == key)
-                .then_some(card)
+            let function = card.functions().find(|function| function.key == key)?;
+            Some((card, function))
         })
     }
 }
@@ -571,6 +583,37 @@ pub struct Function {
     pub uses: Vec<Use>,
     /// What it calls, and the fields it uses, each once.
     pub calls: Vec<Call>,
+    /// Its code, unless it has none here, as what a box passes on of a
+    /// package. It stays with whoever drew the map, who reads the file as
+    /// the human asks for it.
+    #[serde(skip)]
+    pub code: Option<Written>,
+}
+
+/// Where the code of a function is in its file, as the index has it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Written {
+    /// Its first line and its last, both in, from 1.
+    pub from: u32,
+    pub to: u32,
+    /// The names in it that lead to a card or a member of the map, in
+    /// their order, none over another and none of the function's own: none
+    /// where the index does not hold the file's text.
+    pub names: Vec<Name>,
+}
+
+/// A name in the code that leads to a card or a member of the map.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Name {
+    /// Its line, from 1.
+    pub line: u32,
+    /// The columns it starts and ends at, the end left out, from 0, in
+    /// UTF-16 units as a page counts them.
+    pub from: u32,
+    pub to: u32,
+    /// The id of the card, or the key of the member: one text for all the
+    /// names that lead there.
+    pub key: Arc<str>,
 }
 
 /// A place a type or a member is named.

@@ -581,6 +581,106 @@ fn a_page_is_told_the_map_without_its_types_details_and_each_as_it_asks() {
     assert_eq!(none, serde_json::json!({ "tag": json["tag"] }));
 }
 
+/// What `told` tells a page of the code of `key`.
+fn code_of(told: &Told, key: &str) -> serde_json::Value {
+    let mut json: serde_json::Value =
+        serde_json::from_str(&told.json(&Part::Code(key.to_owned()))).unwrap();
+    assert_eq!(json["tag"].as_str(), told.tag.as_deref());
+    json.as_object_mut().unwrap().remove("tag");
+    json
+}
+
+#[test]
+fn the_code_of_a_function_is_told_as_it_is_on_disk_now() {
+    const ADD: &str = "shop/Cart::add";
+    let fake = Fake::new();
+    let (shop, _) = shop();
+    let (root, repo) = (shop.root(), shop.repository());
+    let lib = repo.join("src/lib.rs");
+    let as_indexed = code_of(&fake.settled(root), ADD);
+    let lines: Vec<&str> = LIB.lines().skip(7).take(5).collect();
+    let path = root.join("directories/shop/src/lib.rs");
+    let name = |line: u32, key: &str| serde_json::json!({ "line": line, "from": 13, "to": 18, "key": key });
+    assert_eq!(
+        as_indexed,
+        serde_json::json!({ "code": {
+            "path": path,
+            "file": "directories/shop/src/lib.rs",
+            "line": 8,
+            "lines": lines,
+            "of": 5,
+            "names": [name(10, "shop/Cart.items"), name(11, "shop/Cart.count")],
+            "changed": false,
+        } })
+    );
+    // A type has none, nor has what the map has not.
+    let none = serde_json::json!({ "code": null });
+    for key in ["shop/Cart", "shop/Cart.items", "shop/Cart::none"] {
+        assert_eq!(code_of(&fake.settled(root), key), none, "{key}");
+    }
+
+    // What came before it, committed since the index, moves it; what
+    // changed in it, not committed, is told, and leads nowhere.
+    std::fs::write(&fake.gate, "").unwrap();
+    let before = format!("//! A shop.\n\n{LIB}");
+    std::fs::write(&lib, &before).unwrap();
+    commit(&repo, "documented");
+    let grown = before.replace("+= 1;", "+= 1;\n        self.count += 0;");
+    std::fs::write(&lib, grown.replace("+= 1;", "+= 2;")).unwrap();
+    let told = fake.maps.told(root, Some(MAP), false);
+    assert_eq!(told.state, State::Indexing);
+    let code = &code_of(&told, ADD)["code"];
+    assert_eq!(
+        (code["line"].as_u64(), code["of"].as_u64()),
+        (Some(10), Some(6))
+    );
+    assert_eq!(code["changed"], true);
+    assert_eq!(code["lines"][3], "        self.count += 2;");
+    assert_eq!(code["lines"][4], "        self.count += 0;");
+    assert_eq!(
+        code["names"],
+        serde_json::json!([name(12, "shop/Cart.items")])
+    );
+
+    // One too long is cut, and says how long it is.
+    let long = before.replace("+= 1;", &"+= 1;\n".repeat(2000));
+    std::fs::write(&lib, long).unwrap();
+    let code = &code_of(&told, ADD)["code"];
+    assert_eq!(code["lines"].as_array().unwrap().len(), 1500);
+    assert_eq!(code["of"], 2005);
+    let long = before.replace("+= 1;", &format!("+= 1; // {}\n", "-".repeat(300_000)));
+    std::fs::write(&lib, long).unwrap();
+    let code = &code_of(&told, ADD)["code"];
+    assert_eq!(code["lines"].as_array().unwrap().len(), 3);
+    assert_eq!(code["of"], 6);
+
+    let why = |told: &Told| {
+        let told = code_of(told, ADD);
+        assert_eq!(told["code"], serde_json::Value::Null);
+        told["why"].as_str().unwrap().to_owned()
+    };
+    let file = "directories/shop/src/lib.rs";
+    std::fs::write(&lib, LIB.lines().take(6).collect::<Vec<_>>().join("\n")).unwrap();
+    assert_eq!(
+        why(&told),
+        format!("Its lines are gone from {file} since the map was drawn.")
+    );
+    std::fs::write(&lib, b"\xff\xfe").unwrap();
+    assert_eq!(why(&told), format!("{file} is not text."));
+    std::fs::remove_file(&lib).unwrap();
+    assert_eq!(why(&told), format!("{file} is gone."));
+    std::fs::write(&lib, LIB).unwrap();
+    let mut told = told;
+    let gone = "0123456789012345678901234567890123456789";
+    told.commits = Arc::new(BTreeMap::from([(file.to_owned(), Arc::from(gone))]));
+    let git = why(&told);
+    assert!(
+        git.starts_with(&format!("Git cannot tell what changed in {file}: ")),
+        "{git}"
+    );
+    std::fs::remove_file(&fake.gate).unwrap();
+}
+
 #[test]
 fn a_page_that_has_the_map_is_told_the_rest_alone() {
     let fake = Fake::new();

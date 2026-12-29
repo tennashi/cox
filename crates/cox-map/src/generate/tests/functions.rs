@@ -5,7 +5,7 @@ use super::*;
 /// A shop's handlers, functions alone but for what is not a card; its
 /// cart, a type and the functions beside it; and the page that calls
 /// both.
-fn shop() -> Index {
+pub(super) fn shop() -> Index {
     let mut api = File::new(
         "src/api.rs",
         "/// Says what is in the cart.\n\
@@ -95,7 +95,7 @@ fn shop() -> Index {
     index(&[api, cart, page])
 }
 
-fn shop_boxes() -> Boxes {
+pub(super) fn shop_boxes() -> Boxes {
     one_level(
         "shop",
         [0, 0, 1000, 220],

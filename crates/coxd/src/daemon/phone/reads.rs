@@ -252,7 +252,8 @@ impl Page {
     /// before the name (see [`map_asked`]); without the map when the
     /// query gives the tag of the map the page has, `seen=<tag>`, and it
     /// is the same; or the detail of the type or the function the query names,
-    /// `detail=<id>` (see [`crate::map::Part`]).
+    /// `detail=<id>`; or the code of the function it names, `code=<key>`
+    /// (see [`crate::map::Part`]).
     pub(super) async fn map(&self, request: &Request<Incoming>) -> Response<Body> {
         if !self.paired(request) {
             return answer(StatusCode::UNAUTHORIZED, TEXT, "Not paired");
@@ -264,11 +265,14 @@ impl Page {
             Ok(of) => of,
             Err((status, why)) => return answer(status, TEXT, why),
         };
-        let part = match text_asked(request, "detail") {
-            Some(id) => crate::map::Part::Type(id),
-            None => crate::map::Part::Outline {
+        let part = if let Some(id) = text_asked(request, "detail") {
+            crate::map::Part::Type(id)
+        } else if let Some(key) = text_asked(request, "code") {
+            crate::map::Part::Code(key)
+        } else {
+            crate::map::Part::Outline {
                 seen: text_asked(request, "seen"),
-            },
+            }
         };
         let (asked, drawn) = tokio::sync::oneshot::channel();
         if self

@@ -24,9 +24,11 @@
 //!   and how each is got.
 //! - [`index`] makes one index, of one commit.
 //! - [`cache`] keeps the indexes.
+//! - `code` reads the code of a function of the map, as it is on disk now.
 
 pub(super) mod ael;
 pub mod cache;
+mod code;
 pub mod index;
 pub mod indexers;
 mod jobs;
@@ -177,7 +179,7 @@ pub const PAGE: &[(&str, &[u8])] = of_the_page![
 /// What a page asks of a map: megabytes of a large project's map are the
 /// details of its types, which a page shows of one type at a time, so
 /// that it is told the map without them, and each as the human chooses
-/// its type.
+/// its type, as it is the code of a function.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Part {
@@ -190,6 +192,10 @@ pub enum Part {
     /// The detail of the type, or the function of no type, of this id
     /// (see [`cox_map::generated::Detail`]).
     Type(String),
+    /// The code of the function of this key, of no type or a member of a
+    /// card, as it is on disk now, with the names in it that lead to a
+    /// card or a member of the map.
+    Code(String),
 }
 
 impl Default for Part {
@@ -235,12 +241,20 @@ pub struct Told {
     /// has the map gives it back, to be told the rest alone.
     #[serde(skip)]
     pub tag: Option<String>,
+    /// The commit each file of the code was indexed at, of the indexes the
+    /// map is drawn from (see [`Commits`]).
+    #[serde(skip)]
+    pub(crate) commits: Commits,
     /// What changed in the code of the map's nodes, by id, as the
     /// Changes tab shows each repository's changes: of a box, in the
     /// files it owns and those of the boxes inside it, all the way down;
     /// of a type, in its file. A node nothing changed in is left out.
     pub changed: BTreeMap<String, Changed>,
 }
+
+/// The commit that each file of the code was indexed at, by the file's path
+/// from the project's folder: as the lines a map has of the file are those.
+type Commits = Arc<BTreeMap<String, Arc<str>>>;
 
 /// What changed in the code of a node: in how many files, and how many
 /// lines they gained and lost.
@@ -351,6 +365,7 @@ struct Inner {
 struct Drawn {
     map: Arc<Generated>,
     tag: String,
+    commits: Commits,
     /// Why the map has no types, when it could be given none.
     problem: Option<String>,
 }
@@ -483,6 +498,7 @@ impl Maps {
             indexes: Vec::new(),
             map: None,
             tag: None,
+            commits: Commits::default(),
             changed: BTreeMap::new(),
         };
         let declared = named
@@ -542,6 +558,7 @@ impl Maps {
         told.changed = changed(&drawn.map, &changed_files);
         told.map = Some(drawn.map);
         told.tag = Some(drawn.tag);
+        told.commits = drawn.commits;
         told
     }
 
@@ -565,14 +582,17 @@ impl Maps {
             return (drawn, Vec::new());
         }
         let mut documents = Vec::new();
+        let mut commits = BTreeMap::new();
         let mut lost = Vec::new();
         for (prefix, key) in &drawing.indexes {
             let Some(index) = self.0.cache.read(key) else {
                 lost.push(key.clone());
                 continue;
             };
+            let commit: Arc<str> = Arc::from(key.commit.as_str());
             documents.extend(index.documents.into_iter().map(|mut document| {
                 document.relative_path.insert_str(0, prefix);
+                commits.insert(document.relative_path.clone(), Arc::clone(&commit));
                 document
             }));
         }
@@ -592,6 +612,7 @@ impl Maps {
         let drawn = Drawn {
             tag: tag_of(&map),
             map: Arc::new(map),
+            commits: Arc::new(commits),
             problem,
         };
         if lost.is_empty() {
@@ -930,6 +951,13 @@ impl Maps {
     }
 }
 
+/// The folder of the project whose maps [`Maps::told`] tells of `folder`,
+/// which the files of their code are from (see [`Told::root`]).
+#[must_use]
+pub fn project_of(folder: &Path) -> &Path {
+    crate::contracts::named::project_of(folder).0
+}
+
 /// The maps of the project in `folder`: those its AEL repositories
 /// declare (see [`declared`]).
 #[must_use]
@@ -1144,7 +1172,9 @@ impl Told {
     /// then the map's tag, as `"tag"`, and its outline, as `"map"`,
     /// unless the page has the map so tagged; or the detail of a type or
     /// a function, as `"type"` or `"function"`, and `"to"`, after the tag
-    /// of the map it is of, with none of them for what the map has not.
+    /// of the map it is of, with none of them for what the map has not; or
+    /// the code of a function, as `"code"`, after that tag, null with why,
+    /// as `"why"`, where it cannot be shown, and without for what has none.
     #[must_use]
     pub fn json(&self, part: &Part) -> String {
         let failed = |error: serde_json::Error| {
@@ -1159,6 +1189,9 @@ impl Told {
                     detail,
                 };
                 return serde_json::to_string(&detail).unwrap_or_else(failed);
+            }
+            Part::Code(key) => {
+                return serde_json::to_string(&code::of(self, key)).unwrap_or_else(failed);
             }
         };
         let head = match serde_json::to_string(self) {

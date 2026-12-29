@@ -221,6 +221,7 @@ fn told_as(map: Generated, others: &[&str]) -> Told {
         }],
         map: Some(std::sync::Arc::new(map)),
         tag: None,
+        commits: std::sync::Arc::default(),
         changed: BTreeMap::new(),
     }
 }
@@ -1531,6 +1532,7 @@ fn with_one(name: &str, what: &str) -> Told {
         doc: "Pays for the cart.".to_owned(),
         uses: Vec::new(),
         calls: Vec::new(),
+        code: None,
     };
     let free = FreeFunction {
         module: "shop".to_owned(),

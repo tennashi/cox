@@ -6,7 +6,7 @@ use crate::scip::{Encoding, fixtures};
 
 /// What an index says of a name of a file, wherever the file has it as a
 /// word: its symbol, and where it defines it, if it does.
-struct Name {
+pub(super) struct Name {
     word: &'static str,
     symbol: String,
     defined: Option<Defined>,
@@ -110,7 +110,7 @@ fn stored() -> Vec<Name> {
 
 /// `main.ts`, of `text` and `names`, beside what it calls, each in a box
 /// of its own.
-fn mapped(text: &str, names: Vec<Name>) -> Generated {
+pub(super) fn mapped(text: &str, names: Vec<Name>) -> Generated {
     mapped_with(text, names, |_| {})
 }
 
@@ -164,7 +164,7 @@ fn users<'m>(map: &'m Generated, name: &str) -> Vec<&'m str> {
     uses.map(|used| used.within.as_str()).collect()
 }
 
-const SETUP: &str = "\
+pub(super) const SETUP: &str = "\
 import type { Hono } from \"hono\";
 import { list, add } from \"./store\";
 export function setup(app: Hono, deps: Deps) {
@@ -176,16 +176,21 @@ export function setup(app: Hono, deps: Deps) {
 }";
 
 /// The names of [`SETUP`] whatever resolved, but Hono's own.
-fn setup() -> Vec<Name> {
+pub(super) fn setup() -> Vec<Name> {
+    setup_to(8)
+}
+
+/// The same of a `setup` that ends on line `end`.
+pub(super) fn setup_to(end: usize) -> Vec<Name> {
     vec![
-        function("setup", &own("`main.ts`/setup()."), (2, 8)),
+        function("setup", &own("`main.ts`/setup()."), (2, end)),
         defined("app", &own("`main.ts`/setup().(app)"), 2),
     ]
 }
 
 /// The name of Hono where it did not resolve: what the file alone calls by
 /// it.
-fn unresolved() -> Name {
+pub(super) fn unresolved() -> Name {
     named("Hono", "local 1")
 }
 

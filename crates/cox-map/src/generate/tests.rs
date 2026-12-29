@@ -4,6 +4,7 @@
 mod bindings;
 mod functions;
 mod routes;
+mod written;
 
 use std::collections::{BTreeMap, BTreeSet};
 
