@@ -17,7 +17,7 @@ use cox_map::EVERYTHING;
 use cox_map::generated::Effect;
 use cox_map::generated::found::{Drift, DriftKind, Finding};
 use cox_map::generated::{
-    CallKind, Card, Function, Generated, Level, Line, Slice, Top, Type, Use, Writer,
+    CallKind, Card, Field, Function, Generated, Level, Line, Slice, Top, Use, Writer,
 };
 use serde_json::{Value, json};
 use tokio::sync::mpsc::UnboundedSender;
@@ -116,7 +116,7 @@ const SITES: usize = 3;
 /// lists all.
 const DRIFT_TOLD: usize = 15;
 
-/// How many of a type's fields, and of its functions, the agent is told
+/// How many of a card's fields, and of its functions, the agent is told
 /// of, at most; and of a function's callers, and of what it calls.
 const MEMBERS_TOLD: usize = 40;
 const CALLERS_TOLD: usize = 20;
@@ -131,7 +131,8 @@ pub(super) fn tool() -> Value {
             the conversation: its parts as boxes, from the few things it is among at the top, \
             through what is inside each, down to the types of the code each box owns, with \
             their fields and functions, and the functions of no type beside them, each HTTP route \
-            registered with Hono by itself, as `GET /brands`, where each \
+            registered with Hono by itself, as `GET /brands`, and each name a module binds to \
+            what holds functions, with the members a function or such a name hands out, where each \
             is used and what each calls, and what changed since the last commit on the boxes it falls in. The map is the C4 map a \
             repository of the project declares: its components, interfaces and states in \
             `.ael/`, and what each is in C4's words in `.cox/` beside it; Cox reads the types \
@@ -181,7 +182,9 @@ pub(super) fn tool() -> Value {
                         \"app/server/Server\", or a function, of one, as \
                         \"app/server/Server::run\", or of none, by its module, as \
                         \"app/server::serve\", or a route, as \
-                        \"app/server::GET /brands\", whose detail the page shows. The last \
+                        \"app/server::GET /brands\", or a member of any of them, by the \
+                        key the map gives it, as \"app/shop::useShop::orders.useAll\", \
+                        whose detail the page shows. The last \
                         alone will do: the boxes above it open for it. A box that opens is \
                         opened, one that does not is chosen. The top when empty or not \
                         given.",
@@ -348,7 +351,7 @@ fn viewed<'m>(
             let Some(last) = at.last() else {
                 return Ok(None);
             };
-            let node = type_of_function(map, last).map_or(last.as_str(), |ty| ty.id.as_str());
+            let node = map.member_card(last).map_or(last.as_str(), Card::id);
             let shows = |slice: &&Slice| View::of(slice).shows(node);
             Ok(Some(match map.slices.iter().find(shows) {
                 Some(slice) => (of(slice), Some(slice.driver.as_str())),
@@ -573,14 +576,6 @@ fn level_of(view: View<'_>, card: Card<'_>) -> Option<String> {
     way.pop()
 }
 
-/// The type of `map` whose function `key` is, if it is one.
-fn type_of_function<'a>(map: &'a Generated, key: &str) -> Option<&'a Type> {
-    let (ty, _) = key.rsplit_once("::")?;
-    map.types
-        .get(ty)
-        .filter(|ty| ty.functions.iter().any(|function| function.key == key))
-}
-
 /// Where `at` opens `map`, as `view` shows it: the nodes from the top
 /// down to the last it names, each opening the level the next is in, and
 /// then the last; or why it does not, as when the map has no node of the
@@ -589,10 +584,10 @@ fn opened(map: &Generated, view: View<'_>, at: &[String]) -> Result<Vec<String>,
     let Some(last) = at.last() else {
         return Ok(Vec::new());
     };
-    let (node, function) = if map.nodes.contains_key(last) {
+    let (node, member) = if map.nodes.contains_key(last) {
         (last.as_str(), None)
-    } else if let Some(ty) = type_of_function(map, last) {
-        (ty.id.as_str(), Some(last.clone()))
+    } else if let Some(card) = map.member_card(last) {
+        (card.id(), Some(last.clone()))
     } else {
         let boxes: Vec<&str> = map
             .nodes
@@ -656,7 +651,7 @@ fn opened(map: &Generated, view: View<'_>, at: &[String]) -> Result<Vec<String>,
             opens.join(", or at ")
         ));
     };
-    way.extend(function);
+    way.extend(member);
     Ok(way)
 }
 
@@ -673,8 +668,7 @@ fn shown<'a>(map: &'a Generated, view: View<'a>, at: &'a [String]) -> BTreeSet<&
             .map(String::as_str)
             .collect();
     };
-    let of_function = || type_of_function(map, last).map(Card::Type);
-    let card = map.card(last).or_else(of_function);
+    let card = map.card(last).or_else(|| map.member_card(last));
     // The level it is in is on the way to it, which `at` is.
     let level = match card {
         Some(card) => level_of(view, card).and_then(|level| at.iter().find(|on| **on == level)),
@@ -818,17 +812,15 @@ fn there(
         None => top_told(map, view, changed),
     };
     if let Some(card) = map.card(last) {
-        let chosen = match card {
-            Card::Type(ty) => type_told(ty),
-            Card::Function(free) => function_told(map, &free.function),
-        };
-        return format!("{}\nChosen: {chosen}", around(card));
+        return format!("{}\nChosen: {}", around(card), card_told(map, card));
     }
-    if let Some(ty) = type_of_function(map, last) {
-        let mut text = around(Card::Type(ty));
-        let _ = write!(text, "\nChosen: {}", type_told(ty));
-        if let Some(function) = ty.functions.iter().find(|function| function.key == *last) {
+    if let Some(card) = map.member_card(last) {
+        let mut text = format!("{}\nChosen: {}", around(card), card_told(map, card));
+        if let Some(function) = card.functions().find(|function| function.key == *last) {
             let _ = write!(text, "\n{}", function_told(map, function));
+        }
+        if let Some(field) = card.fields().iter().find(|field| field.key == *last) {
+            let _ = write!(text, "\n{}", field_told(card, field));
         }
         return text;
     }
@@ -911,14 +903,14 @@ fn level_told(
 /// A type or a function of `map`, on a line of its own, as its card is
 /// told.
 fn card_line(map: &Generated, card: Card<'_>) -> String {
+    let members = |fields: usize, functions: usize| {
+        let fields = counted(fields, "field");
+        format!("{fields}, {}", counted(functions, "function"))
+    };
     let (mut line, doc) = match card {
         Card::Type(ty) => {
-            let fields = counted(ty.fields.len(), "field");
-            let functions = counted(ty.functions.len(), "function");
-            let line = format!(
-                "\n`{}` {} {}: {fields}, {functions}",
-                ty.id, ty.kind, ty.name
-            );
+            let members = members(ty.fields.len(), ty.functions.len());
+            let line = format!("\n`{}` {} {}: {members}", ty.id, ty.kind, ty.name);
             (line, &ty.doc)
         }
         Card::Function(free) => {
@@ -926,7 +918,12 @@ fn card_line(map: &Generated, card: Card<'_>) -> String {
             let used = free.function.uses.iter().filter(|used| !used.test);
             let used = counted(used.count(), "place");
             let kind = map.function_kind(key);
-            (format!("\n`{key}` {kind} {name}: used in {used}"), doc)
+            let mut line = format!("\n`{key}` {kind} {name}: used in {used}");
+            let (fields, functions) = (free.fields.len(), free.functions.len());
+            if fields + functions > 0 {
+                let _ = write!(line, ", {}", members(fields, functions));
+            }
+            (line, doc)
         }
     };
     if !doc.is_empty() {
@@ -1307,17 +1304,35 @@ fn writers_told(map: &Generated, owner: &str, writers: &[&Writer]) -> String {
     text
 }
 
-/// A type, as the agent is told it: what it is, where, and its members.
-fn type_told(ty: &Type) -> String {
-    let mut text = format!(
-        "`{}` {} {}, at {}:{}",
-        ty.id, ty.kind, ty.name, ty.file, ty.line
-    );
-    if !ty.doc.is_empty() {
-        let _ = write!(text, ": {}", ty.doc);
+/// A card of `map`, as the agent is told it once chosen: a type, by what
+/// it is and where, or a function (see [`function_told`]), and its
+/// members.
+fn card_told(map: &Generated, card: Card<'_>) -> String {
+    match card {
+        Card::Type(ty) => {
+            let mut text = format!(
+                "`{}` {} {}, at {}:{}",
+                ty.id, ty.kind, ty.name, ty.file, ty.line
+            );
+            if !ty.doc.is_empty() {
+                let _ = write!(text, ": {}", ty.doc);
+            }
+            text.push_str(&members_told(&ty.fields, &ty.functions));
+            text
+        }
+        Card::Function(free) => {
+            let mut text = function_told(map, &free.function);
+            text.push_str(&members_told(&free.fields, &free.functions));
+            text
+        }
     }
+}
+
+/// The members of a card, each on a line of its own.
+fn members_told(fields: &[Field], functions: &[Function]) -> String {
+    let mut text = String::new();
     let used = |uses: &[Use]| uses.iter().filter(|used| !used.test).count();
-    for field in ty.fields.iter().take(MEMBERS_TOLD) {
+    for field in fields.iter().take(MEMBERS_TOLD) {
         let writes = field
             .uses
             .iter()
@@ -1334,8 +1349,8 @@ fn type_told(ty: &Type) -> String {
             counted(used(&field.uses), "place")
         );
     }
-    and_more(&mut text, ty.fields.len(), MEMBERS_TOLD, "field");
-    for function in ty.functions.iter().take(MEMBERS_TOLD) {
+    and_more(&mut text, fields.len(), MEMBERS_TOLD, "field");
+    for function in functions.iter().take(MEMBERS_TOLD) {
         let _ = write!(
             text,
             "\n- function `{}`: {}; called from {}, calls {}",
@@ -1345,7 +1360,28 @@ fn type_told(ty: &Type) -> String {
             function.calls.len()
         );
     }
-    and_more(&mut text, ty.functions.len(), MEMBERS_TOLD, "function");
+    and_more(&mut text, functions.len(), MEMBERS_TOLD, "function");
+    text
+}
+
+/// The field `field` of `card`, as the agent is told it once chosen: where
+/// it is, and what uses it.
+fn field_told(card: Card<'_>, field: &Field) -> String {
+    let own = match card {
+        Card::Type(ty) => &ty.file,
+        Card::Function(free) => &free.function.file,
+    };
+    let mut text = format!(
+        "The field `{}`: {}, at {}:{}",
+        field.key,
+        field.sig,
+        field.file.as_ref().unwrap_or(own),
+        field.line
+    );
+    if !field.doc.is_empty() {
+        let _ = write!(text, "; {}", field.doc);
+    }
+    let _ = write!(text, "\nUsed from: {}", callers(&field.uses));
     text
 }
 

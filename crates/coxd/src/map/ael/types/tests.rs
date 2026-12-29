@@ -340,7 +340,6 @@ fn a_type_of_what_a_box_with_boxes_inside_owns_is_in_no_level_and_found_from_tho
     let enter = item
         .card
         .functions()
-        .iter()
         .find(|function| function.name == "enter");
     let calls: Vec<(&str, Option<&str>, Option<&str>)> = (enter.unwrap().calls.iter())
         .map(|call| {
@@ -363,7 +362,7 @@ fn a_type_of_what_a_box_with_boxes_inside_owns_is_in_no_level_and_found_from_tho
 
     // Its own detail answers, and says who uses it.
     let detail = map.detail(entry).unwrap();
-    let open = &detail.card.functions()[0];
+    let open = detail.card.functions().next().unwrap();
     assert_eq!(open.name, "open");
     let by = &open.uses[0];
     assert_eq!(by.function.as_deref(), Some("shop/orders/cart/Item::enter"));

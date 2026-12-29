@@ -67,7 +67,7 @@ impl Structure {
     /// How the code `index` has is laid out.
     #[cfg(test)]
     pub(super) fn of(index: &crate::scip::Index) -> Self {
-        Self::read(&Code::read(index, &super::routes::find(index)))
+        Self::read(&Code::read(index, &super::syntax::read(index)))
     }
 
     pub(super) fn read(code: &Code<'_>) -> Self {
@@ -107,8 +107,10 @@ impl Structure {
                 let line = occurrence.span.start_line;
                 // Once, whoever's code it is: the first's.
                 let function = code.owners(from, &occurrence.span).next().flatten();
+                // What it binds is no function by the index.
+                let is_bound = function.is_none_or(|function| document.binds(function));
                 if code.is_test(from, function, Some(line))
-                    || (function.is_none() && code.is_import(from, occurrence))
+                    || (is_bound && code.is_import(from, occurrence))
                 {
                     continue;
                 }

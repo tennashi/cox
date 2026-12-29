@@ -1,22 +1,32 @@
 //! The types of the boxes that own code, found in the index, with their
 //! fields and functions, and what each field's type names; and the
-//! functions of those boxes that are of no type.
+//! functions of those boxes that are of no type, with the members of what
+//! they hold or hand out.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::code::{self, Role, SymbolId};
 use super::conventions;
+use super::syntax::Binding;
 use super::text::{LONGEST, LONGEST_ALONE, doc_of, sig_of};
 use super::{CardRec, FieldRec, FunctionRec, Map, What};
-use crate::generated::{FUNCTION, ROUTE};
+use crate::generated::{FUNCTION, RE_EXPORTS, ROUTE};
 use crate::scip::symbol::{self, Suffix};
 use crate::scip::{SymbolInformation, role};
 
-/// A function of no type found: its symbol, the box that owns it, what its
-/// card is of, and its document and line.
-type Free<'a> = (SymbolId, &'a str, What, (usize, usize));
+/// A function of no type found.
+struct Free<'c> {
+    symbol: SymbolId,
+    /// The box that owns it.
+    owner: &'c str,
+    what: What,
+    /// Its document and line.
+    at: (usize, usize),
+    /// What binds it, where the index has no function of it.
+    binding: Option<&'c Binding>,
+}
 
-impl Map<'_, '_> {
+impl<'c> Map<'c, '_> {
     /// Finds the types of the boxes: those defined in a file a box owns.
     pub(super) fn find_types(&mut self) {
         let code = self.code;
@@ -109,6 +119,7 @@ impl Map<'_, '_> {
                 self.cards[index].fields.push(FieldRec {
                     key: String::new(),
                     symbol: id,
+                    document,
                     name: sym.name().to_owned(),
                     sig: sig_of(sym.info, &code.documents[document].lines, line, LONGEST),
                     line: line + 1,
@@ -161,15 +172,17 @@ impl Map<'_, '_> {
         }
     }
 
-    /// Finds the functions of the boxes that are of no type: those a
-    /// module itself holds, outside tests, and its routes. One inside
+    /// The functions of the boxes that are of no type, by the texts of
+    /// their symbols: those a module itself holds, outside tests, its
+    /// routes, and what it binds to what holds functions. One inside
     /// another function stays that one's code (see
     /// [`code::Doc::functions`]), and one of an `impl` of a type the map
     /// has not is no module's.
-    pub(super) fn find_free_functions(&mut self) {
+    fn free_functions(&self) -> BTreeMap<&'c str, Free<'c>> {
+        let code = self.code;
         let mut found: BTreeMap<&str, Free> = BTreeMap::new();
         let mut lengths: HashMap<SymbolId, usize> = HashMap::new();
-        for (document, doc) in self.code.documents.iter().enumerate() {
+        for (document, doc) in code.documents.iter().enumerate() {
             let Some(owner) = self.box_of_file(doc.path) else {
                 continue;
             };
@@ -188,7 +201,7 @@ impl Map<'_, '_> {
                 });
                 let line = named.map_or(spanned.start, |named| named.span.start_line);
                 let last = doc.lines.get(spanned.end).map_or("", String::as_str);
-                if self.code.is_test(document, Some(id), Some(line))
+                if code.is_test(document, Some(id), Some(line))
                     || conventions::only_declared(doc.language, last)
                 {
                     continue;
@@ -198,14 +211,60 @@ impl Map<'_, '_> {
                 let length = spanned.end - spanned.start;
                 if lengths.get(&id).is_none_or(|&longest| length > longest) {
                     lengths.insert(id, length);
-                    let text = self.code.symbols[id].text;
-                    found.insert(text, (id, owner, what, (document, line)));
+                    let text = code.symbols[id].text;
+                    let free = Free {
+                        symbol: id,
+                        owner,
+                        what,
+                        at: (document, line),
+                        binding: None,
+                    };
+                    found.insert(text, free);
+                }
+            }
+            for &(id, binding) in &doc.bindings {
+                if self.is_free(id) {
+                    let free = Free {
+                        symbol: id,
+                        owner,
+                        what: What::Function(binding.kind),
+                        at: (document, binding.named.start_line),
+                        binding: Some(binding),
+                    };
+                    found.insert(code.symbols[id].text, free);
                 }
             }
         }
-        for (id, owner, what, (document, line)) in found.into_values() {
+        found
+    }
+
+    /// Makes a card of each of the [`free_functions`](Self::free_functions).
+    pub(super) fn find_free_functions(&mut self) {
+        let found = self.free_functions();
+        // What each box passes on of each package outside is one card,
+        // whatever files do.
+        let mut packages: HashMap<(&str, &str), Vec<SymbolId>> = HashMap::new();
+        for free in found.values() {
+            if free.what == What::Function(RE_EXPORTS) {
+                let name = self.code.symbols[free.symbol].name();
+                (packages.entry((free.owner, name)).or_default()).push(free.symbol);
+            }
+        }
+        for free in found.into_values() {
+            let (id, (document, line)) = (free.symbol, free.at);
             let sym = &self.code.symbols[id];
+            let (fields, functions) = if free.what == What::Function(RE_EXPORTS) {
+                let Some(all) = packages.remove(&(free.owner, sym.name())) else {
+                    continue;
+                };
+                self.handed(&all)
+            } else {
+                self.handed(&[id])
+            };
             let mut function = self.function(id, (document, line), None, LONGEST_ALONE);
+            if let Some(binding) = free.binding {
+                function.sig.clone_from(&binding.signature);
+            }
             let mut key = format!("{}::{}", sym.module, function.name);
             if !function.disambiguator.is_empty() {
                 key = format!("{key}({})", function.disambiguator);
@@ -230,16 +289,62 @@ impl Map<'_, '_> {
                 id: unique,
                 name: function.name.clone(),
                 module: &sym.module,
-                owner,
-                what,
+                owner: free.owner,
+                what: free.what,
                 document,
                 line: line + 1,
                 doc: function.doc.clone(),
-                fields: Vec::new(),
-                functions: vec![function],
+                fields,
+                functions: std::iter::once(function).chain(functions).collect(),
                 names: BTreeSet::new(),
             });
         }
+        for index in 0..self.cards.len() {
+            if self.cards[index].what.is_function() {
+                self.key_members(index);
+            }
+        }
+    }
+
+    /// The members of the records that `of` hold or hand out, which are one
+    /// card's, with no key yet: its fields, those that are types last, and
+    /// its functions.
+    fn handed(&self, of: &[SymbolId]) -> (Vec<FieldRec>, Vec<FunctionRec>) {
+        let (mut fields, mut functions) = (Vec::new(), Vec::new());
+        let all = of.iter().filter_map(|id| self.code.handed.get(id));
+        let mut all: Vec<_> = all.flatten().collect();
+        all.sort_by_key(|handed| handed.member.is_type);
+        for handed in all {
+            let member = handed.member;
+            let line = member.written.start_line;
+            if member.function {
+                functions.push(FunctionRec {
+                    key: String::new(),
+                    disambiguator: String::new(),
+                    name: member.name.clone(),
+                    implements: None,
+                    sig: member.signature.clone(),
+                    line: line + 1,
+                    doc: member.documentation.clone(),
+                    symbol: handed.symbol,
+                    document: handed.document,
+                    calls: Vec::new(),
+                });
+            } else {
+                fields.push(FieldRec {
+                    key: String::new(),
+                    symbol: handed.symbol,
+                    document: handed.document,
+                    name: member.name.clone(),
+                    sig: member.signature.clone(),
+                    line: line + 1,
+                    doc: member.documentation.clone(),
+                    span: (line, member.written.end_line),
+                    to: Vec::new(),
+                });
+            }
+        }
+        (fields, functions)
     }
 
     /// Whether the function `id` is of the project, right in a module, and
@@ -261,13 +366,15 @@ impl Map<'_, '_> {
             })
     }
 
-    /// Gives each member of a type a key of its own: the type's id, `.` or
+    /// Gives each member of a card a key of its own: the card's id, `.` or
     /// `::`, and its name, and for a function, what tells it from others
     /// of its name: the disambiguator of an overload, as `(+1)`, and, of
     /// several of a name, `#` and the trait each implements; then, of any
     /// still alike, `#2`, `#3` in order.
     fn key_members(&mut self, index: usize) {
         let ty = &mut self.cards[index];
+        // The function of no type itself, which has its key.
+        let own = usize::from(ty.what.is_function());
         let mut taken = HashSet::new();
         let mut unique = |key: String| {
             let mut unique = key.clone();
@@ -282,12 +389,12 @@ impl Map<'_, '_> {
             field.key = unique(format!("{}.{}", ty.id, field.name));
         }
         let mut named: HashMap<(String, String), usize> = HashMap::new();
-        for function in &ty.functions {
+        for function in ty.functions.iter().skip(own) {
             *named
                 .entry((function.name.clone(), function.disambiguator.clone()))
                 .or_default() += 1;
         }
-        for function in &mut ty.functions {
+        for function in ty.functions.iter_mut().skip(own) {
             let mut key = format!("{}::{}", ty.id, function.name);
             if !function.disambiguator.is_empty() {
                 key = format!("{key}({})", function.disambiguator);
@@ -312,21 +419,12 @@ impl Map<'_, '_> {
     /// Finds the nodes each field's declaration names: a type or a
     /// function of no type of its own box, or another box.
     pub(super) fn find_field_targets(&mut self) {
+        let mut named: HashMap<usize, BTreeMap<usize, BTreeSet<SymbolId>>> = HashMap::new();
         let mut all = Vec::new();
         for (index, ty) in self.cards.iter().enumerate() {
-            let mut by_line: BTreeMap<usize, BTreeSet<SymbolId>> = BTreeMap::new();
-            for occurrence in &self.code.documents[ty.document].occurrences {
-                if let Some(id) = occurrence.symbol
-                    && occurrence.roles & role::DEFINITION == 0
-                    && self.code.symbols[id].own
-                {
-                    by_line
-                        .entry(occurrence.span.start_line)
-                        .or_default()
-                        .insert(id);
-                }
-            }
             for (at, field) in ty.fields.iter().enumerate() {
+                let by_line = (named.entry(field.document))
+                    .or_insert_with(|| self.named_by_line(field.document));
                 let mut to = BTreeSet::new();
                 for &id in by_line
                     .range(field.span.0..=field.span.1)
@@ -341,7 +439,10 @@ impl Map<'_, '_> {
                                 other.owner.to_owned()
                             });
                         }
-                    } else if let Some(owner) = self.box_of_symbol(id)
+                        continue;
+                    }
+                    let owner = self.card_of(id).map(|other| self.cards[other].owner);
+                    if let Some(owner) = owner.or_else(|| self.box_of_symbol(id))
                         && owner != ty.owner
                     {
                         to.insert(owner.to_owned());
@@ -353,6 +454,21 @@ impl Map<'_, '_> {
         for (index, at, to) in all {
             self.cards[index].fields[at].to = to;
         }
+    }
+
+    /// The symbols of the project that each line of `document` names.
+    fn named_by_line(&self, document: usize) -> BTreeMap<usize, BTreeSet<SymbolId>> {
+        let mut by_line: BTreeMap<usize, BTreeSet<SymbolId>> = BTreeMap::new();
+        for occurrence in &self.code.documents[document].occurrences {
+            if let Some(id) = occurrence.symbol
+                && occurrence.roles & role::DEFINITION == 0
+                && self.code.symbols[id].own
+            {
+                let line = by_line.entry(occurrence.span.start_line).or_default();
+                line.insert(id);
+            }
+        }
+        by_line
     }
 }
 

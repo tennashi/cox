@@ -262,12 +262,17 @@ impl Span {
         }
     }
 
-    fn start(&self) -> (usize, usize) {
+    pub(crate) fn start(&self) -> (usize, usize) {
         (self.start_line, self.start_character)
     }
 
-    fn end(&self) -> (usize, usize) {
+    pub(crate) fn end(&self) -> (usize, usize) {
         (self.end_line, self.end_character)
+    }
+
+    /// Whether `at` starts in it.
+    pub(crate) fn holds(&self, at: &Self) -> bool {
+        self.start() <= at.start() && at.start() < self.end()
     }
 }
 
@@ -276,7 +281,7 @@ impl Span {
 pub(crate) fn innermost<'s>(spans: impl Iterator<Item = &'s Span>, at: &Span) -> Option<usize> {
     spans
         .enumerate()
-        .filter(|(_, span)| span.start() <= at.start() && at.start() < span.end())
+        .filter(|(_, span)| span.holds(at))
         .max_by_key(|(_, span)| (span.start(), Reverse(span.end())))
         .map(|(place, _)| place)
 }

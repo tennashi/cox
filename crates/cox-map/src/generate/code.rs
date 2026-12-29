@@ -7,7 +7,9 @@ use std::collections::{HashMap, HashSet};
 use prost::Message;
 
 use super::conventions::{self, Language};
-use super::routes::Registered;
+use super::handed::Handed;
+use super::syntax::Binding;
+use super::syntax::Told;
 use crate::scip::symbol::{self, Descriptor, Suffix, Symbol};
 use crate::scip::{Document, Encoding, Index, Span, SymbolInformation, innermost, kind, role};
 
@@ -25,6 +27,9 @@ pub(super) struct Code<'a> {
     /// The files, by path.
     pub documents: Vec<Doc<'a>>,
     pub symbols: Vec<Sym<'a>>,
+    /// The members of each card that holds or hands out some, by the
+    /// card's symbol.
+    pub handed: HashMap<SymbolId, Vec<Handed<'a>>>,
     ids: HashMap<&'a str, SymbolId>,
 }
 
@@ -47,9 +52,14 @@ pub(super) struct Doc<'a> {
     /// The routes it registers, each by the lines from where it is
     /// registered to the end of its code.
     pub routes: Vec<Spanned>,
-    /// The code of the routes, and of the functions they share, which is
-    /// theirs, whatever function its lines are in.
+    /// What it binds that has a card though it is no function by the
+    /// index (see [`super::bindings`]).
+    pub bindings: Vec<(SymbolId, &'a Binding)>,
+    /// The code of the routes, of the functions they share, and of the
+    /// bindings, which is theirs, whatever function its lines are in.
     parts: Vec<Part>,
+    /// The lines that only pass names on (see [`super::syntax`]).
+    passes: &'a [Span],
     pub types: Vec<Spanned>,
     /// The lines of the namespaces that are tests', as `mod tests`, and
     /// of what is marked as tests'.
@@ -66,6 +76,11 @@ impl Doc<'_> {
     /// function it is in, not lines.
     fn is_route(&self, id: SymbolId) -> bool {
         self.routes.iter().any(|route| route.symbol == id)
+    }
+
+    /// Whether `id` is what it binds (see [`Self::bindings`]).
+    pub fn binds(&self, id: SymbolId) -> bool {
+        self.bindings.iter().any(|&(binding, _)| binding == id)
     }
 }
 
@@ -252,30 +267,45 @@ fn naming_targets<'s>(symbols: &'s [Sym<'_>]) -> HashSet<(&'s str, &'s str, &'s 
 }
 
 impl<'a> Code<'a> {
-    /// The code `index` has, with the routes each of its documents
-    /// registers, of `registered`, in the order of the documents: each a
+    /// The code `index` has, with what the syntax of each of its documents
+    /// tells beside it, `told`, in the order of the documents: each route a
     /// function defined where it is registered, and named there, so that
-    /// what registers it calls it.
-    pub fn read(index: &'a Index, registered: &'a [Registered]) -> Self {
-        let mut documents: Vec<(&Document, &Registered)> =
-            index.documents.iter().zip(registered).collect();
+    /// what registers it calls it; each binding a function too; and each
+    /// name of what a card hands out, one of that card's member.
+    pub fn read(index: &'a Index, told: &'a [Told<'a>]) -> Self {
+        let mut documents: Vec<(usize, &Document)> = index.documents.iter().enumerate().collect();
         // By path, and two of one path by all they hold, so that the order
         // the indexer wrote them in makes no difference.
-        documents.sort_by(|(a, _), (b, _)| {
+        documents.sort_by(|(_, a), (_, b)| {
             a.relative_path
                 .cmp(&b.relative_path)
                 .then_with(|| a.encode_to_vec().cmp(&b.encode_to_vec()))
         });
+        // The place here of each document of the index.
+        let mut places = vec![0; documents.len()];
+        for (place, &(at, _)) in documents.iter().enumerate() {
+            places[at] = place;
+        }
+        let documents: Vec<(&Document, &Told<'a>)> = (documents.into_iter())
+            .map(|(at, document)| (document, &told[at]))
+            .collect();
         let mut code = Code {
             documents: Vec::new(),
             symbols: Vec::new(),
+            handed: HashMap::new(),
             ids: HashMap::new(),
         };
-        for (document, registered) in &documents {
-            let routes = registered.routes.iter().map(|route| &route.information);
-            for information in document.symbols.iter().chain(routes) {
+        for (document, told) in &documents {
+            let routes = told.registered.routes.iter();
+            let routes = routes.map(|route| &route.information);
+            let made = told.bindings.iter();
+            let made = made.filter_map(|binding| binding.made.as_ref());
+            for information in document.symbols.iter().chain(routes).chain(made) {
                 let id = code.intern(&information.symbol);
                 code.symbols[id].info.get_or_insert(information);
+            }
+            for (symbol, _) in told.records.iter().flat_map(|record| &record.members) {
+                code.intern(symbol);
             }
         }
         // What a type implements may be named nowhere else, as an
@@ -287,14 +317,15 @@ impl<'a> Code<'a> {
                 }
             }
         }
-        for (document, registered) in &documents {
+        for (document, told) in &documents {
             let mut occurrences: Vec<Occ> = document
                 .occurrences
                 .iter()
                 .filter_map(|occurrence| {
+                    let symbol = occurrence.symbol.as_str();
+                    let symbol = told.renamed.get(symbol).map_or(symbol, String::as_str);
                     Some(Occ {
-                        symbol: (!occurrence.symbol.is_empty())
-                            .then(|| code.intern(&occurrence.symbol)),
+                        symbol: (!symbol.is_empty()).then(|| code.intern(symbol)),
                         span: occurrence.span()?,
                         enclosing: occurrence.enclosing(),
                         roles: occurrence.symbol_roles,
@@ -302,7 +333,7 @@ impl<'a> Code<'a> {
                 })
                 .collect();
             let mut routes = Vec::new();
-            for route in &registered.routes {
+            for route in &told.registered.routes {
                 let symbol = code.intern(&route.symbol);
                 routes.push(Spanned {
                     start: route.registered.start_line,
@@ -326,7 +357,9 @@ impl<'a> Code<'a> {
                 occurrences,
                 functions: Vec::new(),
                 routes,
+                bindings: Vec::new(),
                 parts: Vec::new(),
+                passes: &told.passes,
                 types: Vec::new(),
                 tests: Vec::new(),
                 module: String::new(),
@@ -337,15 +370,67 @@ impl<'a> Code<'a> {
         code.know_indexers(&documents);
         code.know_function_values();
         code.span_documents();
+        code.know_bindings(&documents);
         code.part_documents(&documents);
+        code.hand_out(&documents, &places);
         code
     }
 
-    /// Tells in each document whose the code of its routes is, and of the
-    /// functions they share.
-    fn part_documents(&mut self, documents: &[(&Document, &Registered)]) {
-        for (at, (_, registered)) in documents.iter().enumerate() {
+    /// Makes a function of each name bound to what holds some, with none
+    /// of its own inside it, whose code is the binding's.
+    fn know_bindings(&mut self, documents: &[(&Document, &'a Told<'a>)]) {
+        for (at, (_, told)) in documents.iter().enumerate() {
+            for binding in &told.bindings {
+                let id = self.intern(&binding.symbol);
+                let sym = &mut self.symbols[id];
+                sym.role = Some(Role::Function);
+                let document = &mut self.documents[at];
+                document.bindings.push((id, binding));
+                document.functions.retain(|function| function.symbol != id);
+                if binding.made.is_some() {
+                    (sym.definition).get_or_insert((at, document.occurrences.len()));
+                    document.occurrences.push(Occ {
+                        symbol: Some(id),
+                        span: binding.named,
+                        enclosing: None,
+                        roles: role::DEFINITION,
+                    });
+                }
+                if let Some(code) = &binding.code {
+                    // By where each is named, for one may stand beside the
+                    // binding on its line.
+                    let named = document.occurrences.iter();
+                    let named = named.filter(|occurrence| {
+                        occurrence.roles & role::DEFINITION != 0 && code.holds(&occurrence.span)
+                    });
+                    let inside: HashSet<SymbolId> =
+                        named.filter_map(|occurrence| occurrence.symbol).collect();
+                    (document.functions).retain(|function| !inside.contains(&function.symbol));
+                }
+            }
+        }
+    }
+
+    /// Tells in each document whose the code of its bindings and its routes
+    /// is, and of the functions the routes share.
+    fn part_documents(&mut self, documents: &[(&Document, &'a Told<'a>)]) {
+        for (at, (_, told)) in documents.iter().enumerate() {
+            let registered = &told.registered;
             let document = &self.documents[at];
+            let mut bindings: Vec<Part> = Vec::new();
+            for (symbol, binding) in &document.bindings {
+                let Some(code) = binding.code else {
+                    continue;
+                };
+                // Several names may be bound to parts of one value.
+                match bindings.iter_mut().find(|part| part.code == code) {
+                    Some(part) => part.owners.push(Some(*symbol)),
+                    None => bindings.push(Part {
+                        code,
+                        owners: vec![Some(*symbol)],
+                    }),
+                }
+            }
             let route = |route: usize| Some(document.routes[route].symbol);
             let routes = registered.routes.iter().enumerate();
             let routes = routes.map(|(at, registered)| Part {
@@ -353,21 +438,26 @@ impl<'a> Code<'a> {
                 owners: vec![route(at)],
             });
             let shared = registered.shared.iter().map(|shared| {
-                let around = || self.inner(&document.functions, shared.code.start_line);
+                let around = || {
+                    let binding = innermost(bindings.iter().map(|part| &part.code), &shared.code);
+                    let binding = binding.and_then(|binding| bindings[binding].owners[0]);
+                    binding.or_else(|| self.inner(&document.functions, shared.code.start_line))
+                };
                 let routes = shared.routes.iter().map(|&at| route(at));
                 Part {
                     code: shared.code,
                     owners: routes.chain(shared.around.then(around)).collect(),
                 }
             });
-            let parts = routes.chain(shared).collect();
+            let mut parts: Vec<Part> = routes.chain(shared).collect();
+            parts.extend(bindings);
             self.documents[at].parts = parts;
         }
     }
 
     /// Finds each document's language, and whether the indexer that wrote
     /// it, by the scheme of its symbols, marks writes and imports.
-    fn know_indexers(&mut self, documents: &[(&Document, &Registered)]) {
+    fn know_indexers(&mut self, documents: &[(&Document, &'a Told<'a>)]) {
         let schemes: Vec<Option<&str>> = self
             .documents
             .iter()
@@ -420,7 +510,7 @@ impl<'a> Code<'a> {
         }
     }
 
-    fn intern(&mut self, text: &'a str) -> SymbolId {
+    pub fn intern(&mut self, text: &'a str) -> SymbolId {
         if let Some(&id) = self.ids.get(text) {
             return id;
         }
@@ -684,6 +774,14 @@ impl<'a> Code<'a> {
         } else {
             conventions::imported(occurrence.span.start_line, document.first_definition)
         }
+    }
+
+    /// Whether `occurrence` of `document` only passes on what it names, or
+    /// brings it in: it is on a line that does no more, or, where no syntax
+    /// tells that, is an import.
+    pub fn passes_on(&self, document: usize, occurrence: &Occ) -> bool {
+        let passes = self.documents[document].passes.iter();
+        innermost(passes, &occurrence.span).is_some() || self.is_import(document, occurrence)
     }
 
     /// The text of a line of `document` after a reference at `span`, for

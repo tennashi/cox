@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use super::Map;
 use super::code::{Role, SymbolId};
 use crate::generated::{Call, CallKind, Use};
-use crate::scip::role;
+use crate::scip::{Span, role};
 
 impl Map<'_, '_> {
     /// Reads every reference once for each whose code it is: where each
@@ -34,7 +34,7 @@ impl Map<'_, '_> {
                     });
                     let test = code.is_test(document, function, Some(line))
                         || occurrence.roles & role::TEST != 0;
-                    if function.is_none() && code.is_import(document, occurrence) {
+                    if function.is_none() && code.passes_on(document, occurrence) {
                         continue;
                     }
                     let within = self.within(document, line, function);
@@ -103,20 +103,28 @@ impl Map<'_, '_> {
     }
 
     /// What a use of `key` that is in no function and no type of `document`
-    /// is in, as [`Self::within`] says it: of a function of no type, the
-    /// file, whose own code calls it, or hands it on, as it is loaded.
-    /// Nothing of anything else.
+    /// is in, as [`Self::within`] says it: of a function of no type, or a
+    /// member of its card, the file, whose own code calls it, or hands it
+    /// on, as it is loaded. Nothing of anything else.
     fn within_module(&self, document: usize, key: &str) -> Option<(String, bool, Option<String>)> {
-        let card = *self.card_ids.get(key)?;
+        let card = *self.card_ids.get(&self.key_card(key)?)?;
         let path = self.code.documents[document].path;
         let name = path.rsplit('/').next().unwrap_or(path);
         (self.cards[card].what.is_function()).then(|| (name.to_owned(), false, None))
     }
 
     /// Finds what each function of the map calls, and the fields it uses;
-    /// and of a function of no type, all it names.
+    /// and of a function of no type, all it names. The code of a card's
+    /// member is the card's, and what it calls is the member's too.
     pub(super) fn read_calls(&mut self) {
         let code = self.code;
+        let mut members: HashMap<usize, Vec<(&Span, SymbolId)>> = HashMap::new();
+        for handed in code.handed.values().flatten() {
+            if let Some(span) = &handed.member.code {
+                let members = members.entry(handed.document).or_default();
+                members.push((span, handed.symbol));
+            }
+        }
         let mut calls: HashMap<(usize, SymbolId), Vec<(SymbolId, Call)>> = HashMap::new();
         let mut names: HashMap<(usize, SymbolId), BTreeSet<SymbolId>> = HashMap::new();
         for (document, doc) in code.documents.iter().enumerate() {
@@ -130,7 +138,11 @@ impl Map<'_, '_> {
                     continue;
                 }
                 let functions = code.owners(document, &occurrence.span).flatten();
+                let around = members.get(&document).into_iter().flatten();
+                let around = around.filter(|(code, _)| code.holds(&occurrence.span));
+                let around = around.map(|&(_, member)| member);
                 for function in functions
+                    .chain(around)
                     .filter(|function| *function != id && self.member_keys.contains_key(function))
                 {
                     names.entry((document, function)).or_default().insert(id);
@@ -167,7 +179,7 @@ impl Map<'_, '_> {
                 let mut calls: Vec<Call> = calls.into_iter().map(|(_, call)| call).collect();
                 calls.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
                 function.calls = calls;
-                if card.what.is_function() {
+                if card.id == function.key && card.what.is_function() {
                     card.names = names.remove(&at).unwrap_or_default();
                 }
             }

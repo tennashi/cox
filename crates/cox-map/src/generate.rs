@@ -6,9 +6,11 @@
 //! index:
 //!
 //! - the types each box owns, with their fields and functions, and its
-//!   functions that are of no type, the routes a program registers among
-//!   them (see `routes.rs`), where each is used, and what each function
-//!   calls;
+//!   functions that are of no type, among them the routes a program
+//!   registers (see `routes.rs`) and what a module binds to what holds
+//!   functions (see `syntax/bindings.rs`), with the members of what each holds
+//!   or hands out (see `syntax/values.rs`), where each is used, and what each
+//!   function calls;
 //! - inside each box that owns types or such functions and sits in a
 //!   level, a level of those: a line between two of them where a field of
 //!   a type, or the function of no type, names the other, and one to each
@@ -29,6 +31,7 @@
 
 mod code;
 mod conventions;
+mod handed;
 mod inside;
 mod kept;
 mod layout;
@@ -37,6 +40,7 @@ mod references;
 mod routes;
 mod slices;
 mod structure;
+mod syntax;
 mod text;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -46,7 +50,7 @@ pub use self::structure::{File, Reference, Structure};
 use self::code::{Code, SymbolId, under};
 use super::boxes::{self, Boxes, Opened, Sits};
 use super::generated::{
-    By, Call, FreeFunction, Function, Level, Line, Node, NodeKind, Slice, Top, Type, Use,
+    By, Call, Field, FreeFunction, Function, Level, Line, Node, NodeKind, Slice, Top, Type, Use,
 };
 use crate::scip::Index;
 use crate::scip::symbol::Suffix;
@@ -84,8 +88,8 @@ pub struct Found {
 /// `boxes` pass [`Boxes::check`]: no node of them is inside itself.
 #[must_use]
 pub fn generate(index: &Index, boxes: &Boxes, files_from: &str) -> Found {
-    let routes = routes::find(index);
-    let code = Code::read(index, &routes);
+    let told = syntax::read(index);
+    let code = Code::read(index, &told);
     let mut map = Map::new(&code, boxes, files_from);
     map.find_types();
     map.attach_members();
@@ -97,8 +101,8 @@ pub fn generate(index: &Index, boxes: &Boxes, files_from: &str) -> Found {
 }
 
 /// What has a card in the level inside its box, as it is found: a type,
-/// or a function of no type, which is its own one function, keyed by its
-/// id.
+/// or a function of no type, which is the first of its functions, keyed by
+/// its id, before those of the record it holds or hands out.
 struct CardRec<'c> {
     id: String,
     name: String,
@@ -110,7 +114,7 @@ struct CardRec<'c> {
     doc: String,
     fields: Vec<FieldRec>,
     functions: Vec<FunctionRec>,
-    /// Of a function of no type, the symbols its code names.
+    /// Of a function of no type, the symbols all its code names.
     names: BTreeSet<SymbolId>,
 }
 
@@ -140,9 +144,10 @@ impl CardRec<'_> {
 }
 
 struct FieldRec {
-    /// Its key, once all of its type's members are found.
+    /// Its key, once all of its card's members are found.
     key: String,
     symbol: SymbolId,
+    document: usize,
     name: String,
     sig: String,
     line: usize,
@@ -231,8 +236,8 @@ struct Map<'c, 'a> {
     cards: Vec<CardRec<'c>>,
     card_ids: HashMap<String, usize>,
     type_symbols: HashMap<SymbolId, usize>,
-    /// The key of each member of a type of the map, and of each function
-    /// of no type that has a card, by its symbol.
+    /// The key of each member of a card of the map, and of each function
+    /// of no type that has one, by its symbol.
     member_keys: HashMap<SymbolId, String>,
     functions: HashMap<String, (usize, usize)>,
     fields: HashMap<String, (usize, usize)>,
@@ -386,17 +391,16 @@ impl<'c, 'a> Map<'c, 'a> {
         }
     }
 
-    /// A name to show for a symbol: `Type::method`, or a free function's
-    /// name, after its module's last part when `with_module`.
+    /// A name to show for a symbol: `Type::method`, as of a member of any
+    /// card, or a free function's name, after its module's last part when
+    /// `with_module`.
     fn short(&self, id: SymbolId, with_module: bool) -> String {
-        if let Some(&(index, function)) = self
-            .member_keys
-            .get(&id)
-            .and_then(|key| self.functions.get(key))
-            .filter(|&&(index, _)| !self.cards[index].what.is_function())
+        if let Some(key) = self.member_keys.get(&id)
+            && !self.card_ids.contains_key(key)
+            && let Some(&(index, function)) = self.functions.get(key)
         {
-            let ty = &self.cards[index];
-            return format!("{}::{}", ty.name, ty.functions[function].name);
+            let card = &self.cards[index];
+            return format!("{}::{}", card.name, card.functions[function].name);
         }
         let sym = &self.code.symbols[id];
         let Some(parsed) = &sym.parsed else {
@@ -573,56 +577,63 @@ impl<'c, 'a> Map<'c, 'a> {
     /// Puts `card` into `found`, as a type or a function of no type.
     fn output(&mut self, card: CardRec<'c>, found: &mut Found) {
         let mut uses = |key: &str| self.uses.remove(key).unwrap_or_default();
-        let functions = card.functions.into_iter().map(|function| Function {
+        let path = |document: usize| self.code.documents[document].path;
+        let mut functions = card.functions.into_iter().map(|function| Function {
             uses: uses(&function.key),
             key: function.key,
             name: function.name,
             implements: function.implements,
             sig: function.sig,
-            file: self.code.documents[function.document].path.to_owned(),
+            file: path(function.document).to_owned(),
             line: function.line,
             doc: function.doc,
             calls: function.calls,
         });
-        let What::Type(kind) = card.what else {
-            for function in functions {
+        let own = card.what.is_function().then(|| functions.next()).flatten();
+        let functions = functions.collect();
+        let file = path(card.document);
+        let fields = card.fields.into_iter().map(|field| Field {
+            uses: uses(&field.key),
+            key: field.key,
+            name: field.name,
+            sig: field.sig,
+            file: Some(path(field.document))
+                .filter(|path| *path != file)
+                .map(str::to_owned),
+            line: field.line,
+            doc: field.doc,
+            to: field.to,
+        });
+        let fields = fields.collect();
+        match (card.what, own) {
+            (What::Type(kind), _) => {
+                let ty = Type {
+                    uses: uses(&card.id),
+                    id: card.id,
+                    name: card.name,
+                    module: card.module.to_owned(),
+                    owner: card.owner.to_owned(),
+                    kind: kind.to_owned(),
+                    file: file.to_owned(),
+                    line: card.line,
+                    doc: card.doc,
+                    fields,
+                    functions,
+                };
+                found.types.insert(ty.id.clone(), ty);
+            }
+            (What::Function(_), Some(function)) => {
                 let free = FreeFunction {
                     module: card.module.to_owned(),
                     owner: card.owner.to_owned(),
                     function,
+                    fields,
+                    functions,
                 };
-                found.functions.insert(card.id.clone(), free);
+                found.functions.insert(card.id, free);
             }
-            return;
-        };
-        let functions = functions.collect();
-        let fields = card
-            .fields
-            .into_iter()
-            .map(|field| super::generated::Field {
-                uses: uses(&field.key),
-                key: field.key,
-                name: field.name,
-                sig: field.sig,
-                line: field.line,
-                doc: field.doc,
-                to: field.to,
-            })
-            .collect();
-        let ty = Type {
-            uses: uses(&card.id),
-            id: card.id,
-            name: card.name,
-            module: card.module.to_owned(),
-            owner: card.owner.to_owned(),
-            kind: kind.to_owned(),
-            file: self.code.documents[card.document].path.to_owned(),
-            line: card.line,
-            doc: card.doc,
-            fields,
-            functions,
-        };
-        found.types.insert(ty.id.clone(), ty);
+            (What::Function(_), None) => {}
+        }
     }
 }
 

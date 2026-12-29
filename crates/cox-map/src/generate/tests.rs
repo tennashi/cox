@@ -1,6 +1,7 @@
 //! What is generated from small indexes, built here as an indexer would
 //! write them, each file's text in it, and boxes placed here.
 
+mod bindings;
 mod functions;
 mod routes;
 
@@ -623,8 +624,8 @@ fn people(outer: &[(&str, Outer)], lines: &[boxes::Line]) -> Boxes {
 #[test]
 fn a_level_that_says_nothing_beside_its_box_opens_where_the_box_sits_above() {
     let (boxes, index) = (people(&[], &[]), app());
-    let registered = super::routes::find(&index);
-    let code = Code::read(&index, &registered);
+    let told = super::syntax::read(&index);
+    let code = Code::read(&index, &told);
     let placed = layout::place(&Map::new(&code, &boxes, ""));
     let level = &placed.levels["group"];
     // The group's box grows from the middle of its card, at [300, 0] in

@@ -26,7 +26,7 @@
 use std::collections::BTreeMap;
 
 use cox_map::boxes::{self, Boxes, Outer, Side};
-use cox_map::generated::{Function, Generated, Level, Line, NodeKind, Slice, Type, Use};
+use cox_map::generated::{Field, Function, Generated, Level, Line, NodeKind, Slice, Type, Use};
 use cox_map::scip::Index;
 
 use super::read::Bundle;
@@ -96,6 +96,7 @@ pub(crate) fn typed(
         let own = |node: &mut String| named_by_its_box(node, &stands);
         own(&mut free.owner);
         function_owned_by_the_boxes(&mut free.function, &own);
+        members_owned_by_the_boxes(&mut free.fields, &mut free.functions, &own);
         typed.functions.insert(id, free);
     }
     for writer in typed.states.iter_mut().flat_map(|state| &mut state.writers) {
@@ -136,17 +137,26 @@ fn owned_by_the_boxes(ty: &mut Type, stands: &BTreeMap<String, &str>) {
     let own = |node: &mut String| named_by_its_box(node, stands);
     own(&mut ty.owner);
     used_by_the_boxes(&mut ty.uses, &own);
-    for field in &mut ty.fields {
-        used_by_the_boxes(&mut field.uses, &own);
+    members_owned_by_the_boxes(&mut ty.fields, &mut ty.functions, &own);
+}
+
+/// The same of the members of a card, a type's or those of a function of
+/// none, where `own` names a node so.
+fn members_owned_by_the_boxes(
+    fields: &mut [Field],
+    functions: &mut [Function],
+    own: &impl Fn(&mut String),
+) {
+    for field in fields {
+        used_by_the_boxes(&mut field.uses, own);
         field.to.iter_mut().for_each(own);
     }
-    for function in &mut ty.functions {
-        function_owned_by_the_boxes(function, &own);
+    for function in functions {
+        function_owned_by_the_boxes(function, own);
     }
 }
 
-/// The same of a function, a type's or of none, where `own` names a node
-/// so.
+/// The same of a function, a member or one that has a card.
 fn function_owned_by_the_boxes(function: &mut Function, own: &impl Fn(&mut String)) {
     used_by_the_boxes(&mut function.uses, own);
     let calls = function.calls.iter_mut();
