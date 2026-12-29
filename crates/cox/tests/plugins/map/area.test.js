@@ -105,11 +105,8 @@ test("a box inside a box has its edge inside the other's", () => {
   const p = pulled(g, of);
   sound(p, of);
   assert.deepEqual(
-    p.boxes.map((box) => [box.id, box.deep]),
-    [
-      ["project", 0],
-      ["core", 1],
-    ],
+    p.boxes.map((box) => box.id),
+    ["project", "core"],
   );
   assert.ok(p.r.handy.x + p.r.handy.w < boxOf(p, "core").x);
 });

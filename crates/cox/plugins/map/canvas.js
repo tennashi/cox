@@ -7,29 +7,34 @@
 // and its functions of no type, grows out of where the box sits in the
 // level above.
 //
+// Each thing drawn says one thing. The hue of a box is the place it runs
+// in, one of a few the page has, given to the places in the order of their
+// ids. A box of the project is filled, and one outside it only edged. Amber
+// is what was found, a disc in the box with how many. The foreground's
+// colour is what is looked at or chosen, and a dashed edge where the slice
+// drawn ends, as at a type or a function another driver starts at. A box
+// opened is a ground in its hue, a little stronger for each around it.
+//
 // The parts of a level stand from the left to the right as they depend on
 // one another (see strata.js), those only one other leads to put away in
 // its card until it is opened on them where it stands. Of the lines
 // between them the skeleton is drawn; the rest while an end is pointed at
-// or chosen, and a card that such a line comes to says how many here
-// depend on it. The cards of a box whose code is in many files are gathered
-// in the folders and files they are in (see folders.js), each a card that
-// opens where it stands on what it holds, with an edge around that.
+// or chosen, and a card that such a line comes to has short ends of lines
+// at its foot, as many as there are, up to a few. Of the lines that lead
+// back in a ring one is drawn for all, over its ground. No line goes behind
+// a card that is not its end (see detour.js). The cards of a box whose code
+// is in many files are gathered in the folders and files they are in (see
+// folders.js), each a card that opens where it stands on what it holds.
 //
-// A map that says where its boxes run draws each box's edge in the
-// colour of its place, one of a few the page has, given to the places in
-// the order of their ids, and a small ring on each line whose ends are in
-// different places. A line that says what it does once its `to` end has
-// taken what it carries, what cannot be taken back, says so in a mark at
-// that end.
+// A line that says what it does once its `to` end has taken what it
+// carries, what cannot be taken back, says so in a mark at that end.
 //
 // A map whose top names drivers, the people and systems that start the
 // project working, is drawn for one of them at a time: its slice, what
 // that driver sets working, which the map gives laid out on its own; or,
 // with none chosen, the drivers alone, to choose from, each with a line
 // to the project, though it use it through a system not drawn then; or
-// all of it, whoever drives. What a slice ends at, as a type or a function
-// another driver starts at, has a dashed edge.
+// all of it, whoever drives.
 //
 // A function chosen splits the level: the cards of what it relates to
 // inside the open box leave their places for an area at the top of the
@@ -42,16 +47,16 @@
 // all of the level (see area.js), or where they stand, the rest faint.
 
 import { faintBeside, pulled, tiedTo } from "./area.js";
-import { APART, apart, around, faced, leftOfTop, shape } from "./beside.js";
-import { CLASSES } from "./found.js";
+import { APART, apart, around, leftOfTop, roundOf } from "./beside.js";
 import { CARD } from "./columns.js";
+import { detours, lanes } from "./detour.js";
 import { esc } from "./dom.js";
 import { allOf, flowOf, hiding, laidOut, openIn, treeOf } from "./flow.js";
 import { between, filesOf, named } from "./folders.js";
-import { gutters } from "./gutters.js";
-import { ICON, iconOf } from "./icons.js";
+import { asides, downward, EACH, inward, roomOf } from "./marks.js";
 import { hint, isHolder, isRoute, ofCode, shownIn } from "./owned.js";
 import { EVERYTHING, contractBadge, driverLines, sameLine } from "./pick.js";
+import { counting, TWICE } from "./presses.js";
 import { sitting } from "./sits.js";
 import { narrow } from "./wide.js";
 import { wasCut, wrap, wrapRoute } from "./wrap.js";
@@ -67,8 +72,15 @@ const CW = 260;
 const CH = 132;
 const GX = 360;
 const OUT = 150;
-// How faint what the open box's lines do not reach is drawn.
+// How faint what the open box's lines do not reach is drawn, and what is
+// not in the place lit.
 const FAR = 0.42;
+const ELSEWHERE = 0.3;
+// How strong the hue of a box is, of 100: the ground of one opened, and how
+// much more for each box around it that runs in the same place; a card on it,
+// and its edge; the edge of one outside the project; and the ground of a
+// folder or a file. A box in no place has the foreground's, weaker.
+const FACE = { ground: 15, more: 5, card: 27, edge: 48, out: 75, hold: 9, plain: { ground: 6, more: 4, card: 14, edge: 24, out: 34, hold: 5 } };
 const SIDE = { left: "l", right: "r" };
 // The area a function chosen is laid out in: how far its columns and the
 // cards of one stand apart, the room over a column for what it is, the
@@ -121,10 +133,12 @@ export const view = {
   /// How many contracts each node, or what is in it, has a part in, as
   /// `total`, and how many of those are `broken`.
   contracts: {},
-  /// What was found of the map: each with its `id`, its `class`, the
-  /// `nodes` it is on, what it `says` in a line and in `brief`, and, of
-  /// a dependency no line says, its `ends`, from the one to the other.
+  /// What was found of the map: each with its `id`, the `nodes` it is
+  /// on, what it `says` in a line and in `brief`, and, of a dependency no
+  /// line says, its `ends`, from the one to the other.
   found: [],
+  /// The place lit, by id: what runs elsewhere is faint.
+  place: null,
   /// What changed in the code of each node.
   changed: {},
   /// Whether a contract whose model names its parts is open over the
@@ -193,6 +207,7 @@ export function setMap(map, changed, who = null) {
   places = map.places ?? {};
   order = Object.keys(places).sort();
   placeAt = new Map();
+  laid = { key: null };
   view.changed = changed ?? {};
 }
 
@@ -342,11 +357,19 @@ export function placeOf(id) {
 /// Whether the node `id` runs in `place` however it is come to: what
 /// several boxes hold does not where its holders run in different places
 /// and none of them is open.
-export const runsIn = (id, place) => sit.runsIn(id, place, view.stack);
-// The colour of the place the node `id` is in, if it is in one.
-function tint(id) {
+const runsIn = (id, place) => sit.runsIn(id, place, view.stack);
+// The class that gives what is drawn of the node `id` the hue of its place.
+const hueOf = (id) => (placeOf(id) ? ` p${order.indexOf(placeOf(id)) % PLACES}` : "");
+// The color of the node `id`: as a `card` or the `edge` of one, as that of
+// one `out` of the project, as the `ground` of a box opened, or as that of a
+// folder or a file, `hold`, on the ground of its box.
+function faceOf(id, as) {
   const place = placeOf(id);
-  return place ? `var(--place-${order.indexOf(place) % PLACES})` : null;
+  const deep = chain(id).slice(0, -1).filter((f) => placeOf(f) === place).length;
+  const of = place ? FACE : FACE.plain;
+  const by = { ground: deep, card: Math.max(0, deep - 1), edge: Math.max(0, deep - 1) }[as] ?? 0;
+  const on = as === "hold" ? "transparent" : place && as === "card" ? "var(--surface)" : "var(--ground)";
+  return `color-mix(in srgb, var(--hue) ${of[as] + of.more * by}%, ${on})`;
 }
 
 // The card at `r` that stands for the node `at` in the level `g`: its own,
@@ -443,15 +466,22 @@ function wiresOf(path, shown, around = false) {
   });
   return wires.filter(([x, y]) => x in shown && y in shown);
 }
-// The line `wire` with the sides it leaves and meets its ends at, where
-// it goes from side to side in the `box`, or in it from beside it.
-function sided(wire, r, box, parts) {
-  const [a, b] = [r[wire[0]], r[wire[1]]];
-  const [x, y] = [parts.has(wire[0]), parts.has(wire[1])];
-  const beside = (q) => q.x + q.w <= box.x || q.x >= box.x + box.w;
-  if (!a || !b || !(x || y) || (!x && !beside(a)) || (!y && !beside(b))) return wire;
-  const sides = a.x + a.w <= b.x ? ["r", "l"] : b.x + b.w <= a.x ? ["l", "r"] : null;
-  return sides ? wire.with(5, sides) : wire;
+// Where the lines of the level `g` may go (see detour.js).
+function detoursIn({ id, r, box, frames, holds, decor }) {
+  const zones = Object.entries(frames).sort(([, a], [, b]) => b.w * b.h - a.w * a.h);
+  if (box) zones.push([id, box]);
+  const open = new Set(zones.map(([at]) => at));
+  return detours({
+    cards: Object.fromEntries(Object.entries(r).filter(([at]) => !open.has(at))),
+    zones: zones.map(([at, q]) => ({ ...q, id: at, named: headOf(at, q.w).wide })),
+    edges: [...(decor?.rings ?? []), ...(decor?.nests ?? []), ...holds],
+  });
+}
+// The level `g` with the sides each of its lines leaves and meets its ends
+// at.
+function sided(g) {
+  const { sides } = detoursIn(g);
+  return { ...g, wires: g.wires.map((wire) => wire.with(5, sides(wire[0], wire[1]))) };
 }
 /// The level inside `f`, or the top for "root", laid out: where each node
 /// is, the box opened, the edges of those above it, its lines and parts.
@@ -468,10 +498,8 @@ export function geo(f, path = ["root", ...chain(f)], around = false) {
     for (const [id, [x, y]] of leftOfTop(top.left, kindOf, top.rows, { x: -GX - PW, w: PW, h: PH, gap: GAP })) r[id] = R(x, y, PW, PH);
     column(top.right, GX);
     r[top.center] = R(-CW / 2, -CH / 2, CW, CH);
-    const out = apart(top.left, kindOf);
-    const columns = new Map([...top.left.map((id) => [id, out.has(id) ? -2 : -1]), ...top.right.map((id) => [id, 1])]);
-    const wires = top.wires.map((wire) => faced(wire, (id) => columns.get(id)));
-    return { id: f, r, box: null, frames: {}, holds: [], mark: marked({ r, id: f }), wires, parts: [] };
+    const g = { id: f, r, box: null, frames: {}, holds: [], mark: marked({ r, id: f }), wires: top.wires, parts: [] };
+    return around ? g : sided(g);
   }
   const d = levelOf(f, path);
   // A level gone as the map was read again draws as the top until the
@@ -483,7 +511,6 @@ export function geo(f, path = ["root", ...chain(f)], around = false) {
   let box;
   let counts = flow.counts;
   let edge = [];
-  let columns = new Map();
   // The box grows about its middle from where it was, `from`, and what is
   // around it moves aside to make room.
   const growing = (from) => {
@@ -524,7 +551,6 @@ export function geo(f, path = ["root", ...chain(f)], around = false) {
     }
     for (const [k, v] of Object.entries(d.frames)) frames[k] = grown(R(...v));
     edge = d.outer.map((o) => o[0]);
-    columns = new Map(d.outer.map(([id, side]) => [id, side === "r" ? 1 : out.has(id) ? -2 : -1]));
   }
   const set = (one) => ({ ...one, x: box.x + one.x, y: box.y + one.y });
   for (const id of flow.shown) {
@@ -534,14 +560,13 @@ export function geo(f, path = ["root", ...chain(f)], around = false) {
   r[f] = box;
   const holds = flow.holds.map(set);
   const rects = { ...r, ...rectsOf(holds) };
-  const parts = new Set([...flow.shown, ...holds.map((q) => q.id)]);
-  const wires = wiresOf(path, { ...rects, ...frames }, around).map((wire) => sided(faced(wire, (id) => columns.get(id)), rects, box, parts));
+  const wires = wiresOf(path, { ...rects, ...frames }, around);
   const asides = flow.asides.map(([x, y]) => ({ x: box.x + x, y: box.y + y }));
-  const decor = { nests: flow.nests.map(set), rings: flow.rings.map(set), asides, fans: flow.fans, bundles: flow.bundles.filter(({ out }) => r[out] && out !== f) };
+  const decor = { nests: flow.nests.map(set), rings: flow.rings.map(set), asides, fans: flow.fans };
   const must = needed();
   const pinned = new Set([...flow.opens].filter(([, { own }]) => own.some((id) => must.has(id))).map(([id]) => id));
   const g = { id: f, path, r, box, frames, holds, wires, parts: flow.shown, edge, folds: flow.folds, away: flow.away, opens: flow.opens, decor, pinned, counts };
-  return { ...g, mark: marked(g) };
+  return { ...(around ? g : sided(g)), mark: marked(g) };
 }
 
 // The edges `holds` of containers opened, by their ids.
@@ -572,7 +597,8 @@ function bounds(g) {
     return { x0, x1, y0, y1: y1 + 24 };
   }
   const all = outline([...Object.values(g.r), ...Object.values(g.frames)]);
-  const k = Math.min(cv.clientWidth / (all.x1 - all.x0), cv.clientHeight / (all.y1 - all.y0));
+  const { w, h } = room();
+  const k = Math.min(w / (all.x1 - all.x0), h / (all.y1 - all.y0));
   if (k >= 0.55 || !g.box) return all;
   const parts = within(g);
   const near = new Set();
@@ -586,7 +612,7 @@ function bounds(g) {
   // Of a box so wide that even that leaves its words small, the box, and
   // that driver.
   const alone = outline([g.box, ...(near.has(marks.driver) && g.r[marks.driver] ? [g.r[marks.driver]] : [])]);
-  if ((cv.clientWidth / (g.box.w + 4 * OUT + 2 * IW)) < 0.55) return { ...alone, x0: alone.x0 - 40, x1: alone.x1 + 40 };
+  if (w / (g.box.w + 4 * OUT + 2 * IW) < 0.55) return { ...alone, x0: alone.x0 - 40, x1: alone.x1 + 40 };
   const reached = outline([g.box, ...[...near].filter((id) => g.r[id]).map((id) => g.r[id])]);
   const grown = R(g.box.x - IW, g.box.y - IW, g.box.w + 2 * IW, g.box.h + 2 * IW);
   const close = outline([grown, ...g.edge.map((id) => g.r[id])]);
@@ -719,27 +745,15 @@ function tracedIn({ nodes, line, tone }, g) {
   const seat = line ? seatIn({ kind: "line", ...line }, g) : null;
   return { cards: new Set(nodes.flatMap((id) => allFor(id, g))), line: seat?.line ?? null, first: seat?.ends[0], tone };
 }
-// What a line from the node `x` to the node `y` at `b`, whose middle is at
-// `at`, says of itself, as faint as the line is: a ring in its middle where its ends
-// are in different places, and at its `to` end the `effect` it has there.
-function lineMarks(x, y, effect, b, at, op) {
-  const [from, to] = [placeOf(x), placeOf(y)];
-  const out = [];
-  if (from && to && from !== to) {
-    out.push(
-      `<circle class="cross" cx="${at.x}" cy="${at.y}" r="4.5" fill="var(--ground)" stroke="var(--foreground)" stroke-width="1.5" opacity="${op}"><title>From ${esc(places[from].name)} to ${esc(places[to].name)}: what this line carries can be lost, come twice, or come late</title></circle>`,
-    );
-  }
-  if (EFFECT[effect] && !view.parts) {
-    const w = Math.ceil(textWidth(effect) * 0.74) + 16;
-    const across = b.n[0] !== 0;
-    const away = 13 + (across ? w / 2 : 9);
-    const [cx, cy] = [b.x + b.n[0] * away, b.y + b.n[1] * away];
-    out.push(
-      `<g class="fx ${effect}" opacity="${Math.max(op, 0.75)}" transform="translate(${cx - w / 2},${cy - 9})"><title>${EFFECT[effect]}</title><rect width="${w}" height="18" rx="9"/><text x="${w / 2}" y="12.5" text-anchor="middle" font-size="10.5" font-weight="600">${effect}</text></g>`,
-    );
-  }
-  return out.join("");
+// What a line that comes to its end at `b` says it does there, its `effect`,
+// if it does something, as faint as the line is.
+function effectAt(effect, b, op) {
+  if (!EFFECT[effect] || view.parts) return "";
+  const w = Math.ceil(textWidth(effect) * 0.74) + 16;
+  const across = b.n[0] !== 0;
+  const away = 13 + (across ? w / 2 : 9);
+  const [cx, cy] = [b.x + b.n[0] * away, b.y + b.n[1] * away];
+  return `<g class="fx ${effect}" opacity="${Math.max(op, 0.75)}" transform="translate(${cx - w / 2},${cy - 9})"><title>${EFFECT[effect]}</title><rect width="${w}" height="18" rx="9"/><text x="${w / 2}" y="12.5" text-anchor="middle" font-size="10.5" font-weight="600">${effect}</text></g>`;
 }
 
 // A card's text is measured as the page draws it, to fit the card.
@@ -757,18 +771,27 @@ function wrapped(text, font, width, most, by = wrap) {
 }
 const NAME = "600 14.5px";
 const CODE = "400 11.5px";
+const PATH = /^\S+\/\S+$/;
+const wides = new Map();
+// How wide `text` in the `font` is.
+function wideOf(text, font) {
+  const key = `${font}|${text}`;
+  if (!wides.has(key)) {
+    pen.font = `${font} ${getComputedStyle(W).fontFamily}`;
+    wides.set(key, pen.measureText(text).width);
+  }
+  return wides.get(key);
+}
 // A card's name over what it is in the code, on three lines at most
 // between them, in the `room` right of `x`, around the middle of `h`;
-// where some was cut, all of it shows as the card is pointed at, as
-// does the code it owns.
+// where some was cut, all of it is `told` as the card is pointed at, as
+// is the code it owns.
 function label(p, x, room, h) {
   const name = wrapped(p.name, NAME, room, 2, isRoute(p) || p.byPath ? wrapRoute : wrap);
   const says = p.under ?? p.code;
-  const code = says ? wrapped(says, CODE, room, 3 - name.length, p.under ? wrapRoute : wrap) : [];
+  const code = says ? wrapped(says, CODE, room, 3 - name.length, p.under || PATH.test(says) ? wrapRoute : wrap) : [];
   const from = (h - 17 * name.length - 14 * code.length - (code.length ? 2 : 0)) / 2;
-  const told = hint(p, wasCut([...name, ...code]));
-  return (
-    (told ? `<title>${esc(told)}</title>` : "") +
+  const words =
     name
       .map(
         (line, i) =>
@@ -780,20 +803,27 @@ function label(p, x, room, h) {
         (line, i) =>
           `<text x="${x}" y="${from + 17 * name.length + 14 * i + 12.5}" font-size="11.5" fill="var(--dim)">${esc(line)}</text>`,
       )
-      .join("")
-  );
+      .join("");
+  return { told: hint(p, wasCut([...name, ...code])), words };
 }
 
-// What changed in a node's code, as a tab over its top left edge. Each card
-// is told all that changed in its file, which counts once.
-function changedTab(id, inset = 0) {
+// What changed in the code of the node `id`, as a bar inside its card, `h`
+// tall, at its left edge, split as the lines added and removed are, and what
+// that `says`. Each card is told all that changed in its file, which counts
+// once.
+function changedBar(id, h) {
   const all = [...new Map([id, ...puttingAway(id)].filter((one) => view.changed[one]).map((one) => [files.get(one) ?? one, view.changed[one]])).values()];
-  if (!all.length) return "";
+  if (!all.length) return null;
   const of = (what) => all.reduce((sum, one) => sum + one[what], 0);
-  const changed = { added: of("added"), removed: of("removed"), files: of("files") };
-  const text = `+${changed.added} −${changed.removed}`;
-  const w = Math.ceil(textWidth(text) * 0.72) + 14;
-  return `<g class="ch" transform="translate(${12 + inset / 2},-9)"><title>${changed.files} file${changed.files === 1 ? "" : "s"} changed</title><rect width="${w}" height="17" rx="8.5" fill="var(--surface)" stroke="var(--border-strong)"/><text x="7" y="12.5" font-size="10.5" font-weight="600"><tspan fill="var(--ok)">+${changed.added}</tspan><tspan dx="4" fill="var(--failed)">−${changed.removed}</tspan></text></g>`;
+  const [added, removed, count] = [of("added"), of("removed"), of("files")];
+  const long = h - 18;
+  // However few they are, there is some of each to see.
+  const part = added && removed ? Math.max(4, Math.min(long - 4, (long * added) / (added + removed))) : removed ? 0 : long;
+  const bar = (what, y, tall) => (tall > 0 ? `<rect class="${what}" x="5" y="${y}" width="3" height="${tall}"/>` : "");
+  return {
+    says: `+${added} −${removed} in ${count} ${count === 1 ? "file" : "files"}`,
+    bar: `<g class="changed">${bar("added", 9, part)}${bar("removed", 9 + part, long - part)}</g>`,
+  };
 }
 // What a card says at its upper edge of the contracts: how many of the
 // open one's settings rest on it; with none open, what `contractsPick`
@@ -818,223 +848,244 @@ function contractsPick(id, left, y) {
   const says = `${node(id).name}: ${total} ${total === 1 ? "contract" : "contracts"}${broken ? `, ${broken} broken` : ""}`;
   return `<g class="ct pick${broken ? " broken" : ""}" data-contracts="${esc(id)}" tabindex="0" role="button" aria-label="${esc(says)}" transform="translate(${left(wide)},${y})"><title>${esc(says)}</title><rect width="${wide}" height="18" rx="9"/><text x="${wide / 2}" y="13" text-anchor="middle" font-size="11" font-weight="600">${text}</text></g>`;
 }
-// How many findings a badge says where it is pointed at.
+// How many findings a disc says where it is pointed at.
 const SAID = 6;
-// What was found at the node `id`, a badge for each class that has some,
-// from `w` to the left: the drift a disc, the grain a square. A card
-// counts what is inside its box too, which shows once the box is
-// opened; the edge of a box opened counts its `own` alone, from `w` to
-// the right, clear of the mark that closes it. A badge pressed chooses
-// the box, for what was found there to be told.
-function foundBadges(id, w, down = 0, own = false) {
-  if (anim) return "";
-  const boxes = own ? [] : [id, ...puttingAway(id)];
-  const at = view.found.filter((x) => x.nodes.some((on) => (own ? on === id : boxes.some((box) => inAll(on, box)))));
-  let x = w - 2;
-  let badges = "";
-  for (const { id: of, label } of CLASSES) {
-    const these = at.filter((one) => one.class === of);
-    if (!these.length) continue;
-    // One finding is said in full; several, each in short.
-    const says = these.length === 1 ? `${label}  ${these[0].says}` : [`${label} ${these.length}`, ...these.slice(0, SAID).map((one) => `· ${one.brief}`), ...(these.length > SAID ? [`${these.length - SAID} more`] : [])].join("\n");
-    const mark = of === "drift" ? '<circle r="9"/>' : '<rect x="-8.5" y="-8.5" width="17" height="17" rx="4"/>';
-    badges += `<g class="fb c-${of}" data-found="${esc(id)}" data-class="${of}" tabindex="0" role="button" aria-label="${esc(`${node(id).name}: ${label} ${these.length}`)}" transform="translate(${x},${2 + down})"><title>${esc(says)}</title>${mark}<text y="4" text-anchor="middle" font-size="10.5" font-weight="700">${these.length}</text></g>`;
-    x += own ? 22 : -22;
-  }
-  return badges;
+// What was found at the node `id`: of the box itself, of what is inside it,
+// and of what its card has put away, whether it is drawn closed or opened.
+function foundAtNode(id) {
+  const boxes = [id, ...puttingAway(id)];
+  return view.found.filter(({ nodes: on }) => on.some((at) => boxes.some((box) => inAll(at, box))));
+}
+// What is pressed of a mark, `tall` as its card.
+const hitOf = (tall) => `<rect class="hit" x="${-EACH / 2}" y="${-tall / 2}" width="${EACH}" height="${tall}"/>`;
+// How many that is, in a disc whose middle is at `x`, `y`, pressed on a
+// ground `tall`: it chooses the box, for what was found there to be told.
+function foundDisc(id, found, x, y, tall) {
+  // One finding is said in full; several, each in short.
+  const says = found.length === 1 ? found[0].says : [`Findings ${found.length}`, ...found.slice(0, SAID).map((one) => `· ${one.brief}`), ...(found.length > SAID ? [`${found.length - SAID} more`] : [])].join("\n");
+  const wide = 9 + 7 * `${found.length}`.length;
+  return `<g class="mark found" data-found="${esc(id)}" tabindex="0" role="button" aria-label="${esc(`${node(id).name}: Findings ${found.length}`)}" transform="translate(${x},${y})"><title>${esc(says)}</title>${hitOf(tall)}<g class="glyph"><rect class="face" x="${-wide / 2}" y="-8" width="${wide}" height="16" rx="8"/><text y="3.8" text-anchor="middle" font-size="10.5" font-weight="700">${found.length}</text></g></g>`;
 }
 
-// The level drawn, whose parts say what they have put away.
+// The level drawn, whose parts say what they have put away, and the one it
+// is left for or come to from as it is.
 let shown = null;
+let other = null;
 /// What the card `id` of the level drawn stands for while it is out of
 /// sight: the parts it has put away, or what the container it is holds.
 export const puttingAway = (id) => shown?.away?.get(id) ?? [];
 
-// The badge of a card `w` wide and `h` tall that opens it, where it
-// stands, on what only it leads to, or on what it holds, and puts that away
-// again; and how many depend on it, where not all of their lines are drawn.
-function foldBadge(id, w, h) {
-  const of = shown?.decor && shown.opens.get(id);
-  if (anim || !of) return "";
+// A mark, `glyph`, whose middle is at `x`, `y`, pressed on a ground `tall`.
+const markAt = (data, does, glyph, x, y, tall, more = "") =>
+  `<g class="mark" ${data} tabindex="0" role="button" ${more} aria-label="${esc(does)}" transform="translate(${x},${y})"><title>${esc(does)}</title>${hitOf(tall)}<path class="glyph" d="${glyph}"/></g>`;
+// What opens the part or the container `id` where it stands, or puts that
+// away again, if the level drawn has it do so.
+function foldOf(id) {
+  if (!shown?.decor) return null;
+  const of = shown.opens.get(id) ?? other?.opens?.get(id);
   // What a contract or a function shows the parts of stays open for it.
-  if (!of.shut && shown.pinned.has(id)) return "";
-  const text = of.shut ? `+${of.count}` : "\u2212";
-  const wide = of.shut ? Math.ceil(textWidth(text) * 0.78) + 16 : 22;
-  const parts = `the ${of.count} ${of.count === 1 ? "part" : "parts"} ${isHolder(kindOf(id)) ? `in ${node(id).name}` : `only ${node(id).name} leads to`}`;
-  const does = of.shut ? `Show ${parts}` : `Put ${parts} away`;
-  return `<g transform="translate(${w - wide / 2 - 10},${h})"><g class="fold" data-fold="${esc(id)}" tabindex="0" role="button" aria-expanded="${!of.shut}" aria-label="${esc(does)}" ><title>${esc(does)}</title><rect x="${-wide / 2 - 10}" y="-20" width="${wide + 20}" height="40" fill="transparent"/><rect class="face" x="${-wide / 2}" y="-10" width="${wide}" height="20" rx="10"/><text y="4.5" text-anchor="middle" font-size="12" font-weight="700">${text}</text></g></g>`;
+  return !of || (!of.shut && shown.pinned.has(id)) ? null : of;
 }
-function usedBadge(id, h) {
-  const n = anim || !shown?.decor ? 0 : shown.counts.get(id);
+function foldMark(id, { shut, count }, x, tall) {
+  const parts = `the ${count} ${count === 1 ? "part" : "parts"} ${isHolder(kindOf(id)) ? `in ${node(id).name}` : `only ${node(id).name} leads to`}`;
+  return markAt(`data-fold="${esc(id)}"`, shut ? `Show ${parts}` : `Put ${parts} away`, `M-4 0H4${shut ? "M0 -4V4" : ""}`, x, 0, tall, `aria-expanded="${!shut}"`);
+}
+// The marks of the card `id`, `w` wide, in a row whose middle is `y` under
+// its top, from the right, and how many they are: what opens it, what opens
+// it where it stands, and what was found.
+function marksOf(id, w, y, tall) {
+  const [fold, found, within] = [foldOf(id), foundAtNode(id), canOpen(id) ? partsOf(id).length : 0];
+  const row = [
+    canOpen(id) && ((x) => markAt(`data-open="${esc(id)}"`, `Open ${node(id).name}${within ? `, ${within} inside` : ""}`, "M-2 -4L2 0L-2 4", x, 0, tall)),
+    fold && ((x) => foldMark(id, fold, x, tall)),
+    found.length && ((x) => foundDisc(id, found, x, 0, tall)),
+  ].filter(Boolean);
+  return { count: row.length, marks: markRow(row, w, y) };
+}
+const markRow = (row, w, y) => (row.length ? `<g transform="translate(${w},${y})"><g class="marks n${row.length}">${row.map((one, n) => one(-inward(n))).join("")}</g></g>` : "");
+// Where the mark that opens the part or the container `id` where it stands
+// is in the level `g`, or the one that shuts it.
+function foldAt(g, id) {
+  const hold = edgeOf(g, id);
+  const q = hold ?? g.r[id];
+  return { x: q.x + q.w - inward(!hold && canOpen(id) ? 1 : 0), y: q.y + downward(q.h) };
+}
+// How many short ends of lines are drawn of those not drawn that come to a
+// card, at most.
+const STUBS = 5;
+function stubsOf(id, h) {
+  const n = shown?.decor && !told.has(id) ? shown.counts.get(id) : 0;
   if (!n) return "";
-  const text = `\u2190 ${n}`;
-  const wide = Math.ceil(textWidth(text) * 0.7) + 14;
-  return `<g class="used" transform="translate(12,${h - 4})"><title>${n} here ${n === 1 ? "depends" : "depend"} on it. Point at it to see every line.</title><rect width="${wide}" height="16" rx="8"/><text x="${wide / 2}" y="11.8" text-anchor="middle" font-size="10.5" font-weight="600">${text}</text></g>`;
+  const drawn = Math.min(n, STUBS);
+  const ends = Array.from({ length: drawn }, (_, i) => `<path d="M-10 ${h - 6 - 4 * i}L0 ${h - 9 - 2.4 * i}"/>`);
+  const tall = 4 * drawn + 6;
+  return `<g class="stubs"><title>${n} more ${n === 1 ? "line comes" : "lines come"} in here. Point at it to see each.</title><rect class="hit" x="-14" y="${h - tall}" width="14" height="${tall}"/>${ends.join("")}</g>`;
 }
 
 // What has a part of the drawing reached and pressed from the keyboard.
 const pressable = (name, on) => `tabindex="0" role="button" aria-pressed="${on}" aria-label="${esc(name)}"`;
 
+// A node, as its card at `r`: the project's own, at the top, is larger.
 function card(id, r, op = 1, out = 1) {
   const p = node(id);
-  const inn = inside(id);
-  const w = r.w;
-  const h = r.h;
+  const { w, h } = r;
   const sc = lerp(0.85, 1, out);
-  const on = id === view.sel || lit.has(id);
-  const { round, face, inset } = shape(p.kind, h);
-  const tf = `translate(${r.x + w / 2},${r.y + h / 2}) scale(${sc}) translate(${-w / 2},${-h / 2})`;
-  const open =
-    canOpen(id) && !anim
-      ? `<g class="open" data-open="${esc(id)}" transform="translate(${w - 26},6)"><title>Open</title><rect width="20" height="20" rx="5" fill="transparent"/><g transform="translate(3,3) scale(.6)" fill="none" stroke="var(--dim)" stroke-width="2" stroke-linecap="round">${ICON.drill}</g></g>`
-      : "";
-  // A narrow card has room for its words alone.
-  const from = w < IW ? 14 : 58;
-  const text = label(p, from, w - from - (canOpen(id) ? 30 : 12) - inset / 2, h);
+  const own = id === center();
+  const inn = inside(id);
+  const person = p.kind === "person";
+  const round = own ? 16 : roundOf(p.kind, h);
+  const { count, marks: row } = marksOf(id, w, own ? h / 2 : downward(h), Math.min(h, IH) - 2);
+  const x = person ? 22 : 14;
+  const { told: cut, words } = own ? ownName(p, w, h) : label(p, x, w - x - roomOf(count), h);
+  const changed = changedBar(id, h);
   // Where the slice drawn ends.
-  const ended = marks.ends.has(id);
-  const mark = `<rect class="face" x="11" y="${(h - 36) / 2}" width="36" height="36" rx="${face}" fill="${inn ? "var(--accent-ground)" : "var(--button)"}"/>
-  <g transform="translate(17,${(h - 36) / 2 + 6})" fill="none" stroke="${inn ? "var(--accent)" : "var(--dim)"}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${iconOf(p)}</g>`;
-  const end = ended
-    ? `<title>${ofCode(p.kind) ? "Another driver starts here: what happens from it is theirs" : "What this driver sets working ends here"}</title>`
-    : "";
+  const ended = marks.ends.has(id) && (ofCode(p.kind) ? "Another driver starts here: what happens from it is theirs" : "What this driver sets working ends here");
+  const says = [cut, ended, changed?.says].filter(Boolean).join("\n");
+  const cls = ["obj", inn ? "in" : "out", person && "person", ended && "ends", (id === view.sel || lit.has(id)) && "on", marks.idle && top.left.includes(id) && "pick"].filter(Boolean).join(" ");
   // A container has the edge of another card under its own.
-  const more = isHolder(p.kind) ? `<rect class="more" x="4" y="5" width="${w}" height="${h}" rx="${round}"/>` : "";
-  return `<g class="obj${inn ? " in" : ""}${p.kind === "person" ? " person" : ""}${marks.idle && top.left.includes(id) ? " pick" : ""}" data-id="${esc(id)}" ${pressable(p.name, id === view.sel)} opacity="${op}" transform="${tf}">${more}<rect class="body" width="${w}" height="${h}" rx="${round}" fill="var(--raised)" stroke="${on ? "var(--accent)" : (tint(id) ?? (inn ? "color-mix(in srgb, var(--accent) 45%, transparent)" : "var(--border-strong)"))}" stroke-width="${on ? 1.8 : tint(id) ? 1.5 : 1}"${ended ? ' stroke-dasharray="5 4"' : ""}>${end}</rect>
-  ${from < 58 ? "" : mark}
-  ${text}${open}${anim ? "" : changedTab(id, inset) + contractTab(id, w - inset / 2)}${foundBadges(id, w - inset / 4, inset / 4)}${usedBadge(id, h)}${foldBadge(id, w, h)}</g>`;
+  const face = `width="${w}" height="${h}" rx="${round}" fill="${inn ? faceOf(id, "card") : "var(--ground)"}" stroke="${faceOf(id, inn ? "edge" : "out")}"`;
+  const more = isHolder(p.kind) ? `<rect class="more" x="3" y="4" ${face}/>` : "";
+  return `<g class="${cls}${hueOf(id)}" data-id="${esc(id)}" ${pressable(p.name, id === view.sel)} opacity="${op}" transform="translate(${r.x + w / 2},${r.y + h / 2}) scale(${sc}) translate(${-w / 2},${-h / 2})">${says ? `<title>${esc(says)}</title>` : ""}${more}<rect class="body" ${face}/>${changed?.bar ?? ""}${words}${row}${anim ? "" : contractTab(id, person ? w - h / 4 : w)}${stubsOf(id, h)}</g>`;
+}
+// The project's name, in the middle of its card.
+function ownName(p, w, h) {
+  const name = wrapped(p.name, "700 22px", w - 2 * roomOf(1), 2);
+  const words = name.map((line, i) => `<text x="${w / 2}" y="${h / 2 + 8 + 28 * (i - (name.length - 1) / 2)}" font-size="22" font-weight="700" fill="var(--foreground)" text-anchor="middle">${esc(line)}</text>`);
+  return { told: hint(p, wasCut(name)), words: words.join("") };
 }
 
-// The edge of the container opened at `q`, with its name, around what it
+// What a box opened says along its upper edge, `wide` at most with what is
+// left beside it: its name, the place it runs in, in that place's colour,
+// and what it is made with, where there is room.
+const HEAD = { from: 18, aside: 26, shut: 48, gap: " · " };
+function headOf(id, most = Infinity) {
+  const p = node(id);
+  const place = placeOf(id) && places[placeOf(id)].name;
+  const found = foundAtNode(id);
+  const from = HEAD.from + (found.length ? HEAD.aside : 0);
+  const gap = wideOf(HEAD.gap, "400 12px");
+  const beside = place ? gap + wideOf(place, "600 12px") : 0;
+  const room = most - from - HEAD.shut;
+  const [name] = wrapped(p.name, "700 14px", Math.max(60, room - beside), 1, isRoute(p) || p.byPath ? wrapRoute : wrap);
+  const wide = from + wideOf(name, "700 14px") + beside;
+  const code = p.code && wide + gap + wideOf(p.code, "400 12px") <= most - HEAD.shut ? p.code : null;
+  const parts = [`<tspan class="name">${esc(name)}</tspan>`, place && `<tspan class="where">${esc(place)}</tspan>`, code && `<tspan>${esc(code)}</tspan>`];
+  return {
+    wide: wide + (code ? gap + wideOf(code, "400 12px") : 0),
+    draw: ({ x, y }) =>
+      `${found.length ? foundDisc(id, found, x + HEAD.from + 8, y + 22, 34) : ""}<text class="head" x="${x + from}" y="${y + 27}" font-size="12"><title>${esc([p.name, place, p.code].filter(Boolean).join(HEAD.gap))}</title>${parts.filter(Boolean).join(`<tspan xml:space="preserve">${HEAD.gap}</tspan>`)}</text>`,
+  };
+}
+
+// The ground of the container opened at `q`, with its name, under what it
 // holds: a press of it, but for what is in it, chooses the container.
-function holdEdge(q) {
+function holdGround(q) {
   const p = node(q.id);
   const on = view.sel === q.id;
-  const room = q.w - 84;
+  const found = foundAtNode(q.id);
+  const from = 14 + (found.length ? HEAD.aside : 0);
+  const room = q.w - from - roomOf(1);
   const [name] = wrapped(p.name, "700 13px", room, 1, wrapRoute);
-  const says = p.code && room - textWidth(name) * 0.92 > textWidth(p.code) * 0.8 ? `<tspan dx="10" font-size="11.5" font-weight="400" fill="var(--dim)">${esc(p.code)}</tspan>` : "";
-  return `<g class="region hold${on ? " on" : ""}" data-region="${esc(q.id)}"><title>${esc(p.owns.join("\n"))}</title><rect class="ground" ${pressable(p.name, on)} x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" rx="14"/><g transform="translate(${q.x + 14},${q.y + 11}) scale(.72)" fill="none" stroke="var(--dim)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${iconOf(p)}</g><text x="${q.x + 38}" y="${q.y + 24}" font-size="13" font-weight="700" fill="var(--foreground)">${esc(name)}${says}</text></g>`;
+  const code = p.code && wideOf(name, "700 13px") + 10 + wideOf(p.code, "400 11.5px") <= room ? `<tspan dx="10" font-size="11.5" font-weight="400" fill="var(--dim)">${esc(p.code)}</tspan>` : "";
+  return `<g class="region${hueOf(q.id)}${on ? " on" : ""}" data-region="${esc(q.id)}"><title>${esc(p.owns.join("\n"))}</title><rect class="ground" ${pressable(p.name, on)} x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" rx="12" fill="${faceOf(q.id, "hold")}"/><text x="${q.x + from}" y="${q.y + 28}" font-size="13" font-weight="700" fill="var(--foreground)">${esc(name)}${code}</text>${found.length ? foundDisc(q.id, found, q.x + 22, q.y + 23.5, 34) : ""}</g>`;
 }
 
-// What the level `g` is drawn on: the edge of each container opened, of
-// each ring, with what it is, and of each part opened on what it has to
-// itself, one inside another over it, and what is said over the parts
-// nothing ties to the others.
+// What the level `g` is drawn on: the ground of each container opened, of
+// each ring, and of each part opened on what it has to itself, one inside
+// another over it, and what is said over the parts nothing ties to the
+// others.
 function ground(g, op) {
   if (op <= 0 || (!g.decor && !g.holds.length)) return "";
-  const { nests = [], rings = [], asides = [] } = g.decor ?? {};
-  const ringEdge = (q) => {
-    const says = `${q.count} parts that depend on one another in a ring: none can be understood, or changed, without the others. ${q.back} of the ${q.lines} lines between them lead${q.back === 1 ? "s" : ""} back.`;
-    return `<g class="ring"><title>${says}</title><rect x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" rx="16"/><text x="${q.x + 16}" y="${q.y + 23}" font-size="12.5" font-weight="700">Tangle<tspan dx="8" font-weight="500">${q.count} parts, ${q.back} ${q.back === 1 ? "line" : "lines"} back</tspan></text></g>`;
-  };
-  const nestEdge = (q) => `<rect class="nest" x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" rx="14"/>`;
-  const all = [[g.holds, holdEdge], [rings, ringEdge], [nests, nestEdge]].flatMap(([of, drawn]) => of.map((q) => [q.w * q.h, drawn(q)]));
+  const { nests = [], rings = [], asides: alone = [] } = g.decor ?? {};
+  const nestGround = (q) => `<rect class="nest" x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" rx="12"/>`;
+  const all = [[g.holds, holdGround], [rings, (q) => tangle(q, g)], [nests, nestGround]].flatMap(([of, drawn]) => of.map((q) => [q.w * q.h, drawn(q)]));
   const out = all.sort(([a], [b]) => b - a).map(([, drawn]) => drawn);
-  for (const { x, y } of asides) out.push(`<text class="asidehead" x="${x}" y="${y}" font-size="12">No lines to the others</text>`);
+  for (const { x, y } of alone) out.push(`<text class="asidehead" x="${x}" y="${y}" font-size="12">No lines to the others</text>`);
   // Pressed, it is the ground of the box it is in.
   return `<g data-region="${esc(g.id)}" opacity="${op}">${out.join("")}</g>`;
 }
+// The ground of a ring, and one line over its cards for all of those that
+// lead back in it, whose own are drawn where one of their ends is looked at:
+// from the last column one leaves to the first one comes to.
+function tangle(q, g) {
+  const says = `${q.count} parts that depend on one another in a ring: none can be understood, or changed, without the others. ${q.back} of the ${q.lines} lines between them lead${q.back === 1 ? "s" : ""} back. Point at a part to see its own.`;
+  const cards = q.ids.map((id) => rectIn(g, id)).filter(Boolean);
+  const back = g.wires.filter((wire) => wire[6] && q.ids.includes(wire[0]) && q.ids.includes(wire[1]));
+  const over = (end, pick) => {
+    const x = pick(...back.map((wire) => rectIn(g, wire[end])?.x).filter((at) => at !== undefined));
+    return cards.filter((one) => Math.abs(one.x - x) < 40).reduce((a, b) => (a && a.y <= b.y ? a : b), null);
+  };
+  const [from, to] = [over(0, Math.max), over(1, Math.min)];
+  const [x1, x0, y, k] = [from && from.x + from.w / 2, to && to.x + to.w / 2, q.y + 15, 14];
+  const arc = from && to && x1 - x0 > 2 * k ? `<path class="arc${eyed ? " faint" : ""}" d="M${x1} ${from.y - 3}V${y + k}Q${x1} ${y} ${x1 - k} ${y}H${x0 + k}Q${x0} ${y} ${x0} ${y + k}V${to.y - 4}" marker-end="url(#hd)"/>` : "";
+  return `<g class="ring"><title>${says}</title><rect x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" rx="12"/><text x="${q.x + 12}" y="${q.y + 19}" font-size="12" font-weight="600">Tangle</text>${arc}</g>`;
+}
 
-// The lines of the level `g` that are drawn as one, those of the part
-// `eye` aside, whose own are all drawn: from the part, or its edge while it
-// is opened, to a bar before the cards it leads to, in each column.
-function fansOf(g, rect, route, eye, op) {
-  if (!g.decor || op <= 0) return "";
+// The lines of the level `g` that are drawn as one, from the part, or its
+// edge while it is opened, to a bar before the cards it leads to, in each
+// column; `goes` gives the way to the bar.
+function fansOf(g, rect, goes) {
   const nested = new Map(g.decor.nests.map((q) => [q.id, q]));
-  return g.decor.fans
-    .filter((fan) => fan.from !== eye)
-    .map(({ from, to, count }) => {
-      const start = nested.get(from) ?? rect(from);
-      const a = { x: start.x + start.w + 4, y: start.y + start.h / 2 };
-      // A card in the edge of its part opened stands a little further in.
-      const columns = [];
-      for (const id of to.toSorted((p, q) => rect(p).x - rect(q).x)) {
-        if (columns.length && rect(id).x < rect(columns.at(-1)[0]).x + rect(id).w) columns.at(-1).push(id);
-        else columns.push([id]);
-      }
-      let label = null;
-      const drawn = columns.map((ids) => {
-        const { x } = rect(ids[0]);
-        const ends = ids.map((id) => rect(id)).map((q) => ({ x: q.x - 4, y: q.y + q.h / 2 })).sort((p, q) => p.y - q.y);
-        const bar = x - 20;
-        const [first, last] = [ends[0].y, ends.at(-1).y];
-        const mid = (first + last) / 2;
-        const { d } = route(from, ids[0], a, { x: bar, y: mid });
-        label ??= { x: bar - 24, y: mid };
-        return `<path class="trunk" d="${d}"/><path class="trunk" d="M${bar} ${first}V${last}"/>${ends.map((end) => `<path d="M${bar} ${end.y}H${end.x}" marker-end="url(#h)"/>`).join("")}`;
-      });
-      return `<g class="fan" opacity="${op}"><title>${esc(node(from).name)} leads to ${count} of these</title>${drawn.join("")}${countOn(count, label)}</g>`;
-    })
-    .join("");
+  return g.decor.fans.map(({ from, to, count }) => {
+    const start = nested.get(from) ?? rect(from);
+    const a = { x: start.x + start.w + 4, y: start.y + start.h / 2, n: [1, 0] };
+    // A card in the edge of its part opened stands a little further in.
+    const columns = [];
+    for (const id of to.toSorted((p, q) => rect(p).x - rect(q).x)) {
+      if (columns.length && rect(id).x < rect(columns.at(-1)[0]).x + rect(id).w) columns.at(-1).push(id);
+      else columns.push([id]);
+    }
+    const drawn = columns.map((ids) => {
+      const ends = ids.map((id) => rect(id)).map((q) => ({ x: q.x - 4, y: q.y + q.h / 2 })).sort((p, q) => p.y - q.y);
+      const bar = rect(ids[0]).x - 20;
+      const [first, last] = [ends[0].y, ends.at(-1).y];
+      const { d } = goes(from, ids[0], a, { x: bar, y: (first + last) / 2, n: [-1, 0] });
+      const trunk = `${d}M${bar} ${first}V${last}`;
+      return `<path class="wire" d="${trunk}"/>${ends.map((end) => `<path class="wire" d="M${bar} ${end.y}H${end.x}" marker-end="url(#h)"/>`).join("")}<path class="fanhit" d="${trunk}"/>`;
+    });
+    // Pressed, it is the ground of the box it is in.
+    return { from, drawn: `<title>${esc(node(from).name)} leads to ${count} of these</title>${drawn.join("")}` };
+  });
 }
 
-// How many lines a line drawn for them all is, at the point `at`.
-function countOn(count, at) {
-  const w = Math.ceil(textWidth(`${count}`) * 0.76) + 12;
-  return `<g transform="translate(${at.x - w / 2},${at.y - 9})"><rect width="${w}" height="18" rx="9"/><text x="${w / 2}" y="13" text-anchor="middle" font-size="11" font-weight="700">${count}</text></g>`;
-}
-// The lines of many parts of the level `g` with one node outside its box,
-// drawn as one between that and the edge of the box.
-function bundlesOf(g, rect, eye, op) {
-  const bundles = (g.decor?.bundles ?? []).filter(({ out }) => out !== eye);
-  if (op <= 0 || !bundles.length) return "";
-  const lines = bundles.map(({ out, inward }) => sidedOut(inward ? [out, g.id] : [g.id, out], rect));
-  return anchors(lines, rect)
-    .map((P, i) => {
-      const { out, inward, both, count } = bundles[i];
-      const says = inward ? `${node(out).name} leads to ${count} parts here` : `${count} parts here lead to ${node(out).name}`;
-      return `<g class="fan" opacity="${op}"><title>${esc(says)}</title><path class="trunk" d="${path(P.a, P.b)}" marker-end="url(#h)" ${both ? 'marker-start="url(#h)"' : ""}/>${countOn(count, halfway(P.a, P.b))}</g>`;
-    })
-    .join("");
-}
-// The line `wire` between the edge of a box and a node beside it, from
-// side to side.
-function sidedOut(wire, rect) {
-  const [a, b] = wire.map(rect);
-  const sides = a.x + a.w <= b.x ? ["r", "l"] : b.x + b.w <= a.x ? ["l", "r"] : undefined;
-  return [...wire, 0, sides];
-}
-
-// The node of the project, in the middle of the top.
-function centerCard(id, r, op) {
-  const on = view.sel === id;
-  const name = wrapped(node(id).name, "700 22px", r.w - 64, 2);
-  return `<g class="obj" data-id="${esc(id)}" ${pressable(node(id).name, on)} opacity="${op}"><rect class="body" x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="16" fill="var(--accent-ground)" stroke="var(--accent)" stroke-width="${on ? 2.4 : 1.6}"/>
-  ${name.map((line, i) => `<text x="${r.x + r.w / 2}" y="${r.y + r.h / 2 + 8 + 28 * (i - (name.length - 1) / 2)}" font-size="22" font-weight="700" fill="var(--foreground)" text-anchor="middle">${esc(line)}</text>`).join("")}
-  ${canOpen(id) && !anim ? `<g class="open" data-open="${esc(id)}" transform="translate(${r.x + r.w - 30},${r.y + 8})"><title>Open</title><rect width="22" height="22" rx="5" fill="transparent"/><g transform="translate(3,3) scale(.7)" fill="none" stroke="var(--dim)" stroke-width="2" stroke-linecap="round">${ICON.drill}</g></g>` : ""}
-  ${anim ? "" : `<g transform="translate(${r.x},${r.y})">${changedTab(id)}${view.pull ? "" : contractsPick(id, (wide) => r.w - wide - (canOpen(id) ? 36 : 14), 10)}${foundBadges(id, r.w)}</g>`}</g>`;
-}
-
-// The mark that closes the open box `id`, on the top right corner of its
-// edge `r`, where the box's card has its mark to open it. The mark sits
-// on the edge, over nothing drawn inside, and is drawn no smaller than a
-// finger finds it however far the drawing is zoomed out: of edges that
-// stand close inside one another, each mark is `aside` of the one around
-// it by as many marks, so that none is over another.
-function shut(id, r, aside = 0) {
-  if (anim || view.stack.indexOf(id) <= 0) return "";
+// The mark that closes the open box `id`, inside the top right corner of
+// its ground `r`, over all that is drawn there. It is as large on the screen
+// however far the drawing is zoomed out, so that of boxes close inside one
+// another each mark is moved aside of those before it (see `setShuts`).
+function shut(id, r) {
+  if (view.stack.indexOf(id) <= 0) return "";
   const name = esc(node(id).name);
-  return `<g transform="translate(${r.x + r.w - 34},${r.y})"><g class="shut" data-shut="${esc(id)}" role="button" tabindex="0" aria-label="Close ${name}"><title>Close ${name}</title><g transform="translate(${-38 * aside},0)"><rect x="-18" y="-18" width="36" height="36" fill="transparent"/><rect class="face" x="-11" y="-11" width="22" height="22" rx="6" fill="var(--raised)" stroke="var(--accent)" stroke-width="1.2"/><g transform="translate(-8.4,-8.4) scale(.7)" fill="none" stroke="var(--foreground)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON.shrink}</g></g></g></g>`;
+  const [x, y] = [r.x + r.w, r.y];
+  return `<g class="shut" data-shut="${esc(id)}" data-x="${x}" data-y="${y}" tabindex="0" role="button" aria-label="Close ${name}" transform="translate(${x},${y})"><title>Close ${name}</title><g class="corner"><rect class="hit" x="-40" y="2" width="38" height="38"/><rect class="face" x="-35" y="8" width="28" height="26" rx="6"/><path d="M-26 16L-16 26M-16 16L-26 26"/></g></g>`;
+}
+const SHUT = 40;
+function setShuts() {
+  const all = [...W.querySelectorAll(".shut")];
+  const at = all.map(({ dataset }) => ({ x: Number(dataset.x), y: Number(dataset.y) }));
+  asides(at, SHUT * Math.max(1, 1 / cam.k)).forEach((by, i) => all[i].setAttribute("transform", `translate(${at[i].x - by},${at[i].y})`));
 }
 
-// The edge of a box opened, with its name, around the level inside it,
-// and the mark that closes it.
+// The ground of a box opened, with its name, under the level inside it.
 function boundary(id, r, op) {
-  const n = node(id);
-  // Its edge in its place's colour.
   const on = view.sel === id;
-  return `<g class="region" data-region="${esc(id)}" opacity="${op}"><rect class="ground" ${pressable(n.name, on)} x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="20" fill="color-mix(in srgb, var(--accent) ${on ? 9 : 4}%, transparent)" stroke="${on ? "var(--accent)" : (tint(id) ?? "var(--accent)")}" stroke-width="${on ? 2.6 : 1.6}" ${on ? "" : 'stroke-dasharray="7 5"'}/>
-  <text x="${r.x + 18}" y="${r.y + 28}" font-size="14" font-weight="700" fill="var(--accent)">${says(id)}${n.code ? `<tspan class="mono" dx="10" font-size="11.5" font-weight="400" fill="var(--dim)">${esc(n.code)}</tspan>` : ""}</text><g transform="translate(${r.x},${r.y})">${foundBadges(id, 34, -2, true)}</g>${shut(id, r)}</g>`;
+  return `<g class="region${hueOf(id)}${on ? " on" : ""}" data-region="${esc(id)}" opacity="${op}"><rect class="ground" ${pressable(node(id).name, on)} x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="16" fill="${faceOf(id, "ground")}"/>${headOf(id, r.w).draw(r)}</g>`;
 }
 
 const cv = document.getElementById("cv");
 const W = document.getElementById("w");
 const stepPill = document.getElementById("livestep");
 
-// How much of the drawing is in sight: on a narrow page, a drawer from
-// below is over the rest while a type or a function is chosen.
+const main = document.getElementById("main");
+const right = document.getElementById("right");
+
+// How much of the drawing is in sight: the column at the right is over it,
+// where no contract is open, and on a narrow page a drawer from below.
 function room() {
-  return { w: Math.max(1, cv.clientWidth), h: Math.max(1, narrow() ? innerHeight * 0.5 - cv.getBoundingClientRect().top : cv.clientHeight) };
+  const [w, h] = [cv.clientWidth, cv.clientHeight];
+  if (!right.querySelector(":scope > .on")) return { w, h };
+  const all = cv.getBoundingClientRect();
+  if (narrow()) return { w, h: Math.max(1, Math.min(h, innerHeight * 0.5 - all.top)) };
+  return { w: Math.max(1, Math.min(w, right.getBoundingClientRect().left - all.left)), h };
 }
 
 // The level `g` as the function chosen arranges it: where each card and
@@ -1211,7 +1262,7 @@ function pulledIn(level, still) {
   // under each card.
   const open = chain(g.id);
   const inside = new Map([...ids].map((id) => [id, chain(id).slice(0, -1).filter((at) => open.includes(at))]));
-  const wide = new Map([...inside.values()].flat().map((id) => [id, saysWide(id)]));
+  const wide = new Map([...inside.values()].flat().map((id) => [id, headOf(id).wide + HEAD.shut]));
   const rows = new Map();
   for (const id of kept()) if (g.r[states[id].node]) rows.set(states[id].node, (rows.get(states[id].node) ?? 0) + 1);
   // Who writes each state it touches, of the cards it is on.
@@ -1226,19 +1277,10 @@ function pulledIn(level, still) {
   return { ...(view.pull.stays ? faintBeside(g, still, of) : pulled(g, of)), writes };
 }
 
-// What a box says along its upper edge, wherever its edge is drawn: its
-// name, and after it, in the place's colour, the place it runs in.
-function says(id) {
-  const place = placeOf(id);
-  return `${esc(node(id).name)}${place ? `<tspan dx="10" font-size="11.5" font-weight="600" fill="${tint(id)}">${esc(places[place].name)}</tspan>` : ""}`;
-}
-// How wide that is, in a contract's area.
-const saysWide = (id) => 0.9 * textWidth(node(id).name) + (placeOf(id) ? 10 + 0.8 * textWidth(places[placeOf(id)].name) : 0);
-// The edge of a box in a contract's area, around the cards taken there
-// that are inside it: as the edge of the box opened, which it closes as
-// that one does.
-const heldIn = (q) =>
-  `<rect x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" rx="14" fill="color-mix(in srgb, var(--accent) 4%, transparent)" stroke="${tint(q.id) ?? "var(--accent)"}" stroke-width="1.3" stroke-dasharray="7 5"/><text x="${q.x + 14}" y="${q.y + 21}" font-size="13" font-weight="700" fill="var(--accent)">${says(q.id)}</text>${shut(q.id, q, q.deep)}`;
+// The ground of a box in a contract's area, under the cards taken there that
+// are inside it: as that of the box opened, which it closes as that one
+// does.
+const heldIn = (q) => `<g class="region${hueOf(q.id)}"><rect class="ground" x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" rx="14" fill="${faceOf(q.id, "ground")}"/>${headOf(q.id, q.w).draw(q)}</g>`;
 
 // The area of an arrangement, under its cards: its edge, those of the
 // boxes its cards are inside of, what is written over its columns, and
@@ -1249,7 +1291,7 @@ function areaUnder(p, op) {
   return `<g opacity="${op}"><rect x="${edge.x}" y="${edge.y}" width="${edge.w}" height="${edge.h}" rx="16" fill="var(--surface)" fill-opacity=".55" stroke="var(--border-strong)"/>${p.left
     .map(
       (q) =>
-        `<rect x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" rx="10" fill="none" stroke="var(--border-strong)" stroke-dasharray="4 5" opacity=".6"/>`,
+        `<rect class="left" x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" rx="10"/>`,
     )
     .join("")}${(p.boxes ?? []).map(heldIn).join("")}${p.labels
     .map((l) =>
@@ -1292,7 +1334,8 @@ function arranged(g) {
   const faintLine = (p, x, y) => (!p.taken || p.own?.has(pairKey(x, y)) ? 1 : p.taken.has(x) || p.taken.has(y) ? AREA.ends : AREA.lines);
   // The level draws no line of its own where the area draws one.
   // A card it took has left the side the level's lines meet it at.
-  const free = (wire) => (to.taken && !to.decor && (to.taken.has(wire[0]) || to.taken.has(wire[1])) ? wire.with(5, undefined) : wire);
+  const moved = to.r !== g.r;
+  const free = (wire) => (to.taken && moved && (to.taken.has(wire[0]) || to.taken.has(wire[1])) ? wire.with(5, undefined) : wire);
   const wires = to.wires ?? (to.lines ? g.wires.filter(([x, y]) => !to.lines.has(pairKey(x, y))) : g.wires).map(free);
   // The edges on the level's ground go as its cards do.
   const edges = (kind) => {
@@ -1308,6 +1351,7 @@ function arranged(g) {
     to,
     e,
     now: { ...to, r, frames, holds, decor, folds: g.folds },
+    moved,
     rest: (id) => lerp(from ? faint(from, id) : 1, faint(to, id), e),
     restLine: (x, y) => lerp(from ? faintLine(from, x, y) : 1, faintLine(to, x, y), e),
     under: (from ? areaUnder(from, 1 - e) : "") + areaUnder(to, e),
@@ -1365,26 +1409,26 @@ function rearrange(change, whole = false) {
 }
 
 /// Opens the part or the container `id` of the level shown, where it
-/// stands, on what it has to itself or holds, or puts that away: it stays
-/// where it is on the screen.
+/// stands, on what it has to itself or holds, or puts that away: the mark
+/// that does so stays where it is on the screen.
 export function fold(id) {
   const level = view.stack.at(-1);
   if (pair || anim) return;
-  const before = geo(level);
-  const of = before.opens?.get(id);
-  if (!of || (!of.shut && before.pinned.has(id))) return;
-  const was = arranged(before);
+  const from = geo(level);
+  const of = from.opens?.get(id);
+  if (!of || (!of.shut && from.pinned.has(id))) return;
+  const was = arranged(from);
   if (of.shut) unfold(id);
   else {
     view.unfolded.delete(id);
     view.folded.add(id);
     if (of.own.includes(view.sel)) view.sel = id;
   }
-  const [from, to] = [rectIn(was.now, id), rectIn(arrangement(geo(level)), id)];
+  const [at, to] = [foldAt(was.now, id), foldAt(arrangement(geo(level)), id)];
   const { k, x, y } = cam;
   shift = null;
   byHand = true;
-  travel(level, { from: was.now, t: 0, cam0: { ...cam }, cam1: { k, x: x + k * (from.x - to.x), y: y + k * (from.y - to.y) } });
+  travel(level, { from: was.now, t: 0, cam0: { ...cam }, cam1: { k, x: x + k * (at.x - to.x), y: y + k * (at.y - to.y) } });
   render();
 }
 
@@ -1424,12 +1468,18 @@ function travel(level, here) {
 let pair = null;
 let s = 0;
 let anim = false;
+// Whether that is toward `B`.
+let toward = true;
 // The cards lit in what is being drawn, as the chosen one is.
 let lit = new Set();
-// The card the pointer, or the keyboard, is on.
+// The card the pointer, or the keyboard, is on; the cards that have all of
+// their lines drawn, for one of them is looked at; and whether one is.
 let hovered = null;
+let told = new Set();
+let eyed = false;
 let cam = { x: 0, y: 0, k: 1 };
-let world = { x0: -100, x1: 100, y0: -100, y1: 100 };
+// What the drawing showed as the level began to open or close.
+let cam0 = cam;
 const hooks = [];
 
 /// Whether a level is being opened or left.
@@ -1463,6 +1513,28 @@ function under(g, hot, pointing) {
   return out.join("");
 }
 
+// The lines of a level at rest that are drawn whatever is looked at: those
+// that are neither quiet nor lead back in a ring.
+const isCalm = (wire) => !wire[4] && !wire[6];
+// Where the lines of the level drawn go, kept while nothing of it moves: the
+// lines drawn whatever is looked at stay where they are as others come.
+let laid = { key: null };
+function laidIn(g, rect) {
+  const key = JSON.stringify([g.id, g.r, g.frames, g.holds, g.wires.length]);
+  if (laid.key === key) return laid;
+  const routes = detoursIn(g);
+  const taken = lanes();
+  const calm = g.wires.filter(isCalm);
+  const ways = new Map(anchors(calm, rect).map((P, i) => [calm[i].slice(0, 2).join("\n"), { ...P, way: wayBetween(routes, calm[i][0], calm[i][1], P.a, P.b, taken) }]));
+  const fans = g.decor ? fansOf(g, rect, (x, y, a, b) => wayBetween(routes, x, y, a, b, taken)) : [];
+  laid = { key, routes, taken, ways, fans };
+  return laid;
+}
+// How the line from `x` at `a` to `y` at `b` goes past what is between them:
+// its path, its middle, and whether its path starts at `y`, `back`; with no
+// `routes`, as a level on its way has none, straight.
+const wayBetween = (routes, x, y, a, b, taken) => routes?.way(x, y, a, b, taken) ?? { d: path(a, b), middle: halfway(a, b), back: false };
+
 /// Draws the map as `view` says, without the panels beside it.
 export function draw() {
   if (!top.center) return;
@@ -1495,6 +1567,7 @@ export function draw() {
   const rect = (id) => g[id];
   const here = gB ?? gA;
   shown = here;
+  other = resting ? null : gA;
   const pointing = view.hot.length ? view.hot : [...(view.at ? [view.at] : []), ...view.pin];
   const hot = pointing.map((target) => seatIn(target, here));
   const hotLines = new Set(hot.map((seat) => seat.line).filter(Boolean));
@@ -1517,13 +1590,17 @@ export function draw() {
   // with the others.
   const eye = here.decor && !view.focus && !view.pull && !pointed ? ([hovered, view.sel].find((id) => id && rectIn(here, id) && id !== here.id) ?? null) : null;
   const eyes = new Set(eye === null ? [] : [eye, ...(edgeOf(here, eye)?.ids ?? [])]);
+  eyed = eye !== null;
+  told = new Set([...eyes, ...here.mark]);
   const opened = new Set(here.holds.map((q) => q.id));
   // A line to the edge of a container stands for those of its cards.
   const ofEye = (x, y) => eyes.has(x) !== eyes.has(y) && !opened.has(x) && !opened.has(y);
   const isLit = (x, y) => ofEye(x, y) || hotLines.has(pairKey(x, y)) || (view.focus ? Boolean(flow?.has(pairKey(x, y))) : view.sel && !pointed && eye === null && tied(x, y));
   // Quiet lines are drawn for what is looked at, and for a contract.
   const isDrawn = (wire) =>
-    !wire[4] || isLit(wire[0], wire[1]) || here.mark.has(wire[0]) || here.mark.has(wire[1]) || traced?.line === pairKey(wire[0], wire[1]) || Boolean(act?.to.own?.has(pairKey(wire[0], wire[1])));
+    isCalm(wire) || isLit(wire[0], wire[1]) || here.mark.has(wire[0]) || here.mark.has(wire[1]) || traced?.line === pairKey(wire[0], wire[1]) || Boolean(act?.to.own?.has(pairKey(wire[0], wire[1])));
+  // What does not run in the place lit is faint.
+  const placeDim = (id) => (view.place && !runsIn(id, view.place) ? ELSEWHERE : 1);
   const edgesOf = (gg, f) => (gg ? { ...gg.frames, ...(gg.box ? { [f]: gg.box } : {}) } : {});
   const bA = edgesOf(gA, a);
   const bB = edgesOf(gB, b);
@@ -1532,8 +1609,8 @@ export function draw() {
   for (const id of new Set([...Object.keys(bA), ...Object.keys(bB)]))
     if (id !== b) g[id] = bA[id] && bB[id] ? lerpR(bA[id], bB[id], t1) : (g[id] ?? bA[id] ?? bB[id]);
   for (const id in bA)
-    if (id !== b) o.push(boundary(id, bB[id] ? lerpR(bA[id], bB[id], t1) : bA[id], bB[id] || !gB ? 1 : 1 - t1));
-  o.push(ground(gA, 1 - t1));
+    if (id !== b) o.push(boundary(id, bB[id] ? lerpR(bA[id], bB[id], t1) : bA[id], (bB[id] || !gB ? 1 : 1 - t1) * placeDim(id)));
+  o.push(ground(gA, (1 - t1) * placeDim(gA.id)));
   // What the open box's lines do not reach is faint.
   const near = (gg) => {
     if (!gg || !gg.parts.length) return null;
@@ -1554,13 +1631,13 @@ export function draw() {
   // What an arrangement takes to its area is as clear there as what the
   // open box's lines reach, and so are the lines of the area's own.
   const far = (n, id) => (n && !n.has(id) ? lerp(FAR, 1, act?.to.taken?.has(id) ? act.e : 0) : 1);
-  const dim = (id) => (hotCards.has(id) || traced?.cards.has(id) || (litNodes.has(id) && !pointed) ? 1 : away * lerp(far(nA, id), far(nB, id), t1) * (act ? act.rest(id) : 1));
+  const dim = (id) => (hotCards.has(id) || traced?.cards.has(id) || (litNodes.has(id) && !pointed) ? 1 : away * placeDim(id) * lerp(far(nA, id), far(nB, id), t1) * (act ? act.rest(id) : 1));
   const inA = within(gA);
   const inB = gB && within(gB);
   const wireDim = (x, y) => {
     if (isLit(x, y) || traced?.line === pairKey(x, y)) return 1;
     const f = (gg, P) => (gg && gg.parts.length && !P.has(x) && !P.has(y) ? lerp(FAR, 1, act?.to.own?.has(pairKey(x, y)) ? act.e : 0) : 1);
-    return (eye !== null ? 0.25 : away) * lerp(f(gA, inA), f(gB, inB), t1) * (act ? act.restLine(x, y) : 1);
+    return (eye !== null ? 0.25 : away) * (view.place ? ELSEWHERE : 1) * lerp(f(gA, inA), f(gB, inB), t1) * (act ? act.restLine(x, y) : 1);
   };
   // The box opened: its card fades as its edge comes. What passes it
   // passes behind it.
@@ -1569,22 +1646,12 @@ export function draw() {
   if (b) {
     const r = g[b];
     o.push(`<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="20" fill="var(--ground)" opacity="${t1}"/>`);
-    o.push(boundary(b, r, t1));
-    if (t1 < 1) o.push(b === center() ? centerCard(b, r, 1 - t1) : card(b, r, 1 - t1));
-    o.push(ground(gB, t2 * (act ? act.rest(null) : 1)));
+    o.push(boundary(b, r, t1 * placeDim(b)));
+    if (t1 < 1) o.push(card(b, r, 1 - t1));
+    o.push(ground(gB, t2 * placeDim(gB.id) * (act ? act.rest(null) : 1)));
   }
   if (act) o.push(act.under);
-  // The way of a line from side to side in the box, between its cards.
-  const route = here.decor
-    ? gutters(Object.fromEntries(here.parts.map((id) => [id, g[id]])), [...here.decor.rings, ...here.decor.nests, ...here.holds])
-    : null;
   const own = new Set([...here.parts, ...opened]);
-  // How the line from `x` at `a` to `y` at `b` goes: its path, its middle,
-  // and whether it is told from its end at `y`.
-  const goes = (x, y, a, b) => {
-    if (route && (own.has(x) || own.has(y)) && a.n[0] && b.n[0] === -a.n[0] && (b.x - a.x) * a.n[0] > 0) return a.n[0] > 0 ? { ...route(x, y, a, b), back: false } : { ...route(y, x, b, a), back: true };
-    return { d: path(a, b), middle: halfway(a, b), back: false };
-  };
   const ways = new Set(here.wires.map(([x, y]) => `${x}>${y}`));
   const twice = new Set(here.wires.filter(([x, y]) => ways.has(`${y}>${x}`)).map(([x, y]) => pairKey(x, y)));
   // The marks of the lines, over all of the lines: once the drawing
@@ -1592,7 +1659,7 @@ export function draw() {
   const said = [];
   // What the parts hold after the step lit, over the cards.
   const tags = [];
-  const wire = ([x, y, both, , , , back, effect], a, b, op = 1, way = null) => {
+  const wire = ([x, y, both, , , , back, effect], b, op, { d, middle: at, back: turned }, direct = false) => {
     const lit = isLit(x, y);
     const key = pairKey(x, y);
     // Of two lines between the same two, one each way, a step goes over
@@ -1601,45 +1668,67 @@ export function draw() {
     const live = traced?.line === key && goesOver(traced.first);
     // What depends on the card looked at is told from what it depends on.
     const user = lit && ofEye(x, y) && eyes.has(y) && !both;
-    const { d, middle: at, back: turned } = way ? { d: pathBy(a, b, way), back: false } : goes(x, y, a, b);
-    const head = `url(#${live ? "ht" : user ? "hu" : lit ? "hl" : back ? "hb" : "h"})`;
+    const head = `url(#${live ? "ht" : back ? "hd" : lit ? "hl" : "h"})`;
     const heads = [both || turned ? `marker-start="${head}"` : "", both || !turned ? `marker-end="${head}"` : ""].join(" ");
-    const cls = [lit ? "lit" : "", user ? "user" : "", turned ? "turned" : "", back ? "back" : "", live ? `traced t-${traced.tone}` : ""].filter(Boolean).join(" ");
-    const passes = b && x !== b && y !== b && !own.has(x) && !own.has(y);
-    (passes ? behind : o).push(`<path class="${cls}" d="${d}" fill="none" stroke="var(--focused-edge)" stroke-width="1.4" opacity="${op * wireDim(x, y)}" ${heads}/>`);
-    if (!way && !anim) (passes ? behind : said).push(lineMarks(x, y, effect, b, at, op * wireDim(x, y)));
+    const cls = ["wire", lit && "lit", user && "user", back && "back", live && `traced t-${traced.tone}`].filter(Boolean).join(" ");
+    const passes = gB && x !== here.id && y !== here.id && !own.has(x) && !own.has(y);
+    (passes ? behind : o).push(`<path class="${cls}" d="${d}" opacity="${op * wireDim(x, y)}" ${heads}/>`);
+    if (!direct && !anim) (passes ? behind : said).push(effectAt(effect, b, op * wireDim(x, y)));
     if (!view.parts || anim) return;
     const ended = `data-from="${esc(x)}" data-to="${esc(y)}"`;
     const chosen = view.at?.kind === "line" && pairKey(view.at.from, view.at.to) === key;
     said.push(`<path class="wirehit" d="${d}" ${ended} ${pressable(`Between ${node(x).name} and ${node(y).name}`, chosen)}/>`);
-    const carried = way ? null : states?.lines.get(key);
+    const carried = direct ? null : states?.lines.get(key);
     if (!carried || !goesOver(carried.first)) return;
     const far = carried.first === x ? y : x;
     held.push({ one: carried, rows: stateRows(carried, g[carried.first]?.x > g[far]?.x), x: at.x, y: at.y + 9, data: ended, on: " on-line", of: `${node(x).name} \u2194 ${node(y).name}` });
   };
-  // The quiet lines drawn for now leave the others where they are.
-  const places = (list) => {
-    const at = new Map();
-    for (const some of [list.filter((e) => !e[4]), list.filter((e) => e[4])]) anchors(some, rect).forEach((P, i) => at.set(some[i], P));
-    return at;
+  // A function's area, and a contract's, have the lines of the level go
+  // straight, as one that begins to open has: its cards have left the
+  // columns between which they would turn.
+  const settled = !act?.moved;
+  let routes = null;
+  let taken = null;
+  // What the lines are told of, drawn anew for what is looked at now.
+  const drawnFor = (list, op, from = (P) => P) => {
+    anchors(list, rect).forEach((P, i) => {
+      const [x, y] = list[i];
+      const { a, b: end } = from(P, list[i]);
+      wire(list[i], end, op(list[i]), wayBetween(routes, x, y, a, end, taken));
+    });
   };
-  if (t2 === 0) {
-    for (const [e, P] of places(gA.wires.filter(isDrawn))) wire(e, P.a, P.b, onlyA(e[0]) || onlyA(e[1]) ? 1 - t1 : 1);
-    o.push(fansOf(gA, rect, (_from, _to, a, b) => ({ d: path({ ...a, n: [1, 0] }, { ...b, n: [-1, 0] }) }), eye, 1 - t1), bundlesOf(gA, rect, eye, 1 - t1));
-  } else {
+  const seen = here.wires.filter(isDrawn);
+  if (gB && t2 === 0) drawnFor(gA.wires.filter(isDrawn), (e) => (onlyA(e[0]) || onlyA(e[1]) ? 1 - t1 : 1));
+  else if (t2 > 0 && t2 < 1) {
     // The lines out of the box slide from its edge to the parts inside.
-    const drawn = gB.wires.filter(isDrawn);
+    routes = settled ? detoursIn(here) : null;
+    taken = lanes();
     const out = (e) => own.has(e[0]) !== own.has(e[1]);
-    const shut = new Map(drawn.filter((e) => !(own.has(e[0]) && own.has(e[1]))).map((e) => [e, out(e) ? [own.has(e[0]) ? b : e[0], own.has(e[1]) ? b : e[1], e[2]] : e]));
-    const before = t2 < 1 ? places([...shut.values()]) : null;
-    const mix = (p, q) => ({ x: lerp(p.x, q.x, t2), y: lerp(p.y, q.y, t2), n: t2 < 0.5 ? p.n : q.n });
-    for (const [e, P] of places(drawn)) {
-      const was = before?.get(shut.get(e));
-      const come = shut.has(e) ? [0, 1].some((end) => !own.has(e[end]) && onlyB(e[end])) : true;
-      wire(e, was ? mix(was.a, P.a) : P.a, was ? mix(was.b, P.b) : P.b, come ? t2 : 1);
-    }
-    const op = t2 * (eye === null ? (act ? act.restLine(null, null) : 1) : 0.35);
-    o.push(fansOf(gB, rect, route, eye, op), bundlesOf(gB, rect, eye, op));
+    const shut = new Map(seen.filter((e) => !(own.has(e[0]) && own.has(e[1]))).map((e) => [e, out(e) ? [own.has(e[0]) ? b : e[0], own.has(e[1]) ? b : e[1], e[2]] : e]));
+    const lines = [...shut.values()];
+    const before = new Map(anchors(lines, rect).map((P, i) => [lines[i], P]));
+    const mix = (p, q) => ({ x: lerp(p.x, q.x, t2), y: lerp(p.y, q.y, t2), n: q.n });
+    const come = (e) => !shut.has(e) || [0, 1].some((end) => !own.has(e[end]) && onlyB(e[end]));
+    drawnFor(seen, (e) => (come(e) ? t2 : 1), (P, e) => {
+      const was = before.get(shut.get(e));
+      return was ? { a: mix(was.a, P.a), b: mix(was.b, P.b) } : P;
+    });
+  } else {
+    const at = settled ? laidIn(here, rect) : null;
+    routes = at?.routes ?? null;
+    // Those drawn for what is looked at leave the others where they are.
+    taken = lanes(at?.taken);
+    if (!at) drawnFor(seen.filter(isCalm), () => 1);
+    else
+      for (const e of seen.filter(isCalm)) {
+        const { b: end, way } = at.ways.get(e.slice(0, 2).join("\n"));
+        wire(e, end, 1, way);
+      }
+    drawnFor(seen.filter((e) => !isCalm(e)), () => 1);
+    // The lines drawn as one, those of the card looked at aside, whose own
+    // are all drawn.
+    const op = (eye === null ? (act ? act.restLine(null, null) : 1) : 0.35) * (view.place ? ELSEWHERE : 1);
+    for (const fan of at?.fans ?? []) if (fan.from !== eye) o.push(`<g data-region="${esc(here.id)}" opacity="${op}">${fan.drawn}</g>`);
   }
   // What a function chosen calls and uses, and who calls it: a line for
   // each, whether the level draws one between the two or not.
@@ -1649,16 +1738,16 @@ export function draw() {
     const op = clamp((act.e - 0.6) / 0.4);
     anchors(lines, rect).forEach((P, i) => {
       const [x, y, both, , way] = lines[i];
-      if (op > 0) wire([x, y, both], P.a, P.b, op, way);
+      if (op > 0) wire([x, y, both], P.b, op, way ? { d: pathBy(P.a, P.b, way), back: false } : wayBetween(null, x, y, P.a, P.b), Boolean(way));
     });
   }
   if (act?.to.writes?.length && act.e === 1)
     anchors(act.to.writes, rect).forEach((P, i) => {
       const on = act.to.writes[i].every((id) => !pointed || hotCards.has(id));
-      o.push(`<path class="writes" d="${path(P.a, P.b)}" opacity="${on ? 0.9 : 0.3}" marker-end="url(#hl)"/>`);
+      o.push(`<path class="writes" d="${path(P.a, P.b)}" opacity="${on ? 0.9 : 0.3}" marker-end="url(#hw)"/>`);
     });
   // A dependency no line says, between the cards that stand for its
-  // ends here: a dashed line in the drift's colour, which says what was
+  // ends here: a dashed line in the colour of what is found, which says what was
   // found where it is pointed at, and pressed chooses the card it is
   // from. None while the level opens, or is arranged for something else.
   if (resting && !view.focus && !view.pull) {
@@ -1672,14 +1761,14 @@ export function draw() {
     }
     const lines = [...lacks.values()];
     anchors(
-      lines.map(({ from, to }) => (here.box ? sided([from, to, 0, undefined, false, undefined], here.r, here.box, own) : [from, to, 0])),
+      lines.map(({ from, to }) => [from, to, 0, routes?.sides(from, to)]),
       rect,
     ).forEach((P, i) => {
       const { from, to, of } = lines[i];
-      const { d, back } = goes(from, to, P.a, P.b);
+      const { d, back } = wayBetween(routes, from, to, P.a, P.b, taken);
       const says = of.map((one) => one.says).join("\n");
       o.push(`<path class="lack" d="${d}" opacity="${dim(from) * dim(to)}" marker-${back ? "start" : "end"}="url(#hd)"/>`);
-      said.push(`<path class="lackhit" d="${d}" data-found="${esc(from)}" data-class="drift" data-lack="${esc(to)}" tabindex="0" role="button" aria-label="${esc(`Undeclared dependency from ${node(from).name} to ${node(to).name}`)}"><title>${esc(says)}</title></path>`);
+      said.push(`<path class="lackhit" d="${d}" data-found="${esc(from)}" data-lack="${esc(to)}" tabindex="0" role="button" aria-label="${esc(`Undeclared dependency from ${node(from).name} to ${node(to).name}`)}"><title>${esc(says)}</title></path>`);
     });
   }
   o.splice(floor, 0, ...behind);
@@ -1687,14 +1776,22 @@ export function draw() {
   for (const id in gA.r) {
     if (id === a || id === b) continue;
     const op = (onlyA(id) ? 1 - t1 : 1) * dim(id);
-    if (op > 0) o.push(id === center() ? centerCard(id, g[id], op) : card(id, g[id], op));
+    if (op > 0) o.push(card(id, g[id], op));
   }
   if (gB)
     for (const id in gB.r) {
       if (id === b || !onlyB(id) || t2 === 0) continue;
       o.push(card(id, g[id], t2 * dim(id), own.has(id) ? t2 : 1));
     }
-  for (const q of here.holds) o.push(`<g transform="translate(${q.x},${q.y})">${foldBadge(q.id, q.w, 0)}</g>`);
+  // Over the cards, what puts away what is opened where it stands, and
+  // what closes each box.
+  for (const q of here.holds) {
+    const fold = foldOf(q.id);
+    if (fold) o.push(`<g transform="translate(${q.x},${q.y})">${markRow([(x) => foldMark(q.id, fold, x, IH - 2)], q.w, downward(q.h))}</g>`);
+  }
+  const edges = { ...bA, ...bB };
+  for (const id in edges) o.push(shut(id, g[id] ?? edges[id]));
+  if (act?.e === 1) for (const q of act.to.boxes ?? []) o.push(shut(q.id, q));
   if (act && !anim) o.push(under(here, hot, pointing));
   if (states) {
     for (const [at, one] of states.cards) if (g[at]) held.unshift({ one, rows: stateRows(one, false), x: g[at].x + g[at].w / 2, y: g[at].y + g[at].h + 6, data: `data-pick="${esc(at)}"`, on: "", of: node(at).name });
@@ -1716,13 +1813,16 @@ export function draw() {
     }
   }
   if (traced && !anim)
-    for (const id of traced.cards) if (g[id]) o.push(`<rect class="glow t-${traced.tone}" x="${g[id].x - 4}" y="${g[id].y - 4}" width="${g[id].w + 8}" height="${g[id].h + 8}" rx="${id === center() ? 20 : shape(kindOf(id), g[id].h).round + 4}"/>`);
+    for (const id of traced.cards) if (g[id]) o.push(`<rect class="glow t-${traced.tone}" x="${g[id].x - 4}" y="${g[id].y - 4}" width="${g[id].w + 8}" height="${g[id].h + 8}" rx="${id === center() ? 20 : roundOf(kindOf(id), g[id].h) + 4}"/>`);
   o.push(...tags);
+  // What the drawing shows goes with the level, from what it showed.
+  if (anim) {
+    const e = ease(clamp(toward ? sv / 2 : 1 - sv / 2));
+    const to = fitted(bounds(toward ? here : gA));
+    cam = { k: lerp(cam0.k, to.k, e), x: lerp(cam0.x, to.x, e), y: lerp(cam0.y, to.y, e) };
+    apply();
+  }
   redrawn(o.join(""));
-  const b0 = bounds(gA);
-  const b1 = gB ? bounds(gB) : b0;
-  world = { x0: lerp(b0.x0, b1.x0, t1), x1: lerp(b0.x1, b1.x1, t1), y0: lerp(b0.y0, b1.y0, t1), y1: lerp(b0.y1, b1.y1, t1) };
-  if (anim) fitAll();
 }
 
 // What the keyboard is on: the state, the node or the closing mark, by
@@ -1732,10 +1832,10 @@ let held = null;
 let redrawing = false;
 function heldAt(el) {
   const at = (name) => el.closest(`[data-${name}]`)?.dataset[name];
-  const [contracts, fold, state, shut, node] = [at("contracts"), at("fold"), at("state"), at("shut"), at("id") ?? at("region")];
+  const [contracts, fold, opened, state, shut, node] = [at("contracts"), at("fold"), at("open"), at("state"), at("shut"), at("id") ?? at("region")];
   const line = lineAt(el);
   const found = foundAt(el);
-  return found ? { found } : contracts ? { contracts } : fold ? { fold } : state ? { state } : shut ? { shut, node: shut } : node ? { node } : line ? { line } : null;
+  return found ? { found } : contracts ? { contracts } : fold ? { fold } : opened ? { open: opened, node } : state ? { state } : shut ? { shut, node: shut } : node ? { node } : line ? { line } : null;
 }
 // The line a part of the drawing is of: the line itself, or what is
 // written of it.
@@ -1743,24 +1843,24 @@ function lineAt(el) {
   const one = el.closest("[data-from][data-to]");
   return one ? { from: one.dataset.from, to: one.dataset.to } : null;
 }
-// What was found that a part of the drawing is of: the box its badge is
-// on, or its dashed line is from, the class of it, and the box the line
-// goes to.
+// What was found that a part of the drawing is of: the box its disc is in,
+// or its dashed line is from, and the box the line goes to.
 function foundAt(el) {
   const one = el.closest("[data-found]");
-  return one ? { id: one.dataset.found, of: one.dataset.class, to: one.dataset.lack ?? null } : null;
+  return one ? { id: one.dataset.found, to: one.dataset.lack ?? null } : null;
 }
-function drawnOf({ contracts, fold, state, shut, node, line, found }) {
+function drawnOf({ contracts, fold, open: opened, state, shut, node, line, found }) {
   const find = (selector, id) => id && W.querySelector(selector.replace("*", CSS.escape(id)));
-  if (found) return [...W.querySelectorAll(`[data-found="${CSS.escape(found.id)}"][data-class="${found.of}"]`)].find((one) => (one.dataset.lack ?? null) === found.to);
+  if (found) return [...W.querySelectorAll(`[data-found="${CSS.escape(found.id)}"]`)].find((one) => (one.dataset.lack ?? null) === found.to);
   if (contracts) return find('[data-contracts="*"]', contracts);
   if (fold) return find('[data-fold="*"]', fold);
   if (line) return W.querySelector(`.wirehit[data-from="${CSS.escape(line.from)}"][data-to="${CSS.escape(line.to)}"]`);
-  return find('[data-state="*"]', state) ?? find('[data-shut="*"]', shut) ?? find('.obj[data-id="*"]', node) ?? find('[data-region="*"] > .ground', node);
+  return find('[data-state="*"]', state) ?? find('[data-open="*"]', opened) ?? find('[data-shut="*"]', shut) ?? find('.obj[data-id="*"]', node) ?? find('[data-region="*"] > .ground', node);
 }
 function redrawn(html) {
   redrawing = true;
   W.innerHTML = html;
+  setShuts();
   if (held) drawnOf(held)?.focus({ preventScroll: true });
   redrawing = false;
 }
@@ -1771,8 +1871,8 @@ export function render() {
   for (const hook of hooks) hook();
 }
 
-// What is asked while a level opens or closes, as a link followed then:
-// it is done once the drawing stands still.
+// What is asked while a level opens or closes, as a link followed or a card
+// pressed then: it is done once the drawing stands still, in its turn.
 const waiting = [];
 /// Does `action` now, or once the level opening or closing is open or
 /// closed.
@@ -1791,6 +1891,8 @@ const safely = (action) => {
   }
 };
 
+// How long a level takes to open or to close, in seconds.
+const OPENS = 0.4;
 function play(from, to, done) {
   // However it ends, it ends: the drawing stands still, and what waited
   // for it is done.
@@ -1801,22 +1903,28 @@ function play(from, to, done) {
     if (!anim) {
       pair = null;
       safely(render);
-      if (view.pull) safely(fitAll);
+      if (view.pull || unseen) safely(fitAll);
       while (!anim && waiting.length) safely(waiting.shift());
     }
   };
   // A page out of sight gets no frames to animate in: it goes there.
-  if (document.hidden) {
+  const unseen = document.hidden;
+  if (unseen) {
     end();
     return;
   }
   anim = true;
   s = from;
+  toward = to > from;
+  cam0 = { ...cam };
+  byHand = false;
+  refit = fitAll;
   let last = performance.now();
   const step = (now) => {
     const dt = Math.min(0.05, (now - last) / 1000);
     last = now;
-    s = to > s ? Math.min(to, s + dt / 0.55) : Math.max(to, s - dt / 0.55);
+    const by = (2 * dt) / OPENS;
+    s = toward ? Math.min(to, s + by) : Math.max(to, s - by);
     if (!going() || !safely(render)) s = to;
     if (s !== to) requestAnimationFrame(step);
     else end();
@@ -1824,13 +1932,14 @@ function play(from, to, done) {
   requestAnimationFrame(step);
 }
 
-/// Opens the box `id`, inside the level shown.
+/// Opens the box `id`: one inside the level shown, or beside a box open
+/// around it, which closes.
 export function open(id) {
   if (anim || !canOpen(id)) return;
   view.sel = null;
   pair = [view.stack.at(-1), id];
   play(0, 2, () => {
-    if (canOpen(id)) view.stack.push(id);
+    if (canOpen(id)) view.stack = ["root", ...chain(id)];
   });
 }
 
@@ -1847,16 +1956,11 @@ export function up(n) {
 }
 
 /// Closes the box `id`, the one open or one open around it, as `up` goes
-/// there: to the level that draws it closed, with it chosen.
+/// there: to the level that draws it closed, with nothing chosen, so that
+/// what is told of a box does not come over what is read there.
 export function close(id) {
   const n = view.stack.indexOf(id);
-  if (anim || n < 1) return;
-  up(n - 1);
-  whenStill(() => {
-    if (view.stack.length !== n || view.sel || !nodes[id]) return;
-    view.sel = id;
-    render();
-  });
+  if (n > 0) up(n - 1);
 }
 
 /// Whether the card or the container `id` is in the level shown, out of
@@ -1887,9 +1991,13 @@ export function goTo(f, chosen = null, named = []) {
   for (const hook of hooks) hook();
 }
 
+let scale = null;
 function apply() {
   W.setAttribute("transform", `translate(${cam.x},${cam.y}) scale(${cam.k})`);
+  if (scale === cam.k) return;
+  scale = cam.k;
   W.style.setProperty("--shut", Math.max(1, 1 / cam.k));
+  setShuts();
 }
 // Shows the drawing as `next` says: at once, or, while the cards go to a
 // function's area or back, as they come to rest.
@@ -1904,18 +2012,23 @@ function aim(next) {
 // fits it again: what they moved stays where they put it.
 let byHand = false;
 let refit = () => fitAll();
-// What shows `around` whole, or all of `over` of it at the top.
-function fitted(around, h = cv.clientHeight) {
-  const w = cv.clientWidth;
+// What shows `around` whole in what is in sight of the drawing.
+function fitted(around) {
+  const { w, h } = room();
   const k = Math.min(1.25, Math.min(w / (around.x1 - around.x0), h / (around.y1 - around.y0)) * 0.94);
   return { k, x: w / 2 - (k * (around.x0 + around.x1)) / 2, y: h / 2 - (k * (around.y0 + around.y1)) / 2 };
 }
 /// Fits what is drawn to the drawing's area.
 export function fitAll() {
-  if (!cv.clientWidth || !cv.clientHeight) return;
+  if (!shown || !cv.clientWidth || !cv.clientHeight) return;
   byHand = false;
   refit = fitAll;
-  aim(fitted(world));
+  aim(fitted(bounds(shown)));
+}
+/// Fits what is drawn again, for a list that came over it by itself, unless
+/// the human moved it.
+export function fitAgain() {
+  if (!byHand && !anim) refit();
 }
 /// Fits the node `id`, and what its lines reach, to what is in sight of
 /// the drawing.
@@ -1945,6 +2058,45 @@ export function fitAbove(id) {
     return aim({ k: kk, x: w / 2 - kk * (r.x + r.w / 2), y: h / 2 - kk * (r.y + r.h / 2) });
   }
   aim({ k, x: w / 2 - (k * (x0 + x1)) / 2, y: h / 2 - (k * (y0 + y1)) / 2 });
+}
+// How far what is brought in sight stays from the edges of what is in sight,
+// and how long it takes to come, in milliseconds.
+const NEAR = 24;
+const COMES = 180;
+/// Moves the drawing as little as brings the card or the container `id` in
+/// sight, as large as it is: not at all where it is in sight already.
+export function inSight(id) {
+  const level = view.stack.at(-1);
+  if (reveal(level, id)) draw();
+  const q = rectIn(arrangement(geo(level)), id);
+  if (!q || !cv.clientWidth) return;
+  const { w, h } = room();
+  const by = (from, to, most) => (from < NEAR || to - from > most - 2 * NEAR ? NEAR - from : Math.min(0, most - NEAR - to));
+  const at = shift?.cam1 ?? cam;
+  const dx = by(at.x + at.k * q.x, at.x + at.k * (q.x + q.w), w);
+  const dy = by(at.y + at.k * q.y, at.y + at.k * (q.y + q.h), h);
+  if (!dx && !dy) return;
+  byHand = true;
+  const to = { ...at, x: at.x + dx, y: at.y + dy };
+  if (shift || document.hidden) aim(to);
+  else slide(to);
+}
+// Has what the drawing shows go to `to`, unless it is moved meanwhile.
+function slide(to) {
+  const from = { ...cam };
+  const mine = { ...cam };
+  let at = from;
+  cam = mine;
+  const began = performance.now();
+  const step = (now) => {
+    if (cam !== mine || ["k", "x", "y"].some((n) => cam[n] !== at[n])) return;
+    const e = ease(clamp((now - began) / COMES));
+    at = { k: to.k, x: lerp(from.x, to.x, e), y: lerp(from.y, to.y, e) };
+    Object.assign(cam, at);
+    apply();
+    if (e < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
 }
 function zoomAt(f, px, py) {
   const k = Math.max(0.3, Math.min(3, cam.k * f));
@@ -1978,16 +2130,16 @@ function press(state, on) {
   render();
 }
 let tellFound = () => {};
-/// Has `hook` told the class of what was found, once a badge of it, or a
-/// dashed line, was pressed and the box it is of chosen.
+/// Has `hook` run once a disc of what was found, or a dashed line, was
+/// pressed and the box it is of chosen.
 export const whenFound = (hook) => (tellFound = hook);
-// Chooses the box a badge pressed is on, or a dashed line is from, and
-// has what was found there told.
-function pressFound({ id, of }) {
+// Chooses the box a disc pressed is in, or a dashed line is from, chosen
+// already or not, and has what was found there told.
+function pressFound({ id }) {
   view.at = null;
   view.sel = id;
   render();
-  tellFound(of);
+  tellFound();
 }
 // Chooses the line pressed, or lets go of it as it was.
 function pressLine(line) {
@@ -1996,33 +2148,76 @@ function pressLine(line) {
   view.at = on ? null : { kind: "line", ...line };
   render();
 }
-// A press chooses a box, which lights its lines; its corner's mark, or a
-// second press, opens it, and the mark on the corner of a box's edge
-// closes it. A folder or a file opens and shuts where it stands by a
-// second press, or by its badge. A drag moves the drawing; two fingers,
-// as on a phone, move it and pinch it larger or smaller, and choose
-// nothing.
+// A press chooses a box, which lights its lines; the marks in a card open
+// it, or what it holds where it stands, and that of a box opened closes it.
+// A second press opens the card it is on, or shuts it, and on the ground
+// goes up a level. A drag moves the drawing; two fingers, as on a phone,
+// move it and pinch it larger or smaller, and choose nothing. No press moves
+// the drawing: only once no second one may come is a card chosen brought in
+// sight, from under what tells of it.
 let drag = null;
-// The last press, where it was, the card it was `on`, and the box, or the
-// container, whose ground it was on, `region`: what is pressed is drawn anew,
-// and moves as the detail beside the map comes, so that the browser tells of
-// no double click of it.
-let pressed = null;
-const TWICE = { within: 500, near: 6 };
-// Whether the press `e` is the second in a row where the last was, which
-// opens the card or the container that one chose, or shuts it, and on the
-// ground goes up a level.
-function twice(e) {
-  const was = pressed;
-  pressed = null;
-  if (!was || e.timeStamp - was.at > TWICE.within || Math.hypot(e.clientX - was.x, e.clientY - was.y) > TWICE.near) return false;
-  const id = was.on ?? was.region;
-  if (id && isHolder(kindOf(id))) fold(id);
-  else if (was.on && canOpen(was.on)) open(was.on);
-  else if (!was.on && view.stack.length > 1) up(view.stack.length - 2);
+const count = counting();
+// What was chosen as the last press came.
+let before = null;
+// Whether the card, the container or the box opened `id` is drawn.
+const isHere = (id) => Boolean(shown && (rectIn(shown, id) || id in shown.frames));
+// Does what a mark or a line pressed says, if `on` is on one.
+function act(on) {
+  if (on.found) isHere(on.found.id) && pressFound(on.found);
+  else if (on.contracts) listContracts(on.contracts);
+  else if (on.fold) fold(on.fold);
+  else if (on.open) isHere(on.open) && open(on.open);
+  else if (on.shut) {
+    // The mark goes with the box: what is reached by the keyboard from there
+    // is its card.
+    held = { node: on.shut };
+    close(on.shut);
+  }
+  else if (on.line) pressLine(on.line);
   else return false;
   return true;
 }
+// Does what the press `e` says, by what is drawn now: a press made while a
+// level opened or closed may be on what is gone since.
+function carryOut(e) {
+  const { turn, was } = count(e);
+  if (turn === "spent") return;
+  if (turn === "second") again(was);
+  else if (!act(e) && (!(e.on ?? e.region) || isHere(e.on ?? e.region))) {
+    before = view.sel;
+    // The ground of a box opened chooses that box.
+    press(e.state, e.on ?? e.region);
+  }
+  settle(e);
+}
+// The second press where the press `was` was: what that one did but choose.
+function again({ on, region }) {
+  const id = on ?? region;
+  if (id && isHolder(kindOf(id))) fold(id);
+  else if (on && canOpen(on)) isHere(on) && open(on);
+  else if (!on && view.stack.length > 1) up(view.stack.length - 2);
+  else if (on && before === on) {
+    view.sel = on;
+    render();
+  }
+}
+const chosenInSight = () => whenStill(() => view.sel && view.sel !== shown.id && shown.r[view.sel] && inSight(view.sel));
+let settling = 0;
+// Brings the card chosen in sight once the press `e` is none of two. The
+// column that tells of it, or the drawer, waits as long where it would come
+// under the pointer, for the second press to be on the drawing.
+function settle(e) {
+  clearTimeout(settling);
+  const all = cv.getBoundingClientRect();
+  const { w, h } = room();
+  main.classList.toggle("waits", e.x > all.left + w || e.y > all.top + h);
+  settling = setTimeout(() => {
+    main.classList.remove("waits");
+    chosenInSight();
+  }, TWICE.within);
+}
+// Made wider, the column may come over it.
+for (const end of ["pointerup", "keyup"]) document.getElementById("wide").addEventListener(end, chosenInSight);
 const fingers = new Map();
 let pinch = null;
 // Where two fingers are: how far apart, and the point between them.
@@ -2090,26 +2285,18 @@ addEventListener("pointercancel", (e) => {
 });
 addEventListener("pointerup", (e) => {
   lift(e);
-  if (drag && drag.moved <= 4 && !anim) {
-    if (drag.found) pressFound(drag.found);
-    else if (drag.contracts) listContracts(drag.contracts);
-    else if (drag.fold) fold(drag.fold);
-    else if (drag.open) open(drag.open);
-    else if (drag.shut) close(drag.shut);
-    else if (drag.line) pressLine(drag.line);
-    else if (!twice(e)) {
-      // The ground of a box opened chooses that box.
-      press(drag.state, drag.on ?? drag.region);
-      pressed = drag.state ? null : { at: e.timeStamp, x: e.clientX, y: e.clientY, on: drag.on, region: drag.region };
-    }
+  if (drag && drag.moved <= 4) {
+    const counts = drag.open || drag.shut ? "once" : drag.fold || drag.found || drag.contracts || drag.line || drag.state ? "each" : "twice";
+    const pressed = { ...drag, x: e.clientX, y: e.clientY, at: e.timeStamp, counts };
+    whenStill(() => carryOut(pressed));
   }
   drag = null;
   cv.classList.remove("drag");
 });
-let release = () => false;
-/// Has `hook` asked first as Escape is pressed: whether it let go of
-/// something of its own.
-export const onEscape = (hook) => (release = hook);
+const releases = [];
+/// Has `hook` asked as Escape is pressed, before those asked so far: whether
+/// it let go of something of its own.
+export const onEscape = (hook) => releases.unshift(hook);
 let pointAt = () => {};
 /// Has `hook` told the target the pointer is on, or none, as that changes.
 export const whenPointed = (hook) => (pointAt = hook);
@@ -2157,25 +2344,27 @@ cv.addEventListener("focusout", (e) => {
   pointAt(null);
 });
 cv.addEventListener("keydown", (e) => {
-  if (!held || anim || (e.key !== "Enter" && e.key !== " ")) return;
+  if (!held || (e.key !== "Enter" && e.key !== " ")) return;
   e.preventDefault();
-  if (held.found) pressFound(held.found);
-  else if (held.contracts) listContracts(held.contracts);
-  else if (held.fold) fold(held.fold);
-  else if (held.shut) close(held.shut);
-  else if (e.target.matches(".obj") && held.node === view.sel && canOpen(held.node)) open(held.node);
-  else if (held.node === view.sel && isHolder(kindOf(held.node))) fold(held.node);
-  else if (held.line) pressLine(held.line);
-  else press(held.state, held.node);
+  if (e.repeat) return;
+  const [on, card] = [held, e.target.matches(".obj")];
+  whenStill(() => {
+    if (!act(on) && (!on.node || isHere(on.node))) {
+      if (card && on.node === view.sel && canOpen(on.node)) open(on.node);
+      else if (on.node && on.node === view.sel && isHolder(kindOf(on.node))) fold(on.node);
+      else press(on.state, on.node);
+    }
+    chosenInSight();
+  });
 });
 // Moves the drawing so that `el` is in sight.
 function bring(el) {
   // The browser may have scrolled to it what does not scroll.
   cv.scrollTo(0, 0);
-  const [r, all] = [el.getBoundingClientRect(), cv.getBoundingClientRect()];
+  const [r, all, { w, h }] = [el.getBoundingClientRect(), cv.getBoundingClientRect(), room()];
   const by = (from, to, least, most) => (from < least && to < most ? least - from : to > most && from > least ? most - to : 0);
-  const dx = by(r.left, r.right, all.left + 12, all.right - 12);
-  const dy = by(r.top, r.bottom, all.top + 12, all.bottom - 12);
+  const dx = by(r.left, r.right, all.left + 12, all.left + w - 12);
+  const dy = by(r.top, r.bottom, all.top + 12, all.top + h - 12);
   if (!dx && !dy) return;
   cam.x += dx;
   cam.y += dy;
@@ -2183,20 +2372,24 @@ function bring(el) {
   apply();
 }
 addEventListener("keydown", (e) => {
-  if (e.key !== "Escape" || release(e)) return;
-  if (view.sel || view.at) {
-    view.sel = view.at = null;
-    render();
-  } else if (view.stack.length > 1) up(view.stack.length - 2);
+  if (e.key !== "Escape") return;
+  whenStill(() => {
+    if (releases.some((hook) => hook(e))) return;
+    if (view.sel || view.at) {
+      view.sel = view.at = null;
+      render();
+    } else if (view.stack.length > 1) up(view.stack.length - 2);
+  });
 });
 document.addEventListener("click", (e) => {
   const u = e.target.closest("[data-up]");
-  if (u) up(Number(u.dataset.up));
+  if (u) whenStill(() => up(Number(u.dataset.up)));
   const z = e.target.closest("[data-z]");
   if (z) {
     const f = Number(z.dataset.z);
+    const { w, h } = room();
     if (!f) fitAll();
-    else zoomAt(f > 0 ? 1.25 : 0.8, cv.clientWidth / 2, cv.clientHeight / 2);
+    else zoomAt(f > 0 ? 1.25 : 0.8, w / 2, h / 2);
   }
 });
 // As the drawing's area changes, what is drawn is fitted to it again, or,

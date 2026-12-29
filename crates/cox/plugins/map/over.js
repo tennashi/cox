@@ -25,7 +25,8 @@ import { change, forget as forgetChosen, now, onChange } from "./contract/state.
 import * as verify from "./contract/verify.js";
 import { keepFocus } from "./dom.js";
 import * as drawer from "./drawer.js";
-import * as drift from "./drift.js";
+import * as findings from "./findings.js";
+import * as legend from "./legend.js";
 import * as quint from "./contract/quint.js";
 import * as plain from "./plain/contract.js";
 import * as folds from "./plain/folds.js";
@@ -158,12 +159,15 @@ function toTarget(target, choosing = true) {
     if (choosing && target.kind === "node" && map.chooseDriver(id)) return;
     // What is out of sight in the level shown is gone to, as it opens.
     const near = choosing && target.kind === "node" && canvas.hidden(id);
-    if (!near && !canvas.seated(target)) canvas.goTo(id ? canvas.parentOf(id) : "root");
+    const here = !near && canvas.seated(target);
+    if (!near && !here) canvas.goTo(id ? canvas.parentOf(id) : "root");
     if (!choosing) return;
     canvas.view.sel = target.kind === "node" ? id : null;
     canvas.view.at = target.kind === "node" ? null : target;
     canvas.render();
-    if (near || canvas.holderAt(id)) canvas.fitAbove(id);
+    if (target.kind !== "node") return;
+    if (here && !canvas.holderAt(id)) canvas.inSight(id);
+    else canvas.fitAbove(id);
   });
 }
 function toSetting(key) {
@@ -312,12 +316,12 @@ function placed() {
   }
   canvas.pull(targets.length ? { own: seats.heart(x), name: x.pattern?.subject.id ?? x.title, targets, stays, counts } : null);
 }
-// Whether the drift or the states are listed, which have the column to
+// Whether the findings or the states are listed, which have the column to
 // themselves.
-const elsewhere = () => drift.isOpen() || states.isOpen();
+const elsewhere = () => findings.isOpen() || states.isOpen();
 function unlisted() {
   if (!elsewhere()) return false;
-  drift.hide();
+  findings.hide();
   states.hide();
   return true;
 }
@@ -332,7 +336,7 @@ const contracts = () => listed?.contracts ?? [];
 const whose = (asked, closed) =>
   listOf({ picked: asked, place, open: Boolean(x), driver, shut: closed, narrow: narrow(), count: (who) => contractsOf(contracts(), who, reach).length });
 // Whose list the column has: none while it tells of what is chosen, or
-// has the drift or the states.
+// has the findings or the states.
 const listing = () => (!elsewhere() && !chosen() ? whose(picked, shut) : null);
 // Whether the list of `who` is one to take away: with no map the list
 // stands in place of it, and beside what is not read on the map it says
@@ -373,6 +377,7 @@ function side() {
   const read = all.filter(Boolean);
   const coded = target?.kind === "node" && ofCode(canvas.node(target.id).kind);
   const who = listing();
+  const comes = who && !at("ls").classList.contains("on");
   at("ls").classList.toggle("on", Boolean(who));
   if (who && listed) fill(at("ls"), listFor(who));
   // A part of the model is told as the model has it, and with nothing
@@ -395,6 +400,7 @@ function side() {
     });
   else if (x && !target && !narrow()) body = rested.draw(x);
   pane.classList.toggle("on", Boolean(body));
+  if (comes) canvas.fitAgain();
   const key = part ? `part|${x.name}|${part.id}` : target ? seats.keyOf(target) : "";
   const top = pane.dataset.key === key ? drawer.at.scrollTop : 0;
   const anew = pane.dataset.key !== key;
@@ -687,9 +693,10 @@ onTurn(() => {
   if (x) drawDoc();
   side();
 });
-// Takes a list away; lets go of a pair or a setting, with what of the map
-// it chose; and then closes what is open.
+// Closes the legend; takes a list away; lets go of a pair or a setting,
+// with what of the map it chose; and then closes what is open.
 canvas.onEscape((event) => {
+  if (legend.shut()) return true;
   if (unlisted()) {
     canvas.render();
     return true;

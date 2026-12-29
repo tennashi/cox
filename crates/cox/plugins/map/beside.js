@@ -3,8 +3,7 @@
 // the people in a column of their own, left of the systems', each in the
 // row the map says: that of the system the person uses, so that the line
 // between them is level and crosses no card. A map that tells them as
-// one, or has only people or only systems there, has one column. A line
-// leaves a card of a column at the side that faces its other end.
+// one, or has only people or only systems there, has one column.
 
 /// How far the people's column stands from the systems'.
 export const APART = 110;
@@ -33,22 +32,6 @@ export function leftOfTop(left, kindOf, rows, { x, w, h, gap }) {
   return new Map(left.map((id) => [id, [out.has(id) ? x - APART - w : x, -tall / 2 + row(id) * (h + gap)]]));
 }
 
-/// The line `wire`, from a node to a node, with the sides it leaves and
-/// meets them at where a node stands in a column beside the project, as
-/// its sixth: the side that faces the other end, however far up or down
-/// that is, so that the line crosses no card of its column. `column`
-/// says which column a node stands in, from the left, the project's own
-/// parts in none. An end in no column, or in the other's, is left to
-/// where the other end is. They hold while the cards stand in their
-/// columns: the sides the line itself says, its fourth, come first.
-export function faced(wire, column) {
-  const [a, b] = [column(wire[0]), column(wire[1])];
-  const side = (me, other) => (me === undefined || me === other ? undefined : (other ?? 0) > me ? "r" : "l");
-  const sides = [side(a, b), side(b, a)];
-  return sides.some(Boolean) ? [wire[0], wire[1], wire[2], wire[3], wire[4], sides] : wire;
-}
-
-/// What differs in the card of a person, `h` tall, from a system's: how
-/// round its corners and its icon's ground are, and how far from its
-/// ends what sits on its upper edge stays, for the edge to be under it.
-export const shape = (kind, h) => (kind === "person" ? { round: h / 2, face: 18, inset: h / 2 } : { round: 10, face: 8, inset: 0 });
+/// How round the corners of a card `h` tall are: a person's is round at its
+/// ends, told by that from a system's.
+export const roundOf = (kind, h) => (kind === "person" ? h / 2 : 10);

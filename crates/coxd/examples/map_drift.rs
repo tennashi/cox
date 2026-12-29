@@ -1,6 +1,6 @@
 //! Tells the drift of the map of a checkout, and the grain of its code,
-//! from a shell, as the Map tab's Drift and Grain list them, with the
-//! indexes given:
+//! from a shell, as the Map tab's Findings list them, with the indexes
+//! given:
 //!
 //! ```sh
 //! map_drift beside <checkout> <index>...

@@ -58,15 +58,12 @@ import {
   holderAt,
   holderOn,
   holdersIn,
-  draw,
   stillOpen,
   node,
-  nodeIds,
   onDriver,
   placed,
   placesDrawn,
   render,
-  runsIn,
   setMap,
   view,
   whenElsewhere,
@@ -76,10 +73,11 @@ import * as code from "./code.js";
 import { esc } from "./dom.js";
 import * as drawer from "./drawer.js";
 import { chosenFunction, jump, ownerOf, setCards } from "./detail.js";
-import { hide as hideDrift, setDrift, show as showDrift } from "./drift.js";
+import * as findings from "./findings.js";
+import { setPlaces } from "./legend.js";
 import { cardsIn } from "./lines.js";
 import * as over from "./over.js";
-import { keepsDrawn, sliceAt, sliceSays, startsSlice } from "./pick.js";
+import { keepsDrawn, sliceAt, startsSlice } from "./pick.js";
 import { parsed as parsedOver } from "./place.js";
 import { sitting } from "./sits.js";
 import "./split.js";
@@ -101,7 +99,6 @@ const note = document.getElementById("note");
 const empty = document.getElementById("empty");
 const crumb = document.getElementById("crumb");
 const driverBar = document.getElementById("drv");
-const placeBar = document.getElementById("plc");
 
 let told = null;
 let lastText = null;
@@ -180,18 +177,23 @@ function chooseDriver(id) {
 }
 // Asked to go to a driver outside that driver's slice: the slice is
 // drawn. Asked to go to what is not drawn, or is not drawn under the
-// holder `by` it is asked under: the first slice that shows it so is, or
-// else all of the map.
+// holder `by` it is asked under: what shows it so is.
 function reveal(id, by = null) {
-  if (startsSlice(id, drawnFor())) return drawFor(id);
-  if (!slices().length || placed(id, by)) return;
-  const found = slices().find((slice) => shows(slice, id, by));
-  drawFor(found ? found.driver : EVERYTHING);
+  if (startsSlice(id, drawnFor())) drawFor(id);
+  else drawWith([id], by);
 }
 whenElsewhere(reveal);
+// Has the first slice that shows all of the boxes `ids` drawn, or else all
+// of the map, where what is drawn does not show them: whether it was so.
+function drawWith(ids, by = null) {
+  if (!slices().length || ids.every((id) => placed(id, by))) return false;
+  const found = slices().find((slice) => ids.every((id) => shows(slice, id, by)));
+  drawFor(found ? found.driver : EVERYTHING);
+  return true;
+}
+findings.join(drawWith);
 
-// The bar of the drivers: each, and all of the map; and how much of the
-// map the one chosen sets working.
+// The bar of the drivers: each, and all of the map.
 function drivers() {
   const all = slices();
   // A contract is on boxes of any driver's: all of the map stays under it.
@@ -199,61 +201,32 @@ function drivers() {
   if (!all.length) return;
   const tab = (id, name, title) =>
     `<button class="tab${id === driver ? " on" : ""}" data-driver="${esc(id)}" title="${esc(title)}">${esc(name)}</button>`;
-  const slice = all.find((one) => one.driver === driver);
-  const says = slice
-    ? sliceSays(slice, told.map)
-    : driver === EVERYTHING
-      ? "All of the map, whoever starts it"
-      : "Choose who starts it, to see what they set working";
   driverBar.innerHTML =
     `<span class="says">Started by</span>` +
     all.map((one) => tab(one.driver, node(one.driver).name, `What ${node(one.driver).name} sets working`)).join("") +
     tab(EVERYTHING, "Everything", "All of the map, whoever starts it") +
-    `<span class="count">${esc(says)}</span>`;
+    (driver ? "" : `<span class="says">Choose who starts it, to see what they set working</span>`);
 }
 driverBar.addEventListener("click", (e) => {
   const id = e.target.closest("[data-driver]")?.dataset.driver;
   if (id) choose(id === driver ? null : id);
 });
-// The drift is of all of the map, and so are the states: their lists
-// open on all of it, each in place of the other and of the contracts'.
+// The findings and the states are listed each in place of the other and
+// of the contracts. The states are of all of the map, and their list
+// opens on all of it; a finding has what shows it drawn as it is gone to.
 document.addEventListener(
   "click",
   (e) => {
-    const list = e.target.closest(".drift-button,#stb");
+    const list = e.target.closest("#findings-button,#stb");
     if (!list) return;
-    if (list.id !== "stb") hideStates();
-    else hideDrift();
     over.unlist();
-    whole();
+    if (list.id === "stb") {
+      findings.hide();
+      whole();
+    } else hideStates();
   },
   true,
 );
-
-// The bar of the places, under the drivers': each place the map's boxes
-// run in, with its colour, and what the ring on a line says. A place
-// pointed at, or pressed, lights the boxes that run in it.
-function placesBar() {
-  const all = told?.map ? placesDrawn() : [];
-  placeBar.hidden = !all.length;
-  if (!all.length) return;
-  const html =
-    `<span class="says">Runs in</span>` +
-    all.map((place) => `<button class="place" data-place="${esc(place.id)}"><i class="dot p${place.colour}"></i>${esc(place.name)}</button>`).join("") +
-    `<span class="says"><i class="ring"></i>a line from one place to another</span>`;
-  if (placeBar.innerHTML !== html) placeBar.innerHTML = html;
-}
-function lightPlace(e) {
-  const id = e.target.closest("[data-place]")?.dataset.place;
-  view.mark = new Set(id ? nodeIds().filter((node) => runsIn(node, id)) : []);
-  draw();
-}
-placeBar.addEventListener("pointerover", lightPlace);
-placeBar.addEventListener("click", lightPlace);
-placeBar.addEventListener("pointerleave", () => {
-  view.mark = new Set();
-  draw();
-});
 
 // A part of the hash, decoded; as it is, when it is no encoding.
 const decoded = (part) => {
@@ -427,8 +400,7 @@ function goWhereNow(at) {
   else {
     const way = chain(id, [...view.stack, ...at]);
     goTo(way.length > 1 ? way.at(-2) : "root", id, at);
-    // A card is brought into sight as its detail comes (see detail.js).
-    if (holderAt(id)) fitAbove(id);
+    fitAbove(id);
   }
   if (fn) jump(fn);
 }
@@ -551,7 +523,7 @@ function bars() {
   note.innerHTML = lines;
   note.hidden = !lines;
   drivers();
-  placesBar();
+  setPlaces(told.map ? placesDrawn() : []);
 }
 
 /// Shows what coxd told of the map.
@@ -566,9 +538,7 @@ function shown(json) {
     empty.innerHTML = why();
     note.hidden = true;
     driverBar.hidden = true;
-    placeBar.hidden = true;
-    for (const button of document.querySelectorAll(".drift-button")) button.hidden = true;
-    document.getElementById("stb").hidden = true;
+    for (const button of ["findings-button", "stb"]) document.getElementById(button).hidden = true;
     drawn = null;
     bars();
     bar();
@@ -581,7 +551,7 @@ function shown(json) {
   // What the lines of a function are read again as it changes.
   code.freshen(JSON.stringify([told.name, tag, told.changed, (told.indexes ?? []).map((index) => index.drawn ?? index.commit)]));
   setCards(map, tag, detail, told.root, onStage);
-  setDrift(map, relative(told.file), told.root, onStage);
+  findings.setFindings(map, relative(told.file), told.root, onStage);
   setStates(map, relative(told.file), told.root, onStage);
   bars();
   over.onMap({ json: map, there: true, none: false });
@@ -635,7 +605,7 @@ function go() {
     load();
   } else if (told?.map) {
     if (!same) {
-      showDrift(null);
+      findings.hide();
       showStates(false);
     }
     goWhere(at);
@@ -655,7 +625,7 @@ over.onTitle(() => {
   drivers();
 });
 drawer.onShut(() => {
-  hideDrift();
+  findings.hide();
   hideStates();
   over.unlist();
   view.sel = null;

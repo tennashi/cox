@@ -68,16 +68,19 @@
     <link rel="modulepreload" href="./contract/walk.js" />
     <link rel="modulepreload" href="./contract/words.js" />
     <link rel="modulepreload" href="./detail.js" />
+    <link rel="modulepreload" href="./detour.js" />
     <link rel="modulepreload" href="./dom.js" />
     <link rel="modulepreload" href="./drawer.js" />
-    <link rel="modulepreload" href="./drift.js" />
     <link rel="modulepreload" href="./edge.js" />
+    <link rel="modulepreload" href="./findings.js" />
     <link rel="modulepreload" href="./flow.js" />
     <link rel="modulepreload" href="./folders.js" />
     <link rel="modulepreload" href="./found.js" />
     <link rel="modulepreload" href="./gutters.js" />
     <link rel="modulepreload" href="./icons.js" />
+    <link rel="modulepreload" href="./legend.js" />
     <link rel="modulepreload" href="./lines.js" />
+    <link rel="modulepreload" href="./marks.js" />
     <link rel="modulepreload" href="./over.js" />
     <link rel="modulepreload" href="./place.js" />
     <link rel="modulepreload" href="./plain/backing.js" />
@@ -93,6 +96,7 @@
     <link rel="modulepreload" href="./plain/step.js" />
     <link rel="modulepreload" href="./plain/timeline.js" />
     <link rel="modulepreload" href="./plain/trace.js" />
+    <link rel="modulepreload" href="./presses.js" />
     <link rel="modulepreload" href="./sits.js" />
     <link rel="modulepreload" href="./split.js" />
     <link rel="modulepreload" href="./states.js" />
@@ -105,12 +109,14 @@
       <span class="crumb" id="crumb"></span>
       <span class="grow"></span>
       <span class="stale" id="stale" hidden>Cox does not answer</span>
-      <button id="stb" class="states-button" hidden></button>
-      <button id="grain-button" class="drift-button c-grain" hidden></button>
-      <button id="drift-button" class="drift-button c-drift" hidden></button>
+      <span id="places" class="places" hidden>
+        <button id="places-button" class="bar-button" aria-controls="legend" aria-expanded="false">Places</button>
+        <span id="legend" class="legend" role="group" aria-label="Places the boxes run in" hidden></span>
+      </span>
+      <button id="stb" class="bar-button" hidden></button>
+      <button id="findings-button" class="bar-button found" aria-controls="dr" aria-expanded="false" hidden></button>
     </header>
     <div id="drv" class="drivers" hidden></div>
-    <div id="plc" class="places" hidden></div>
     <div id="note" class="note" hidden></div>
     <main id="main" class="main">
       <div id="left" class="left">
@@ -131,10 +137,9 @@
             <svg id="s">
               <defs>
                 <marker id="h" viewBox="0 0 10 10" refX="8.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="var(--dim)" /></marker>
-                <marker id="hl" viewBox="0 0 10 10" refX="8.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="var(--accent)" /></marker>
+                <marker id="hl" viewBox="0 0 10 10" refX="8.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="var(--foreground)" /></marker>
                 <marker id="hd" viewBox="0 0 10 10" refX="8.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="var(--drift)" /></marker>
-                <marker id="hb" viewBox="0 0 10 10" refX="8.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="var(--unknown)" /></marker>
-                <marker id="hu" viewBox="0 0 10 10" refX="8.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="var(--k1)" /></marker>
+                <marker id="hw" viewBox="0 0 10 10" refX="8.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="var(--accent)" /></marker>
                 <marker id="ht" viewBox="0 0 10 10" refX="8.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto-start-reverse"><path d="M0 1L9 5L0 9z" fill="context-stroke" /></marker>
               </defs>
               <g id="w"></g>

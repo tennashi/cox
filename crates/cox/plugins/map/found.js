@@ -1,18 +1,12 @@
-// What was found of the map, in the words the page tells it in: the
-// drift, where the specification and the code disagree, and the grain of
-// the code, where they agree and the code itself mixes what is apart. Each
-// kind says what is wrong and what settles it, naming a box by its name;
-// a finding is told the same in the list, at the box it is on, and where
-// its badge or its line is pointed at.
+// What was found of the map, in the words the page tells it in: where the
+// specification and the code disagree, the map's `drift`, and where they
+// agree and the code itself mixes what is apart, its `grain`. To the
+// reader both are findings: each kind says what is wrong and which of the
+// two to change, naming a box by its name; a finding is told the same in
+// the list, at the box it is on, and where its chip or its line is
+// pointed at.
 
 import { h } from "./dom.js";
-
-/// The classes of what is found, in the order they are told, each with
-/// what it is called and what it is.
-export const CLASSES = [
-  { id: "drift", label: "Drift", says: "Where the specification (.ael/) and the code disagree. Fix the specification or the code." },
-  { id: "grain", label: "Grain", says: "The specification and the code agree here. The code itself mixes what is apart. This is no drift." },
-];
 
 // How many names a finding lists before it counts the rest.
 const NAMED = 8;
@@ -64,12 +58,13 @@ const HOW = {
 // The kinds, in the order the list shows them: what heads each, what it
 // tells of the finding `x` with `name` giving a box's name, the same in
 // `brief`, for a line among others, what it lists, counted in `unit`,
-// and what settles it.
+// and what settles it, in `.ael/` or in the code.
 const KINDS = {
   spec: {
     head: "Specification check (ael check)",
     tells: (x) => x.text,
     brief: (x) => x.text,
+    fix: () => "In .ael/, correct what the check names, or change the code to fit what .ael/ says.",
   },
   "unmapped-submodule": {
     head: "Modules in no box",
@@ -109,24 +104,27 @@ const KINDS = {
     head: "Module of several responsibilities",
     tells: (x, name) => `${name(x.nodes[0])} does ${x.responsibilities.length} things that hardly use one another: ${mixed(x.responsibilities, name)}. The map shows the code as it is: the module \`${x.module}\` mixes them.`,
     brief: (x, name) => `${name(x.nodes[0])} (${x.responsibilities.length} responsibilities)`,
-    fix: () => "In the code, split this module along them, then declare each as a component.",
+    fix: () => "In the code, split this module along them. Then declare each as a component in .ael/.",
   },
 };
 
-/// The kinds, in the order the list shows them.
-export const kinds = Object.keys(KINDS);
 /// What heads the findings of `kind`.
 export const headOf = (kind) => KINDS[kind]?.head ?? kind;
 
-/// What `map` found, each with its class.
-export const read = (map) => CLASSES.flatMap(({ id }) => (map[id] ?? []).map((x) => ({ ...x, class: id })));
+/// What `map` found, kind by kind as the list shows them, those of a kind
+/// the page does not know last.
+export function read(map) {
+  const all = [...(map.drift ?? []), ...(map.grain ?? [])];
+  const known = Object.keys(KINDS);
+  return [...known.flatMap((kind) => all.filter((x) => x.kind === kind)), ...all.filter((x) => !known.includes(x.kind))];
+}
 
 // `text` as what an element holds, with what it has between backticks
 // as code.
 const coded = (text) => text.split("`").map((piece, i) => (i % 2 ? h("code", piece) : piece));
 
 /// The finding `x` in a line of plain text, with `name` giving a box's
-/// name: what a badge or a line says where it is pointed at.
+/// name: what a chip or a line says where it is pointed at.
 export function line(x, name) {
   const kind = KINDS[x.kind];
   return kind ? `${kind.head}: ${kind.tells(x, name).replaceAll("`", "")}` : x.text;
@@ -137,6 +135,10 @@ export function brief(x, name) {
   const kind = KINDS[x.kind];
   return kind ? `${kind.head}: ${kind.brief(x, name)}` : x.text;
 }
+
+/// What settles the finding `x`, saying whether `.ael/` or the code is to
+/// change; nothing of a kind the page does not know.
+export const fix = (x, name) => KINDS[x.kind]?.fix(x, name) ?? null;
 
 // A file and a line, short, opening on the stage where `opens` gives
 // its address.
@@ -150,16 +152,19 @@ function place(at, opens) {
 /// The finding `x` as a row: what it is, what it tells and lists, what
 /// settles it, and its places in the code. `name` gives a box's name,
 /// `opens` the address a file opens at, if it opens, and `on` what
-/// stands for each box the finding is on that is to be named over it:
-/// those other than the box it is told at.
-export function row(x, { name, opens = null, on = [] }) {
+/// stands for the boxes the finding is on, beside its head: in the list
+/// all of them, and at a box the others. Where the row `goes` to its
+/// box as it is pressed, its head is what the keyboard presses.
+export function row(x, { name, opens = null, on = [], goes = false }) {
   const kind = KINDS[x.kind];
   const names = kind?.names?.(x) ?? [];
   const more = names.length - NAMED;
+  const settles = fix(x, name);
+  const head = headOf(x.kind);
   return h(
-    `div.fd.c-${x.class}`,
+    "div.fd",
     { "data-d": x.id },
-    h("p.fd-h", h("b", headOf(x.kind)), on),
+    h("p.fd-h", goes ? h("button", { "aria-label": brief(x, name) }, head) : h("b", head), on),
     h("p.fd-t", coded(kind ? kind.tells(x, name) : x.text)),
     names.length
       ? h(
@@ -168,7 +173,7 @@ export function row(x, { name, opens = null, on = [] }) {
           more > 0 ? h("span.dim", `and ${more} more`) : null,
         )
       : null,
-    kind?.fix ? h("p.fd-x", h("b", "Fix"), h("span", coded(kind.fix(x, name)))) : null,
+    settles ? h("p.fd-x", h("b", "Fix"), h("span", coded(settles))) : null,
     x.at?.length ? h("ul.fd-a", x.at.map((at) => place(at, opens))) : null,
     h("small.fd-i", x.id),
   );

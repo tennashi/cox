@@ -116,9 +116,8 @@ function nested(cards, inside) {
 /// state it touches, which `writes` say who writes, each from a card to
 /// one that keeps; under `name`. Those `added` had no place in it. Each
 /// is `inside` the boxes named, from the outermost, whose edges the area
-/// draws around what is in them, no narrower than `wide` says of a box,
-/// each with how `deep` it is in others; under a card are as many `rows`
-/// of what it keeps as said.
+/// draws around what is in them, no narrower than `wide` says of a box;
+/// under a card are as many `rows` of what it keeps as said.
 export function pulled(g, of) {
   const { own, name, ids, keeps, added, inside, rows, wide, writes = [] } = of;
   const mine = between(g, of);
@@ -197,12 +196,12 @@ export function pulled(g, of) {
   const labels = [];
   const boxes = [];
   // Has the parts of `within` stand from `x` on, the middle of their
-  // cards at `at`, `deep` boxes around them.
-  const set = (within, x, at, deep) => {
+  // cards at `at`.
+  const set = (within, x, at) => {
     for (const part of within.parts) {
       if (part.box) {
-        boxes.push({ id: part.box, deep, x, y: at - part.over, w: part.w, h: part.over + part.under });
-        set(part.within, x + (part.w - part.within.w) / 2, at, deep + 1);
+        boxes.push({ id: part.box, x, y: at - part.over, w: part.w, h: part.over + part.under });
+        set(part.within, x + (part.w - part.within.w) / 2, at);
       } else {
         let y = at - part.over + GAP.label;
         part.ids.forEach((id, n) => {

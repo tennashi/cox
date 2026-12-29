@@ -1,6 +1,6 @@
 //! The drift of a map, and the grain of its code, told apart from a
-//! shell, with no running Cox: what the Map tab's Drift and Grain list
-//! of a specification, a checkout and the indexes of its code.
+//! shell, with no running Cox: what the Map tab's Findings list of a
+//! specification, a checkout and the indexes of its code.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
