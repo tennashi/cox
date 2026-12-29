@@ -14,7 +14,6 @@ use super::{Named, Plan, Rules, free};
 use crate::map::ael::draft::facts::known::snake;
 use crate::map::ael::draft::facts::{Ecosystem, Facts, base, join, within};
 use crate::map::ael::draft::meaning;
-use crate::map::ael::structure::TYPES_MOST;
 
 /// A part of a box: one module of its source, or one package it owns.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -39,6 +38,12 @@ pub(crate) struct Size {
 
 /// The extensions of the languages in which a file is a module.
 const FILE_IS_MODULE: [&str; 8] = ["rs", "ts", "tsx", "js", "jsx", "mjs", "cjs", "py"];
+
+/// How many types a box declares, at most, for a draft to leave it whole.
+/// A draft has no index to tell by whether a box is of one
+/// responsibility: this is only where it starts, and what the indexes
+/// then show of the map settles it (see [`crate::map::ael::structure`]).
+pub(crate) const SPLIT_ABOVE: usize = 25;
 
 /// The files that are no module of their own, by their names without
 /// the extension: what a folder or a program is entered by, and the
@@ -214,8 +219,8 @@ impl<'f> Split<'_, 'f> {
     /// Splits the box `of`, which owns `files` by the claims `owns` and
     /// whose code is in `home`, into a part for each of its modules,
     /// and each part in turn: where it has two modules or more, and
-    /// either declares more types than a box shows at a glance or the
-    /// meaning says to split it.
+    /// either declares more than [`SPLIT_ABOVE`] types or the meaning
+    /// says to split it.
     fn split(&mut self, of: &Named, files: &[&'f str], owns: &[String], home: Option<&str>) {
         let facts = self.rules.facts;
         let meaning = self.rules.meaning;
@@ -228,7 +233,7 @@ impl<'f> Split<'_, 'f> {
         };
         self.sizes.insert(of.id.clone(), size);
         let asked = meaning.split.contains(&of.id);
-        if modules.len() < 2 || !(asked || size.types > TYPES_MOST) {
+        if modules.len() < 2 || !(asked || size.types > SPLIT_ABOVE) {
             return;
         }
         let mut parts: Vec<Part> = Vec::new();
@@ -319,9 +324,8 @@ pub(super) fn parted(rules: &mut Rules<'_>, plan: &mut Plan) {
             let told = format!(
                 "`{path}` names `{id}`, which has {} under it: a box is split into a part for \
                  each of its modules, and one module, as one file or one flat folder, stays \
-                 whole. That it holds more than {TYPES_MOST} types is true of the code, and the \
-                 map is as the code is: nothing in the meaning makes it go away. Tell the \
-                 human, and take `{id}` out of `split`",
+                 whole. Where `show_map` tells of several responsibilities in it, nothing in \
+                 the meaning makes that go away. Tell the human, and take `{id}` out of `split`",
                 match size.modules {
                     0 => "no module",
                     _ => "one module",

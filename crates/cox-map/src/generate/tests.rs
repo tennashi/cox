@@ -735,7 +735,7 @@ fn told_of(id: &str, kind: serde_json::Value) -> serde_json::Value {
 
 #[test]
 fn a_page_is_told_each_kind_of_drift_with_its_own_fields() {
-    use crate::generated::found::{Counted, DriftKind, Site};
+    use crate::generated::found::{Counted, DriftKind, Responsibility, Site};
     let counted = |name: &str, count| Counted {
         name: name.to_owned(),
         count,
@@ -754,9 +754,14 @@ fn a_page_is_told_each_kind_of_drift_with_its_own_fields() {
         trees: vec![counted("app/a", 3), counted("app/b", 1)],
     };
     let unsplit = DriftKind::UnsplitSubmodules {
-        types: 40,
-        most: 25,
-        modules: vec![counted("app/a", 30), counted("app/b", 10)],
+        responsibilities: vec![Responsibility {
+            lead: "Turn".to_owned(),
+            modules: vec![counted("app/a", 5)],
+            types: 3,
+            functions: 2,
+            callers: vec!["store".to_owned()],
+            uses: Vec::new(),
+        }],
     };
     let undeclared = DriftKind::UndeclaredDependency {
         from: "server".to_owned(),
@@ -781,8 +786,8 @@ fn a_page_is_told_each_kind_of_drift_with_its_own_fields() {
         "modules": [{ "name": "app/util", "count": 2 }] }"#;
     let mixed = r#"{ "kind": "mixed-modules",
         "trees": [{ "name": "app/a", "count": 3 }, { "name": "app/b", "count": 1 }] }"#;
-    let unsplit = r#"{ "kind": "unsplit-submodules", "types": 40, "most": 25,
-        "modules": [{ "name": "app/a", "count": 30 }, { "name": "app/b", "count": 10 }] }"#;
+    let unsplit = r#"{ "kind": "unsplit-submodules", "responsibilities": [{ "lead": "Turn",
+        "modules": [{ "name": "app/a", "count": 5 }], "types": 3, "functions": 2, "callers": ["store"] }] }"#;
     let undeclared = r#"{ "kind": "undeclared-dependency", "from": "server", "to": "store",
         "times": 5, "files": 2, "first": "Store" }"#;
     assert_eq!(
@@ -800,33 +805,49 @@ fn a_page_is_told_each_kind_of_drift_with_its_own_fields() {
 
 #[test]
 fn a_page_is_told_the_grain_of_the_code_apart_from_the_drift() {
-    use crate::generated::found::GrainKind;
+    use crate::generated::found::{Crowding, GrainKind};
     let mut map = generated(&app_boxes(), &app());
+    let named = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect();
     let crowded = GrainKind::CrowdedLevel {
         parts: 18,
-        most: 15,
+        crowding: vec![
+            Crowding::Ring {
+                parts: named(&["a", "b"]),
+            },
+            Crowding::Lateral {
+                lines: 40,
+                among: 17,
+                shared: named(&["c"]),
+            },
+            Crowding::Groups {
+                groups: vec![named(&["a"]), named(&["b"])],
+            },
+        ],
     };
-    let large = GrainKind::LargeModule {
-        types: 31,
-        most: 25,
+    let mixed = GrainKind::MixedResponsibilities {
         module: "app/server".to_owned(),
+        responsibilities: Vec::new(),
     };
     map.grain = vec![
         found_of("crowded-level:server", crowded),
-        found_of("large-module:server", large),
+        found_of("mixed-responsibilities:server", mixed),
     ];
 
     let told = serde_json::to_value(map.outline()).unwrap();
     assert_eq!(told["drift"], serde_json::json!([]));
-    let crowded = serde_json::json!({ "kind": "crowded-level", "parts": 18, "most": 15 });
-    let large = serde_json::json!(
-        { "kind": "large-module", "types": 31, "most": 25, "module": "app/server" }
-    );
+    let crowded = serde_json::json!({ "kind": "crowded-level", "parts": 18, "crowding": [
+        { "how": "ring", "parts": ["a", "b"] },
+        { "how": "lateral", "lines": 40, "among": 17, "shared": ["c"] },
+        { "how": "groups", "groups": [["a"], ["b"]] },
+    ] });
+    let mixed = serde_json::json!({
+        "kind": "mixed-responsibilities", "module": "app/server", "responsibilities": [],
+    });
     assert_eq!(
         told["grain"],
         serde_json::json!([
             told_of("crowded-level:server", crowded),
-            told_of("large-module:server", large),
+            told_of("mixed-responsibilities:server", mixed),
         ])
     );
 }

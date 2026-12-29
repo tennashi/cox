@@ -2,7 +2,7 @@
 //! says below the boxes that own code (see [`super::generate`]), and
 //! what was [`found`] of it: its drift, where what tells the map and
 //! the code disagree, and the code's grain, where they agree and the
-//! code itself is flat or large. It is all a page needs to draw the map. A
+//! code itself mixes what is apart. It is all a page needs to draw the map. A
 //! page is told it in parts: its [`Outline`] first, which the map is
 //! drawn from, then the [`Detail`] of each type or function the human
 //! chooses.
@@ -63,7 +63,7 @@ pub struct Generated {
     pub functions: BTreeMap<String, FreeFunction>,
     /// Where what tells the map and the code disagree.
     pub drift: Vec<Drift>,
-    /// Where they agree, and the code itself is flat or large.
+    /// Where they agree, and the code itself mixes what is apart.
     pub grain: Vec<Grain>,
     /// The box that owns each file of the code, by its path from the
     /// project's folder, of the files some box owns: for what changed in
@@ -402,7 +402,7 @@ impl NodeKind {
 /// What a function's card says it is, as a type's says `struct`.
 pub(crate) const FUNCTION: &str = "function";
 /// The same of a route a program registers, as `GET /brands`.
-pub(crate) const ROUTE: &str = "route";
+pub const ROUTE: &str = "route";
 /// The same of a name bound to what a call answers that is given
 /// functions, as `memo(..)`.
 pub(crate) const BINDING: &str = "binding";

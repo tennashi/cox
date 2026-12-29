@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use cox_map::Named;
 use cox_map::boxes::{self, Boxes};
 use cox_map::generate::generate;
-use cox_map::generated::found::{Counted, Drift, DriftKind, Grain, GrainKind, Site};
+use cox_map::generated::found::{Drift, DriftKind, Grain, GrainKind, Responsibility, Site};
 use cox_map::generated::{
     Allowed, FreeFunction, Level, Node, NodeKind, Outer, Place, Side, Top, Type, Use, Write, Writer,
 };
@@ -741,34 +741,40 @@ fn grain(id: &str, kind: GrainKind, node: &str) -> Grain {
     }
 }
 
-/// The shop's map with a module of the cart's that is large, a level
+/// What a box of the shop does, beside something else.
+fn responsibility(lead: &str) -> Responsibility {
+    Responsibility {
+        lead: lead.to_owned(),
+        modules: Vec::new(),
+        types: 2,
+        functions: 4,
+        callers: Vec::new(),
+        uses: Vec::new(),
+    }
+}
+
+/// The shop's map with a module of the cart's that mixes two things, a level
 /// of its box `gone` that is crowded, and modules of the cart's that no
 /// component follows.
 fn with_grain() -> Told {
     let mut told = told(&[]);
     let map = std::sync::Arc::make_mut(told.map.as_mut().unwrap());
-    let large = GrainKind::LargeModule {
-        types: 31,
-        most: 25,
+    let mixed = GrainKind::MixedResponsibilities {
         module: "shop".to_owned(),
+        responsibilities: vec![responsibility("add"), responsibility("pay")],
     };
     let crowded = GrainKind::CrowdedLevel {
         parts: 18,
-        most: 15,
+        crowding: Vec::new(),
     };
     map.grain = vec![
         grain("crowded-level:gone", crowded, "gone"),
-        grain("large-module:cart", large, "cart"),
+        grain("mixed-responsibilities:cart", mixed, "cart"),
     ];
     map.drift.push(Drift {
         id: "unsplit-submodules:cart".to_owned(),
         kind: DriftKind::UnsplitSubmodules {
-            types: 31,
-            most: 25,
-            modules: vec![Counted {
-                name: "shop".to_owned(),
-                count: 31,
-            }],
+            responsibilities: vec![responsibility("add"), responsibility("pay")],
         },
         nodes: vec!["cart".to_owned()],
         text: "Of unsplit-submodules:cart".to_owned(),
@@ -791,11 +797,11 @@ async fn the_grain_of_the_code_is_told_apart_from_the_drift_and_after_it() {
              unsplit-submodules. None of it fails a check: talk each through with the human, \
              then say it in the specification or move the code.\n\
              - `unsplit-submodules:cart`: Of unsplit-submodules:cart\n\
-             Code grain, 2: 1 crowded-level, 1 large-module. This is no drift: `.ael/` shows \
-             the code as it is, and the code itself is flat or large there. Change the code, \
+             Code grain, 2: 1 crowded-level, 1 mixed-responsibilities. This is no drift: `.ael/` shows \
+             the code as it is, and the code itself mixes what is apart there. Change the code, \
              then the specification with it, if the human wants it finer.\n\
              - `crowded-level:gone`: Of crowded-level:gone; at src/lib.rs:2\n\
-             - `large-module:cart`: Of large-module:cart; at src/lib.rs:2"
+             - `mixed-responsibilities:cart`: Of mixed-responsibilities:cart; at src/lib.rs:2"
         ),
         "{answered}"
     );
@@ -813,7 +819,7 @@ async fn the_grain_of_a_map_with_no_drift_is_no_drift() {
     assert!(
         answered.contains(
             "\n`ael check` found nothing wrong with the specification, .ael.\n\
-             Code grain, 2: 1 crowded-level, 1 large-module."
+             Code grain, 2: 1 crowded-level, 1 mixed-responsibilities."
         ),
         "{answered}"
     );
@@ -846,7 +852,7 @@ async fn what_is_told_one_by_one_is_counted_over_the_check_the_drift_and_the_gra
     let map = std::sync::Arc::make_mut(told.map.as_mut().unwrap());
     let crowded = GrainKind::CrowdedLevel {
         parts: 18,
-        most: 15,
+        crowding: Vec::new(),
     };
     for number in 0..DRIFT_TOLD {
         let id = format!("crowded-level:far_{number}");

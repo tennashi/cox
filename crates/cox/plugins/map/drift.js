@@ -2,7 +2,7 @@
 // `ael check` found wrong with the specification the map is drawn from
 // and where the indexes show the code is not laid out as the
 // specification tells; and the grain of the code, where the two agree
-// and the code itself is flat or large. Each is counted on the box it is
+// and the code itself mixes what is apart. Each is counted on the box it is
 // on and on every closed box around that one, and listed behind its own
 // button in the bar, kind by kind: a row lights the boxes it is on as it
 // is pointed at, and goes to them as it is pressed.
@@ -24,7 +24,7 @@ let shown = null;
 const name = (id) => node(id).name;
 const TITLES = {
   drift: ["What ael check found wrong with the specification, and where the code is not laid out as it tells", "ael check found nothing wrong with the specification, and the indexes show no code laid out otherwise than it tells"],
-  grain: ["Where the specification shows the code as it is, and the code itself is flat or large: no drift"],
+  grain: ["Where the specification shows the code as it is, and the code itself mixes what is apart: no drift"],
 };
 
 /// Reads what was found of `map`, whose specification is in `file`. The

@@ -1805,10 +1805,13 @@ and where the indexes show the code laid out otherwise than the
 specification tells, as a module no box shows, or a dependency no line
 says. It is for you and the agent to talk through, then fix the
 specification or change the code. The code's grain is where they agree,
-and the code itself is flat or large: a level of more components than
-are read at a glance, or a component whose one module has more types
-than a box shows. That is no drift: the code is to change first, if you
-want it finer, and the specification with it.
+and the code itself mixes what is apart: a module of several
+responsibilities, which hardly use one another and which other
+components use each on its own, or a level whose components are no
+independent peers, as where most of them use one another in a ring. That
+is no drift: the code is to change first, if you want it finer, and the
+specification with it. How much there is says nothing of either: a
+schema of many types and a catalog of many components are neither.
 
 The Map counts each on the box of the component it is of, and a closed
 box counts what is inside it too. A box chosen lists what is found of

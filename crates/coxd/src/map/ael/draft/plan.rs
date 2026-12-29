@@ -13,7 +13,7 @@ mod stores;
 
 pub(crate) use self::lines::reaching;
 pub(crate) use self::owns::glob;
-pub(crate) use self::parts::{Owners, Part, Size};
+pub(crate) use self::parts::{Owners, Part, SPLIT_ABOVE, Size};
 
 use std::collections::{BTreeMap, BTreeSet};
 
