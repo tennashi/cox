@@ -438,3 +438,59 @@ fn a_function_keeps_its_card_beside_what_the_index_gives_no_lines_of() {
     assert_eq!(cards(&map, "all"), [listen, setup]);
     assert_eq!(lines(&map, "all"), [(setup, listen, false)]);
 }
+
+/// A module of the functions `start`, `step` and `help`: the box `run` has
+/// them, and `main` has the code that uses `start`.
+fn stepped() -> (Boxes, Index) {
+    let ts = |path: &str| format!("scip-typescript npm shop 1.0.0 src/{path}");
+    let run = |name: &str| ts(&format!("`run.ts`/{name}()."));
+    let mut main = File::new("src/main.ts", "import { start } from \"./run\";\nstart();");
+    main.refer(&run("start"), 1, "start");
+    let mut file = File::new(
+        "src/run.ts",
+        "export function start() { step(); }\nfunction step() { start(); help(); }\nfunction help() {}",
+    );
+    file.define(&run("start"), kind::FUNCTION, 0, "start", (0, 0));
+    file.refer(&run("step"), 0, "step");
+    file.define(&run("step"), kind::FUNCTION, 1, "step", (1, 1));
+    file.refer(&run("start"), 1, "start");
+    file.refer(&run("help"), 1, "help");
+    file.define(&run("help"), kind::FUNCTION, 2, "help", (2, 2));
+    let mut test = File::new("src/run.test.ts", "help();");
+    test.refer(&run("help"), 0, "help");
+    let boxes = one_level(
+        "shop",
+        [0, 0, 600, 400],
+        &[
+            ("main", &["src/main.ts", "src/run.test.ts"], [0, 0]),
+            ("run", &["src/run.ts"], [300, 0]),
+        ],
+    );
+    (boxes, index(&[main, file, test]))
+}
+
+#[test]
+fn two_functions_that_call_each_other_have_one_line_both_ways() {
+    let (boxes, index) = stepped();
+    let map = generated(&boxes, &index);
+    let [start, step, help] =
+        ["start", "step", "help"].map(|name| format!("shop/src/run.ts::{name}"));
+    let ways: Vec<_> = line_ways(&map, "run")
+        .into_iter()
+        .filter(|(from, to, _)| ![*from, *to].contains(&"main"))
+        .collect();
+    assert_eq!(
+        ways,
+        [
+            (start.as_str(), step.as_str(), true),
+            (step.as_str(), help.as_str(), false)
+        ]
+    );
+}
+
+#[test]
+fn a_level_tells_which_functions_the_code_outside_its_box_uses_tests_aside() {
+    let (boxes, index) = stepped();
+    let map = generated(&boxes, &index);
+    assert_eq!(map.levels["run"].entered, ["shop/src/run.ts::start"]);
+}

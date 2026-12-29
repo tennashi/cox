@@ -235,6 +235,7 @@ fn boxes(
             from: line.from.clone(),
             to: line.to.clone(),
             both: line.both,
+            mutual: line.mutual,
             effect: line.effect,
         };
         lines.iter().map(line).collect()

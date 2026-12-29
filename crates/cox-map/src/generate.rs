@@ -632,6 +632,7 @@ fn hand_line(line: &boxes::Line) -> Line {
         from: line.from.clone(),
         to: line.to.clone(),
         both: line.both,
+        mutual: line.mutual,
         weak: false,
         effect: line.effect,
         by: By::Hand,

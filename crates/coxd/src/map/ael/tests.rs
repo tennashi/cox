@@ -566,6 +566,25 @@ fn a_component_that_crosses_an_interface_whose_boundary_is_between_others_has_it
 }
 
 #[test]
+fn two_components_that_use_each_other_have_a_mutual_line_and_a_request_with_its_answer_none() {
+    let inspected = inspected_with(|id, found| {
+        if id == "slips" {
+            found["entity"]["body"]["Component"]["uses"] =
+                json!([{ "target": { "kind": "component", "id": "orders" } }]);
+        }
+    });
+    let bundle = Bundle::of(&inspected, CHECKED, Some(COLLECTED)).unwrap();
+    let map = super::map::generated(&bundle, &[], &Shown::default());
+    let ways = |from: &str, to: &str| {
+        let mut lines = map.levels["core"].lines.iter();
+        let line = lines.find(|line| line.from == from && line.to == to);
+        line.map(|line| (line.both, line.mutual))
+    };
+    assert_eq!(ways("handy", "orders"), Some((true, false)));
+    assert_eq!(ways("orders", "slips"), Some((true, true)));
+}
+
+#[test]
 fn the_people_stand_left_of_the_systems_in_the_rows_of_those_they_use() {
     let map = super::map::generated(&bundle(), &[], &Shown::default());
     assert_eq!(map.top.left, ["staff", "handy"]);

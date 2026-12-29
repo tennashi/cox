@@ -96,6 +96,9 @@ pub struct Line {
     /// Whether it is drawn both ways, as a request and its answer: it is
     /// `from` that starts it.
     pub both: bool,
+    /// Whether, of a line drawn both ways, each end depends on the other,
+    /// and it is no answer that comes back.
+    pub mutual: bool,
     /// What is done once `to` has taken what it carries, if that is to
     /// be told.
     pub effect: Option<Effect>,
