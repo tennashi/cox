@@ -118,6 +118,7 @@ impl Code {
                 file: file.clone(),
                 line,
                 doc: String::new(),
+                code: None,
                 uses: Vec::new(),
                 calls: Vec::new(),
             };
@@ -158,6 +159,7 @@ impl Code {
             file,
             line,
             doc: String::new(),
+            code: None,
             uses: self.uses(all),
             calls: Vec::new(),
         };
