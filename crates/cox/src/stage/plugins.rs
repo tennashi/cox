@@ -21,7 +21,14 @@
 //!   without the details of its types and functions: asked with
 //!   `?detail=<id>`, it tells the detail of the one of that id alone. Asked with `?seen=<tag>`,
 //!   the tag of the map the page has, it leaves the map out while it is
-//!   the same (see [`coxd::map::Part`]).
+//!   the same (see [`coxd::map::Part`]). Asked with `?code=<key>`, it tells
+//!   the code of the function of that key, as it is on disk now, with its
+//!   colors (see [`crate::stage::plugins::code::colored`]).
+//! - `cox://api/code/server`, `cox://api/code/hover` and
+//!   `cox://api/code/definition`: what the language server of a file of the
+//!   project's says of itself, of a name in the file, and of where the name
+//!   is defined (see [`crate::stage::plugins::code::told`]). Only a plugin's
+//!   own `fetch` has it asked, as that starts the server.
 //! - `cox://api/trace/<name>`: a trace of the project, read and drawn, or
 //!   the problems of one that does not read. Asked with
 //!   `?seen=<tag>`, the tag of the trace the page has, it tells the trace
@@ -114,6 +121,7 @@
 //! `cox://open/<path>#L<line>`, as the Map plugin does for a box's code.
 
 pub mod activity;
+pub mod code;
 pub mod commands;
 pub mod map;
 
@@ -374,6 +382,7 @@ impl Plugins {
         }
         let json = match what {
             "map" => return self.map(rest, query),
+            "code" => code::told(&self.root, rest, query)?,
             "trace" if rest.is_empty() => return None,
             "trace" => {
                 let seen = seen(query);
@@ -456,7 +465,8 @@ impl Plugins {
     /// The map `cox://api/map/<rest>` asks for, as coxd draws it (see
     /// [`map::told`]), without the map itself when `query` gives the tag
     /// of the map the page has, `seen=<tag>`, and it is the same; or the
-    /// detail of the type or the function `query` names, `detail=<id>` (see
+    /// detail of the type or the function `query` names, `detail=<id>`; or
+    /// the code of the function it names, `code=<key>`, colored (see
     /// [`coxd::map::Part`]).
     fn map(&self, rest: &str, query: &str) -> Option<Resource> {
         let (again, name) = match rest.strip_prefix("again/") {
@@ -469,15 +479,19 @@ impl Plugins {
             url::form_urlencoded::parse(query.as_bytes())
                 .find_map(|(one, value)| (one == name).then(|| value.into_owned()))
         };
-        let part = match asked("detail") {
-            Some(id) => coxd::map::Part::Type(id),
-            None => coxd::map::Part::Outline {
+        let told = |part| map::told(&self.root, name.as_deref(), again, part);
+        let json = if let Some(id) = asked("detail") {
+            told(coxd::map::Part::Type(id))
+        } else if let Some(key) = asked("code") {
+            code::colored(told(coxd::map::Part::Code(key)))
+        } else {
+            told(coxd::map::Part::Outline {
                 seen: asked("seen"),
-            },
+            })
         };
         Some(Resource {
             mime: "application/json".to_owned(),
-            body: map::told(&self.root, name.as_deref(), again, part).into_bytes(),
+            body: json.into_bytes(),
             reach: Reach::Cox,
         })
     }
@@ -821,6 +835,7 @@ mod tests {
             "theme.css",
             "media",
             "map",
+            "code",
             "trace",
             "contract",
             "wiki",
@@ -962,6 +977,9 @@ mod tests {
         for unnamed in [
             "cox://api/activity/an-ask-made-later/{}",
             "cox://api/an-ask-made-later",
+            "cox://api/code/server?path=/src/main.rs",
+            "cox://api/code/hover?path=/src/main.rs",
+            "cox://api/code/definition?path=/src/main.rs",
             "cox://api/wiki-written/a-page",
         ] {
             assert!(!only_tells(unnamed), "{unnamed}");
@@ -1239,6 +1257,8 @@ mod tests {
         assert_eq!(json["part"]["outline"]["seen"], "1f");
         let json = asked("cox://api/map?detail=my+shop%2FCart", Asker::Anyone).unwrap();
         assert_eq!(json["part"]["type"], "my shop/Cart");
+        let json = asked("cox://api/map?code=my+shop%2FCart%3A%3Aadd", Asker::Anyone).unwrap();
+        assert_eq!(json["part"]["code"], "my shop/Cart::add");
     }
 
     #[test]

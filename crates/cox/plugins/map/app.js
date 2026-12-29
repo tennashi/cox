@@ -35,7 +35,8 @@
 //
 // The map comes without the details of its types and functions, most of
 // those megabytes: the detail of one is read as it is chosen, from the
-// same address, asked with `detail=<id>` (see detail.js).
+// same address, asked with `detail=<id>` (see detail.js), and so are the
+// lines of a function, with `code=<key>` (see code.js).
 //
 // What stands over the map, the contracts and the traces, has a hash of
 // its own, which starts with `#/` (see place.js and over.js): the map
@@ -71,10 +72,12 @@ import {
   whenElsewhere,
   whenStill,
 } from "./canvas.js";
+import * as code from "./code.js";
 import { esc } from "./dom.js";
 import * as drawer from "./drawer.js";
 import { chosenFunction, jump, ownerOf, setCards } from "./detail.js";
 import { hide as hideDrift, setDrift, show as showDrift } from "./drift.js";
+import { cardsIn } from "./lines.js";
 import * as over from "./over.js";
 import { keepsDrawn, sliceAt, sliceSays, startsSlice } from "./pick.js";
 import { parsed as parsedOver } from "./place.js";
@@ -296,6 +299,35 @@ async function detail(id) {
   }
 }
 
+// Reads the code of the function `key` of the map drawn, as its file is
+// now, or nothing when it does not read.
+async function codeOf(key) {
+  try {
+    const response = await fetch(address(told?.name, { code: key }));
+    const json = response.ok ? await response.json() : null;
+    // An answer without it is why coxd gave none.
+    return json && "code" in json ? json : null;
+  } catch {
+    return null;
+  }
+}
+// Whether `file` may not say what its index does: it changed since it was
+// committed, or was indexed at an earlier commit than it is at.
+const moves = (file) =>
+  (told?.indexes ?? []).some((index) => index.drawn && index.drawn !== index.commit) ||
+  [told?.map?.types, told?.map?.functions].some((cards) => cardsIn(cards ?? {}, file).some((card) => told.changed?.[card.id]));
+// Asks the language server of a file `what`, as the window has them: a
+// page elsewhere has none to ask. Nothing when it does not answer.
+async function askServer(what, asked) {
+  try {
+    const response = await fetch(`cox://api/code/${what}?${new URLSearchParams(asked)}`);
+    return response.ok ? await response.json() : null;
+  } catch {
+    return null;
+  }
+}
+code.join({ read: codeOf, moves, server: onStage ? askServer : null });
+
 // How many times the page asked for the map: only the last ask's answer
 // is drawn.
 let asks = 0;
@@ -321,7 +353,10 @@ async function load(again = false) {
   // Overtaken by a later ask, or of a map the page has left meanwhile,
   // the answer is no longer the page's.
   if (ask !== asks || mapAsked() !== map) return;
-  if (text === lastText) return answered();
+  if (text === lastText) {
+    code.follow();
+    return answered();
+  }
   let json;
   try {
     json = JSON.parse(text);
@@ -543,6 +578,8 @@ function shown(json) {
   const map = told.map;
   // Another map's drivers are not this one's.
   drawFor(over.keepsWhole() ? EVERYTHING : was === told.name ? driver : null);
+  // What the lines of a function are read again as it changes.
+  code.freshen(JSON.stringify([told.name, tag, told.changed, (told.indexes ?? []).map((index) => index.drawn ?? index.commit)]));
   setCards(map, tag, detail, told.root, onStage);
   setDrift(map, relative(told.file), told.root, onStage);
   setStates(map, relative(told.file), told.root, onStage);

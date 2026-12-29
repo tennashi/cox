@@ -1127,6 +1127,243 @@ svg .mono {
 #w .inner rect {
   fill: var(--accent);
 }
+/* The code of the function in focus: a dock over the foot of the column,
+   half of it at most until its edge is dragged, and no taller than its
+   lines. */
+.code {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--ground);
+  font-size: 12px;
+}
+.code.waits > :is(.codehd, .lines) {
+  visibility: hidden;
+}
+.codehd {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  padding: 7px 18px;
+  border-bottom: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+.codehd .says {
+  color: var(--dim);
+  font-size: 11.5px;
+}
+.codehd .server {
+  margin-left: auto;
+}
+.codehd .cut {
+  flex-basis: 100%;
+}
+.code .lines {
+  --no: 4ch;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior-x: contain;
+  font: 12px/1.55 var(--mono);
+  tab-size: 2;
+}
+.code .lines:focus-visible {
+  outline-offset: -2px;
+}
+.lines pre {
+  width: max-content;
+  min-width: 100%;
+  padding: 6px 18px 10px 0;
+  font: inherit;
+}
+/* The numbers are drawn, not written: a selection leaves them out. */
+.ln::before {
+  content: attr(data-line);
+  position: sticky;
+  left: 0;
+  display: inline-block;
+  box-sizing: border-box;
+  width: var(--no);
+  padding-right: 1ch;
+  background: var(--ground);
+  color: var(--faint);
+  text-align: right;
+}
+.ln {
+  transition: background 0.6s;
+}
+.ln.flash {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  transition: none;
+}
+.lines.asks [data-c],
+.lines .jump {
+  cursor: pointer;
+}
+.lines.asks [data-c]:hover,
+.lines .jump:hover {
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+/* A finger rests on nothing: what goes somewhere is marked as it is. */
+@media (hover: none) {
+  .lines .jump {
+    text-decoration: underline dotted;
+    text-underline-offset: 3px;
+  }
+}
+/* What code is, by the names the editor's grammars give: dark as the
+   window's own code tab draws it, and as dark on a light ground. */
+.lines,
+.known {
+  --code-keyword: light-dark(#0000e0, #569cd6);
+  --code-function: light-dark(#795e26, #dcdcaa);
+  --code-type: light-dark(#1f6f8a, #4ec9b0);
+  --code-string: light-dark(#a31515, #ce9178);
+  --code-escape: light-dark(#8a5200, #d7ba7d);
+  --code-number: light-dark(#08704a, #b5cea8);
+  --code-comment: light-dark(#3b7a3b, #6a9955);
+  --code-constant: light-dark(#0065b8, #4fc1ff);
+  --code-name: light-dark(#001080, #9cdcfe);
+  --code-label: light-dark(#9b1fa3, #c586c0);
+}
+:is(.h-keyword, .h-variable-builtin, .h-tag, .h-heading, .h-punctuation-special) {
+  color: var(--code-keyword);
+}
+.h-function {
+  color: var(--code-function);
+}
+:is(.h-type, .h-type-builtin, .h-constructor) {
+  color: var(--code-type);
+}
+:is(.h-string, .h-literal) {
+  color: var(--code-string);
+}
+:is(.h-string-special, .h-escape) {
+  color: var(--code-escape);
+}
+:is(.h-number, .h-constant-builtin) {
+  color: var(--code-number);
+}
+.h-comment {
+  color: var(--code-comment);
+}
+:is(.h-constant, .h-uri) {
+  color: var(--code-constant);
+}
+:is(.h-property, .h-variable, .h-link) {
+  color: var(--code-name);
+}
+:is(.h-attribute, .h-label) {
+  color: var(--code-label);
+}
+:is(.h-heading, .h-strong) {
+  font-weight: 700;
+}
+.h-emphasis {
+  font-style: italic;
+}
+
+/* What the language server says of a name, beside it. */
+.known {
+  position: fixed;
+  z-index: 8;
+  width: max-content;
+  max-width: min(520px, 100vw - 16px);
+  padding: 8px 12px;
+  overflow: auto;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--raised);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.known > * + * {
+  margin-top: 8px;
+}
+.known pre {
+  font: 12px/1.5 var(--mono);
+  white-space: pre-wrap;
+}
+.known pre code {
+  font: inherit;
+}
+.known ul {
+  padding-left: 18px;
+  list-style: disc;
+}
+.known hr {
+  height: 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+
+/* On a page of more than a column, the dock stands at the foot of what is
+   told, however little that is, and over it as it is scrolled. */
+@media (min-width: 900.02px) {
+  #right {
+    --dock-height: 0px;
+    container-type: size;
+    scroll-padding-bottom: var(--dock-height);
+  }
+  .nomap:not(.cut) > #right {
+    container-type: normal;
+  }
+  #dt.on {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+  }
+  #told {
+    flex: 1 0 auto;
+  }
+  .code {
+    --dock: 50cqh;
+    position: sticky;
+    bottom: 0;
+    max-height: var(--dock);
+    border-top: 1px solid var(--border-strong);
+  }
+}
+.pull {
+  position: absolute;
+  inset: -5px 0 auto;
+  height: 9px;
+  cursor: row-resize;
+  touch-action: none;
+  z-index: 1;
+}
+.pull::after {
+  content: "";
+  position: absolute;
+  inset: 3px 0 auto;
+  height: 2px;
+}
+.pull:is(:hover, .drag, :focus-visible)::after {
+  background: var(--accent);
+}
+.pull:focus-visible {
+  outline: 0;
+}
+/* In one column, it is part of what is told: right under the signature, or
+   in the member's row, from edge to edge. */
+@media (max-width: 900px) {
+  .code {
+    border-block: 1px solid var(--border);
+  }
+  .code .pull {
+    display: none;
+  }
+  .code .lines {
+    max-height: 60vh;
+  }
+  .us > .code {
+    margin: 0 -18px 10px;
+    cursor: auto;
+  }
+}
 #w .inner text {
   fill: var(--ground);
   font-weight: 600;

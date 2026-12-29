@@ -225,6 +225,30 @@ enum State {
     Failed(String),
 }
 
+/// How a server is, to whoever asks it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stands {
+    Starting,
+    /// It answers, but better once it has done what it is doing.
+    Working,
+    Ready,
+    /// It did not start, or it stopped.
+    Failed,
+}
+
+impl Stands {
+    /// What a page of the stage is told it as.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Starting => "starting",
+            Self::Working => "working",
+            Self::Ready => "ready",
+            Self::Failed => "failed",
+        }
+    }
+}
+
 impl LanguageServer {
     /// `server`, which `started` answers once it is ready.
     fn new(
@@ -299,6 +323,17 @@ impl LanguageServer {
         match &self.state {
             State::Running(client) if self.status != Status::Stopped => Some(client),
             State::Running(_) | State::Starting | State::Failed(_) => None,
+        }
+    }
+
+    /// How the server is.
+    #[must_use]
+    pub fn stands(&self) -> Stands {
+        match (&self.state, &self.status) {
+            (State::Starting, _) => Stands::Starting,
+            (State::Running(_), Status::Ready) => Stands::Ready,
+            (State::Running(_), Status::Working(_)) => Stands::Working,
+            (State::Failed(_), _) | (State::Running(_), Status::Stopped) => Stands::Failed,
         }
     }
 

@@ -3,7 +3,10 @@
 //! defines.
 //!
 //! It says the same of every name: that it is `fn helper()`, which helps.
-//! It finds `helper` defined in `lib.rs`, and used in both files.
+//! It finds `helper` defined in `lib.rs`, and used in both files. Of a
+//! name in a file called `wide.rs`, it says too that it is the six bytes
+//! from where it was asked, and of one in `slow.rs`, it never says what
+//! it is, but writes a file, `asked`, beside it once it was asked.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
@@ -59,7 +62,21 @@ fn serve(root: &Path, reads: impl Read, mut writes: impl Write) {
                 "referencesProvider": true,
             } }),
             Some("textDocument/hover") => {
-                json!({ "contents": { "kind": "markdown", "value": HOVER } })
+                let asked = &message["params"];
+                let file = asked["textDocument"]["uri"].as_str().unwrap_or_default();
+                if file.ends_with("/slow.rs") {
+                    std::fs::write(root.join("asked"), "").unwrap();
+                    continue;
+                }
+                let mut hover = json!({ "contents": { "kind": "markdown", "value": HOVER } });
+                if file.ends_with("/wide.rs") {
+                    let at = |what: &str| {
+                        let at = asked["position"][what].as_u64();
+                        at.and_then(|at| u32::try_from(at).ok()).unwrap()
+                    };
+                    hover["range"] = range(at("line"), at("character"), at("character") + 6);
+                }
+                hover
             }
             Some("textDocument/definition") => {
                 json!({ "uri": uri("lib.rs"), "range": range(0, 7, 13) })

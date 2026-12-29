@@ -28,6 +28,7 @@
     <link rel="modulepreload" href="./beside.js" />
     <link rel="modulepreload" href="./canvas.js" />
     <link rel="modulepreload" href="./card.js" />
+    <link rel="modulepreload" href="./code.js" />
     <link rel="modulepreload" href="./columns.js" />
     <link rel="modulepreload" href="./contract/chips.js" />
     <link rel="modulepreload" href="./contract/component.js" />
@@ -70,11 +71,13 @@
     <link rel="modulepreload" href="./dom.js" />
     <link rel="modulepreload" href="./drawer.js" />
     <link rel="modulepreload" href="./drift.js" />
+    <link rel="modulepreload" href="./edge.js" />
     <link rel="modulepreload" href="./flow.js" />
     <link rel="modulepreload" href="./folders.js" />
     <link rel="modulepreload" href="./found.js" />
     <link rel="modulepreload" href="./gutters.js" />
     <link rel="modulepreload" href="./icons.js" />
+    <link rel="modulepreload" href="./lines.js" />
     <link rel="modulepreload" href="./over.js" />
     <link rel="modulepreload" href="./place.js" />
     <link rel="modulepreload" href="./plain/backing.js" />
@@ -184,15 +187,24 @@
           <div id="said" class="said" hidden></div>
         </section>
       </div>
+      <div id="wide" class="wide" role="separator" aria-orientation="vertical" aria-label="Between the map and the details" aria-valuemin="30" aria-valuemax="100" tabindex="0"></div>
       <aside id="right" class="right" aria-label="Details">
         <div class="grip"></div>
         <div id="ls" class="pane side"></div>
         <div id="at" class="pane side"></div>
-        <div id="dt" class="pane"></div>
+        <div id="dt" class="pane">
+          <div id="told"></div>
+          <section id="code" class="code" aria-label="Code" hidden>
+            <div id="pull" class="pull" role="separator" aria-orientation="horizontal" aria-label="Between the detail and its code" aria-valuemin="20" aria-valuemax="85" tabindex="0"></div>
+            <div id="code-head" class="codehd"></div>
+            <div id="code-lines" class="lines" tabindex="0" role="region" aria-label="Lines"></div>
+          </section>
+        </div>
         <div id="dr" class="pane"></div>
         <div id="st" class="pane"></div>
       </aside>
     </main>
     <aside id="peek" class="peek" aria-hidden="true" hidden></aside>
+    <aside id="known" class="known" aria-label="What the language server says" hidden></aside>
   </body>
 </html>

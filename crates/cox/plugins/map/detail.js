@@ -9,22 +9,27 @@
 // fields it uses, and on the map takes what it relates to in the open box to
 // an area at its top. A function's name, wherever it is, goes to it: to its
 // row of its card, or to its own card. In a map with drivers, the head names
-// the drivers that reach what is chosen, whichever one's slice is drawn. On
-// a narrow screen, all of it is in a drawer from below.
+// the drivers that reach what is chosen, whichever one's slice is drawn.
+// Under it all is the code of the function in focus (see code.js). On a
+// narrow screen, all of it is in a drawer from below.
 //
 // The map comes without the details of its types and functions, megabytes
 // of a large project's: the detail of one is read as it is chosen, and
 // kept while the map is the same.
 
 import { cardOf, telling } from "./card.js";
+import * as code from "./code.js";
 import { esc } from "./dom.js";
 import * as drawer from "./drawer.js";
 import { iconOf } from "./icons.js";
+import { cardAt, cardsIn, inFocus, memberAt } from "./lines.js";
 import { cardsOf, ownerIn } from "./owned.js";
 import { levelsOf } from "./sits.js";
 import { afterRender, draw, fitAbove, fitAll, focus, goTo, moving, node, parentOf, placed, render, view, whenStill } from "./canvas.js";
 
 const dt = document.getElementById("dt");
+// What is told of the card, over its code.
+const says = document.getElementById("told");
 
 // The map, and its types and functions of no type, by id: its cards.
 let map = {};
@@ -166,19 +171,23 @@ function panel() {
       drawer.half();
     }
   }
-  if (!id) return;
+  if (!id) {
+    showCode();
+    return;
+  }
   const t = cards[id];
   const head = (doc) =>
     `<div class="hd"><div class="ttl"><span class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round">${iconOf(node(id))}</svg></span><b>${esc(t.name)}</b><span class="k">${esc(t.kind)}</span></div>
   <div class="k where">${esc(t.id)} · ${tells.place(t.file, t.line)}</div>${reached.length ? `<div class="reached">Reached from: ${esc(reached.join(", "))}</div>` : ""}${doc ? `<div class="doc">${esc(doc)}</div>` : ""}</div>`;
   if (!detail) {
     // Its detail is being read: what the map says of it meanwhile.
-    const says = failed.has(id) ? "Where it is used could not be read. Choose it again to read it." : "Reading where it is used…";
-    dt.innerHTML = `${head(null)}<div class="m open"><div class="us"><div class="none">${says}</div></div></div>`;
+    const why = failed.has(id) ? "Where it is used could not be read. Choose it again to read it." : "Reading where it is used…";
+    tell(`${head(null)}<div class="m open"><div class="us"><div class="none">${why}</div></div></div>`);
+    showCode();
     return;
   }
-  dt.innerHTML = `${head(detail.card.doc)}
-  ${tells.detailed(detail.card)}`;
+  tell(`${head(detail.card.doc)}
+  ${tells.detailed(detail.card)}`);
   // Drawn again, the function that was open stays open, and so do the
   // rows that were, where the panels were scrolled to.
   if (again && functionOf(again)?.t.id === id) {
@@ -187,6 +196,25 @@ function panel() {
     focusFn(again);
   }
   if (kept) restore(kept);
+  showCode();
+}
+
+// Tells `markup` of the card, with its code kept as it is meanwhile.
+function tell(markup) {
+  code.stow();
+  says.innerHTML = markup;
+}
+
+// Shows the code of the function in focus: a member's in its row, where the
+// page is narrow, and a card's under its signature.
+function showCode() {
+  const row = actFn && [...dt.querySelectorAll(".m.fn")].find((one) => one.dataset.fn === actFn);
+  const head = says.querySelector(".hd");
+  code.show(shownFor ? inFocus(map, shownFor, actFn) : null, {
+    head,
+    row: row ?? null,
+    under: says.querySelector(".sig.whole")?.closest(".m") ?? head,
+  });
 }
 
 // A row of a member, by its key.
@@ -250,6 +278,7 @@ function focusFn(fn) {
   });
   dt.querySelectorAll(".m.fld .u").forEach((u) => u.classList.toggle("me", Boolean(fn) && u.dataset.in === fn));
   render();
+  showCode();
 }
 
 /// Goes to the function or the field `fn`: shows the card it is a member of,
@@ -303,6 +332,23 @@ function showCardNow(id) {
   }
   fitAbove(id);
 }
+
+// Whether a name of the code that has the `key` of a card or of a member
+// goes anywhere on the map, and going there.
+const leads = (key) => key in cards || Boolean(ownerOf(key));
+const go = (key) => (key in (map.types ?? {}) ? showCard(key) : jump(key));
+
+// The key of what the map has at `place`, a file of the project and a line
+// of it, of the name `name`; null for none, or none for sure, as in a file
+// that `moved` since its index. The members of the cards whose code is in
+// that file are read for it.
+async function keyAt(place, name, moved) {
+  const card = cardAt(cards, place, name, moved);
+  if (card) return card;
+  const read = await Promise.all(cardsIn(cards, place.file).map((one) => want(one.id)));
+  return memberAt(read.filter(Boolean).map((detail) => detail.card), place, name, moved);
+}
+code.join({ leads, go, keyAt, place: (file, line) => tells.place(file, line) });
 
 function onClick(e) {
   const j = e.target.closest("[data-jump]");
