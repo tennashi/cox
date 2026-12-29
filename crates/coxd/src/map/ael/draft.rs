@@ -34,6 +34,8 @@ pub(crate) struct Drafted {
     pub plan: Plan,
     /// The files written, each by its path from the repository's root.
     pub files: Vec<String>,
+    /// What to tell the human of each box whose parts hang together.
+    pub crowded: Vec<String>,
 }
 
 /// Why a map of the repository of `of` is not drafted: Git does not
@@ -117,6 +119,7 @@ pub(crate) fn drafted(of: &Workspace, meaning: &Value, defaults: bool) -> Result
     let files = write::files(&facts, &plan);
     write::write(of.spec(), &files).map_err(|error| format!("the map was not written: {error}"))?;
     Ok(Drafted {
+        crowded: told::crowded(&facts, &plan),
         plan,
         files: files.into_keys().collect(),
     })

@@ -14,21 +14,26 @@
 //!   ([`DriftKind::UnmappedSubmodule`]);
 //! - a component with none inside it owns one tree of modules, or one
 //!   package ([`DriftKind::MixedModules`]);
-//! - a component with none inside it, and more types than are read at a
-//!   glance, has them in one module: where the code splits them over
-//!   several, `.ael/` does not follow it with components inside
+//! - a component with none inside it is of one responsibility: where it
+//!   is of several, and the code has most of each in modules of its
+//!   own,
+//!   `.ael/` does not follow it with components inside
 //!   ([`DriftKind::UnsplitSubmodules`]);
 //! - a component whose code names the code of another has a line to it
 //!   ([`DriftKind::UndeclaredDependency`]).
 //!
 //! The code's grain is where `.ael/` shows the code as it is, and the
-//! code itself is flat or large: there is nothing for `.ael/` to follow
-//! until the code changes ([`GRAIN`]):
+//! code itself mixes what is apart: there is nothing for `.ael/` to
+//! follow until the code changes ([`GRAIN`]):
 //!
-//! - a level shows more components than are read at a glance
+//! - the components of a level are no peers, but hang together
 //!   ([`GrainKind::CrowdedLevel`]);
-//! - a component with none inside it has more types than are read at a
-//!   glance, all in one module ([`GrainKind::LargeModule`]).
+//! - a component with none inside it is of several responsibilities, and
+//!   one module mixes them
+//!   ([`GrainKind::MixedResponsibilities`]).
+//!
+//! Neither is told by how much there is: a schema of many types and a
+//! catalog of many components are read as one thing (see [`bloat`]).
 //!
 //! The system is held to none of the first two: what it owns itself is
 //! what all inside it share. And no line is asked between a box and one
@@ -45,24 +50,23 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cox_map::generate::{File, Structure};
-use cox_map::generated::found::{Counted, Drift, DriftKind, Finding, Grain, GrainKind, Site};
-use cox_map::generated::{Generated, NodeKind, Type};
+use cox_map::generated::found::{
+    Counted, Crowding, Drift, DriftKind, Finding, Grain, GrainKind, Responsibility, Site,
+};
+use cox_map::generated::{Card, Generated, NodeKind};
+
+pub(crate) use self::bloat::crowding;
+use self::bloat::{CARDS_LEAST, Cards};
 
 use super::held::Held;
 use super::read::Bundle;
 
-/// How many components a level shows, at most, before it is crowded.
-pub(crate) const PARTS_MOST: usize = 15;
-
-/// How many types a component with no components inside it shows, at
-/// most, before it is large.
-pub(crate) const TYPES_MOST: usize = 25;
-
 /// How many places something found is told with, at most.
 const SITES_MOST: usize = 5;
 
-/// How many of the modules of a component's types a text names, at most.
-const NAMED_MOST: usize = 12;
+/// How many boxes a text names, at most, of those that use one thing or
+/// hang together.
+const NAMED_MOST: usize = 4;
 
 /// How many modules a text names, at most.
 const MODULES_MOST: usize = 40;
@@ -81,7 +85,7 @@ const ENTERED_BY: &[&str] = &["main", "index", "mod", "__init__", "__main__"];
 const DRIFT: &[fn(&Laid<'_>) -> Vec<Drift>] = &[unmapped, mixed, unsplit, undeclared];
 
 /// The rules of the code's grain, each with what it finds.
-const GRAIN: &[fn(&Laid<'_>) -> Vec<Grain>] = &[crowded, large];
+const GRAIN: &[fn(&Laid<'_>) -> Vec<Grain>] = &[crowded, mixing];
 
 /// What is found of the map `map` of `bundle`, with its types, against
 /// how `structure` says the code is laid out, its drift and the code's
@@ -105,14 +109,16 @@ pub(super) fn found(
             .get_key_value(map.files.get(&file.path)?)?;
         Some(id.as_str()).filter(|id| code && part(id))
     };
-    let laid = Laid {
+    let mut laid = Laid {
         bundle,
         held: bundle.held(&bundle.lines()),
+        mixes: Vec::new(),
         declared: declared(bundle),
         map,
         structure,
         owner: structure.files.iter().map(owner).collect(),
     };
+    laid.mixes = laid.mixes();
     let drift = DRIFT.iter().flat_map(|rule| rule(&laid));
     let grain = GRAIN.iter().flat_map(|rule| rule(&laid));
     (drift.collect(), grain.collect())
@@ -129,6 +135,9 @@ struct Laid<'a> {
     /// place: none of tests, of a file that defines nothing, and of one
     /// no component of the system owns.
     owner: Vec<Option<&'a str>>,
+    /// The components with none inside them that are of several
+    /// responsibilities.
+    mixes: Vec<Mix<'a>>,
 }
 
 /// The files of one language's package.
@@ -230,31 +239,82 @@ impl<'a> Laid<'a> {
         }
     }
 
-    /// The components with none inside them that have more types than
-    /// [`TYPES_MOST`], each with its types by module, the module with
-    /// most first.
-    fn full(&self) -> Vec<Full<'a>> {
-        let mut owned: BTreeMap<&str, BTreeMap<&str, Vec<&Type>>> = BTreeMap::new();
-        for ty in self.map.types.values() {
-            let modules = owned.entry(ty.owner.as_str()).or_default();
-            modules.entry(ty.module.as_str()).or_default().push(ty);
-        }
-        let mut full = Vec::new();
-        for (id, modules) in owned {
-            let types: usize = modules.values().map(Vec::len).sum();
-            let known = self.bundle.components.get_key_value(id);
-            let leaf = known.is_some_and(|(id, _)| self.bundle.parts(&self.held, id).is_empty());
-            if !leaf || types <= TYPES_MOST {
+    /// The components with none inside them that are of several
+    /// responsibilities (see [`Cards::responsibilities`]).
+    fn mixes(&self) -> Vec<Mix<'a>> {
+        let component = |id: &str| {
+            let (id, of) = self.bundle.components.get_key_value(id)?;
+            (!of.external).then_some(id.as_str())
+        };
+        let cards = Cards::of(self.map, component);
+        let mut mixes = Vec::new();
+        for id in cards.owners().filter_map(component) {
+            if !self.bundle.parts(&self.held, id).is_empty() {
                 continue;
             }
-            let mut modules: Vec<(&str, Vec<&Type>)> = modules.into_iter().collect();
-            modules.sort_by(|one, other| other.1.len().cmp(&one.1.len()).then(one.0.cmp(other.0)));
-            full.push(Full { id, types, modules });
+            let found = cards.responsibilities(id);
+            if found.is_empty() {
+                continue;
+            }
+            let sites = found.iter().filter_map(|of| of.cards.first());
+            let sites = sites.take(SITES_MOST).map(|card| lead(*card)).collect();
+            let responsibilities: Vec<Responsibility> = found.iter().map(responsibility).collect();
+            mixes.push(Mix {
+                id,
+                several: several(&responsibilities),
+                responsibilities,
+                sites,
+            });
         }
-        full
+        mixes
     }
 
-    /// The top of the file at `at`.
+    /// The components of the level `id` opens on, and which of them has
+    /// code that names another's.
+    fn level(&self, id: &'a str) -> (Vec<&'a str>, BTreeSet<(&'a str, &'a str)>) {
+        let parts = self.bundle.parts(&self.held, id);
+        let on = |owner: Option<&'a str>| {
+            let mut around = self.bundle.outwards(owner?);
+            around.find_map(|at| parts.get(at).copied())
+        };
+        let on: Vec<Option<&str>> = self.owner.iter().map(|owner| on(*owner)).collect();
+        let lines = (self.structure.references.iter())
+            .filter_map(|of| Some((on[of.from]?, on[of.to]?)))
+            .collect();
+        (parts.into_iter().collect(), lines)
+    }
+
+    /// `ids`, as a text names them: the first few by their titles, and
+    /// how many more there are.
+    fn few(&self, ids: &[String]) -> String {
+        let title = |id: &String| {
+            let node = self.map.nodes.get(id);
+            node.map_or_else(|| id.clone(), |node| node.name.clone())
+        };
+        let mut told: Vec<String> = ids.iter().take(NAMED_MOST).map(title).collect();
+        if ids.len() > NAMED_MOST {
+            told.push(format!("{} more", ids.len() - NAMED_MOST));
+        }
+        listed(&told)
+    }
+
+    /// What each of the responsibilities `of` is, as a text tells them.
+    fn told(&self, of: &[Responsibility]) -> String {
+        let each = of.iter().map(|of| {
+            let more = of.types + of.functions - 1;
+            let around = match (of.callers.as_slice(), of.uses.as_slice()) {
+                ([], []) => "reached by its routes alone".to_owned(),
+                ([], uses) => format!("reached by its routes, which use {}", self.few(uses)),
+                (callers, _) => format!("used by {}", self.few(callers)),
+            };
+            let modules = of.modules.iter();
+            let modules = modules.map(|of| (of.name.as_str(), format!(" ({})", of.count)));
+            let modules = named(modules, NAMED_MOST);
+            format!("`{}` and {more} more, in {modules}, {around}", of.lead)
+        });
+        each.collect::<Vec<_>>().join("; ")
+    }
+
     /// The top of the file at `at`.
     fn top(&self, at: usize) -> Site {
         Site {
@@ -265,13 +325,77 @@ impl<'a> Laid<'a> {
     }
 }
 
-/// A component with none inside it and more types than are read at a
-/// glance.
-struct Full<'a> {
+/// A component with none inside it that is of several responsibilities.
+struct Mix<'a> {
     id: &'a str,
-    types: usize,
-    /// Its types by module, the module with most first.
-    modules: Vec<(&'a str, Vec<&'a Type>)>,
+    responsibilities: Vec<Responsibility>,
+    /// The module that mixes one with the rest, if one does (see
+    /// [`several`]).
+    several: Option<String>,
+    /// Where each starts.
+    sites: Vec<Site>,
+}
+
+/// The module that keeps `responsibilities` from a box each, if one does,
+/// as a box for each module would not part them: it has enough of two of
+/// them to be of both itself ([`CARDS_LEAST`]), or most of one of them,
+/// which has less than half in modules that have more of it than of any
+/// other.
+fn several(responsibilities: &[Responsibility]) -> Option<String> {
+    let mut held: BTreeMap<&str, Vec<(usize, usize)>> = BTreeMap::new();
+    for (at, of) in responsibilities.iter().enumerate() {
+        for module in &of.modules {
+            let held = held.entry(module.name.as_str()).or_default();
+            held.push((module.count, at));
+        }
+    }
+    let of_both = |held: &[(usize, usize)]| {
+        let enough = held.iter().filter(|(count, _)| *count >= CARDS_LEAST);
+        enough.count() > 1
+    };
+    if let Some((module, _)) = held.iter().find(|(_, held)| of_both(held)) {
+        return Some((*module).to_owned());
+    }
+    let most = |module: &str| {
+        let first = |(count, at): &(usize, usize)| (*count, std::cmp::Reverse(*at));
+        held[module].iter().copied().max_by_key(first)
+    };
+    responsibilities.iter().enumerate().find_map(|(at, of)| {
+        let count = |modules: &[&Counted]| modules.iter().map(|of| of.count).sum::<usize>();
+        let (own, others): (Vec<&Counted>, Vec<&Counted>) = (of.modules.iter())
+            .partition(|module| most(&module.name).is_some_and(|(_, first)| first == at));
+        let first = others.first()?;
+        (count(&own) < count(&others)).then(|| first.name.clone())
+    })
+}
+
+/// What is told of the responsibility `of`.
+fn responsibility(of: &bloat::Responsibility<'_>) -> Responsibility {
+    let mut modules: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut types = 0;
+    for card in &of.cards {
+        let module = match card {
+            Card::Type(ty) => &ty.module,
+            Card::Function(free) => &free.module,
+        };
+        types += usize::from(matches!(card, Card::Type(_)));
+        *modules.entry(module).or_default() += 1;
+    }
+    let mut modules = counted(modules.into_iter());
+    modules.sort_by_key(|module| std::cmp::Reverse(module.count));
+    let owned = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect();
+    let name = |card: &Card<'_>| match card {
+        Card::Type(ty) => ty.name.clone(),
+        Card::Function(free) => free.function.name.clone(),
+    };
+    Responsibility {
+        lead: of.cards.first().map_or_default(name),
+        modules,
+        types,
+        functions: of.cards.len() - types,
+        callers: owned(&of.callers),
+        uses: owned(&of.uses),
+    }
 }
 
 /// What is found of `of`, of the kind `kind`, which ids name `named`.
@@ -292,14 +416,26 @@ fn finding<K>(
     }
 }
 
-/// Where the first of `types` is defined, by file, then line.
-fn first(types: &[&Type]) -> Option<Site> {
-    let first = types.iter().min_by_key(|ty| (ty.file.as_str(), ty.line))?;
-    Some(Site {
-        file: first.file.clone(),
-        line: first.line,
+/// Where `card` is defined.
+fn lead(card: Card<'_>) -> Site {
+    let (file, line) = match card {
+        Card::Type(ty) => (&ty.file, ty.line),
+        Card::Function(free) => (&free.function.file, free.function.line),
+    };
+    Site {
+        file: file.clone(),
+        line,
         within: String::new(),
-    })
+    }
+}
+
+/// `names` as a text lists them: `a`, `a and b`, or `a, b and c`.
+fn listed(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
 }
 
 /// `names`, each with its count.
@@ -510,105 +646,125 @@ fn mixed(laid: &Laid<'_>) -> Vec<Drift> {
     found
 }
 
-/// Each component with none inside it whose types, more than
-/// [`TYPES_MOST`], are in several modules: the code is split, and
-/// `.ael/` does not follow it. With where each module's first type is.
+/// Each component with none inside it that is of several
+/// responsibilities, most of each in modules of its own: the code is split, and
+/// `.ael/` does not follow it. With where each starts.
 fn unsplit(laid: &Laid<'_>) -> Vec<Drift> {
-    let mut found = Vec::new();
-    for Full { id, types, modules } in laid.full() {
-        if modules.len() < 2 {
-            continue;
-        }
-        let names = modules.iter();
-        let names = names.map(|(module, types)| (*module, format!(" ({})", types.len())));
+    let apart = laid.mixes.iter().filter(|mix| mix.several.is_none());
+    let found = apart.map(|mix| {
+        let id = mix.id;
         let text = format!(
-            "{} has {types} types over {} modules, more than the {TYPES_MOST} a box shows at \
-             a glance, and no components inside it: {}. Declare a component inside `{id}` \
-             for each module",
+            "{} is of {} responsibilities that hardly use one another, and the code has most of \
+             each in modules of its own: {}. Declare a component inside `{id}` for each module",
             laid.titled(id),
-            modules.len(),
-            named(names, NAMED_MOST),
+            mix.responsibilities.len(),
+            laid.told(&mix.responsibilities),
         );
-        let sites = modules.iter().filter_map(|(_, types)| first(types));
-        let sites = sites.take(SITES_MOST).collect();
         let kind = DriftKind::UnsplitSubmodules {
-            types,
-            most: TYPES_MOST,
-            modules: counted(modules.iter().map(|(name, types)| (*name, types.len()))),
+            responsibilities: mix.responsibilities.clone(),
         };
-        found.push(finding("unsplit-submodules", kind, id, &[id], text, sites));
-    }
-    found
+        let sites = mix.sites.clone();
+        finding("unsplit-submodules", kind, id, &[id], text, sites)
+    });
+    found.collect()
 }
 
-/// Each level that shows more components than [`PARTS_MOST`]: those
+/// Each level whose components hang together (see [`crowding`]): those
 /// inside the box it opens, with the libraries the box holds. With the
 /// box's own root and entry points, which the modules that are flat are
 /// right under.
 fn crowded(laid: &Laid<'_>) -> Vec<Grain> {
     let mut found = Vec::new();
     for id in laid.bundle.components.keys() {
-        let parts = laid.bundle.parts(&laid.held, id).len();
-        if parts <= PARTS_MOST {
+        let (parts, lines) = laid.level(id);
+        let crowding = crowding(&parts, lines);
+        if crowding.is_empty() {
             continue;
         }
+        let ways: Vec<String> = crowding.iter().map(|way| hangs(laid, way)).collect();
         let text = format!(
-            "{} shows {parts} components on one level, more than the {PARTS_MOST} read at a \
-             glance. `.ael/` shows the code as it is: the modules right under it are flat. \
-             Gather some under a module of their own in the code, then declare that module \
-             as a component around theirs",
+            "The {} components on the level of {} are no independent peers: {}. `.ael/` shows \
+             the code as it is. In the code, gather those that work together under a module of \
+             their own, or take out what makes them use one another, then have `.ael/` follow",
+            parts.len(),
             laid.titled(id),
+            ways.join("; "),
         );
         let entered = laid.beside(id).into_iter();
         let entered = entered.filter(|(_, module)| module.is_none());
         let sites = entered.map(|(at, _)| laid.top(at)).take(SITES_MOST);
         let kind = GrainKind::CrowdedLevel {
-            parts,
-            most: PARTS_MOST,
+            parts: parts.len(),
+            crowding,
         };
-        found.push(finding(
-            "crowded-level",
-            kind,
-            id,
-            &[id],
-            text,
-            sites.collect(),
-        ));
+        let sites = sites.collect();
+        found.push(finding("crowded-level", kind, id, &[id], text, sites));
     }
     found
 }
 
-/// Each component with none inside it whose types, more than
-/// [`TYPES_MOST`], are all in one module. With the files that hold
-/// them, the one with most first, each at its first type.
-fn large(laid: &Laid<'_>) -> Vec<Grain> {
-    let mut found = Vec::new();
-    for Full { id, types, modules } in laid.full() {
-        let [(module, of)] = modules.as_slice() else {
-            continue;
-        };
-        let text = format!(
-            "{} has {types} types in one module, `{module}`, more than the {TYPES_MOST} a \
-             box shows at a glance. `.ael/` shows the code as it is: the module is large. \
-             Split it into submodules in the code, then declare a component for each",
-            laid.titled(id),
-        );
-        let mut files: BTreeMap<&str, Vec<&Type>> = BTreeMap::new();
-        for ty in of {
-            files.entry(ty.file.as_str()).or_default().push(ty);
+/// How the components of a level hang together by `way`, in words.
+fn hangs(laid: &Laid<'_>, way: &Crowding) -> String {
+    match way {
+        Crowding::Ring { parts } => format!(
+            "{} of them use one another in a ring ({})",
+            parts.len(),
+            laid.few(parts)
+        ),
+        Crowding::Lateral {
+            lines,
+            among,
+            shared,
+        } => {
+            let beside = match shared.as_slice() {
+                [] => String::new(),
+                shared => format!(
+                    ", beside what much of the level uses or is used by ({})",
+                    laid.few(shared)
+                ),
+            };
+            format!("{among} of them have {lines} lines among themselves{beside}")
         }
-        let mut files: Vec<Vec<&Type>> = files.into_values().collect();
-        files.sort_by_key(|types| std::cmp::Reverse(types.len()));
-        let sites = files.iter().filter_map(|types| first(types));
-        let sites = sites.take(SITES_MOST).collect();
-        let kind = GrainKind::LargeModule {
-            types,
-            most: TYPES_MOST,
-            module: (*module).to_owned(),
-        };
-        found.push(finding("large-module", kind, id, &[id], text, sites));
+        Crowding::Groups { groups } => {
+            let groups = groups.iter().map(|group| format!("({})", laid.few(group)));
+            let groups: Vec<String> = groups.collect();
+            format!(
+                "they fall into {} groups with little between them: {}",
+                groups.len(),
+                listed(&groups)
+            )
+        }
     }
-    found
+}
+
+/// Each component with none inside it that is of several
+/// responsibilities that one module mixes. With where each starts.
+fn mixing(laid: &Laid<'_>) -> Vec<Grain> {
+    let found = laid.mixes.iter().filter_map(|mix| {
+        let (id, module) = (mix.id, mix.several.as_ref()?);
+        let text = format!(
+            "{} is of {} responsibilities that hardly use one another: {}. `.ael/` shows the \
+             code as it is: `{module}` mixes them. Split it along them in the code, then declare \
+             a component for each",
+            laid.titled(id),
+            mix.responsibilities.len(),
+            laid.told(&mix.responsibilities),
+        );
+        let kind = GrainKind::MixedResponsibilities {
+            module: module.clone(),
+            responsibilities: mix.responsibilities.clone(),
+        };
+        let sites = mix.sites.clone();
+        Some(finding(
+            "mixed-responsibilities",
+            kind,
+            id,
+            &[id],
+            text,
+            sites,
+        ))
+    });
+    found.collect()
 }
 
 /// Each two components of which the code of the one names the code of
@@ -696,6 +852,8 @@ fn count(count: usize, what: &str) -> String {
     }
 }
 
+mod bloat;
+mod graph;
 mod shell;
 
 pub use self::shell::in_shell;

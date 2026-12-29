@@ -416,6 +416,7 @@ fn what_was_written_names_what_is_left_out_of_the_map() {
         told::written(&Drafted {
             plan,
             files: vec![".ael/system.k".to_owned()],
+            crowded: Vec::new(),
         })
     };
     let told = drafted(plan.clone());

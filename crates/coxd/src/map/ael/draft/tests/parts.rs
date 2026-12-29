@@ -111,25 +111,31 @@ fn each_module_right_under_the_source_is_a_part_and_an_entry_is_none() {
 }
 
 #[test]
-fn every_module_is_a_part_however_many_and_a_crowded_box_is_told() {
-    let files: Vec<(String, String)> = (0..17)
-        .map(|nth| (format!("m{nth:02}/one.rs"), types("", 2)))
-        .collect();
-    let files: Vec<(&str, String)> = files
-        .iter()
-        .map(|(path, text)| (&**path, text.clone()))
-        .collect();
-    let repo = crate_of("wide", &files);
+fn every_module_is_a_part_however_many_and_a_box_whose_parts_hang_together_is_told() {
+    let wide = |uses: fn(usize) -> String| {
+        let files = (0..17).map(|nth| (format!("m{nth:02}/one.rs"), types(&uses(nth), 2)));
+        let files: Vec<(String, String)> = files.collect();
+        let files: Vec<(&str, String)> = files
+            .iter()
+            .map(|(path, text)| (&**path, text.clone()))
+            .collect();
+        crate_of("wide", &files)
+    };
+    let peers = wide(|_| String::new());
+    let asked = told::facts(&peers.facts(), &Ok(peers.ruled()));
+    assert!(!asked.contains("independent peers"), "{asked}");
+
+    let repo = wide(|nth| format!("use crate::m{:02}::one::T0;\n", (nth + 1) % 17));
     let plan = repo.ruled();
     assert_eq!(plan.parts["wide"].len(), 17);
     assert_eq!(plan.parts["wide"][16].named.id, "wide_m16");
     let asked = told::facts(&repo.facts(), &Ok(plan));
     assert!(
         asked.contains(
-            "`wide` has 17 modules right under it, and a part for each, more than the 15 a \
-             level shows at a glance. That is true of the code, and the map is as the code is: \
-             it is left as it is, no part is left out to hide it, and nothing in the meaning \
-             makes it go away. Tell the human."
+            "`wide` has 17 modules right under it, and a part for each, which are no independent \
+             peers but import one another. That is true of the code, and the map is as the code \
+             is: it is left as it is, no part is left out to hide it, and nothing in the \
+             meaning makes it go away. Tell the human."
         ),
         "{asked}"
     );
@@ -204,8 +210,8 @@ fn the_meaning_splits_a_box_the_rules_left_whole_by_its_modules() {
     let asked = told::facts(&repo.facts(), &Ok(plan));
     assert!(
         asked.contains(
-            "that is true of the code, so tell the human, and nothing in the meaning makes it \
-             go away.\n- `small`: 2 modules, 4 source files, 3 types\n"
+            "is true of the code, so tell the human, and nothing in the meaning makes it go \
+             away.\n- `small`: 2 modules, 4 source files, 3 types\n"
         ),
         "{asked}"
     );
@@ -229,9 +235,9 @@ fn the_meaning_splits_a_box_the_rules_left_whole_by_its_modules() {
         [
             "`split[1]` names `small_menu`, which has no module under it: a box is split into a \
              part for each of its modules, and one module, as one file or one flat folder, \
-             stays whole. That it holds more than 25 types is true of the code, and the map is \
-             as the code is: nothing in the meaning makes it go away. Tell the human, and take \
-             `small_menu` out of `split`",
+             stays whole. Where `show_map` tells of several responsibilities in it, nothing in \
+             the meaning makes that go away. Tell the human, and take `small_menu` out of \
+             `split`",
             "`split[2]` names \"shop\", which is no id of a container, of a library that is a \
              box or of a part. The nearest are: small, small_menu, small_orders",
         ]

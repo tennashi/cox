@@ -5,7 +5,7 @@
 //! out otherwise than that tells, for the agent to talk it through with
 //! the human (see [`crate::map`]). Apart from the drift, it tells the
 //! code's grain: where the specification shows the code as it is, and the
-//! code itself is flat or large. It also tells the places the boxes run in, the
+//! code itself mixes what is apart. It also tells the places the boxes run in, the
 //! lines with an effect, and each state the boxes share with who writes
 //! it.
 
@@ -144,9 +144,9 @@ pub(super) fn tool() -> Value {
             the code laid out otherwise than it tells, as modules no box shows and \
             dependencies no line says, each by its id, to talk through with the human: to fix \
             the specification or change the code. Apart from the drift, it answers the code's \
-            grain: where the specification shows the code as it is, and the code itself is \
-            flat or large, as a level of too many components or one large module, which is \
-            for the code to change first. Each box of a level is told with how many of each \
+            grain: where the specification shows the code as it is, and the code itself \
+            mixes what is apart, as a level whose components hang together or one module of \
+            several responsibilities, which is for the code to change first. Each box of a level is told with how many of each \
             are on it or inside it. It also answers the places the boxes run in, as processes and devices, \
             the lines that cannot be taken back, and each state the boxes share, with every \
             box that writes it and the drivers that reach it. A map whose top names drivers, \
@@ -1558,7 +1558,7 @@ fn drift(map: &Generated, file: &str, shown: &BTreeSet<&str>) -> String {
         let _ = write!(
             text,
             "\nCode grain, {}: {}. This is no drift: `.ael/` shows the code as it is, and the \
-             code itself is flat or large there. Change the code, then the specification with \
+             code itself mixes what is apart there. Change the code, then the specification with \
              it, if the human wants it finer.",
             grain.len(),
             kinds(&grain)

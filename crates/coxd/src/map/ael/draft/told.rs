@@ -10,8 +10,8 @@ use super::Drafted;
 use super::facts::known::tool;
 use super::facts::{Facts, OutsideKind, OutsideTrace, Outsider};
 use super::meaning::{ICONS, Role};
-use super::plan::{Candidate, CandidateKind, Container, Owners, Plan, Refused, Size};
-use crate::map::ael::structure::{PARTS_MOST, TYPES_MOST};
+use super::plan::{Candidate, CandidateKind, Container, Owners, Plan, Refused, SPLIT_ABOVE, Size};
+use crate::map::ael::structure::crowding;
 
 /// How many traces of what is outside, programs the code starts,
 /// systems and globs left out, imports between the parts of one box,
@@ -24,7 +24,7 @@ const DOCUMENTS: usize = 20;
 
 /// What stands in [`FORM`] for how many types a box shows at most
 /// before it is split.
-const TYPES: &str = "{TYPES_MOST}";
+const TYPES: &str = "{SPLIT_ABOVE}";
 
 /// The form of the meaning, as the agent is told it.
 const FORM: &str = r#"Answer with `draft_map {"meaning": {...}}`. Every field is optional but what is said below; say only what the rules cannot know, and leave a rule's answer that is right alone.
@@ -57,8 +57,8 @@ What is checked, and answered as problems with nothing written:
 - `people[].uses[].to` is a container, or a system outside through which the person uses the system.
 - `more_stores` adds a store no file tells of, of one container, with the id `<container id>_<kind>`: one of a kind for a container, so all the files a program keeps are one store of the kind `files`.
 - `lines` draws a line the rules did not: from a container to a container or an outside system, or from a store to the container it delivers to. Its `evidence` is the file, or `file:line`, of the starting end's code that makes the exchange. A line the rules drew may be named by its two ends to give it a `purpose`.
-- A part is one module of its box: one folder of its source with the file that enters it, one file that is a module by itself, or one package the box owns. The rules make the parts, and none is yours to group, to add or to take away: a box with two or more modules has a part for each when the scan counts more than {TYPES_MOST} types in it, and each part is split the same way, to any depth. `parts` says the `title` and the `statement` of each part, by its id told above.
-- `split` names boxes the rules left whole that are to have a part for each module too: a container, a library that is a box or a part, of those told above with two or more modules. It is for a `large-leaf` that `show_map` tells of such a box and the scan did not count: there the map is fixed. One module with none under it, as one file or one flat folder, has nothing to split by, and naming it is a problem: that it holds more than {TYPES_MOST} types is true of the code, as is a box with more modules right under it than a level shows. The map is as the code is there, so tell the human: nothing in the meaning makes it go away, and no part is left out to hide it.
+- A part is one module of its box: one folder of its source with the file that enters it, one file that is a module by itself, or one package the box owns. The rules make the parts, and none is yours to group, to add or to take away: a box with two or more modules has a part for each when the scan counts more than {SPLIT_ABOVE} types in it, and each part is split the same way, to any depth. `parts` says the `title` and the `statement` of each part, by its id told above.
+- `split` names boxes the rules left whole that are to have a part for each module too: a container, a library that is a box or a part, of those told above with two or more modules. It is for an `unsplit-submodules` that `show_map` tells of such a box, which the scan does not see: there the map is fixed. One module with none under it, as one file or one flat folder, has nothing to split by, and naming it is a problem: what `show_map` tells of it as `mixed-responsibilities` is true of the code, as is a `crowded-level`. The map is as the code is there, so tell the human: nothing in the meaning makes it go away, and no part is left out to hide it.
 - `uses` draws a line between parts that the scan of the imports did not see and `show_map` tells as `undeclared-dependency`, as a call of a method with no import. `from` is a part, and `to` a part under the same container or the same library, or a library that is a box when `from` is under a container: the two differ and neither is inside the other. Its `evidence` is the file, or `file:line`, that makes the use, in the code `from` owns. A line the rules drew may be named to give it a `purpose`. A line between containers is in `lines`, where a part is no end.
 - Every container, person and outside system has a line.
 - `mechanism` is api, wire, format, plugin or stream; `direction` is one_way or both; `sync` is sync or async."#;
@@ -143,19 +143,21 @@ fn tops(plan: &Plan) -> impl Iterator<Item = &str> {
     containers.chain(plan.libraries.iter().map(|one| one.named.id.as_str()))
 }
 
-/// The boxes of `plan` that show more parts than a level of the map
-/// does at a glance, each as a sentence.
-fn crowded(plan: &Plan) -> Vec<String> {
-    let crowded = plan
-        .parts
-        .iter()
-        .filter(|(_, parts)| parts.len() > PARTS_MOST);
+/// The boxes of `plan` whose parts are no peers but hang together, as
+/// the imports of `facts` tell it, each as a sentence.
+pub(super) fn crowded(facts: &Facts, plan: &Plan) -> Vec<String> {
+    let imports = imports(facts, plan);
+    let crowded = plan.parts.iter().filter(|(id, parts)| {
+        let parts: Vec<&str> = parts.iter().map(|part| part.named.id.as_str()).collect();
+        let between = imports.get(id.as_str()).into_iter().flatten();
+        !crowding(&parts, between.map(|(ends, _)| *ends)).is_empty()
+    });
     let told = |(id, parts): (&String, &Vec<_>)| {
         format!(
-            "`{id}` has {} modules right under it, and a part for each, more than the \
-             {PARTS_MOST} a level shows at a glance. That is true of the code, and the map is \
-             as the code is: it is left as it is, no part is left out to hide it, and nothing \
-             in the meaning makes it go away. Tell the human.",
+            "`{id}` has {} modules right under it, and a part for each, which are no \
+             independent peers but import one another. That is true of the code, and the map \
+             is as the code is: it is left as it is, no part is left out to hide it, and \
+             nothing in the meaning makes it go away. Tell the human.",
             parts.len()
         )
     };
@@ -173,7 +175,7 @@ fn split(text: &mut String, facts: &Facts, plan: &Plan) {
         let _ = writeln!(
             text,
             "\nBoxes with parts, as a tree: a box with two or more modules has a part for each \
-             when the scan counts more than {TYPES_MOST} types in it, and so has each part (id: \
+             when the scan counts more than {SPLIT_ABOVE} types in it, and so has each part (id: \
              what it owns; how much it holds). Under the parts of a box, how often one imports \
              another."
         );
@@ -182,7 +184,7 @@ fn split(text: &mut String, facts: &Facts, plan: &Plan) {
         let _ = writeln!(text, "`{id}`: {}", sized(plan, id));
         parts(text, plan, &imports, id, "  ");
     }
-    for crowded in crowded(plan) {
+    for crowded in crowded(facts, plan) {
         let _ = writeln!(text, "{crowded}");
     }
     let whole = plan.sizes.iter();
@@ -194,11 +196,10 @@ fn split(text: &mut String, facts: &Facts, plan: &Plan) {
         let _ = writeln!(
             text,
             "\nBoxes the rules leave whole that have two or more modules (id: its modules, how \
-             much it holds). Where `show_map` tells `large-leaf` of one of these, the map is \
-             to be fixed: name it in `split`, which gives it a part for each module. A box \
-             told so that is none of these is one module, as one file or one flat folder: \
-             that is true of the code, so tell the human, and nothing in the meaning makes it \
-             go away.\n{}",
+             much it holds). Where `show_map` tells `unsplit-submodules` of one of these, the \
+             map is to be fixed: name it in `split`, which gives it a part for each module. \
+             What it tells as `mixed-responsibilities` is true of the code, so tell the \
+             human, and nothing in the meaning makes it go away.\n{}",
             whole.join("\n")
         );
     }
@@ -508,7 +509,7 @@ pub(crate) fn facts(facts: &Facts, plan: &Result<Plan, Refused>) -> String {
             shown.collect::<Vec<_>>().join(", ")
         );
     }
-    let form = FORM.replace(TYPES, &TYPES_MOST.to_string());
+    let form = FORM.replace(TYPES, &SPLIT_ABOVE.to_string());
     let _ = write!(text, "\n{form}\n- `icon` is one of {}.", ICONS.join(", "));
     text
 }
@@ -668,7 +669,7 @@ pub(crate) fn written(drafted: &Drafted) -> String {
     for id in tops(plan) {
         counted(&mut text, plan, id, "");
     }
-    for crowded in crowded(plan) {
+    for crowded in &drafted.crowded {
         let _ = write!(text, "\n{crowded}");
     }
     let _ = write!(

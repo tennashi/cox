@@ -1,6 +1,6 @@
 // What was found of the map, in the words the page tells it in: the
 // drift, where the specification and the code disagree, and the grain of
-// the code, where they agree and the code itself is flat or large. Each
+// the code, where they agree and the code itself mixes what is apart. Each
 // kind says what is wrong and what settles it, naming a box by its name;
 // a finding is told the same in the list, at the box it is on, and where
 // its badge or its line is pointed at.
@@ -11,7 +11,7 @@ import { h } from "./dom.js";
 /// what it is called and what it is.
 export const CLASSES = [
   { id: "drift", label: "Drift", says: "Where the specification (.ael/) and the code disagree. Fix the specification or the code." },
-  { id: "grain", label: "Grain", says: "The specification and the code agree here. The code itself is coarse or flat. This is no drift." },
+  { id: "grain", label: "Grain", says: "The specification and the code agree here. The code itself mixes what is apart. This is no drift." },
 ];
 
 // How many names a finding lists before it counts the rest.
@@ -19,6 +19,47 @@ const NAMED = 8;
 
 // `n` of what `one` names, as "1 module" or "3 modules".
 const count = (n, one) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+// How many boxes a finding names of those that use one thing.
+const BOXES = 3;
+
+// The boxes `ids` by their names, the first few, and how many more.
+const boxes = (ids, name) => {
+  const more = ids.length - BOXES;
+  const names = ids.slice(0, BOXES).map(name);
+  return more > 0 ? `${names.join(", ")} and ${more} more` : names.join(", ");
+};
+
+// The responsibilities `of` of a box: what starts each, how much it
+// holds, and which boxes it is for.
+const mixed = (of, name) =>
+  of
+    .map((one) => {
+      const holds = [one.types && count(one.types, "type"), one.functions && count(one.functions, "function")].filter(Boolean).join(", ");
+      const uses = one.uses?.length ? `, using ${boxes(one.uses, name)}` : "";
+      const whom = one.callers?.length ? `used by ${boxes(one.callers, name)}` : `reached by its routes${uses}`;
+      const more = one.modules.length - BOXES;
+      const modules = one.modules.slice(0, BOXES).map((of) => `\`${of.name}\``).join(", ");
+      return `\`${one.lead}\` and what goes with it (${holds}) in ${modules}${more > 0 ? ` and ${more} more` : ""}, ${whom}`;
+    })
+    .join("; ");
+
+// The ways the boxes of a level hang together, each in a sentence's part
+// and in short.
+const HOW = {
+  ring: {
+    tells: (way, name) => `${way.parts.length} of them use one another in a ring (${boxes(way.parts, name)})`,
+    brief: (way) => `${way.parts.length} in a ring`,
+  },
+  lateral: {
+    tells: (way, name) => `${way.among} of them have ${count(way.lines, "line")} among themselves${way.shared.length ? `, beside what much of the level uses or is used by (${boxes(way.shared, name)})` : ""}`,
+    brief: (way) => `${count(way.lines, "line")} among them`,
+  },
+  groups: {
+    tells: (way, name) => `they fall into ${count(way.groups.length, "group")} with little between them (${way.groups.map((group) => boxes(group, name)).join("; ")})`,
+    brief: (way) => count(way.groups.length, "group"),
+  },
+};
 
 // The kinds, in the order the list shows them: what heads each, what it
 // tells of the finding `x` with `name` giving a box's name, the same in
@@ -48,10 +89,8 @@ const KINDS = {
   },
   "unsplit-submodules": {
     head: "Component not split as its modules are",
-    tells: (x, name) => `${name(x.nodes[0])} has ${count(x.types, "type")} (the guide is at most ${x.most}) over ${count(x.modules.length, "module")}, but the map shows it as one box.`,
-    brief: (x, name) => `${name(x.nodes[0])} (${count(x.types, "type")}, ${count(x.modules.length, "module")})`,
-    names: (x) => x.modules,
-    unit: "types",
+    tells: (x, name) => `${name(x.nodes[0])} is one box on the map, but does ${x.responsibilities.length} things that hardly use one another, and the code has most of each in modules of its own: ${mixed(x.responsibilities, name)}.`,
+    brief: (x, name) => `${name(x.nodes[0])} (${x.responsibilities.length} responsibilities)`,
     fix: (x, name) => `In .ael/, declare a component inside ${name(x.nodes[0])} for each module.`,
   },
   "undeclared-dependency": {
@@ -61,16 +100,16 @@ const KINDS = {
     fix: (x, name) => `In .ael/, add \`uses\` of ${name(x.to)} to ${name(x.from)}, or take the dependency out of the code.`,
   },
   "crowded-level": {
-    head: "Level too flat",
-    tells: (x, name) => `${name(x.nodes[0])} has ${count(x.parts, "component")} directly under it (the guide is at most ${x.most}). The map shows the code as it is: the module hierarchy itself is flat.`,
-    brief: (x, name) => `${name(x.nodes[0])} (${count(x.parts, "component")})`,
-    fix: () => "In the code, gather related modules under a parent module, then declare that parent as a component.",
+    head: "Level of components that hang together",
+    tells: (x, name) => `The ${count(x.parts, "component")} directly under ${name(x.nodes[0])} are no independent peers: ${x.crowding.map((way) => HOW[way.how].tells(way, name)).join("; ")}.`,
+    brief: (x, name) => `${name(x.nodes[0])} (${count(x.parts, "component")}, ${x.crowding.map((way) => HOW[way.how].brief(way)).join(", ")})`,
+    fix: () => "In the code, gather the modules that work together under a parent module, or take out what makes them use one another. Then have .ael/ follow.",
   },
-  "large-module": {
-    head: "Module with too many types",
-    tells: (x, name) => `${name(x.nodes[0])} has ${count(x.types, "type")} in one module, \`${x.module}\` (the guide is at most ${x.most}). The map shows the code as it is: the module itself is too large.`,
-    brief: (x, name) => `${name(x.nodes[0])} (${count(x.types, "type")})`,
-    fix: () => "In the code, split this module into submodules, then declare each as a component.",
+  "mixed-responsibilities": {
+    head: "Module of several responsibilities",
+    tells: (x, name) => `${name(x.nodes[0])} does ${x.responsibilities.length} things that hardly use one another: ${mixed(x.responsibilities, name)}. The map shows the code as it is: the module \`${x.module}\` mixes them.`,
+    brief: (x, name) => `${name(x.nodes[0])} (${x.responsibilities.length} responsibilities)`,
+    fix: () => "In the code, split this module along them, then declare each as a component.",
   },
 };
 

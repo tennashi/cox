@@ -66,29 +66,29 @@ Work in these steps, and tell me briefly what you found and decided at each.
    - A place for each container and store: the process, device or service it runs in, which fails as one, as "API server", "Customer's browser", "Database server". Two containers in one process share a place. Give outside systems a place where it tells something.
    - A `BoundaryProfile` for each interface: its two ends, with `from_comp` the end that starts the exchange; `direction`, `both` when an answer comes back and `one_way` when none does; `sync`, whether the starter waits for the answer; and `irreversible` where the exchange does something outside the system that cannot be taken back, as a payment made, a message sent or a page printed. Where several components cross one interface, its profile is of the one that crosses it most.
 
-7. Split each large box into parts, by the modules of its code. A box here is a container, a library that is a component, or a part. One is large when it defines more than about 25 types, counting classes, structs, enums, interfaces and the like, without tests and generated code. Leave a smaller one whole.
+7. Split each large box into parts, by the modules of its code. A box here is a container, a library that is a component, or a part. One is large when it defines more than about 25 types, counting classes, structs, enums, interfaces and the like, without tests and generated code. Leave a smaller one whole, unless step 8 finds it of several responsibilities.
    - A module is a folder of source right under the box's source root, with the file that enters it, as `chat/` with `chat.rs` beside it or `chat/index.ts` in it; or, in a language where a file is a module, as Rust, TypeScript, JavaScript and Python, one source file right under that root. The source root is the package's `src` where it has one, and a folder of source beside `src` is a module too. The box's entry points are no module: `main`, `lib`, `mod`, `index`, `__init__` and `__main__`, and a Cargo package's `src/bin/`.
    - Make one part for each module: every one of them, whatever its name and its size, a folder of helpers the others all use, as `lib`, `utils`, `shared` or a UI kit, too. Never put two modules into one part, and never leave a module with the box to keep the parts few. A box with parts owns only its root and its entry points itself.
    - A library package that one container alone links, and any other package whose files the container owns, is one part of it, whole.
    - Where the box has only one module, and it is a folder, go into it and take the parts from its modules instead. A box with fewer than two modules, as one large file or one flat folder, stays whole.
    - Do the same for each part that is large itself, and so on down: its parts have it as their `parent`.
-   - More than 15 parts in one box is too many to read at a glance, and it is the code that is too flat there, not the map. Write a part for each module all the same, and tell me which box it is: gathering the modules under a module of their own is a change of the code, and mine to decide.
+   - Write a part for each module, however many they are. Many parts that are independent peers read well. Where most of them use one another, it is the code that is tangled there, not the map: tell me which box it is, as gathering the modules under a module of their own is a change of the code, and mine to decide.
    - Each part has the box it is inside of as its `parent`, and a narrower `owns` glob of its one folder, with the file that enters it, or of its one file. The box keeps its own glob, which leaves it its root and its entry points.
    - A `uses` from a part to each other part whose code it imports or names, wherever in the container that one stands. Read the imports of each part's files to find them. Where you know which part takes a line from outside the container, end the line at that part: Cox draws it at each depth between what stands there.
    - A `uses` from each part whose code imports a library that is a component, to that library itself, not to a part of it. A library that uses another says so too.
    - A part has no `C4Role`.
 
 8. Show the map and fix what it finds. Call `show_map` with the map `ael`, then with `at` the system's id, then with each box that has parts.
-   - It answers what `ael check` found, what Cox left out, and, where Cox has an index of the code, two more things: where the map and the code disagree, and what the code itself is, too flat or too large in one place. The first is yours to fix, and the second is not. Show the map again after each fix, until nothing of the first is left.
+   - It answers what `ael check` found, what Cox left out, and, where Cox has an index of the code, two more things: where the map and the code disagree, and what the code itself is, where it mixes what is apart. The first is yours to fix, and the second is not. Show the map again after each fix, until nothing of the first is left.
    - A file with no owner: give it to the component it belongs to, or to `ignore` when it is left out. A glob that matches nothing: correct it or take it out.
    - Where the map and the code disagree, fix the map:
      - `unmapped-submodule`: a box with parts owns a module itself. Make a part for that module.
      - `mixed-modules`: a part owns several trees of modules. Make a part for each tree.
      - `undeclared-dependency`: the code of one component names the code of another with no line between them. Between two parts, or a part and a library, write the `uses`. Between two containers, or to a store or a system outside, find the exchange in the code and draw its line as step 5 says, and tell me of one you cannot explain.
-     - `large-leaf` of a box that has two or more modules under it: the map did not split what the code splits. Split it as step 7 says.
+     - `unsplit-submodules`: the map did not split what the code splits. Split it as step 7 says.
    - What it says of the code itself, the map being as the code is, leave as it is and tell me, with its numbers:
-     - `large-leaf` of a box that is one module with none under it, as one file or one flat folder of more than 25 types.
-     - `crowded-level`: more than 15 modules right under one box.
+     - `mixed-responsibilities`: one module that is of several responsibilities.
+     - `crowded-level`: modules right under one box that are no peers but hang together.
    - Those two are true of the code, and only a change of the code answers them, which is mine to decide. Do not change the code, take a file out with `ignore`, put modules together, or leave a part out to make anything `show_map` tells go away.
 
 9. Check the map against what each depth holds, and tell me the result of each.
@@ -98,7 +98,7 @@ Work in these steps, and tell me briefly what you found and decided at each.
    - Each line starts at the end that starts the exchange, and each container and store has a place.
    - Each part is one module tree or one package, and each box with parts owns only its root and its entry points.
    - Nothing is left where the map and the code disagree: no module without a part, no part of several modules, no dependency without a line, no large box left whole over its modules.
-   - What `show_map` still says of the code itself, each with its numbers: where it is too flat, and where one module is too large.
+   - What `show_map` still says of the code itself, each with its numbers: where the parts of a box hang together, and where one module is of several responsibilities.
    - Then tell me the table of step 2 as it ended, what you decided on my behalf, and what you were unsure of.
 
 When the repository has a specification already:
