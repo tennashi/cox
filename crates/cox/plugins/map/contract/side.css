@@ -40,6 +40,26 @@
   :scope.side a {
     text-decoration: none;
   }
+
+  /* What a folder or a file holds, and what it uses and is used by. */
+  .tie {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 8px;
+    min-width: 0;
+  }
+  .tie + .tie {
+    margin-top: 5px;
+  }
+  .tie small {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    color: var(--dim);
+  }
+  .around {
+    color: var(--dim);
+  }
   .seat1 {
     display: grid;
     grid-template-columns: minmax(0, 2fr) minmax(0, 3.4fr);

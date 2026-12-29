@@ -8,11 +8,12 @@
 //
 // Where the page is open is its hash: the map's name, encoded, and `:`,
 // unless it is the project's first, then the nodes opened from the top
-// down, and last the node or the function chosen, each by its id,
-// encoded, between `/`s, as `#cox%2Fael:cox/coxd` for the map of the
-// repository `cox`, or `#cox/coxd/runner/cox%2Fdaemon%2Fchat%2FChat`.
-// The last alone will do: the boxes above it open for it. A box that
-// opens is opened, one that does not is chosen.
+// down, and last the node, the folder or the file cards are gathered in,
+// or the function chosen, each by its id, encoded, between `/`s, as
+// `#cox%2Fael:cox/coxd` for the map of the repository `cox`, or
+// `#cox/coxd/runner/cox%2Fdaemon%2Fchat%2FChat`. The last alone will do:
+// the boxes above it open for it. A box that opens is opened, one that
+// does not is chosen.
 //
 // A map whose top names drivers is drawn for one of them at a time, what
 // that driver sets working, as the bar under the top one chooses; with
@@ -50,10 +51,12 @@ import {
   afterRender,
   canOpen,
   chain,
-  esc,
+  fitAbove,
   fitAll,
   goTo,
+  holderAt,
   holderOn,
+  holdersIn,
   draw,
   stillOpen,
   node,
@@ -68,6 +71,7 @@ import {
   whenElsewhere,
   whenStill,
 } from "./canvas.js";
+import { esc } from "./dom.js";
 import * as drawer from "./drawer.js";
 import { chosenFunction, jump, ownerOf, setCards } from "./detail.js";
 import { hide as hideDrift, setDrift, show as showDrift } from "./drift.js";
@@ -118,7 +122,7 @@ const slices = () => told?.map?.slices ?? [];
 // Whether `slice` shows the node `id`, under the holder `by` where one
 // is named.
 function shows(slice, id, by) {
-  const sit = sitting(slice);
+  const sit = sitting(slice, holdersIn(slice));
   return sit.placed(id) && sit.shownUnder(id, by);
 }
 
@@ -373,11 +377,13 @@ function goWhereNow(at) {
   const last = at.at(-1);
   let id = last;
   let fn = null;
-  if (last && !map.nodes[last]) {
-    // A type's function, by its key: its type is shown, and it once the
-    // type's detail is read.
-    id = last.includes("::") ? ownerOf(last) : null;
+  if (last && !map.nodes[last] && !holderAt(last) && !(last in holdersIn(map))) {
+    // A member, by its key: the card it is on is shown, and it once the
+    // card's detail is read.
+    id = ownerOf(last);
     if (id) fn = last;
+    // What is there no more leaves the box it was in.
+    else id = at.findLast((on) => map.nodes[on]);
   }
   // What is drawn may leave it out.
   if (id) reveal(id, holderOn(id, at));
@@ -386,6 +392,8 @@ function goWhereNow(at) {
   else {
     const way = chain(id, [...view.stack, ...at]);
     goTo(way.length > 1 ? way.at(-2) : "root", id, at);
+    // A card is brought into sight as its detail comes (see detail.js).
+    if (holderAt(id)) fitAbove(id);
   }
   if (fn) jump(fn);
 }

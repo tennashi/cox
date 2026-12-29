@@ -156,11 +156,14 @@ function toTarget(target, choosing = true) {
   canvas.whenStill(() => {
     const id = canvas.nodeOf(target);
     if (choosing && target.kind === "node" && map.chooseDriver(id)) return;
-    if (!canvas.seated(target)) canvas.goTo(id ? canvas.parentOf(id) : "root");
+    // What is out of sight in the level shown is gone to, as it opens.
+    const near = choosing && target.kind === "node" && canvas.hidden(id);
+    if (!near && !canvas.seated(target)) canvas.goTo(id ? canvas.parentOf(id) : "root");
     if (!choosing) return;
     canvas.view.sel = target.kind === "node" ? id : null;
     canvas.view.at = target.kind === "node" ? null : target;
     canvas.render();
+    if (near || canvas.holderAt(id)) canvas.fitAbove(id);
   });
 }
 function toSetting(key) {

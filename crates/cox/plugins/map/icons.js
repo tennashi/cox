@@ -1,7 +1,7 @@
 // The icons a map's boxes are drawn with, by the name the map gives
 // each: the insides of a 24 by 24 SVG, drawn in strokes.
 
-import { isRoute } from "./owned.js";
+import { isFunction } from "./owned.js";
 
 export const ICON = {
   person:
@@ -40,6 +40,12 @@ export const ICON = {
     '<path d="M17 5.2c-2.7-1.1-4.3.1-4.8 2.6l-1.9 8.6c-.5 2.4-1.9 3.4-4.3 2.4M8 11h8"/>',
   route:
     '<path d="M5 5.5h11l3.5 3.2-3.5 3.3H5z"/><path d="M12 3v2.5M12 12v9M9 21h6"/>',
+  wrapped:
+    '<path d="M7.5 4.5c-2.7 4.6-2.7 10.4 0 15M16.5 4.5c2.7 4.6 2.7 10.4 0 15"/><circle cx="12" cy="12" r="2.6"/>',
+  record:
+    '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M4 9.7h16M4 14.3h16M9.5 5v14"/>',
+  passed:
+    '<path d="M3.5 12h16M15 7.5l4.5 4.5-4.5 4.5"/><path d="M9.5 4.5v4M9.5 15.5v4"/>',
   braces:
     '<path d="M9 4.5c-2 0-2.5 1-2.5 2.5v2c0 1.5-.8 2.5-2 3 1.2.5 2 1.5 2 3v2c0 1.5.5 2.5 2.5 2.5M15 4.5c2 0 2.5 1 2.5 2.5v2c0 1.5.8 2.5 2 3-1.2.5-2 1.5-2 3v2c0 1.5-.5 2.5-2.5 2.5"/>',
   terminal:
@@ -70,7 +76,11 @@ export const ICON = {
 
 // The icon of what is of the code, by the kind of its node.
 const OF = { type: "braces", function: "function" };
+// The same of a function's card that is no plain function, by what it says
+// it is: a route; what a call makes of functions; an object of them; and
+// what a package's names are passed on by.
+const SAID = { route: "route", binding: "wrapped", object: "record", "re-exports": "passed" };
 
 /// The icon the node `p` is drawn with: the one the map gives it, or
-/// else that of its kind, a route having one of its own.
-export const iconOf = (p) => ICON[p.icon] ?? ICON[isRoute(p) ? "route" : OF[p.kind]] ?? ICON.box;
+/// else that of its kind, some of the functions' cards having their own.
+export const iconOf = (p) => ICON[p.icon] ?? ICON[(isFunction(p.kind) && SAID[p.code]) || OF[p.kind]] ?? ICON.box;

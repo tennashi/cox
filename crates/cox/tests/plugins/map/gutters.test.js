@@ -49,3 +49,23 @@ test("a line to what is beside the box, far down, leaves the box there", () => {
   const { d } = gutters(cards, [])("a", "out", from, { x: 1000, y: 900 });
   for (const [x, y] of points(d)) if (x < 800) assert.ok(y < 240, `${x},${y}`);
 });
+
+test("a line may end at the edge of a container opened, and passes the cards before it", () => {
+  const edge = { id: "hold", ids: ["d", "e"], x: 580, y: 60, w: 460, h: 130 };
+  const inside = { ...cards, e: card(820, 100) };
+  const { d } = gutters(inside, [edge])("a", "hold", from, { x: 576, y: 125 });
+  assert.ok(!meets(d, cards.b) && !meets(d, cards.c));
+  assert.ok(points(d).every(([x]) => x <= 576));
+});
+
+test("a line between two containers opened in a third stays in it", () => {
+  const inner = { a: card(20, 100), b: card(300, 100), d: card(600, 100) };
+  const edges = [
+    { id: "one", ids: ["a"], x: 10, y: 80, w: 220, h: 90 },
+    { id: "two", ids: ["d"], x: 590, y: 80, w: 220, h: 90 },
+    { id: "out", ids: ["one", "a", "b", "two", "d"], x: 0, y: 0, w: 820, h: 300 },
+  ];
+  const { d } = gutters(inner, edges)("one", "two", { x: 234, y: 125 }, { x: 586, y: 125 });
+  assert.ok(!meets(d, inner.b));
+  assert.ok(points(d).every(([, y]) => y > 0 && y < 300));
+});

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { ICON, iconOf } from "../../../plugins/map/icons.js";
-import { besideRow, cardsOf, hint, isRoute, ofCode, ownedBy, ownerIn, shownIn } from "../../../plugins/map/owned.js";
+import { besideRow, cardsOf, hint, isHolder, isRoute, ofCode, ownedBy, ownerIn, shownIn } from "../../../plugins/map/owned.js";
 
 const hub = { name: "Hub", kind: "part", code: "Bun service", owns: ["apps/hub", "packages/hub-kit"] };
 const auth = { name: "Auth", kind: "part", code: "features/auth", owns: ["apps/admin/src/features/auth"] };
@@ -114,4 +114,31 @@ test("a route has an icon of its own, and is a function in all else", () => {
   // A box whose technology is said so is none.
   assert.equal(isRoute({ name: "Roads", kind: "part", code: "route" }), false);
   assert.equal(iconOf({ name: "Roads", kind: "part", code: "route" }), ICON.box);
+});
+
+test("a member of what a function hands out, or of a value of no type, is told on that one's card", () => {
+  const map = {
+    nodes: { "app/model.ts::use": { code: "function" }, "app/model.ts::model": { code: "object" }, "app/http::GET /a": { code: "route" } },
+    types: {},
+    functions: Object.fromEntries([head("app/model.ts::use", "model"), head("app/model.ts::model", "model"), head("app/http::GET /a", "http")]),
+  };
+  assert.equal(ownerIn(map, "app/model.ts::use"), "app/model.ts::use");
+  assert.equal(ownerIn(map, "app/model.ts::use::getDetail.useExecute"), "app/model.ts::use");
+  assert.equal(ownerIn(map, "app/model.ts::use.getDetail.name"), "app/model.ts::use");
+  assert.equal(ownerIn(map, "app/model.ts::model::use().remove.check"), "app/model.ts::model");
+  // Another's name that goes on from a card's is no member of it.
+  assert.equal(ownerIn(map, "app/model.ts::useOther"), null);
+  assert.equal(ownerIn(map, "app/http::GET /a.json"), null);
+});
+
+test("a value a function made, an object of functions and what a package hands on have icons of their own", () => {
+  const of = (code) => iconOf({ name: "one", kind: "function", code });
+  const icons = ["function", "route", "binding", "object", "re-exports"].map(of);
+  assert.equal(new Set(icons).size, icons.length);
+  assert.ok(icons.every(Boolean));
+  assert.equal(iconOf({ name: "One", kind: "part", code: "object" }), ICON.box);
+});
+
+test("a folder and a file are what cards are gathered in, and nothing else is", () => {
+  assert.deepEqual(["folder", "file", "type", "function", "part"].map(isHolder), [true, true, false, false, false]);
 });

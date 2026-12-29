@@ -1,5 +1,5 @@
-// Elements, made in a line each, and the keyboard kept where it is as
-// they are made anew.
+// Elements, made in a line each, text in markup, and the keyboard kept
+// where it is as they are made anew.
 
 /// An element of `sel`, a tag and its classes as `p.refs.dim`, with the
 /// attributes of an object given first, `on…` ones as what hears the
@@ -19,6 +19,10 @@ export function h(sel, ...rest) {
   made.append(...rest.flat(9).filter((kid) => kid !== null && kid !== undefined && kid !== false && kid !== ""));
   return made;
 }
+
+/// `s` as text in markup.
+export const esc = (s) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 const FOCUSED = "button, summary, a, input, [tabindex]";
 const named = (one) => [one.tagName, one.className.replace(/ ?\b(lit|lk|via|on|k\d)\b/g, ""), one.textContent].join("|");
