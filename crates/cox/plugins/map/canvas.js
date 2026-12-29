@@ -3,12 +3,16 @@
 // those the open box's lines do not tie to faded. Opening a box grows it
 // into the edge of the level inside it, and then the level's boxes come
 // out of it; going up plays that back. A level of boxes has them where
-// the map places them; the level inside a box that owns code, its types
-// and its functions of no type, laid out by the generator, grows out of
-// where the box sits in the level above.
+// the map places its box; the level inside a box that owns code, its types
+// and its functions of no type, grows out of where the box sits in the
+// level above.
 //
-// A weak line is drawn only while one of its ends is chosen or pointed
-// at from a list.
+// The parts of a level stand from the left to the right as they depend on
+// one another (see strata.js), those only one other leads to put away in
+// its card until it is opened on them where it stands. Of the lines
+// between them the skeleton is drawn; the rest while an end is pointed at
+// or chosen, and a card that such a line comes to says how many here
+// depend on it.
 //
 // A map that says where its boxes run draws each box's edge in the
 // colour of its place, one of a few the page has, given to the places in
@@ -38,21 +42,22 @@
 import { faintBeside, pulled, tiedTo } from "./area.js";
 import { APART, apart, around, faced, leftOfTop, shape } from "./beside.js";
 import { CLASSES } from "./found.js";
+import { CARD } from "./columns.js";
+import { allOf, flowOf, laidOut, openIn } from "./flow.js";
+import { gutters } from "./gutters.js";
 import { ICON, iconOf } from "./icons.js";
 import { hint, isRoute, ofCode, shownIn } from "./owned.js";
 import { EVERYTHING, contractBadge, driverLines, sameLine } from "./pick.js";
-import { levelsOf, sitting } from "./sits.js";
+import { sitting } from "./sits.js";
 import { narrow } from "./wide.js";
 import { wasCut, wrap, wrapRoute } from "./wrap.js";
 
-// Sizes: an outside node's card, a part's or a card of the code, whatever
-// its name is long, the gap between cards in
-// a column of the top, the top's center, how far the top's columns stand
+// Sizes: an outside node's card, that of a part around the open box, the gap
+// between cards in a column of the top, the top's center, how far the top's columns stand
 // from it, and how far the outside nodes stand from a level's edge.
 const PW = 248;
 const PH = 60;
-const IW = 216;
-const IH = 56;
+const { w: IW, h: IH } = CARD;
 const GAP = 18;
 const CW = 260;
 const CH = 132;
@@ -92,6 +97,9 @@ export const view = {
   sel: null,
   /// The nodes pointed at from a list, which light up as the chosen one.
   mark: new Set(),
+  /// The parts opened on what they have to themselves, by hand or for one
+  /// of those that was chosen.
+  unfolded: new Set(),
   /// The function chosen, as `focus` was given it, and the `level` it
   /// was chosen in.
   focus: null,
@@ -138,12 +146,10 @@ let sit = sitting({});
 let whole = sit;
 let states = {};
 // The map's places, by id, in the order that gives each its colour; the
-// place each node is in, as it was asked; and what the lines that say
-// what they do say, by their ends, as "from>to".
+// place each node is in, as it was asked.
 let places = {};
 let order = [];
 let placeAt = new Map();
-let effects = {};
 // How many colours the page has for places: more places share them.
 const PLACES = 8;
 // What an effect's mark says as it is pointed at.
@@ -175,16 +181,15 @@ export function setMap(map, changed, who = null) {
   places = map.places ?? {};
   order = Object.keys(places).sort();
   placeAt = new Map();
-  effects = {};
-  for (const line of [map.top.lines, ...levelsOf(map).map((level) => level.lines)].flat())
-    if (line.effect) effects[`${line.from}>${line.to}`] = line.effect;
   view.changed = changed ?? {};
 }
 
 // A line as the engine reads it: its ends, whether it is drawn both
 // ways, the sides it leaves and meets them at, which only an
-// arrangement says, and whether it is weak.
-const wire = (line) => [line.from, line.to, line.both ? 1 : 0, undefined, line.weak ? 1 : 0];
+// arrangement says, whether it is quiet (see `laidOut` of flow.js), the
+// sides the level says, whether it leads back in a ring, what it does at
+// its `to` end, and whether each end depends on the other.
+const wire = (line) => [line.from, line.to, line.both ? 1 : 0, undefined, false, undefined, false, line.effect, Boolean(line.mutual)];
 // The levels as the engine reads them, each by the level the map gives.
 const read = new WeakMap();
 function engine(level) {
@@ -196,7 +201,8 @@ function engine(level) {
       outer: Object.entries(level.outer ?? {}).map(([node, [side, along]]) => [node, SIDE[side], along]),
       at: level.at ?? {},
       frames: level.frames ?? {},
-      parts: Object.entries(level.parts).map(([node, [x, y]]) => [node, x, y]),
+      parts: Object.keys(level.parts),
+      entered: level.entered ?? [],
       wires: level.lines.map(wire),
     });
   return read.get(level);
@@ -265,7 +271,7 @@ export const insideOf = (id) => [...new Set(sit.chains(id, view.stack).flat())];
 
 /// The nodes inside `id`, if it opens, and the states of the map, each
 /// with where it is kept and what writes it.
-export const partsOf = (id) => levelOf(id)?.parts.map(([part]) => part) ?? [];
+export const partsOf = (id) => levelOf(id)?.parts ?? [];
 export const statesDrawn = () => Object.values(states);
 /// The nodes that lines lead to from `id`, and from them to it.
 export function tiesOf(id) {
@@ -301,30 +307,39 @@ function tint(id) {
   return place ? `var(--place-${order.indexOf(place) % PLACES})` : null;
 }
 
-// The card that stands for the node `id` among those at `r` in the level
-// inside `f`: its own, or that of the nearest box it is inside of which
-// is drawn closed there.
-const standsFor = (id, r, f) =>
-  chain(id)
-    .reverse()
-    .find((at) => at !== f && r[at]);
+// The card at `r` that stands for the node `at` in the level `g`: its own,
+// or that of the part it is put away in.
+const cardAt = (at, { r, id, folds }) => {
+  const card = r[at] ? at : folds?.get(at);
+  return card !== id && r[card] ? card : undefined;
+};
+// The card that stands for the node `id` in the level `g`: its own, or
+// that of the nearest box it is inside of which is drawn closed there.
+const firstOf = (way, g) => {
+  for (const at of way.toReversed()) {
+    const card = cardAt(at, g);
+    if (card) return card;
+  }
+  return undefined;
+};
+const standsFor = (id, g) => firstOf(chain(id), g);
 // Every card that stands for it there: of a box several boxes hold, and
 // of what is inside one, where none of the holders is open, the card of
 // each.
-const allFor = (id, r, f) => [...new Set(sit.chains(id, view.stack).map((way) => way.reverse().find((at) => at !== f && r[at])))].filter(Boolean);
+const allFor = (id, g) => [...new Set(sit.chains(id, view.stack).map((way) => firstOf(way, g)))].filter(Boolean);
 // The cards lit as the chosen one is: those of the nodes pointed at.
-const marked = (r, f) => new Set([...view.mark].flatMap((id) => allFor(id, r, f)));
+const marked = (g) => new Set([...view.mark].flatMap((id) => allFor(id, g)));
 
-// What stands for `target` in the level inside `f`, its cards at `r`: the
+// What stands for `target` in the level `g`: the
 // cards, the line between them, and what is `inside` a card, by name.
-function seatIn(target, r, f) {
+function seatIn(target, g) {
   if (target.kind === "line") {
-    const ends = [target.from, target.to].map((id) => standsFor(id, r, f));
+    const ends = [target.from, target.to].map((id) => standsFor(id, g));
     if (ends[0] && ends[1] && ends[0] !== ends[1]) return { cards: [], line: pairKey(...ends), ends };
     return { cards: ends.filter(Boolean).slice(0, 1), line: null, ends: [] };
   }
   const id = nodeOf(target);
-  const cards = id ? allFor(id, r, f) : [];
+  const cards = id ? allFor(id, g) : [];
   return { cards, line: null, ends: [], inside: cards[0] && cards[0] !== id ? node(id).name : null };
 }
 /// Whether `target` has a card or a line of its own in the level shown,
@@ -332,35 +347,69 @@ function seatIn(target, r, f) {
 export function seated(target) {
   const level = geo(view.stack.at(-1));
   const g = view.pull && !view.pull.stays ? withAll(level).g : level;
-  const seat = seatIn(target, g.r, g.id);
+  const seat = seatIn(target, g);
   return target.kind === "line" ? Boolean(seat.line) : Boolean(seat.cards.length) && !seat.inside;
 }
 
-// Opening a box replaces the lines to it with those of the level inside
-// it; the other lines stay. A weak line shows only while one of its ends
-// is chosen or pointed at.
-const showWeak = (mark) => (e) => !e[4] || [e[0], e[1]].some((n) => n === view.sel || mark.has(n));
-// A level a person placed shows, of the levels above, only what it
-// places around its box, so of their lines only those between what
-// `shown` there, by id.
-function wiresOf(f, path, shown, mark) {
-  let wires = top.wires;
-  for (const g of path.slice(1)) wires = wires.filter(([x, y]) => x !== g && y !== g).concat(levelOf(g, path)?.wires ?? []);
-  return wires.filter(([x, y]) => x in shown && y in shown).filter(showWeak(mark));
+// The level `d` as strata.js and columns.js have it, with the parts that
+// are opened: by hand, and those that hold what is needed in sight; or, of
+// a level `around` the one shown, all of them, so that a box opened keeps
+// all that is around it.
+const HINGES = { starts: (id) => isRoute(node(id)), around: (id) => around(kindOf(id)) };
+function flowIn(d, around) {
+  const flow = flowOf(d, HINGES);
+  return laidOut(flow, around ? allOf(flow) : openIn(flow, view.unfolded, needed()), narrow() ? 0.7 : 1.5);
 }
-// A level laid out, with its lines and the cards lit in it, the nodes
-// it places at the `edge` of its box, and the `path` of the boxes open
-// around it.
-function laid(f, path, r, box, frames, parts, edge = [], columns = new Map()) {
-  const mark = marked(r, f);
-  return { id: f, path, r, box, frames, mark, wires: wiresOf(f, path, { ...r, ...frames }, mark).map((wire) => faced(wire, (id) => columns.get(id))), parts, edge };
+// Opens the part of the level inside `f` that has what stands for `id`
+// there to itself: whether it was closed.
+function reveal(f, id) {
+  const d = id && levelOf(f);
+  if (!d) return false;
+  const { stands } = flowOf(d, HINGES).read;
+  const at = chain(id).find((one) => stands.has(one));
+  const by = stands.get(at);
+  if (by === at || view.unfolded.has(by)) return false;
+  view.unfolded.add(by);
+  return true;
+}
+// What a function or a contract arranges by, each on a card of its own.
+function needed() {
+  const chosen = view.focus ? [view.focus.own, ...view.focus.links.flatMap((link) => link.slice(0, 2))] : [];
+  const of = view.pull ? view.pull.targets.flatMap((target) => (target.kind === "line" ? [target.from, target.to] : [nodeOf(target)])) : [];
+  return new Set([...chosen, ...of].filter(Boolean).flatMap(insideOf));
 }
 
+// Opening a box replaces the lines to it with those of the level inside
+// it; the other lines stay. A level a person placed shows, of the levels
+// above, only what it places around its box, so of their lines only those
+// between what `shown` there, by id. A line of those that one is drawn for
+// with others there is drawn by itself.
+function wiresOf(path, shown, around = false) {
+  let wires = top.wires;
+  path.slice(1).forEach((g, n) => {
+    const d = levelOf(g, path);
+    const last = n === path.length - 2;
+    const own = d ? flowIn(d, around || !last).wires : [];
+    wires = wires.filter(([x, y]) => x !== g && y !== g).concat(last ? own : own.map((wire) => (wire[4] === "fan" ? wire.with(4, false) : wire)));
+  });
+  return wires.filter(([x, y]) => x in shown && y in shown);
+}
+// The line `wire` with the sides it leaves and meets its ends at, where
+// it goes from side to side in the `box`, or in it from beside it.
+function sided(wire, r, box, parts) {
+  const [a, b] = [r[wire[0]], r[wire[1]]];
+  const [x, y] = [parts.has(wire[0]), parts.has(wire[1])];
+  const beside = (q) => q.x + q.w <= box.x || q.x >= box.x + box.w;
+  if (!a || !b || !(x || y) || (!x && !beside(a)) || (!y && !beside(b))) return wire;
+  const sides = a.x + a.w <= b.x ? ["r", "l"] : b.x + b.w <= a.x ? ["l", "r"] : null;
+  return sides ? wire.with(5, sides) : wire;
+}
 /// The level inside `f`, or the top for "root", laid out: where each node
 /// is, the box opened, the edges of those above it, its lines and parts.
 /// `path` is the boxes open down to it, "root" first: a box several boxes
-/// hold is laid out as it opens under the holder on it.
-export function geo(f, path = ["root", ...chain(f)]) {
+/// hold is laid out as it opens under the holder on it. It is laid out as
+/// what is `around` a level inside it, or as the one shown.
+export function geo(f, path = ["root", ...chain(f)], around = false) {
   const r = {};
   if (f === "root") {
     const column = (list, x) => {
@@ -370,74 +419,78 @@ export function geo(f, path = ["root", ...chain(f)]) {
     for (const [id, [x, y]] of leftOfTop(top.left, kindOf, top.rows, { x: -GX - PW, w: PW, h: PH, gap: GAP })) r[id] = R(x, y, PW, PH);
     column(top.right, GX);
     r[top.center] = R(-CW / 2, -CH / 2, CW, CH);
-    const mark = marked(r, f);
     const out = apart(top.left, kindOf);
     const columns = new Map([...top.left.map((id) => [id, out.has(id) ? -2 : -1]), ...top.right.map((id) => [id, 1])]);
-    return { id: f, r, box: null, frames: {}, mark, wires: top.wires.filter(showWeak(mark)).map((wire) => faced(wire, (id) => columns.get(id))), parts: [] };
+    const wires = top.wires.map((wire) => faced(wire, (id) => columns.get(id)));
+    return { id: f, r, box: null, frames: {}, mark: marked({ r, id: f }), wires, parts: [] };
   }
   const d = levelOf(f, path);
   // A level gone as the map was read again draws as the top until the
   // page goes somewhere it still has.
   if (!d) return geo("root");
+  const flow = flowIn(d, around);
+  const [W, H] = flow.size;
+  const frames = {};
+  let box;
+  let counts = flow.counts;
+  let edge = [];
+  let columns = new Map();
+  // The box grows about its middle from where it was, `from`, and what is
+  // around it moves aside to make room.
+  const growing = (from) => {
+    const gx = (W - from.w) / 2;
+    const gy = (H - from.h) / 2;
+    box = R(from.x - gx, from.y - gy, W, H);
+    return {
+      moved: (q) =>
+        R(
+          q.x + (q.x >= from.x + from.w ? gx : q.x + q.w <= from.x ? -gx : 0),
+          q.y + (q.y >= from.y + from.h ? gy : q.y + q.h <= from.y ? -gy : 0),
+          q.w,
+          q.h,
+        ),
+      grown: (q) => R(q.x - gx, q.y - gy, q.w + 2 * gx, q.h + 2 * gy),
+    };
+  };
   if (d.size) {
-    // Grows out of where the box sits in the level above, which moves
-    // aside to make room.
+    // Out of where the box sits in the level above.
     const up = path.at(-2);
-    const above = geo(up, path.slice(0, -1));
-    const o0 = above.r[f];
-    const [W, H] = d.size;
-    const gx = (W - o0.w) / 2;
-    const gy = (H - o0.h) / 2;
-    const box = R(o0.x - gx, o0.y - gy, W, H);
-    const moved = (q) =>
-      R(
-        q.x + (q.x >= o0.x + o0.w ? gx : q.x + q.w <= o0.x ? -gx : 0),
-        q.y + (q.y >= o0.y + o0.h ? gy : q.y + q.h <= o0.y ? -gy : 0),
-        q.w,
-        q.h,
-      );
-    const grown = (q) => R(q.x - gx, q.y - gy, q.w + 2 * gx, q.h + 2 * gy);
+    const above = geo(up, path.slice(0, -1), true);
+    const { moved, grown } = growing(above.r[f]);
     for (const id in above.r) if (id !== f && !(id in above.frames) && id !== up) r[id] = moved(above.r[id]);
-    const frames = {};
     for (const k in above.frames) frames[k] = grown(above.frames[k]);
     frames[up] = grown(above.box);
-    for (const [id, x, y] of d.parts) r[id] = R(box.x + x, box.y + y, ...size(id));
-    r[f] = box;
-    return laid(
-      f,
-      path,
-      r,
-      box,
-      frames,
-      d.parts.map((p) => p[0]),
+    if (above.counts) counts = new Map([...above.counts, ...counts]);
+  } else {
+    const { moved, grown } = growing(R(...d.box));
+    for (const [id, [x, y]] of Object.entries(d.at)) r[id] = moved(R(x, y, ...size(id)));
+    // The people left of the box, in a column of their own.
+    const out = apart(
+      d.outer.filter(([, side]) => side === "l").map(([id]) => id),
+      kindOf,
     );
+    for (const [id, side, along] of d.outer) {
+      const [w, h] = size(id);
+      r[id] = side === "l" ? R(box.x - OUT - w - (out.has(id) ? APART + PW : 0), along, w, h) : R(box.x + box.w + OUT, along, w, h);
+    }
+    for (const [k, v] of Object.entries(d.frames)) frames[k] = grown(R(...v));
+    edge = d.outer.map((o) => o[0]);
+    columns = new Map(d.outer.map(([id, side]) => [id, side === "r" ? 1 : out.has(id) ? -2 : -1]));
   }
-  const [bx, by, bw, bh] = d.box;
-  const box = R(bx, by, bw, bh);
-  for (const [id, [x, y]] of Object.entries(d.at)) r[id] = R(x, y, ...size(id));
-  // The people left of the box, in a column of their own.
-  const out = apart(
-    d.outer.filter(([, side]) => side === "l").map(([id]) => id),
-    kindOf,
-  );
-  for (const [id, side, along] of d.outer) {
-    const [w, h] = size(id);
-    r[id] = side === "l" ? R(bx - OUT - w - (out.has(id) ? APART + PW : 0), along, w, h) : R(bx + bw + OUT, along, w, h);
+  const set = (one) => ({ ...one, x: box.x + one.x, y: box.y + one.y });
+  for (const id of flow.shown) {
+    const [x, y] = flow.at.get(id);
+    r[id] = R(box.x + x, box.y + y, ...flow.card);
   }
-  for (const [id, x, y] of d.parts) r[id] = R(x, y, ...size(id));
   r[f] = box;
-  const frames = {};
-  for (const [k, v] of Object.entries(d.frames)) frames[k] = R(...v);
-  return laid(
-    f,
-    path,
-    r,
-    box,
-    frames,
-    d.parts.map((p) => p[0]),
-    d.outer.map((o) => o[0]),
-    new Map(d.outer.map(([id, side]) => [id, side === "r" ? 1 : out.has(id) ? -2 : -1])),
-  );
+  const parts = new Set(flow.shown);
+  const wires = wiresOf(path, { ...r, ...frames }, around).map((wire) => sided(faced(wire, (id) => columns.get(id)), r, box, parts));
+  const decor = { nests: flow.nests.map(set), rings: flow.rings.map(set), aside: flow.aside && { x: box.x + flow.aside[0], y: box.y + flow.aside[1] }, fans: flow.fans, bundles: flow.bundles.filter(({ out }) => r[out] && out !== f) };
+  const { held } = flowOf(d, HINGES).read;
+  const must = needed();
+  const pinned = new Set([...held].filter(([, own]) => own.some((id) => must.has(id))).map(([id]) => id));
+  const g = { id: f, path, r, box, frames, wires, parts: flow.shown, edge, folds: flow.folds, decor, held, pinned, counts };
+  return { ...g, mark: marked(g) };
 }
 
 const outline = (rects) => ({
@@ -476,6 +529,10 @@ function bounds(g) {
   // Whoever's slice is drawn stays in view beside the box, as a person
   // who uses it through a system that stands between.
   if (g.edge.includes(marks.driver)) near.add(marks.driver);
+  // Of a box so wide that even that leaves its words small, the box, and
+  // that driver.
+  const alone = outline([g.box, ...(near.has(marks.driver) && g.r[marks.driver] ? [g.r[marks.driver]] : [])]);
+  if ((cv.clientWidth / (g.box.w + 4 * OUT + 2 * IW)) < 0.55) return { ...alone, x0: alone.x0 - 40, x1: alone.x1 + 40 };
   const reached = outline([g.box, ...[...near].filter((id) => g.r[id]).map((id) => g.r[id])]);
   const grown = R(g.box.x - IW, g.box.y - IW, g.box.w + 2 * IW, g.box.h + 2 * IW);
   const close = outline([grown, ...g.edge.map((id) => g.r[id])]);
@@ -585,14 +642,14 @@ const WORSE = ["normal", "fault", "bad"];
 function statesIn(states, g) {
   const cards = new Map();
   for (const one of states.nodes) {
-    const at = standsFor(one.id, g.r, g.id);
+    const at = standsFor(one.id, g);
     const had = at && cards.get(at);
     if (had) cards.set(at, { changed: had.changed || one.changed, tone: WORSE[Math.max(WORSE.indexOf(had.tone), WORSE.indexOf(one.tone))] ?? null, entries: [...had.entries, ...one.entries] });
     else if (at) cards.set(at, one);
   }
   const lines = new Map();
   for (const one of states.lines) {
-    const seat = seatIn({ kind: "line", from: one.from, to: one.to }, g.r, g.id);
+    const seat = seatIn({ kind: "line", from: one.from, to: one.to }, g);
     if (seat.line && !lines.has(seat.line)) lines.set(seat.line, { ...one, first: seat.ends[0] });
   }
   return { cards, lines };
@@ -605,21 +662,20 @@ function clear(box, taken) {
 }
 // What the step lit is on in the level `g`: its cards, and its line.
 function tracedIn({ nodes, line, tone }, g) {
-  return { cards: new Set(nodes.flatMap((id) => allFor(id, g.r, g.id))), line: line ? seatIn({ kind: "line", ...line }, g.r, g.id).line : null, tone };
+  const seat = line ? seatIn({ kind: "line", ...line }, g) : null;
+  return { cards: new Set(nodes.flatMap((id) => allFor(id, g))), line: seat?.line ?? null, first: seat?.ends[0], tone };
 }
-// What a line from the node `x` at `a` to the node `y` at `b` says of
-// itself, as faint as the line is: a ring in its middle where its ends
-// are in different places, and at its `to` end what it does there.
-function lineMarks(x, y, a, b, op) {
+// What a line from the node `x` to the node `y` at `b`, whose middle is at
+// `at`, says of itself, as faint as the line is: a ring in its middle where its ends
+// are in different places, and at its `to` end the `effect` it has there.
+function lineMarks(x, y, effect, b, at, op) {
   const [from, to] = [placeOf(x), placeOf(y)];
   const out = [];
   if (from && to && from !== to) {
-    const at = halfway(a, b);
     out.push(
       `<circle class="cross" cx="${at.x}" cy="${at.y}" r="4.5" fill="var(--ground)" stroke="var(--foreground)" stroke-width="1.5" opacity="${op}"><title>From ${esc(places[from].name)} to ${esc(places[to].name)}: what this line carries can be lost, come twice, or come late</title></circle>`,
     );
   }
-  const effect = effects[`${x}>${y}`];
   if (EFFECT[effect] && !view.parts) {
     const w = Math.ceil(textWidth(effect) * 0.74) + 16;
     const across = b.n[0] !== 0;
@@ -675,8 +731,10 @@ function label(p, x, room, h) {
 
 // What changed in a node's code, as a tab over its top left edge.
 function changedTab(id, inset = 0) {
-  const changed = view.changed[id];
-  if (!changed) return "";
+  const all = [id, ...puttingAway(id)].map((one) => view.changed[one]).filter(Boolean);
+  if (!all.length) return "";
+  const of = (what) => all.reduce((sum, one) => sum + one[what], 0);
+  const changed = { added: of("added"), removed: of("removed"), files: of("files") };
   const text = `+${changed.added} −${changed.removed}`;
   const w = Math.ceil(textWidth(text) * 0.72) + 14;
   return `<g class="ch" transform="translate(${12 + inset / 2},-9)"><title>${changed.files} file${changed.files === 1 ? "" : "s"} changed</title><rect width="${w}" height="17" rx="8.5" fill="var(--surface)" stroke="var(--border-strong)"/><text x="7" y="12.5" font-size="10.5" font-weight="600"><tspan fill="var(--ok)">+${changed.added}</tspan><tspan dx="4" fill="var(--failed)">−${changed.removed}</tspan></text></g>`;
@@ -714,7 +772,8 @@ const SAID = 6;
 // the box, for what was found there to be told.
 function foundBadges(id, w, down = 0, own = false) {
   if (anim) return "";
-  const at = view.found.filter((x) => x.nodes.some((on) => (own ? on === id : inAll(on, id))));
+  const boxes = own ? [] : [id, ...puttingAway(id)];
+  const at = view.found.filter((x) => x.nodes.some((on) => (own ? on === id : boxes.some((box) => inAll(on, box)))));
   let x = w - 2;
   let badges = "";
   for (const { id: of, label } of CLASSES) {
@@ -729,15 +788,43 @@ function foundBadges(id, w, down = 0, own = false) {
   return badges;
 }
 
+// The level drawn, whose parts say what they have put away.
+let shown = null;
+/// The parts the card `id` of the level drawn has put away.
+export const puttingAway = (id) => (shown?.parts.includes(id) && shown.folds.size ? (shown.held.get(id) ?? []).filter((one) => shown.folds.get(one) === id) : []);
+
+// The badge of a card `w` wide and `h` tall that opens it, where it
+// stands, on what only it leads to, and puts that away again; and how
+// many depend on it, where not all of their lines are drawn.
+function foldBadge(id, w, h) {
+  const own = shown?.decor && shown.parts.includes(id) ? shown.held.get(id) : null;
+  if (anim || !own) return "";
+  const away = own.some((one) => shown.folds.has(one));
+  // What a contract or a function shows the parts of stays open for it.
+  if (!away && shown.pinned.has(id)) return "";
+  const text = away ? `+${own.length}` : "\u2212";
+  const wide = away ? Math.ceil(textWidth(text) * 0.78) + 16 : 22;
+  const parts = `${own.length} ${own.length === 1 ? "part" : "parts"}`;
+  const does = away ? `Show the ${parts} only ${node(id).name} leads to` : `Put the ${parts} only ${node(id).name} leads to away`;
+  return `<g transform="translate(${w - wide / 2 - 10},${h})"><g class="fold" data-fold="${esc(id)}" tabindex="0" role="button" aria-expanded="${!away}" aria-label="${esc(does)}" ><title>${esc(does)}</title><rect x="${-wide / 2 - 10}" y="-20" width="${wide + 20}" height="40" fill="transparent"/><rect class="face" x="${-wide / 2}" y="-10" width="${wide}" height="20" rx="10"/><text y="4.5" text-anchor="middle" font-size="12" font-weight="700">${text}</text></g></g>`;
+}
+function usedBadge(id, h) {
+  const n = anim || !shown?.decor ? 0 : shown.counts.get(id);
+  if (!n) return "";
+  const text = `\u2190 ${n}`;
+  const wide = Math.ceil(textWidth(text) * 0.7) + 14;
+  return `<g class="used" transform="translate(12,${h - 4})"><title>${n} here ${n === 1 ? "depends" : "depend"} on it. Point at it to see every line.</title><rect width="${wide}" height="16" rx="8"/><text x="${wide / 2}" y="11.8" text-anchor="middle" font-size="10.5" font-weight="600">${text}</text></g>`;
+}
+
 // What has a part of the drawing reached and pressed from the keyboard.
 const pressable = (name, on) => `tabindex="0" role="button" aria-pressed="${on}" aria-label="${esc(name)}"`;
 
-function card(id, r, op = 1, appearing = 0) {
+function card(id, r, op = 1, out = 1) {
   const p = node(id);
   const inn = inside(id);
   const w = r.w;
   const h = r.h;
-  const sc = appearing ? lerp(0.85, 1, op) : 1;
+  const sc = lerp(0.85, 1, out);
   const on = id === view.sel || lit.has(id);
   const { round, face, inset } = shape(p.kind, h);
   const tf = `translate(${r.x + w / 2},${r.y + h / 2}) scale(${sc}) translate(${-w / 2},${-h / 2})`;
@@ -745,16 +832,95 @@ function card(id, r, op = 1, appearing = 0) {
     canOpen(id) && !anim
       ? `<g class="open" data-open="${esc(id)}" transform="translate(${w - 26},6)"><title>Open</title><rect width="20" height="20" rx="5" fill="transparent"/><g transform="translate(3,3) scale(.6)" fill="none" stroke="var(--dim)" stroke-width="2" stroke-linecap="round">${ICON.drill}</g></g>`
       : "";
-  const text = label(p, 58, w - 58 - (canOpen(id) ? 30 : 12) - inset / 2, h);
+  // A narrow card has room for its words alone.
+  const from = w < IW ? 14 : 58;
+  const text = label(p, from, w - from - (canOpen(id) ? 30 : 12) - inset / 2, h);
   // Where the slice drawn ends.
   const ended = marks.ends.has(id);
+  const mark = `<rect class="face" x="11" y="${(h - 36) / 2}" width="36" height="36" rx="${face}" fill="${inn ? "var(--accent-ground)" : "var(--button)"}"/>
+  <g transform="translate(17,${(h - 36) / 2 + 6})" fill="none" stroke="${inn ? "var(--accent)" : "var(--dim)"}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${iconOf(p)}</g>`;
   const end = ended
     ? `<title>${ofCode(p.kind) ? "Another driver starts here: what happens from it is theirs" : "What this driver sets working ends here"}</title>`
     : "";
   return `<g class="obj${inn ? " in" : ""}${p.kind === "person" ? " person" : ""}${marks.idle && top.left.includes(id) ? " pick" : ""}" data-id="${esc(id)}" ${pressable(p.name, id === view.sel)} opacity="${op}" transform="${tf}"><rect class="body" width="${w}" height="${h}" rx="${round}" fill="var(--raised)" stroke="${on ? "var(--accent)" : (tint(id) ?? (inn ? "color-mix(in srgb, var(--accent) 45%, transparent)" : "var(--border-strong)"))}" stroke-width="${on ? 1.8 : tint(id) ? 1.5 : 1}"${ended ? ' stroke-dasharray="5 4"' : ""}>${end}</rect>
-  <rect class="face" x="11" y="${(h - 36) / 2}" width="36" height="36" rx="${face}" fill="${inn ? "var(--accent-ground)" : "var(--button)"}"/>
-  <g transform="translate(17,${(h - 36) / 2 + 6})" fill="none" stroke="${inn ? "var(--accent)" : "var(--dim)"}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${iconOf(p)}</g>
-  ${text}${open}${anim ? "" : changedTab(id, inset) + contractTab(id, w - inset / 2)}${foundBadges(id, w - inset / 4, inset / 4)}</g>`;
+  ${from < 58 ? "" : mark}
+  ${text}${open}${anim ? "" : changedTab(id, inset) + contractTab(id, w - inset / 2)}${foundBadges(id, w - inset / 4, inset / 4)}${usedBadge(id, h)}${foldBadge(id, w, h)}</g>`;
+}
+
+// What the level `g` is drawn on: the edge of each ring, with what it is,
+// that of each part opened on what it has to itself, and what is said over
+// the parts nothing ties to the others.
+function ground(g, op) {
+  if (!g.decor || op <= 0) return "";
+  const { nests, rings, aside } = g.decor;
+  const out = rings.map((q) => {
+    const says = `${q.count} parts that depend on one another in a ring: none can be understood, or changed, without the others. ${q.back} of the ${q.lines} lines between them lead${q.back === 1 ? "s" : ""} back.`;
+    return `<g class="ring"><title>${says}</title><rect x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" rx="16"/><text x="${q.x + 16}" y="${q.y + 23}" font-size="12.5" font-weight="700">Tangle<tspan dx="8" font-weight="500">${q.count} parts, ${q.back} ${q.back === 1 ? "line" : "lines"} back</tspan></text></g>`;
+  });
+  out.push(...nests.map((q) => `<rect class="nest" x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" rx="14"/>`));
+  if (aside) out.push(`<text class="asidehead" x="${aside.x}" y="${aside.y}" font-size="12">No lines to the others</text>`);
+  // Pressed, it is the ground of the box it is in.
+  return `<g data-region="${esc(g.id)}" opacity="${op}">${out.join("")}</g>`;
+}
+
+// The lines of the level `g` that are drawn as one, those of the part
+// `eye` aside, whose own are all drawn: from the part, or its edge while it
+// is opened, to a bar before the cards it leads to, in each column.
+function fansOf(g, rect, route, eye, op) {
+  if (!g.decor || op <= 0) return "";
+  const nested = new Map(g.decor.nests.map((q) => [q.id, q]));
+  return g.decor.fans
+    .filter((fan) => fan.from !== eye)
+    .map(({ from, to, count }) => {
+      const start = nested.get(from) ?? rect(from);
+      const a = { x: start.x + start.w + 4, y: start.y + start.h / 2 };
+      // A card in the edge of its part opened stands a little further in.
+      const columns = [];
+      for (const id of to.toSorted((p, q) => rect(p).x - rect(q).x)) {
+        if (columns.length && rect(id).x < rect(columns.at(-1)[0]).x + rect(id).w) columns.at(-1).push(id);
+        else columns.push([id]);
+      }
+      let label = null;
+      const drawn = columns.map((ids) => {
+        const { x } = rect(ids[0]);
+        const ends = ids.map((id) => rect(id)).map((q) => ({ x: q.x - 4, y: q.y + q.h / 2 })).sort((p, q) => p.y - q.y);
+        const bar = x - 20;
+        const [first, last] = [ends[0].y, ends.at(-1).y];
+        const mid = (first + last) / 2;
+        const { d } = route(from, ids[0], a, { x: bar, y: mid });
+        label ??= { x: bar - 24, y: mid };
+        return `<path class="trunk" d="${d}"/><path class="trunk" d="M${bar} ${first}V${last}"/>${ends.map((end) => `<path d="M${bar} ${end.y}H${end.x}" marker-end="url(#h)"/>`).join("")}`;
+      });
+      return `<g class="fan" opacity="${op}"><title>${esc(node(from).name)} leads to ${count} of these</title>${drawn.join("")}${countOn(count, label)}</g>`;
+    })
+    .join("");
+}
+
+// How many lines a line drawn for them all is, at the point `at`.
+function countOn(count, at) {
+  const w = Math.ceil(textWidth(`${count}`) * 0.76) + 12;
+  return `<g transform="translate(${at.x - w / 2},${at.y - 9})"><rect width="${w}" height="18" rx="9"/><text x="${w / 2}" y="13" text-anchor="middle" font-size="11" font-weight="700">${count}</text></g>`;
+}
+// The lines of many parts of the level `g` with one node outside its box,
+// drawn as one between that and the edge of the box.
+function bundlesOf(g, rect, eye, op) {
+  const bundles = (g.decor?.bundles ?? []).filter(({ out }) => out !== eye);
+  if (op <= 0 || !bundles.length) return "";
+  const lines = bundles.map(({ out, inward }) => sidedOut(inward ? [out, g.id] : [g.id, out], rect));
+  return anchors(lines, rect)
+    .map((P, i) => {
+      const { out, inward, both, count } = bundles[i];
+      const says = inward ? `${node(out).name} leads to ${count} parts here` : `${count} parts here lead to ${node(out).name}`;
+      return `<g class="fan" opacity="${op}"><title>${esc(says)}</title><path class="trunk" d="${path(P.a, P.b)}" marker-end="url(#h)" ${both ? 'marker-start="url(#h)"' : ""}/>${countOn(count, halfway(P.a, P.b))}</g>`;
+    })
+    .join("");
+}
+// The line `wire` between the edge of a box and a node beside it, from
+// side to side.
+function sidedOut(wire, rect) {
+  const [a, b] = wire.map(rect);
+  const sides = a.x + a.w <= b.x ? ["r", "l"] : b.x + b.w <= a.x ? ["l", "r"] : undefined;
+  return [...wire, 0, sides];
 }
 
 // The node of the project, in the middle of the top.
@@ -812,10 +978,10 @@ function room() {
 // With no function chosen, or one that relates to nothing drawn here,
 // the level as it is.
 function arrangement(g) {
-  const still = { id: g.id, r: g.r, frames: g.frames, taken: null, lines: null };
+  const still = { id: g.id, r: g.r, frames: g.frames, taken: null, lines: null, decor: g.decor };
   const chosen = view.focus;
   if (!chosen || chosen.level !== g.id || !g.box) return view.pull ? pulledIn(g, still) : still;
-  const cardOf = (id) => standsFor(id, g.r, g.id);
+  const cardOf = (id) => standsFor(id, g);
   const own = cardOf(chosen.own);
   if (!own) return still;
   const parts = new Set(g.parts);
@@ -945,14 +1111,15 @@ function withAll(g) {
   const added = new Set();
   for (const target of view.pull.targets)
     for (const id of target.kind === "line" ? [target.from, target.to] : [nodeOf(target)]) {
-      const card = id && placed(id) && !standsFor(id, g.r, g.id) && chain(id).find((at) => !way.includes(at));
+      const card = id && placed(id) && !standsFor(id, g) && chain(id).find((at) => !way.includes(at));
       if (card) added.add(card);
     }
   if (!added.size) return { g, added };
   const { x, y } = g.box ?? { x: 0, y: 0 };
   const r = { ...g.r };
   for (const id of added) r[id] = R(x, y, ...size(id));
-  return { g: { ...g, r, wires: wiresOf(g.id, g.path ?? ["root"], { ...r, ...g.frames }, g.mark) }, added };
+  const path = g.path ?? ["root"];
+  return { g: { ...g, r, wires: wiresOf(path, { ...r, ...g.frames }) }, added };
 }
 
 // The states the open contract touches that the map has, by id.
@@ -961,10 +1128,10 @@ const kept = () => [...new Set(view.pull?.targets.filter((target) => target.kind
 // The level `g` as the contract open arranges it.
 function pulledIn(level, still) {
   const { g, added } = view.pull.stays ? { g: level, added: new Set() } : withAll(level);
-  const seats = view.pull.targets.map((target) => seatIn(target, g.r, g.id));
-  const keeps = new Set(view.pull.targets.filter((target) => target.kind === "state").flatMap((target) => seatIn(target, g.r, g.id).cards));
+  const seats = view.pull.targets.map((target) => seatIn(target, g));
+  const keeps = new Set(view.pull.targets.filter((target) => target.kind === "state").flatMap((target) => seatIn(target, g).cards));
   const ids = new Set(seats.flatMap((seat) => [...seat.cards, ...seat.ends]));
-  const own = (view.pull.own && seatIn(view.pull.own, g.r, g.id).cards[0]) ?? [...ids][0];
+  const own = (view.pull.own && seatIn(view.pull.own, g).cards[0]) ?? [...ids][0];
   if (!own) return still;
   // The boxes each card is inside of, of those open, as the level draws
   // their edges, how wide each box's name is, and how many states stand
@@ -978,7 +1145,7 @@ function pulledIn(level, still) {
   const written = new Map();
   for (const { kind, id } of view.pull.targets)
     for (const { box } of (kind === "state" && states[id]?.writers) || []) {
-      const ends = [box && standsFor(box, g.r, g.id), standsFor(states[id].node, g.r, g.id)];
+      const ends = [box && standsFor(box, g), standsFor(states[id].node, g)];
       if (ends[0] !== ends[1] && ends.every((end) => ids.has(end))) written.set(ends.join("|"), ends);
     }
   const writes = [...written.values()];
@@ -1032,19 +1199,37 @@ function arranged(g) {
   const to = arrangement(g);
   const from = shift && shift.from.id === g.id ? shift.from : null;
   const e = from ? ease(shift.t) : 1;
-  const mix = (a, b) => Object.fromEntries(Object.entries(b).map(([id, q]) => [id, a[id] && e < 1 ? lerpR(a[id], q, e) : q]));
+  // A part shown anew comes out of the card it was put away in.
+  const mix = (a, b) =>
+    Object.fromEntries(
+      Object.entries(b).map(([id, q]) => {
+        const was = a[id] ?? a[from.folds?.get(id)];
+        return [id, was && e < 1 ? lerpR(was, q, e) : q];
+      }),
+    );
   const r = from ? mix(from.r, to.r) : to.r;
   const frames = from ? mix(from.frames, to.frames) : to.frames;
   // How faint each arrangement has a card, and a line by its ends.
   const faint = (p, id) => (!p.taken || p.taken.has(id) ? 1 : AREA.rest);
   const faintLine = (p, x, y) => (!p.taken || p.own?.has(pairKey(x, y)) ? 1 : p.taken.has(x) || p.taken.has(y) ? AREA.ends : AREA.lines);
   // The level draws no line of its own where the area draws one.
-  const wires = to.wires ? to.wires : to.lines ? g.wires.filter(([x, y]) => !to.lines.has(pairKey(x, y))) : g.wires;
+  // A card it took has left the side the level's lines meet it at.
+  const free = (wire) => (to.taken && !to.decor && (to.taken.has(wire[0]) || to.taken.has(wire[1])) ? wire.with(5, undefined) : wire);
+  const wires = to.wires ?? (to.lines ? g.wires.filter(([x, y]) => !to.lines.has(pairKey(x, y))) : g.wires).map(free);
+  // The edges on the level's ground go as its cards do.
+  const edges = (kind) => {
+    const were = new Map((from?.decor?.[kind] ?? []).map((q) => [q.id, q]));
+    return to.decor[kind].map((q) => {
+      const was = were.get(q.id) ?? (kind === "nests" && from?.r[q.id]);
+      return was && e < 1 ? { ...q, ...lerpR(was, q, e) } : q;
+    });
+  };
+  const decor = to.decor && { ...to.decor, nests: edges("nests"), rings: edges("rings") };
   return {
-    g: { ...g, r, frames, wires, box: r[g.id] ?? g.box, over: to.over },
+    g: { ...g, r, frames, wires, decor, box: r[g.id] ?? g.box, over: to.over },
     to,
     e,
-    now: { ...to, r, frames },
+    now: { ...to, r, frames, decor, folds: g.folds },
     rest: (id) => lerp(from ? faint(from, id) : 1, faint(to, id), e),
     restLine: (x, y) => lerp(from ? faintLine(from, x, y) : 1, faintLine(to, x, y), e),
     under: (from ? areaUnder(from, 1 - e) : "") + areaUnder(to, e),
@@ -1098,6 +1283,36 @@ function rearrange(change, whole = false) {
   const here = { from: was.now, t: 0, cam0: { ...cam }, cam1: whole ? fitted(bounds({ ...geo(level), ...to, box: to.box ?? geo(level).box })) : view.focus && to.edge ? areaShown(to) : (home ?? { ...cam }) };
   if (whole) byHand = false;
   if (whole || !to.taken) home = null;
+  travel(level, here);
+}
+
+/// Opens the part `id` of the level shown, where it stands, on what it has
+/// to itself, or puts that away: its card stays where it is on the screen.
+export function fold(id) {
+  const level = view.stack.at(-1);
+  if (pair || anim) return;
+  const before = geo(level);
+  const own = before.held?.get(id);
+  if (!own) return;
+  const closed = own.some((one) => before.folds.has(one));
+  if (!closed && before.pinned.has(id)) return;
+  const was = arranged(before);
+  if (closed) view.unfolded.add(id);
+  else {
+    view.unfolded.delete(id);
+    if (own.includes(view.sel)) view.sel = id;
+  }
+  const [from, to] = [was.now.r[id], arrangement(geo(level)).r[id]];
+  const { k, x, y } = cam;
+  shift = null;
+  byHand = true;
+  travel(level, { from: was.now, t: 0, cam0: { ...cam }, cam1: { k, x: x + k * (from.x - to.x), y: y + k * (from.y - to.y) } });
+  render();
+}
+
+// Has the cards of the `level` go from where they were to where they are
+// now, and what the drawing shows with them, as `here` says.
+function travel(level, here) {
   // A page out of sight gets no frames to animate in: it goes there.
   if (document.hidden) {
     cam = here.cam1;
@@ -1133,6 +1348,8 @@ let s = 0;
 let anim = false;
 // The cards lit in what is being drawn, as the chosen one is.
 let lit = new Set();
+// The card the pointer, or the keyboard, is on.
+let hovered = null;
 let cam = { x: 0, y: 0, k: 1 };
 let world = { x0: -100, x1: 100, y0: -100, y1: 100 };
 const hooks = [];
@@ -1172,6 +1389,9 @@ function under(g, hot, pointing) {
 export function draw() {
   if (!top.center) return;
   if (view.sel) view.at = null;
+  // A part put away that is chosen, or whose inside is opened, as a link
+  // does, is shown from then on.
+  view.stack.slice(1).forEach((f, n) => reveal(f, view.stack[n + 2] ?? view.sel));
   const between = going();
   const [A, B] = between ?? [parentOf(view.stack.at(-1)), view.stack.at(-1)];
   const resting = !between;
@@ -1195,8 +1415,9 @@ export function draw() {
   const onlyB = (id) => !(id in gA.r);
   const rect = (id) => g[id];
   const here = gB ?? gA;
+  shown = here;
   const pointing = view.hot.length ? view.hot : [...(view.at ? [view.at] : []), ...view.pin];
-  const hot = pointing.map((target) => seatIn(target, here.r, here.id));
+  const hot = pointing.map((target) => seatIn(target, here));
   const hotLines = new Set(hot.map((seat) => seat.line).filter(Boolean));
   const hotCards = new Set(hot.flatMap((seat) => [...seat.cards, ...seat.ends]));
   const pointed = view.hot.length > 0 && hotCards.size > 0;
@@ -1212,7 +1433,13 @@ export function draw() {
   // A function chosen lights the lines of its area alone.
   const flow = act?.to.lines;
   const tied = tiedTo(act?.to, view.sel);
-  const isLit = (x, y) => hotLines.has(pairKey(x, y)) || (view.focus ? Boolean(flow?.has(pairKey(x, y))) : view.sel && !pointed && tied(x, y));
+  // The card looked at: the one the pointer is on, or else the one chosen.
+  const eye = here.decor && !view.focus && !view.pull && !pointed ? ([hovered, view.sel].find((id) => id && here.r[id] && id !== here.id) ?? null) : null;
+  const ofEye = (x, y) => eye !== null && (x === eye || y === eye);
+  const isLit = (x, y) => ofEye(x, y) || hotLines.has(pairKey(x, y)) || (view.focus ? Boolean(flow?.has(pairKey(x, y))) : view.sel && !pointed && eye === null && tied(x, y));
+  // Quiet lines are drawn for what is looked at, and for a contract.
+  const isDrawn = (wire) =>
+    !wire[4] || isLit(wire[0], wire[1]) || here.mark.has(wire[0]) || here.mark.has(wire[1]) || traced?.line === pairKey(wire[0], wire[1]) || Boolean(act?.to.own?.has(pairKey(wire[0], wire[1])));
   const edgesOf = (gg, f) => (gg ? { ...gg.frames, ...(gg.box ? { [f]: gg.box } : {}) } : {});
   const bA = edgesOf(gA, a);
   const bB = edgesOf(gB, b);
@@ -1222,7 +1449,7 @@ export function draw() {
     if (id !== b) g[id] = bA[id] && bB[id] ? lerpR(bA[id], bB[id], t1) : (g[id] ?? bA[id] ?? bB[id]);
   for (const id in bA)
     if (id !== b) o.push(boundary(id, bB[id] ? lerpR(bA[id], bB[id], t1) : bA[id], bB[id] || !gB ? 1 : 1 - t1));
-  if (act) o.push(act.under);
+  o.push(ground(gA, 1 - t1));
   // What the open box's lines do not reach is faint.
   const near = (gg) => {
     if (!gg || !gg.parts.length) return null;
@@ -1237,9 +1464,9 @@ export function draw() {
   const nA = near(gA);
   const nB = near(gB);
   const wires = here.wires;
-  const ofChosen = view.sel && !flow ? wires.filter(([x, y]) => tied(x, y)).flat() : [];
-  const litNodes = new Set([...lit, ...(view.sel ? [view.sel, ...ofChosen] : [])]);
-  const away = pointed ? 0.45 : 1;
+  const ofChosen = eye !== null ? wires.filter(([x, y]) => ofEye(x, y)) : view.sel && !flow ? wires.filter(([x, y]) => tied(x, y)) : [];
+  const litNodes = new Set([...lit, ...[view.sel, eye].filter(Boolean), ...ofChosen.flatMap((wire) => wire.slice(0, 2))]);
+  const away = pointed || (eye !== null && eye === view.sel) ? 0.45 : eye !== null ? 0.6 : 1;
   // What an arrangement takes to its area is as clear there as what the
   // open box's lines reach, and so are the lines of the area's own.
   const far = (n, id) => (n && !n.has(id) ? lerp(FAR, 1, act?.to.taken?.has(id) ? act.e : 0) : 1);
@@ -1249,64 +1476,86 @@ export function draw() {
   const wireDim = (x, y) => {
     if (isLit(x, y) || traced?.line === pairKey(x, y)) return 1;
     const f = (gg, P) => (gg && gg.parts.length && !P.has(x) && !P.has(y) ? lerp(FAR, 1, act?.to.own?.has(pairKey(x, y)) ? act.e : 0) : 1);
-    return away * lerp(f(gA, inA), f(gB, inB), t1) * (act ? act.restLine(x, y) : 1);
+    return (eye !== null ? 0.25 : away) * lerp(f(gA, inA), f(gB, inB), t1) * (act ? act.restLine(x, y) : 1);
   };
-  // The box opened: its card fades as its edge comes.
+  // The box opened: its card fades as its edge comes. What passes it
+  // passes behind it.
+  const behind = [];
+  const floor = o.length;
   if (b) {
     const r = g[b];
+    o.push(`<rect x="${r.x}" y="${r.y}" width="${r.w}" height="${r.h}" rx="20" fill="var(--ground)" opacity="${t1}"/>`);
     o.push(boundary(b, r, t1));
     if (t1 < 1) o.push(b === center() ? centerCard(b, r, 1 - t1) : card(b, r, 1 - t1));
+    o.push(ground(gB, t2));
   }
+  if (act) o.push(act.under);
+  // The way of a line from side to side in the box, between its cards.
+  const route = here.decor
+    ? gutters(Object.fromEntries(here.parts.map((id) => [id, g[id]])), [...here.decor.rings, ...here.decor.nests])
+    : null;
+  const own = new Set(here.parts);
+  // How the line from `x` at `a` to `y` at `b` goes: its path, its middle,
+  // and whether it is told from its end at `y`.
+  const goes = (x, y, a, b) => {
+    if (route && (own.has(x) || own.has(y)) && a.n[0] && b.n[0] === -a.n[0] && (b.x - a.x) * a.n[0] > 0) return a.n[0] > 0 ? { ...route(x, y, a, b), back: false } : { ...route(y, x, b, a), back: true };
+    return { d: path(a, b), middle: halfway(a, b), back: false };
+  };
+  const ways = new Set(here.wires.map(([x, y]) => `${x}>${y}`));
+  const twice = new Set(here.wires.filter(([x, y]) => ways.has(`${y}>${x}`)).map(([x, y]) => pairKey(x, y)));
   // The marks of the lines, over all of the lines: once the drawing
   // stands still, for a line that goes as the level draws it.
   const said = [];
   // What the parts hold after the step lit, over the cards.
   const tags = [];
-  const wire = (d, x, y, back, op = 1, ends = null) => {
+  const wire = ([x, y, both, , , , back, effect], a, b, op = 1, way = null) => {
     const lit = isLit(x, y);
     const key = pairKey(x, y);
-    const live = traced?.line === key;
-    const head = live ? "ht" : lit ? "hl" : "h";
-    o.push(
-      `<path class="${lit ? "lit" : ""}${live ? ` traced t-${traced.tone}` : ""}" d="${d}" fill="none" stroke="var(--focused-edge)" stroke-width="1.4" opacity="${op * wireDim(x, y)}" marker-end="url(#${head})" ${back ? `marker-start="url(#${head})"` : ""}/>`,
-    );
-    if (ends && !anim) said.push(lineMarks(x, y, ends[0], ends[1], op * wireDim(x, y)));
+    // Of two lines between the same two, one each way, a step goes over
+    // the one that leads its way.
+    const goesOver = (first) => first === x || !twice.has(key);
+    const live = traced?.line === key && goesOver(traced.first);
+    // What depends on the card looked at is told from what it depends on.
+    const user = lit && ofEye(x, y) && y === eye && !both;
+    const { d, middle: at, back: turned } = way ? { d: pathBy(a, b, way), back: false } : goes(x, y, a, b);
+    const head = `url(#${live ? "ht" : user ? "hu" : lit ? "hl" : back ? "hb" : "h"})`;
+    const heads = [both || turned ? `marker-start="${head}"` : "", both || !turned ? `marker-end="${head}"` : ""].join(" ");
+    const cls = [lit ? "lit" : "", user ? "user" : "", turned ? "turned" : "", back ? "back" : "", live ? `traced t-${traced.tone}` : ""].filter(Boolean).join(" ");
+    const passes = b && x !== b && y !== b && !own.has(x) && !own.has(y);
+    (passes ? behind : o).push(`<path class="${cls}" d="${d}" fill="none" stroke="var(--focused-edge)" stroke-width="1.4" opacity="${op * wireDim(x, y)}" ${heads}/>`);
+    if (!way && !anim) (passes ? behind : said).push(lineMarks(x, y, effect, b, at, op * wireDim(x, y)));
     if (!view.parts || anim) return;
     const ended = `data-from="${esc(x)}" data-to="${esc(y)}"`;
     const chosen = view.at?.kind === "line" && pairKey(view.at.from, view.at.to) === key;
     said.push(`<path class="wirehit" d="${d}" ${ended} ${pressable(`Between ${node(x).name} and ${node(y).name}`, chosen)}/>`);
-    const carried = ends && states?.lines.get(key);
-    if (!carried) return;
-    const at = halfway(ends[0], ends[1]);
+    const carried = way ? null : states?.lines.get(key);
+    if (!carried || !goesOver(carried.first)) return;
     const far = carried.first === x ? y : x;
-    held.push({ one: carried, rows: stateRows(carried, g[carried.first]?.x > g[far]?.x), x: at.x, y: at.y + 9, data: ended, on: " on-line", of: `${node(x).name} ↔ ${node(y).name}` });
+    held.push({ one: carried, rows: stateRows(carried, g[carried.first]?.x > g[far]?.x), x: at.x, y: at.y + 9, data: ended, on: " on-line", of: `${node(x).name} \u2194 ${node(y).name}` });
+  };
+  // The quiet lines drawn for now leave the others where they are.
+  const places = (list) => {
+    const at = new Map();
+    for (const some of [list.filter((e) => !e[4]), list.filter((e) => e[4])]) anchors(some, rect).forEach((P, i) => at.set(some[i], P));
+    return at;
   };
   if (t2 === 0) {
-    anchors(gA.wires, rect).forEach((P, i) => {
-      const [x, y, k] = gA.wires[i];
-      wire(path(P.a, P.b), x, y, k, onlyA(x) || onlyA(y) ? 1 - t1 : 1, [P.a, P.b]);
-    });
+    for (const [e, P] of places(gA.wires.filter(isDrawn))) wire(e, P.a, P.b, onlyA(e[0]) || onlyA(e[1]) ? 1 - t1 : 1);
+    o.push(fansOf(gA, rect, (_from, _to, a, b) => ({ d: path({ ...a, n: [1, 0] }, { ...b, n: [-1, 0] }) }), eye, 1 - t1), bundlesOf(gA, rect, eye, 1 - t1));
   } else {
     // The lines out of the box slide from its edge to the parts inside.
-    const inB = new Set(gB.parts);
-    const Wb = gB.wires;
-    const ext = Wb.filter(([x, y]) => inB.has(x) !== inB.has(y));
-    const int = Wb.filter(([x, y]) => inB.has(x) && inB.has(y));
-    const oth = Wb.filter(([x, y]) => !inB.has(x) && !inB.has(y));
-    const A0 = anchors([...ext.map(([x, y, k]) => [inB.has(x) ? b : x, inB.has(y) ? b : y, k]), ...oth], rect);
-    const A1 = anchors([...ext, ...int, ...oth], rect);
-    const E = ext.length;
-    const I = int.length;
+    const drawn = gB.wires.filter(isDrawn);
+    const out = (e) => own.has(e[0]) !== own.has(e[1]);
+    const shut = new Map(drawn.filter((e) => !(own.has(e[0]) && own.has(e[1]))).map((e) => [e, out(e) ? [own.has(e[0]) ? b : e[0], own.has(e[1]) ? b : e[1], e[2]] : e]));
+    const before = t2 < 1 ? places([...shut.values()]) : null;
     const mix = (p, q) => ({ x: lerp(p.x, q.x, t2), y: lerp(p.y, q.y, t2), n: t2 < 0.5 ? p.n : q.n });
-    const [from, to] = [(i) => mix(A0[i].a, A1[i].a), (i) => mix(A0[i].b, A1[i].b)];
-    ext.forEach((e, i) => wire(path(from(i), to(i)), e[0], e[1], e[2], onlyB(inB.has(e[0]) ? e[1] : e[0]) ? t2 : 1, [from(i), to(i)]));
-    oth.forEach((e, j) =>
-      wire(path(mix(A0[E + j].a, A1[E + I + j].a), mix(A0[E + j].b, A1[E + I + j].b)), e[0], e[1], e[2], onlyB(e[0]) || onlyB(e[1]) ? t2 : 1, [
-        mix(A0[E + j].a, A1[E + I + j].a),
-        mix(A0[E + j].b, A1[E + I + j].b),
-      ]),
-    );
-    int.forEach((e, i) => wire(path(A1[E + i].a, A1[E + i].b), e[0], e[1], e[2], t2, [A1[E + i].a, A1[E + i].b]));
+    for (const [e, P] of places(drawn)) {
+      const was = before?.get(shut.get(e));
+      const come = shut.has(e) ? [0, 1].some((end) => !own.has(e[end]) && onlyB(e[end])) : true;
+      wire(e, was ? mix(was.a, P.a) : P.a, was ? mix(was.b, P.b) : P.b, come ? t2 : 1);
+    }
+    const op = t2 * (eye === null ? (act ? act.restLine(null, null) : 1) : 0.35);
+    o.push(fansOf(gB, rect, route, eye, op), bundlesOf(gB, rect, eye, op));
   }
   // What a function chosen calls and uses, and who calls it: a line for
   // each, whether the level draws one between the two or not.
@@ -1316,7 +1565,7 @@ export function draw() {
     const op = clamp((act.e - 0.6) / 0.4);
     anchors(lines, rect).forEach((P, i) => {
       const [x, y, both, , way] = lines[i];
-      if (op > 0) wire(way ? pathBy(P.a, P.b, way) : path(P.a, P.b), x, y, both, op, way ? null : [P.a, P.b]);
+      if (op > 0) wire([x, y, both], P.a, P.b, op, way);
     });
   }
   if (act?.to.writes?.length && act.e === 1)
@@ -1331,7 +1580,7 @@ export function draw() {
   if (resting && !view.focus && !view.pull) {
     const lacks = new Map();
     for (const x of view.found) {
-      const [from, to] = (x.ends ?? []).map((id) => standsFor(id, here.r, here.id));
+      const [from, to] = (x.ends ?? []).map((id) => standsFor(id, here));
       if (!from || !to || from === to) continue;
       const key = `${from}>${to}`;
       if (!lacks.has(key)) lacks.set(key, { from, to, of: [] });
@@ -1339,16 +1588,17 @@ export function draw() {
     }
     const lines = [...lacks.values()];
     anchors(
-      lines.map(({ from, to }) => [from, to, 0]),
+      lines.map(({ from, to }) => (here.box ? sided([from, to, 0, undefined, false, undefined], here.r, here.box, own) : [from, to, 0])),
       rect,
     ).forEach((P, i) => {
       const { from, to, of } = lines[i];
-      const d = path(P.a, P.b);
+      const { d, back } = goes(from, to, P.a, P.b);
       const says = of.map((one) => one.says).join("\n");
-      o.push(`<path class="lack" d="${d}" opacity="${dim(from) * dim(to)}" marker-end="url(#hd)"/>`);
+      o.push(`<path class="lack" d="${d}" opacity="${dim(from) * dim(to)}" marker-${back ? "start" : "end"}="url(#hd)"/>`);
       said.push(`<path class="lackhit" d="${d}" data-found="${esc(from)}" data-class="drift" data-lack="${esc(to)}" tabindex="0" role="button" aria-label="${esc(`Undeclared dependency from ${node(from).name} to ${node(to).name}`)}"><title>${esc(says)}</title></path>`);
     });
   }
+  o.splice(floor, 0, ...behind);
   o.push(...said);
   for (const id in gA.r) {
     if (id === a || id === b) continue;
@@ -1358,7 +1608,7 @@ export function draw() {
   if (gB)
     for (const id in gB.r) {
       if (id === b || !onlyB(id) || t2 === 0) continue;
-      o.push(card(id, g[id], t2 * dim(id), gB.parts.includes(id)));
+      o.push(card(id, g[id], t2 * dim(id), own.has(id) ? t2 : 1));
     }
   if (act && !anim) o.push(under(here, hot, pointing));
   if (states) {
@@ -1397,10 +1647,10 @@ let held = null;
 let redrawing = false;
 function heldAt(el) {
   const at = (name) => el.closest(`[data-${name}]`)?.dataset[name];
-  const [contracts, state, shut, node] = [at("contracts"), at("state"), at("shut"), at("id") ?? at("region")];
+  const [contracts, fold, state, shut, node] = [at("contracts"), at("fold"), at("state"), at("shut"), at("id") ?? at("region")];
   const line = lineAt(el);
   const found = foundAt(el);
-  return found ? { found } : contracts ? { contracts } : state ? { state } : shut ? { shut, node: shut } : node ? { node } : line ? { line } : null;
+  return found ? { found } : contracts ? { contracts } : fold ? { fold } : state ? { state } : shut ? { shut, node: shut } : node ? { node } : line ? { line } : null;
 }
 // The line a part of the drawing is of: the line itself, or what is
 // written of it.
@@ -1415,10 +1665,11 @@ function foundAt(el) {
   const one = el.closest("[data-found]");
   return one ? { id: one.dataset.found, of: one.dataset.class, to: one.dataset.lack ?? null } : null;
 }
-function drawnOf({ contracts, state, shut, node, line, found }) {
+function drawnOf({ contracts, fold, state, shut, node, line, found }) {
   const find = (selector, id) => id && W.querySelector(selector.replace("*", CSS.escape(id)));
   if (found) return [...W.querySelectorAll(`[data-found="${CSS.escape(found.id)}"][data-class="${found.of}"]`)].find((one) => (one.dataset.lack ?? null) === found.to);
   if (contracts) return find('[data-contracts="*"]', contracts);
+  if (fold) return find('[data-fold="*"]', fold);
   if (line) return W.querySelector(`.wirehit[data-from="${CSS.escape(line.from)}"][data-to="${CSS.escape(line.to)}"]`);
   return find('[data-state="*"]', state) ?? find('[data-shut="*"]', shut) ?? find('.obj[data-id="*"]', node) ?? find('[data-region="*"] > .ground', node);
 }
@@ -1579,6 +1830,7 @@ export function fitAll() {
 export function fitAbove(id) {
   // An open contract's area is what is looked at.
   if (view.pull) return;
+  if (reveal(view.stack.at(-1), id)) draw();
   const g = geo(view.stack.at(-1));
   const ids = new Set([id]);
   g.wires.forEach(([x, y]) => {
@@ -1679,6 +1931,7 @@ cv.addEventListener("pointerdown", (e) => {
     cy: cam.y,
     moved: 0,
     contracts: e.target.closest("[data-contracts]")?.dataset.contracts,
+    fold: e.target.closest("[data-fold]")?.dataset.fold,
     found: foundAt(e.target),
     on: e.target.closest(".obj")?.dataset.id ?? e.target.closest("[data-pick]")?.dataset.pick,
     line: lineAt(e.target),
@@ -1726,6 +1979,7 @@ addEventListener("pointerup", (e) => {
   if (drag && drag.moved <= 4 && !anim) {
     if (drag.found) pressFound(drag.found);
     else if (drag.contracts) listContracts(drag.contracts);
+    else if (drag.fold) fold(drag.fold);
     else if (drag.open) open(drag.open);
     else if (drag.shut) close(drag.shut);
     else if (drag.line) pressLine(drag.line);
@@ -1736,6 +1990,8 @@ addEventListener("pointerup", (e) => {
   cv.classList.remove("drag");
 });
 cv.addEventListener("dblclick", (e) => {
+  // Each press of the badge that opens a card where it stands was one.
+  if (e.target.closest("[data-fold]")) return;
   const id = e.target.closest(".obj")?.dataset.id;
   if (id && canOpen(id)) open(id);
   else if (!id && view.stack.length > 1) up(view.stack.length - 2);
@@ -1748,6 +2004,13 @@ let pointAt = () => {};
 /// Has `hook` told the target the pointer is on, or none, as that changes.
 export const whenPointed = (hook) => (pointAt = hook);
 let over = null;
+// Has the lines of the card `id`, which the pointer or the keyboard is on,
+// drawn, or of none.
+function look(id) {
+  if ((id ?? null) === hovered) return;
+  hovered = id ?? null;
+  if (!anim && !shift) draw();
+}
 cv.addEventListener("pointerover", (e) => {
   if (drag || e.pointerType === "touch") return;
   const state = e.target.closest("[data-state]")?.dataset.state;
@@ -1755,11 +2018,13 @@ cv.addEventListener("pointerover", (e) => {
   const key = state ? `s${state}` : id ? `n${id}` : null;
   if (key === over) return;
   over = key;
+  look(id);
   pointAt(state ? { kind: "state", id: state } : id ? { kind: "node", id } : null);
 });
 cv.addEventListener("pointerleave", () => {
   if (over === null) return;
   over = null;
+  look(null);
   pointAt(null);
 });
 // The keyboard on a part of the drawing is as the pointer on it; Enter
@@ -1771,12 +2036,14 @@ document.addEventListener("focusin", (e) => {
   if (!held) return;
   bring(e.target);
   const id = e.target.matches(".obj") ? held.node : null;
+  look(id);
   pointAt(held.state ? { kind: "state", id: held.state } : id ? { kind: "node", id } : null);
 });
 cv.addEventListener("focusout", (e) => {
   // To another part of it, what is there is drawn as it is reached.
   if (redrawing || W.contains(e.relatedTarget)) return;
   held = null;
+  look(null);
   pointAt(null);
 });
 cv.addEventListener("keydown", (e) => {
@@ -1784,6 +2051,7 @@ cv.addEventListener("keydown", (e) => {
   e.preventDefault();
   if (held.found) pressFound(held.found);
   else if (held.contracts) listContracts(held.contracts);
+  else if (held.fold) fold(held.fold);
   else if (held.shut) close(held.shut);
   else if (e.target.matches(".obj") && held.node === view.sel && canOpen(held.node)) open(held.node);
   else if (held.line) pressLine(held.line);

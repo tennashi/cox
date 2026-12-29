@@ -7,7 +7,7 @@
 // button in the bar, kind by kind: a row lights the boxes it is on as it
 // is pointed at, and goes to them as it is pressed.
 
-import { canOpen, center, draw, fitAbove, fitAll, goTo, inAll, inBox, node, parentOf, render, view, whenFound } from "./canvas.js";
+import { canOpen, center, draw, fitAbove, fitAll, goTo, inAll, inBox, node, parentOf, puttingAway, render, view, whenFound } from "./canvas.js";
 import { h } from "./dom.js";
 import { CLASSES, brief, kinds, line, read, row } from "./found.js";
 
@@ -58,8 +58,12 @@ export const isOpen = () => dr.classList.contains("on");
 /// The row of the finding `x`, with `on` over it: what stands for the
 /// boxes it is on.
 export const rowOf = (x, on) => row(x, { name, opens, on });
-/// What was found at the node `id` or inside it.
-export const foundIn = (id) => found.filter((x) => x.nodes.some((at) => inAll(at, id)));
+/// What was found at the node `id` or inside it, or at what its card has
+/// put away.
+export const foundIn = (id) => {
+  const boxes = [id, ...puttingAway(id)];
+  return found.filter((x) => x.nodes.some((at) => boxes.some((box) => inAll(at, box))));
+};
 
 // The level the most of the class `of` is in, of those placed: where the
 // list opens the map when it is at the top.
