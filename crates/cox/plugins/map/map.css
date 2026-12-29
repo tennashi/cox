@@ -397,6 +397,79 @@ svg .mono {
   stroke-dasharray: 6 6;
   animation: flow 0.6s linear 5;
 }
+#w .turned.lit {
+  animation-direction: reverse;
+}
+/* What depends on the card looked at, told from what it depends on. */
+#w .user.lit {
+  stroke: var(--k1) !important;
+}
+/* A line that leads back in a ring, against all the others. */
+#w .back:not(.lit) {
+  stroke: var(--unknown);
+  stroke-dasharray: 5 3;
+}
+/* A ring of parts that depend on one another, and a part opened, where it
+   stands, on what only it leads to. */
+#w .ring rect {
+  fill: color-mix(in srgb, var(--unknown) 5%, transparent);
+  stroke: color-mix(in srgb, var(--unknown) 60%, transparent);
+  stroke-width: 1.4;
+}
+#w .ring text {
+  fill: var(--unknown);
+}
+#w .nest {
+  fill: color-mix(in srgb, var(--foreground) 5%, transparent);
+  stroke: var(--focused-edge);
+  stroke-width: 1.2;
+  pointer-events: none;
+}
+#w .asidehead {
+  fill: var(--dim);
+}
+/* The lines from one part to most of a level, drawn as one. */
+#w .fan path {
+  fill: none;
+  stroke: var(--focused-edge);
+  stroke-width: 1.4;
+}
+#w .fan .trunk {
+  stroke-width: 2.6;
+}
+#w .fan rect,
+#w .used rect {
+  fill: var(--ground);
+  stroke: var(--border-strong);
+}
+#w .fan text {
+  fill: var(--foreground);
+}
+#w .used text {
+  fill: var(--dim);
+}
+/* Larger as the drawing is zoomed out, more so for a finger, though not so
+   large that it covers its card. */
+#w .fold {
+  --most: 1.25;
+  cursor: pointer;
+  transform: scale(min(var(--shut), var(--most)));
+}
+@media (pointer: coarse) {
+  #w .fold {
+    --most: 1.8;
+  }
+}
+#w .fold .face {
+  fill: var(--accent-ground);
+  stroke: var(--accent);
+}
+#w .fold text {
+  fill: var(--accent);
+}
+#w .fold:is(:hover, :focus-visible) .face {
+  stroke-width: 2.4;
+}
 @keyframes flow {
   to {
     stroke-dashoffset: -12;

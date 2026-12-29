@@ -32,6 +32,7 @@ fn line(from: &str, to: &str) -> Line {
         from: from.to_owned(),
         to: to.to_owned(),
         both: false,
+        mutual: false,
         weak: false,
         effect: None,
         by: cox_map::generated::By::Hand,
@@ -67,6 +68,7 @@ fn shop() -> Generated {
             ("gone".to_owned(), [200, 20]),
         ]),
         lines: vec![line("buyer", "cart")],
+        entered: Vec::new(),
     };
     Generated {
         says: "The shop".to_owned(),
@@ -114,6 +116,7 @@ fn boxes_of(map: &Generated) -> Boxes {
             from: line.from.clone(),
             to: line.to.clone(),
             both: line.both,
+            mutual: line.mutual,
             effect: line.effect,
         };
         lines.iter().map(line).collect()
@@ -1347,6 +1350,7 @@ fn kitted(parts: bool) -> Told {
             frames: BTreeMap::new(),
             parts: BTreeMap::from([("kit/Code".to_owned(), [20, 20])]),
             lines: Vec::new(),
+            entered: Vec::new(),
         };
         let under = ["core", "printer_driver"].map(|holder| (holder.to_owned(), types.clone()));
         map.shared.insert("kit".to_owned(), under.into());

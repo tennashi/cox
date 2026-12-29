@@ -497,6 +497,7 @@ fn slice(map: &Generated, levels: &[(&str, &[&str])], under: &[(&str, &[&str])])
         frames: BTreeMap::new(),
         parts: parts.iter().map(|id| ((*id).to_owned(), [0, 0])).collect(),
         lines: Vec::new(),
+        entered: Vec::new(),
     };
     let kit = under
         .iter()

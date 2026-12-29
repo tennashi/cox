@@ -187,7 +187,8 @@ impl Bundle {
                 if let Some(line) = drawn.iter_mut().find(same) {
                     // Said both ways, it is drawn both ways from the end
                     // that was said to start it first.
-                    line.both |= said.both || line.from != from;
+                    line.mutual |= line.from != from;
+                    line.both |= said.both || line.mutual;
                     line.effect = line.effect.or(effect);
                     continue;
                 }
@@ -195,6 +196,7 @@ impl Bundle {
                     from: from.to_owned(),
                     to: to.to_owned(),
                     both: said.both,
+                    mutual: false,
                     weak: false,
                     effect,
                     by: By::Hand,
@@ -314,6 +316,7 @@ impl Bundle {
             frames,
             parts: placed.parts.clone(),
             lines: level_lines.iter().chain(&kept).cloned().collect(),
+            entered: Vec::new(),
         };
         let aside = above.and_then(|(outer, above)| {
             layout::moved_aside(&self.as_drawn(above)?, outer, id, placed.area)

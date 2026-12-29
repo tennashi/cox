@@ -83,6 +83,7 @@ pub(super) fn place(map: &Map<'_, '_>) -> Levels {
             frames,
             parts,
             lines,
+            entered: Vec::new(),
         };
         let more = around(map, &levels, opened, &placed);
         placed.at.extend(more);
@@ -514,8 +515,8 @@ pub(super) struct Card<'t> {
 }
 
 /// Places the `cards` of a box sitting at `me`, with `lines` between
-/// them and to the boxes `around`, and the `weak` ones, drawn only while
-/// an end is chosen. Those a line ends on sit together, on a grid sized
+/// them and to the boxes `around`, and the `weak` ones, which pull
+/// less. Those a line ends on sit together, on a grid sized
 /// by their own count. Those wired to nothing
 /// follow below, a little apart, in rows as wide as the grid of all the
 /// cards would be, in name order, so that they read as a list and leave

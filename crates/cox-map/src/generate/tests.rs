@@ -232,6 +232,7 @@ fn line(from: &str, to: &str) -> boxes::Line {
         from: from.to_owned(),
         to: to.to_owned(),
         both: false,
+        mutual: false,
         effect: None,
     }
 }
@@ -240,6 +241,7 @@ fn line(from: &str, to: &str) -> boxes::Line {
 fn both(from: &str, to: &str) -> boxes::Line {
     boxes::Line {
         both: true,
+        mutual: false,
         ..line(from, to)
     }
 }

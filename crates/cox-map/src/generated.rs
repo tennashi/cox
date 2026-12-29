@@ -402,6 +402,12 @@ pub struct Level {
     /// The nodes inside it, by where each sits: `[x, y]`.
     pub parts: BTreeMap<String, [i32; 2]>,
     pub lines: Vec<Line>,
+    /// Of a box's types and functions, those the code outside the box
+    /// uses, tests aside, or the box's own code that is on no card: what
+    /// only one other in the box leads to is that one's alone, but for
+    /// these. None in a level of boxes, whose lines tell it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub entered: Vec<String>,
 }
 
 /// A line between two nodes.
@@ -412,8 +418,12 @@ pub struct Line {
     /// Whether it is drawn both ways: it is `from` that starts it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub both: bool,
-    /// Whether it is drawn only while one of its ends is chosen: one
-    /// from a type that no field gives, only a name in a function of it.
+    /// Whether, of a line drawn both ways, each end depends on the other,
+    /// and it is no answer that comes back.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub mutual: bool,
+    /// Whether no field of `from`, a type, gives it, only a name in a
+    /// function of it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub weak: bool,
     /// What is done once `to` has taken what it carries, if that is to

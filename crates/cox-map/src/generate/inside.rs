@@ -3,7 +3,8 @@
 //! Between two of them a line is drawn where a field of a type names the
 //! other, or a function of no type does, which is all its code; where
 //! only a function of a type names the other, as a handler names the
-//! action it is bound to, the line is drawn while one of them is chosen.
+//! action it is bound to, the line is weak. Where each names the other,
+//! the one line between them says so: they are a ring.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,6 +13,30 @@ use super::{Levels, Map, layout};
 use crate::boxes::Opened;
 use crate::generated::{By, Level, Line};
 use crate::scip::role;
+
+/// Who names whom: from the one that names to the one named.
+type Ways = BTreeSet<(String, String)>;
+
+/// The `drawn` lines and the `weak` ones that none of those is between
+/// the ends of, each once whichever way it goes, and those of them that
+/// go both ways, by either kind.
+fn once(drawn: &Ways, weak: &Ways) -> (Ways, Ways, Ways) {
+    let back = |(from, to): &(String, String)| (to.clone(), from.clone());
+    let first = |ways: &Ways| -> Ways {
+        let first = ways
+            .iter()
+            .filter(|way| way.0 < way.1 || !ways.contains(&back(way)));
+        first.cloned().collect()
+    };
+    let lines = first(drawn);
+    let named: Ways = (first(weak).into_iter())
+        .filter(|way| !drawn.contains(way) && !drawn.contains(&back(way)))
+        .collect();
+    let goes = |way: &(String, String)| drawn.contains(way) || weak.contains(way);
+    let mutual = lines.iter().chain(&named).filter(|way| goes(&back(way)));
+    let mutual = mutual.cloned().collect();
+    (lines, named, mutual)
+}
 
 impl<'c> Map<'c, '_> {
     /// The symbols a type's fields name, on their lines, or all that the
@@ -81,15 +106,10 @@ impl<'c> Map<'c, '_> {
                     .chain(&level.at)
                     .map(|(id, &at)| (id.as_str(), at))
                     .collect();
-                let lines = self.drawn_lines(owner, &shown, &around);
-                let named: BTreeSet<(String, String)> = self
-                    .named_lines(&shown)
-                    .into_iter()
-                    .filter(|(from, to)| {
-                        !lines.contains(&(from.clone(), to.clone()))
-                            && !lines.contains(&(to.clone(), from.clone()))
-                    })
-                    .collect();
+                let (lines, named, mutual) = once(
+                    &self.drawn_lines(owner, &shown, &around),
+                    &self.named_lines(&shown),
+                );
                 let as_placed = placed
                     .and_then(|placed| placed.get(opened))
                     .filter(|level| level.parts.len() == shown.len())
@@ -100,13 +120,18 @@ impl<'c> Map<'c, '_> {
                     .into_iter()
                     .map(|line| (line, false))
                     .chain(named.into_iter().map(|line| (line, true)))
-                    .map(|((from, to), weak)| Line {
-                        from,
-                        to,
-                        both: false,
-                        weak,
-                        effect: None,
-                        by: By::Code,
+                    .map(|(way, weak)| {
+                        let mutual = mutual.contains(&way);
+                        let (from, to) = way;
+                        Line {
+                            from,
+                            to,
+                            both: mutual,
+                            mutual,
+                            weak,
+                            effect: None,
+                            by: By::Code,
+                        }
                     })
                     .collect();
                 let level = Level {
@@ -117,6 +142,7 @@ impl<'c> Map<'c, '_> {
                     frames: BTreeMap::new(),
                     parts,
                     lines,
+                    entered: self.entered(&shown),
                 };
                 out.push((opened, level));
             }
@@ -124,16 +150,31 @@ impl<'c> Map<'c, '_> {
         out
     }
 
+    /// Those of `cards`, of one box, that are used from outside their box, or
+    /// by its code that is on no card, but in tests.
+    fn entered(&self, cards: &[usize]) -> Vec<String> {
+        let inside = |owner: &str, node: Option<&str>| {
+            let card = node.and_then(|node| self.card_ids.get(node));
+            card.is_some_and(|&card| self.cards[card].owner == owner)
+        };
+        let entered = |card: &&super::CardRec<'_>| {
+            let mut uses = card.keys().filter_map(|key| self.uses.get(key)).flatten();
+            uses.any(|found| !found.test && !inside(card.owner, found.node.as_deref()))
+        };
+        let cards = cards.iter().map(|&index| &self.cards[index]);
+        cards.filter(entered).map(|card| card.id.clone()).collect()
+    }
+
     /// The lines between two of `cards` where a function of one names the
     /// other, as an action that its key bindings and handlers name and no
-    /// field holds: from the one that names it, once for both ways, and
-    /// not for a name in a test.
-    fn named_lines(&self, cards: &[usize]) -> BTreeSet<(String, String)> {
+    /// field holds: from the one that names it, and not for a name in a
+    /// test.
+    fn named_lines(&self, cards: &[usize]) -> Ways {
         let ids: BTreeSet<&str> = cards
             .iter()
             .map(|&index| self.cards[index].id.as_str())
             .collect();
-        let mut lines = BTreeSet::new();
+        let mut lines = Ways::new();
         for &index in cards {
             let card = &self.cards[index];
             for found in self.uses.get(card.id.as_str()).into_iter().flatten() {
@@ -141,7 +182,6 @@ impl<'c> Map<'c, '_> {
                     .node
                     .as_deref()
                     .filter(|node| !found.test && ids.contains(node) && *node != card.id)
-                    && !lines.contains(&(card.id.clone(), node.to_owned()))
                 {
                     lines.insert((node.to_owned(), card.id.clone()));
                 }
@@ -152,19 +192,14 @@ impl<'c> Map<'c, '_> {
 
     /// The lines inside the box `owner`: between two of its `cards` where
     /// a field of one names the other, or it is a function of no type that
-    /// does, once for both ways; and to each box `around`, from the card
-    /// that so names it most, and to the card it uses most.
-    fn drawn_lines(
-        &self,
-        owner: &str,
-        cards: &[usize],
-        around: &BTreeMap<&str, [i32; 2]>,
-    ) -> BTreeSet<(String, String)> {
+    /// does; and to each box `around`, from the card that so names it
+    /// most, and to the card it uses most.
+    fn drawn_lines(&self, owner: &str, cards: &[usize], around: &BTreeMap<&str, [i32; 2]>) -> Ways {
         let ids: BTreeSet<&str> = cards
             .iter()
             .map(|&index| self.cards[index].id.as_str())
             .collect();
-        let mut lines: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut lines = Ways::new();
         let mut out: BTreeMap<(&str, &str), usize> = BTreeMap::new();
         for &index in cards {
             let card = &self.cards[index];
@@ -177,8 +212,7 @@ impl<'c> Map<'c, '_> {
                 let named = self.card_of(id).map(|other| &self.cards[other]);
                 if let Some(named) = named.filter(|named| whole && ids.contains(named.id.as_str()))
                 {
-                    let back = (named.id.clone(), card.id.clone());
-                    if named.id != card.id && !lines.contains(&back) {
+                    if named.id != card.id {
                         lines.insert((card.id.clone(), named.id.clone()));
                     }
                     continue;
@@ -218,9 +252,7 @@ impl<'c> Map<'c, '_> {
             }
             for (other, (card, _)) in best {
                 let (from, to) = if inward { (other, card) } else { (card, other) };
-                if !lines.contains(&(to.to_owned(), from.to_owned())) {
-                    lines.insert((from.to_owned(), to.to_owned()));
-                }
+                lines.insert((from.to_owned(), to.to_owned()));
             }
         }
         lines

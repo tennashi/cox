@@ -219,14 +219,15 @@ export function pulled(g, of) {
   // A line between two columns of the area leaves and meets its cards at
   // their sides, as the calls flow, under what is written over them.
   const across = new Set(mine);
+  const leaving = (wire, sides) => Object.assign([...wire], { 3: sides, 5: undefined });
   const wires = g.wires.map((wire) => {
     const [from, to] = [r[wire[0]], r[wire[1]]];
     // A card taken has left the column it stood in, and with it the side
     // its lines left it at there.
-    const free = wire[5] && (ids.has(wire[0]) || ids.has(wire[1])) ? wire.slice(0, 5) : wire;
+    const free = wire[5] && (ids.has(wire[0]) || ids.has(wire[1])) ? leaving(wire, wire[3]) : wire;
     if (!across.has(wire) || (from.x < to.x + to.w && to.x < from.x + from.w)) return free;
     const sides = from.x < to.x ? ["r", "l"] : ["l", "r"];
-    return [wire[0], wire[1], wire[2], sides, wire[4]];
+    return leaving(wire, sides);
   });
   return {
     id: g.id,
