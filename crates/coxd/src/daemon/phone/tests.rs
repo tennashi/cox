@@ -3384,6 +3384,10 @@ async fn asks_for_the_part_of_the_map_the_phone_asks_for() {
                 "detail=shop%2FCart",
                 crate::map::Part::Type("shop/Cart".to_owned()),
             ),
+            (
+                "code=shop%2FCart%3A%3Aadd",
+                crate::map::Part::Code("shop/Cart::add".to_owned()),
+            ),
         ] {
             let request = get(&format!("/map/api/map?kept=12&{query}"));
             let told = tokio::task::spawn_local(async move { ask(port, &request, "").await });

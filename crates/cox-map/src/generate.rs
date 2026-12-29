@@ -10,7 +10,7 @@
 //!   registers (see `routes.rs`) and what a module binds to what holds
 //!   functions (see `syntax/bindings.rs`), with the members of what each holds
 //!   or hands out (see `syntax/values.rs`), where each is used, and what each
-//!   function calls;
+//!   function calls, and where its code is;
 //! - inside each box that owns types or such functions and sits in a
 //!   level, a level of those: a line between two of them where a field of
 //!   a type, or the function of no type, names the other, and one to each
@@ -42,6 +42,7 @@ mod slices;
 mod structure;
 mod syntax;
 mod text;
+mod written;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -51,6 +52,7 @@ use self::code::{Code, SymbolId, under};
 use super::boxes::{self, Boxes, Opened, Sits};
 use super::generated::{
     By, Call, Field, FreeFunction, Function, Level, Line, Node, NodeKind, Slice, Top, Type, Use,
+    Written,
 };
 use crate::scip::Index;
 use crate::scip::symbol::Suffix;
@@ -97,6 +99,7 @@ pub fn generate(index: &Index, boxes: &Boxes, files_from: &str) -> Found {
     map.read_references();
     map.read_calls();
     map.find_field_targets();
+    map.read_written();
     map.into_found()
 }
 
@@ -170,6 +173,7 @@ struct FunctionRec {
     symbol: SymbolId,
     document: usize,
     calls: Vec<Call>,
+    code: Option<Written>,
 }
 
 /// Levels as they are drawn, each by where it opens (see [`Opened`]): in
@@ -588,6 +592,7 @@ impl<'c, 'a> Map<'c, 'a> {
             line: function.line,
             doc: function.doc,
             calls: function.calls,
+            code: function.code,
         });
         let own = card.what.is_function().then(|| functions.next()).flatten();
         let functions = functions.collect();

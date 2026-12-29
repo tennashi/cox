@@ -833,6 +833,7 @@ pub const ADDRESS: Label = Label {
         "api/theme.css",
         "api/media",
         "api/map",
+        "api/code",
         "api/trace",
         "api/contract",
         "api/wiki",

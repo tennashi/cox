@@ -84,7 +84,7 @@ fn ends(lines: &[String], line: usize) -> usize {
 
 /// The map of `files`, each under `src/` and in the box of its folder's
 /// name, or its own.
-fn mapped(files: &[(&str, &str)]) -> Generated {
+pub(super) fn mapped(files: &[(&str, &str)]) -> Generated {
     let (index, boxes) = shop(files);
     generated(&boxes, &index)
 }
@@ -116,7 +116,7 @@ fn shop(files: &[(&str, &str)]) -> (Index, Boxes) {
 }
 
 /// The card `id`, from the folder of the sources, as `card.ts::Card`.
-fn card<'m>(map: &'m Generated, id: &str) -> &'m FreeFunction {
+pub(super) fn card<'m>(map: &'m Generated, id: &str) -> &'m FreeFunction {
     let id = format!("shop/src/{id}");
     let known = || map.functions.keys().collect::<Vec<_>>();
     (map.functions.get(&id)).unwrap_or_else(|| panic!("no {id} among {:?}", known()))
@@ -407,7 +407,7 @@ fn what_a_file_exports_without_a_name_is_a_card_by_default() {
 
 /// A model, whose `use` answers its operations; the hook that hands them
 /// on; and who uses each.
-fn handed_on() -> Generated {
+pub(super) fn handed_on() -> Generated {
     mapped(&[
         (
             "model.ts",

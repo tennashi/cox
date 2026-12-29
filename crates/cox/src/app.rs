@@ -375,6 +375,7 @@ pub fn run(settings: Settings) -> ExitCode {
             crate::ui::pasteboard::read_the_system(cx);
             crate::vim::turn(coxd::settings::vim(), cx);
             cx.set_global(Servers::default());
+            crate::stage::plugins::code::start(cx);
             cx.set_global(crate::settings::window::AppAgents(agents.clone()));
             serve_browser(&cef, cx);
             crate::app::busy::watch(cx);

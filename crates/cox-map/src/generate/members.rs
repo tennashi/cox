@@ -169,6 +169,7 @@ impl<'c> Map<'c, '_> {
             symbol: id,
             document,
             calls: Vec::new(),
+            code: None,
         }
     }
 
@@ -329,6 +330,7 @@ impl<'c> Map<'c, '_> {
                     symbol: handed.symbol,
                     document: handed.document,
                     calls: Vec::new(),
+                    code: None,
                 });
             } else {
                 fields.push(FieldRec {

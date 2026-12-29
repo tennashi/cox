@@ -104,15 +104,23 @@ ol {
 
 /* The map, over what is open of a contract, and the column at the right,
    which is there while something is told in it, and with a contract open
-   always, so that it neither comes nor goes as one is read. */
+   always, so that it neither comes nor goes as one is read. It is as wide
+   as its edge was dragged, which split.js keeps in `--column`, but with a
+   contract open. */
 #main {
+  --column: clamp(440px, 38vw, 680px);
+  --at-right: clamp(340px, var(--column), 70vw);
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 }
+#main.cut {
+  --at-right: clamp(430px, 32vw, 510px);
+}
 #main:is(.cut, :has(#right > .on)) {
-  grid-template-columns: minmax(0, 1fr) clamp(430px, 32vw, 510px);
+  grid-template-columns: minmax(0, 1fr) var(--at-right);
 }
 #left {
   min-width: 0;
@@ -186,6 +194,32 @@ ol {
 }
 #sizer:is(:hover, .drag, :focus-visible)::after {
   background: var(--accent);
+}
+/* Over the edge of the column, wide enough to take hold of. */
+#wide {
+  position: absolute;
+  inset-block: 0;
+  right: calc(var(--at-right) - 5px);
+  width: 9px;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 2;
+}
+#wide::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  left: 3px;
+  width: 2px;
+}
+#wide:is(:hover, .drag, :focus-visible)::after {
+  background: var(--accent);
+}
+#wide:focus-visible {
+  outline: 0;
+}
+#main:is(.cut, .nomap, :not(:has(#right > .on))) > #wide {
+  display: none;
 }
 #below {
   container: below / inline-size;
@@ -314,7 +348,8 @@ ol {
     max-height: 60vh;
     border-bottom: 1px solid var(--border);
   }
-  .cut > #left > #sizer {
+  .cut > #left > #sizer,
+  #main > #wide {
     display: none;
   }
   #below {
@@ -397,7 +432,8 @@ ol {
     border-radius: 2px;
     background: var(--border-strong);
   }
-  #right > .on > :is(.hd, .hd2) {
+  #right > .on > :is(.hd, .hd2),
+  #told > .hd {
     padding-top: 22px;
   }
   .nomap:not(.cut) > #right {

@@ -1,36 +1,64 @@
-// The edge between the map and what stands under it, dragged, or moved by
-// the arrows, and back where it was by a double click.
+// The edges that stand on the page always: the one between the map and
+// what stands under it, and the one between the map and the column at the
+// right, whose width is kept for the next time the page is open. With a
+// contract open, that column is as wide as the contract asks.
 
-const sizer = document.getElementById("sizer");
+import { edge } from "./edge.js";
+
+const main = document.getElementById("main");
 const left = document.getElementById("left");
-const RESTS = 58;
-const LEAST = 20;
-const MOST = 80;
+const right = document.getElementById("right");
 
+const RESTS = 58;
 let low = RESTS;
 // Has `percent` of the height under the edge.
-function set(percent) {
-  low = Math.max(LEAST, Math.min(MOST, percent));
-  left.style.setProperty("--low", `${low}%`);
-  sizer.setAttribute("aria-valuenow", String(Math.round(100 - low)));
-}
+edge(document.getElementById("sizer"), {
+  now: () => low,
+  pulled: (event) => {
+    const { bottom, height } = left.getBoundingClientRect();
+    return ((bottom - event.clientY) / height) * 100;
+  },
+  put: (percent) => {
+    low = percent ?? RESTS;
+    left.style.setProperty("--low", `${low}%`);
+  },
+  bounds: () => [20, 80],
+  keys: { ArrowUp: 5, ArrowDown: -5 },
+  says: (percent) => 100 - percent,
+})(null);
 
-sizer.addEventListener("pointerdown", (event) => {
-  event.preventDefault();
-  sizer.setPointerCapture(event.pointerId);
-  sizer.classList.add("drag");
+// The least the column is, in pixels, and the most, of the page's width:
+// page.css holds it to the same as the page's width changes.
+const LEAST = 340;
+const MOST = 0.7;
+const KEPT = "cox.map.column";
+// The page may be kept from keeping anything.
+function kept() {
+  try {
+    return Number(localStorage.getItem(KEPT)) || null;
+  } catch {
+    return null;
+  }
+}
+function keep(width) {
+  try {
+    if (width === null) localStorage.removeItem(KEPT);
+    else localStorage.setItem(KEPT, String(Math.round(width)));
+  } catch {
+    // It is as wide as asked until the page closes.
+  }
+}
+const asked = kept();
+if (asked) main.style.setProperty("--column", `${asked}px`);
+edge(document.getElementById("wide"), {
+  now: () => right.getBoundingClientRect().width,
+  pulled: (event) => main.getBoundingClientRect().right - event.clientX,
+  put: (width) => {
+    if (width === null) main.style.removeProperty("--column");
+    else main.style.setProperty("--column", `${width}px`);
+    keep(width);
+  },
+  bounds: () => [LEAST, innerWidth * MOST],
+  keys: { ArrowLeft: 40, ArrowRight: -40 },
+  says: (width) => 100 - (width / innerWidth) * 100,
 });
-sizer.addEventListener("pointermove", (event) => {
-  if (!sizer.classList.contains("drag")) return;
-  const { bottom, height } = left.getBoundingClientRect();
-  set(((bottom - event.clientY) / height) * 100);
-});
-for (const end of ["pointerup", "pointercancel"]) sizer.addEventListener(end, () => sizer.classList.remove("drag"));
-sizer.addEventListener("dblclick", () => set(RESTS));
-sizer.addEventListener("keydown", (event) => {
-  const by = { ArrowUp: 5, ArrowDown: -5 }[event.key];
-  if (!by) return;
-  event.preventDefault();
-  set(low + by);
-});
-set(RESTS);

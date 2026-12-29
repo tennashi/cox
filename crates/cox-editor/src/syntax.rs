@@ -117,7 +117,8 @@ impl Syntax {
 
     /// What the stretches of `line` of `buffer` are, within its first
     /// `most` bytes, in order: as bytes of the line, with the stretches
-    /// that are nothing in particular left out.
+    /// that are nothing in particular left out. A character those bytes end
+    /// in the middle of is left out whole.
     #[must_use]
     pub fn highlights(
         &self,
@@ -126,7 +127,7 @@ impl Syntax {
         most: usize,
     ) -> Vec<(Range<usize>, Highlight)> {
         let start = buffer.line_start(line);
-        let line = start..start + buffer.line(line).len().min(most);
+        let line = start..start + buffer.line(line).floor_char_boundary(most);
         if line.is_empty() {
             return Vec::new();
         }
@@ -361,6 +362,20 @@ mod tests {
         let spans = syntax.highlights(&buffer, 0, 12);
         assert!(spans.iter().all(|(range, _)| range.end <= 12), "{spans:?}");
         assert_eq!(syntax.highlights(&buffer, 1, 12).first(), None);
+    }
+
+    #[test]
+    fn highlights_no_part_of_a_character() {
+        let rust = Language::named("rust").unwrap();
+        // Three bytes each, from the tenth.
+        let line = "let x = \"\u{3042}\u{3042}\";";
+        let buffer = Buffer::new(line);
+        let syntax = Syntax::parse(rust, &buffer, None).unwrap();
+        for most in 0..line.len() + 2 {
+            let spans = syntax.highlights(&buffer, 0, most);
+            let whole = |(range, _): &(Range<usize>, _)| line.get(range.clone()).is_some();
+            assert!(spans.iter().all(whole), "{most}: {spans:?}");
+        }
     }
 
     #[test]
