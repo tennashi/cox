@@ -255,11 +255,13 @@ function valuesOf(steps) {
 
 // A run is laid out once, however often its rows are asked for.
 const laids = new WeakMap();
-/// `laidOf`, kept for as long as `found` is the run coxd told.
+/// `laidOf`, kept for as long as the steps of `found` are those coxd told:
+/// a list of runs may tell each as a copy.
 export function laidFor(model, found, module = null) {
-  if (!found) return laidOf(model, found, module);
-  if (!laids.has(found)) laids.set(found, laidOf(model, found, module));
-  return laids.get(found);
+  const steps = found?.steps;
+  if (!steps) return laidOf(model, found, module);
+  if (!laids.has(steps)) laids.set(steps, laidOf(model, found, module));
+  return laids.get(steps);
 }
 
 // The states opened, which stay open as the run is drawn anew.

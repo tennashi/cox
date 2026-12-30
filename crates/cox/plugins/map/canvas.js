@@ -420,14 +420,15 @@ function seatIn(target, g) {
   const cards = id ? allFor(id, g) : [];
   return { cards, lines: new Map(), ends: [], inside: cards[0] && cards[0] !== id ? node(id).name : null };
 }
-/// The card that stands for the node `id` in the level shown: its own, or
-/// that of what is closed around it, with the cards an open contract adds.
-/// Of what the level has no card for, the box shut around it, or else
-/// itself, as of a box that is open.
-export function standing(id) {
+/// What tells the card that stands for a node in the level as it is shown
+/// now: its own, or that of what is closed around it, with the cards an open
+/// contract adds. Of what the level has no card for, the box shut around it,
+/// or else itself, as of a box that is open. The level is laid out once for
+/// all that is asked of it: a long run asks of thousands.
+export function standingNow() {
   const level = geo(view.stack.at(-1));
   const g = view.pull && !view.pull.stays ? withAll(level).g : level;
-  return standsFor(id, g) ?? chain(id).find((at) => !view.stack.includes(at)) ?? id;
+  return (id) => standsFor(id, g) ?? chain(id).find((at) => !view.stack.includes(at)) ?? id;
 }
 /// Whether the box `id` is open: the one shown, or one around it.
 export const isOpened = (id) => isOpen(id);

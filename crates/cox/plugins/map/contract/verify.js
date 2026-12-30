@@ -9,7 +9,7 @@
 // marked on its row as that changes; nothing here is drawn anew for it.
 
 import { graph, want } from "../calling.js";
-import { inBox, isOpened, moving, node, standing } from "../canvas.js";
+import { inBox, isOpened, moving, node, standingNow } from "../canvas.js";
 import { h, keepFocus } from "../dom.js";
 import { row as fold } from "../plain/folds.js";
 import { coded } from "./figure.js";
@@ -74,7 +74,7 @@ function opened(x) {
 // The run laid out last, and as it is with the boxes the map has open.
 let zoomed = { of: null, laid: null };
 function zoom(x, told) {
-  const map = { standing, open: isOpened, inside: inBox, name: (id) => node(id).name };
+  const map = { standing: standingNow(), open: isOpened, inside: inBox, name: (id) => node(id).name };
   const laid = foldedOf(told, map);
   const boxes = laid.lanes.some((lane) => lane.map && isOpened(lane.map));
   if (!boxes) return laid;

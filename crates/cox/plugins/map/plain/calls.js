@@ -6,7 +6,7 @@
 
 import { graph, want } from "../calling.js";
 import { callsFrom, cardsOf, codeOf } from "../calls.js";
-import { center, moving, node, standing } from "../canvas.js";
+import { center, moving, node, standingNow } from "../canvas.js";
 import { callRow, sameStep } from "../contract/inner.js";
 import { inSight, mark, sequence, stepNav } from "../contract/lanes.js";
 import { isOpen, keep, live, open, pin, placed, point, stepBy, stepOf } from "../contract/live.js";
@@ -41,6 +41,7 @@ export async function read(asked) {
 
 function lay() {
   const start = graph.functions[called];
+  const standing = standingNow();
   const found = callsFrom(graph.functions, called, standing);
   if (!found) return null;
   if (found.wanted.length) want(found.wanted);
