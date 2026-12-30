@@ -27,8 +27,7 @@ mod workspace;
 #[cfg(test)]
 pub(crate) mod tests;
 
-pub(crate) use self::read::{AEL, COX, GENERATED};
-pub(crate) use self::workspace::{Shown, Workspace};
+pub(crate) use self::workspace::{AEL, COX, GENERATED, Shown, Workspace};
 
 /// The name of the map of an AEL repository, in the repository.
 pub(crate) const MAP: &str = "ael";

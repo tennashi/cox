@@ -22,10 +22,10 @@ use gpui::{
     px, rgb,
 };
 
+use crate::stage::content::Shows;
+use crate::stage::content::heading::{INSET, body, card, heading, note, parted};
 use crate::stage::look::{Tellings, Tells};
 use crate::stage::mirror::sdk;
-use crate::stage::tabs::heading::{INSET, body, card, heading, note, parted};
-use crate::stage::tabs::tab::Shows;
 use crate::ui::controls::button::{self, Kind};
 use crate::vim::hints::Hinted as _;
 use cox_core::home::shortened;

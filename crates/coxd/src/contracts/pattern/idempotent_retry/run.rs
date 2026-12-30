@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use super::declared::{Declared, Fault, Keeps, World};
+use super::declared::{Declared, Fault, Keeps, Other, World};
 use super::rule::{Decision, Request, Rule, Time, apart};
 use super::scenario::{Meets, Play, Scenario};
 use super::words::{Words, listed};
@@ -510,6 +510,18 @@ impl<'d> Run<'d> {
         let of = self.send(n);
         let first = self.sends.iter().find(|send| send.intent == of.intent);
         first.unwrap_or(of)
+    }
+
+    /// The contract the server did as, by one switch turned another way,
+    /// where it did something else than this one says.
+    pub(super) fn follows(&self) -> Option<Other> {
+        let world = &self.declared.world;
+        Other::all(world).into_iter().find(|other| {
+            let mut turned = world.clone();
+            other.turn(&mut turned);
+            let ruled = self.ruled_by(&turned);
+            ruled.iter().all(|one| one.rule.is_some() && !one.parts())
+        })
     }
 
     /// Reads the requests beside the rules of `world`.

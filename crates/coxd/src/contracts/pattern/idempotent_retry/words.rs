@@ -1,8 +1,23 @@
 //! How the pattern's sentences say a count, a list and which send it
-//! is.
+//! is, and how good what they say is.
+
+use serde::Serialize;
 
 use super::declared::{Declared, Effect};
 use crate::contracts::contract::{millis, span};
+
+/// How good what is said is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Tone {
+    Ok,
+    Bad,
+    Look,
+    Stale,
+    /// The code does something else than the contract says.
+    Parts,
+    None,
+}
 
 /// What the pattern's sentences say of one contract.
 pub(super) struct Words<'d> {

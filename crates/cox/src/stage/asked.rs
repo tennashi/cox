@@ -6,10 +6,8 @@
 //! uses the windows of the Mac's other apps (see [`mac`]) and the Android
 //! emulators (see [`android`]).
 
-pub(super) mod acting;
 mod android;
 mod mac;
-pub(super) mod pointer;
 
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -17,9 +15,9 @@ use cox_browser::relay::FromAgent;
 use gpui::{Context, Task, Window, prelude::*};
 
 use crate::stage::Stage;
-use crate::stage::asked::acting::Acting;
 use crate::stage::files::code::Code;
 use crate::stage::files::document::Document;
+use crate::stage::tabs::acting::Acting;
 use crate::stage::tabs::tab::{Tab, TabContent};
 use crate::stage::terminal::Terminal;
 use coxd::agent::mcp::{ASKED, Ran, ToolRequest};

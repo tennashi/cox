@@ -17,9 +17,9 @@ use gpui::{
     div, prelude::*, px, rgb,
 };
 
+use crate::stage::content::Shows;
+use crate::stage::content::heading::{INSET, TEXT_INSET, body, card, heading, note, parted};
 use crate::stage::look::{Tellings, Tells};
-use crate::stage::tabs::heading::{INSET, TEXT_INSET, body, card, heading, note, parted};
-use crate::stage::tabs::tab::Shows;
 use crate::ui::controls::button::{Kind, button};
 use crate::vim::hints::Hinted as _;
 use cox_core::theme::{ASKING, DIM, FAILED, FAINT, FOREGROUND};

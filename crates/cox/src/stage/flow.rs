@@ -26,8 +26,8 @@ use gpui::{
     ScrollHandle, StyledText, Task, Window, div, prelude::*, px, rgb,
 };
 
-use crate::stage::tabs::heading::{INSET, body, card, heading, note};
-use crate::stage::tabs::tab::Shows;
+use crate::stage::content::Shows;
+use crate::stage::content::heading::{INSET, body, card, heading, note};
 use crate::ui::markdown;
 use crate::vim::hints::Hinted as _;
 use cox_core::theme::{ACCENT, BORDER, CODE, DIM, FAILED, FAINT, FOREGROUND, HOVER, LINK, RAISED};

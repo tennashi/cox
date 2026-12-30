@@ -22,7 +22,7 @@ use gpui::{
 };
 
 use crate::chat::region;
-use crate::stage::asked::pointer::paint_agent;
+use crate::stage::content::pointer::paint_agent;
 use cox_core::theme::RAISED;
 
 /// How many logical pixels one line of a wheel scroll is.

@@ -54,7 +54,6 @@ pub(crate) use self::vals::{
     FILE as VALS, RUN as VAL_RUN, Ran, Seeks, file_of as vals_of, is_run as is_val_run,
     runs_of as val_runs_of, written as vals_written,
 };
-use super::drawn::Invariant;
 use super::fresh::{Measured, Watch};
 use super::grounds::{self, Places, Watched};
 use crate::contracts::pattern::{Standing, Status, Step};
@@ -580,6 +579,13 @@ impl OnMap {
     }
 }
 
+/// An invariant of a contract of no pattern, as a property is told of it.
+pub(super) struct Claim<'g> {
+    pub id: &'g str,
+    pub says: &'g str,
+    pub status: Status,
+}
+
 /// What a model is told from, beside what the contract says.
 pub(super) struct Given<'g> {
     /// The contract's folder.
@@ -588,7 +594,7 @@ pub(super) struct Given<'g> {
     pub measured: &'g Measured,
     pub watch: &'g Watch,
     pub atlas: &'g Atlas,
-    pub invariants: &'g [Invariant],
+    pub invariants: Vec<Claim<'g>>,
     /// How each property stands, of a contract of a pattern.
     pub standings: Option<&'g [Standing]>,
     /// What each property is called, where that is not what its
@@ -1066,7 +1072,7 @@ impl Telling<'_> {
                 })
                 .collect(),
             None => (given.invariants.iter())
-                .map(|one| (one.id.clone(), one.says.clone(), status(one)))
+                .map(|one| (one.id.to_owned(), one.says.to_owned(), one.status))
                 .collect(),
         };
         ids.into_iter()
@@ -1574,20 +1580,6 @@ impl Telling<'_> {
             by: seen.by.clone(),
             says: seen.says.clone(),
         }
-    }
-}
-
-/// How an invariant of a contract of no pattern stands by its evidence.
-fn status(invariant: &Invariant) -> Status {
-    let tally = &invariant.proof.tally;
-    if tally.non_conformant > 0 {
-        Status::Broken
-    } else if tally.conformant == 0 {
-        Status::NotVerified
-    } else if tally.stale > 0 {
-        Status::Stale
-    } else {
-        Status::Verified
     }
 }
 

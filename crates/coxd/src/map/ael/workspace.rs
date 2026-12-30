@@ -9,7 +9,18 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{AEL, COX};
+/// The folder of a repository that AEL keeps.
+pub(crate) const AEL: &str = ".ael";
+/// The file that makes a folder an AEL repository's.
+pub(super) const MODULE: &str = "kcl.mod";
+/// The folder of [`AEL`] that `ael` generates.
+pub(crate) const GENERATED: &str = ".gen";
+/// The folder of a repository that says what Cox inserts: a KCL package
+/// that depends on Cox's own.
+pub(crate) const COX: &str = ".cox";
+/// The folder of a project's folder that holds the specifications kept
+/// there, a folder for each repository.
+const FOLDER: &str = "ael";
 
 /// A specification and the checkout it is read against.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -31,7 +42,7 @@ impl Workspace {
     /// in its own folder, read against `checkout`.
     pub fn apart(project: &Path, repository: &str, checkout: &Path) -> Self {
         Self {
-            spec: super::placement::folder(project, repository),
+            spec: folder(project, repository),
             code: checkout.to_owned(),
         }
     }
@@ -67,18 +78,15 @@ impl Workspace {
         &self.code
     }
 
-    /// The contracts it declares, each by its name and its folder from
-    /// [`Self::spec`]; none of one that is not AEL's, or does not read.
-    pub fn homes(&self) -> Vec<(String, String)> {
-        if !self.is_backed() {
-            return Vec::new();
-        }
-        let read = self.read();
-        let written = read.contracts().iter().filter_map(|one| one.as_ref().ok());
-        written
-            .map(|written| (written.id.clone(), written.folder.clone()))
-            .collect()
+    /// Whether there is a specification.
+    pub fn is_backed(&self) -> bool {
+        self.spec().join(AEL).join(MODULE).is_file()
     }
+}
+
+/// Where the project in `root` keeps the specification of `repository`.
+pub(super) fn folder(root: &Path, repository: &str) -> PathBuf {
+    root.join(FOLDER).join(repository)
 }
 
 /// What the paths of a reading start with, as the project's folder names

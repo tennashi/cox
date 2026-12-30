@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::super::asked::acting::Acting;
+use super::acting::Acting;
 use super::tab::Kind;
 
 /// A group of the stage's tabs. They are listed in this order: the
@@ -160,7 +160,7 @@ mod tests {
     use super::{
         Group, Released, Row, Used, folder_for_new, listed, owner_of_new, released, rows, user_of,
     };
-    use crate::stage::asked::acting::Acting;
+    use crate::stage::tabs::acting::Acting;
     use crate::stage::tabs::tab::Kind;
 
     #[test]

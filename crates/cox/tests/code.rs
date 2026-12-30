@@ -12,9 +12,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use cox::stage::content::Shows as _;
 use cox::stage::files::code::{Back, Code, Forward};
 use cox::stage::files::servers::{LanguageServer, Servers};
-use cox::stage::tabs::tab::Shows as _;
 use cox_core::tabs::{KeptTab, Lines, OnBranch};
 use cox_editor::language::Highlight;
 use gpui::{

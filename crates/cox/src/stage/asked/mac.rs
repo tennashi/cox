@@ -12,9 +12,10 @@ use gpui::{AsyncWindowContext, Context, Entity, WeakEntity, Window};
 use tokio::sync::oneshot;
 
 use crate::stage::Stage;
-use crate::stage::asked::acting::Acting;
+use crate::stage::content::Shows;
 use crate::stage::mirror::mac_window::MacWindow;
-use crate::stage::tabs::tab::{Shows, TabContent};
+use crate::stage::tabs::acting::Acting;
+use crate::stage::tabs::tab::TabContent;
 use coxd::agent::mcp::{MacAct, Seen};
 
 /// How long the app has to answer what the agent did, before the agent

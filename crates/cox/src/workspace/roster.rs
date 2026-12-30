@@ -9,6 +9,7 @@ use std::sync::Arc;
 use cox_core::list::List;
 use cox_core::store::{ProjectId, ResolvedBy};
 use coxd::chats::chat::conversation::State;
+use coxd::chats::needs::{Needs, Stands};
 use coxd::daemon::wire::{ChatRow, ProjectPull, ProjectRow};
 use coxd::placement::Placement;
 use gpui::{App, Entity, Image};
@@ -380,5 +381,82 @@ impl Roster {
             Some(chat) => Some(self.stage_folder_of(chat)),
             None => Some(self.projects.get(self.chosen)?.folder.clone()),
         }
+    }
+}
+
+impl Roster {
+    /// The chats that need the human, as every number counts them, each
+    /// with what, in the order of the list, those archived too (see
+    /// [`Needs::of`]).
+    pub(super) fn rings(&self) -> impl Iterator<Item = (&Chat, Needs)> {
+        let listed = self.chats.iter().map(|chat| (chat, false));
+        let archived = self.archived.iter().map(|chat| (chat, true));
+        listed
+            .chain(archived)
+            .filter_map(|(chat, archived)| Some((chat, chat.needs(archived)?)))
+    }
+
+    /// The chats that need the human, but the one shown, each with what,
+    /// those that ask first, each kind in the order of the list (see
+    /// [`Self::rings`]).
+    #[must_use]
+    pub(super) fn waits(&self) -> Vec<(&Chat, Needs)> {
+        let shown = self.shown().map(Chat::key);
+        in_order(
+            self.rings()
+                .map(|(chat, needs)| (chat, (Some(chat.key) != shown).then_some(needs))),
+        )
+    }
+}
+
+impl Chat {
+    /// What it needs of the human, `archived` or not, if anything.
+    fn needs(&self, archived: bool) -> Option<Needs> {
+        Needs::of(&Stands {
+            asking: self.state == State::Asking,
+            working: self.at_work(),
+            cut_off: self.cut_off.is_some(),
+            pulls: &self.pulls,
+            resolved: self.is_resolved(),
+            archived,
+        })
+    }
+}
+
+/// Those of `chats` that need the human, each with what, the more
+/// pressing first, and each kind in the order given.
+fn in_order<T>(chats: impl IntoIterator<Item = (T, Option<Needs>)>) -> Vec<(T, Needs)> {
+    let mut needing: Vec<(T, Needs)> = chats
+        .into_iter()
+        .filter_map(|(chat, needs)| Some((chat, needs?)))
+        .collect();
+    needing.sort_by_key(|&(_, needs)| needs);
+    needing
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_chats_that_ask_come_first_each_kind_in_the_list_s_order() {
+        let chats = [
+            ("a", Some(Needs::CiFailed)),
+            ("b", None),
+            ("c", Some(Needs::Asks)),
+            ("d", Some(Needs::CutOff)),
+            ("e", Some(Needs::Asks)),
+            ("f", Some(Needs::CiFailed)),
+        ];
+        assert_eq!(
+            in_order(chats),
+            [
+                ("c", Needs::Asks),
+                ("e", Needs::Asks),
+                ("d", Needs::CutOff),
+                ("a", Needs::CiFailed),
+                ("f", Needs::CiFailed),
+            ]
+        );
     }
 }

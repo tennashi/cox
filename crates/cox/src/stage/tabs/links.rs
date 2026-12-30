@@ -22,7 +22,7 @@ use crate::stage::files::code::Code;
 use crate::stage::files::document::Document;
 use crate::stage::files::tree::{self, Chosen, Unchosen};
 use crate::stage::flow::{self, Flow};
-use crate::stage::tabs::tab::{Kind, ShowsFile, Tab, TabContent};
+use crate::stage::tabs::tab::{InTab, Kind, Tab, TabContent};
 use crate::ui::LinkClicked;
 use crate::ui::markdown::FileLink;
 use cox_core::home::{expanded_in, home};
@@ -36,7 +36,7 @@ impl Stage {
     /// `lines` if any: on the tab that shows it already in the group a
     /// new one would be in (see [`Stage::owner_for`]), or a new one, so
     /// that each chat has its own tab of a file.
-    pub(in crate::stage) fn show_file<T: ShowsFile>(
+    pub(in crate::stage) fn show_file<T: InTab>(
         &mut self,
         path: PathBuf,
         text: &str,
@@ -68,7 +68,7 @@ impl Stage {
 
     /// Puts a tab showing the file at `path`, which says `text`, as a `T`
     /// shows it, at `lines` if any, after the others, shown if `show` is.
-    pub(in crate::stage) fn push_file<T: ShowsFile>(
+    pub(in crate::stage) fn push_file<T: InTab>(
         &mut self,
         path: PathBuf,
         text: &str,
@@ -84,7 +84,7 @@ impl Stage {
     /// What a tab shows of the file at `path`, which says `text`, as a `T`
     /// shows it, at `lines` if any, with what redraws the tab as it
     /// changes and opens the links clicked in it.
-    fn file_tab<T: ShowsFile>(
+    fn file_tab<T: InTab>(
         &self,
         path: PathBuf,
         text: &str,
@@ -388,7 +388,7 @@ impl Stage {
 
     /// Puts a tab showing the file at `path`, which says `text`, as a `T`
     /// shows it, in place of the tab at `index`, of the same chat.
-    fn put_file<T: ShowsFile>(
+    fn put_file<T: InTab>(
         &mut self,
         index: usize,
         path: PathBuf,

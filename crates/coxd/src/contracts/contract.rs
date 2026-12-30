@@ -92,10 +92,8 @@ pub(crate) use self::model::{
 };
 pub(crate) use self::model::{PlainFlag as ModelPlainFlag, ReachSaid as ModelReach};
 pub use self::patterned::Patterned;
-pub use self::recovery::By;
-pub(crate) use self::recovery::Deadline;
-pub use self::table::Kind;
-pub(crate) use self::table::{MutationSaid, id_wrong, path_wrong};
+pub use self::table::{By, Kind};
+pub(crate) use self::table::{Deadline, MutationSaid, id_wrong, path_wrong};
 use crate::contracts::named::{Kept, Project, stamp, stats, tagged};
 use crate::contracts::pattern::Pattern;
 use crate::contracts::refs::{Atlas, Link};

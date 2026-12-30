@@ -29,7 +29,7 @@ impl Acting {
 
     /// The agent of the chat `chat`, asking `request` of the stage with
     /// Cox's tools.
-    pub(super) fn asking(chat: u64, request: &ToolRequest) -> Self {
+    pub(in crate::stage) fn asking(chat: u64, request: &ToolRequest) -> Self {
         match request {
             ToolRequest::ShowMarkdown { .. }
             | ToolRequest::ShowFile { .. }

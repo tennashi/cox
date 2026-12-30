@@ -7,8 +7,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::workspace::Workspace;
-
 mod inserted;
 pub(super) mod run;
 
@@ -17,23 +15,6 @@ pub(crate) use self::inserted::{
     QuintUnverified,
 };
 use self::inserted::{Collected, Inserted};
-
-/// The folder of a repository that AEL keeps.
-pub(crate) const AEL: &str = ".ael";
-/// The file that makes a folder an AEL repository's.
-const MODULE: &str = "kcl.mod";
-/// The folder of [`AEL`] that `ael` generates.
-pub(crate) const GENERATED: &str = ".gen";
-/// The folder of a repository that says what Cox inserts: a KCL package
-/// that depends on Cox's own.
-pub(crate) const COX: &str = ".cox";
-
-impl Workspace {
-    /// Whether there is a specification.
-    pub fn is_backed(&self) -> bool {
-        self.spec().join(AEL).join(MODULE).is_file()
-    }
-}
 
 /// An entity, as a reference names it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]

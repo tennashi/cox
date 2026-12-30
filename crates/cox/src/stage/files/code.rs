@@ -68,9 +68,9 @@ use gpui::{
 };
 
 use crate::chat::region::{self, Described};
+use crate::stage::content::{Shows, ShowsFile};
 use crate::stage::files::follow::{self, Follows};
 use crate::stage::files::servers::{LanguageServer, Servers};
-use crate::stage::tabs::tab::{self, Shows, ShowsFile};
 use crate::ui::text::drag::{self, Dragging, Drags};
 use crate::ui::text::selected::{self, Selected};
 use crate::ui::{Copy, LinkClicked};
@@ -1317,28 +1317,6 @@ impl ShowsFile for Code {
 
     fn show(&mut self, text: &str, lines: Option<Lines>, cx: &mut Context<Self>) {
         self.show(text, lines, cx);
-    }
-
-    fn content(this: Entity<Self>) -> tab::TabContent {
-        tab::TabContent::Code(this)
-    }
-
-    fn of(content: &tab::TabContent) -> Option<&Entity<Self>> {
-        match content {
-            tab::TabContent::Code(code) => Some(code),
-            tab::TabContent::Page { .. }
-            | tab::TabContent::Document(_)
-            | tab::TabContent::Files(_)
-            | tab::TabContent::Changes(_)
-            | tab::TabContent::Flow(_)
-            | tab::TabContent::Terminal(_)
-            | tab::TabContent::Android(_)
-            | tab::TabContent::Devices(_)
-            | tab::TabContent::MacWindow(_)
-            | tab::TabContent::Windows(_)
-            | tab::TabContent::Playground(_)
-            | tab::TabContent::Diagram(_) => None,
-        }
     }
 }
 

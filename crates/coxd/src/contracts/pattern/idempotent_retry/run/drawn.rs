@@ -5,8 +5,7 @@
 
 use serde::Serialize;
 
-use super::super::advice::Other;
-use super::super::declared::Fault;
+use super::super::declared::{Fault, Other};
 use super::super::rule::Decision;
 use super::super::scenario::Scenario;
 use super::super::words::{Words, capitalized, listed, ordinal};

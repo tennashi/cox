@@ -8,8 +8,8 @@ use std::collections::BTreeSet;
 
 use serde::Serialize;
 
-use super::advice::{Advice, Other};
-use super::declared::{Declared, Effect, Keeps, MatchBy, Property, StandsFor, Var};
+use super::advice::Advice;
+use super::declared::{Declared, Effect, Keeps, MatchBy, Other, Property, StandsFor, Var};
 use super::grounded::{self, Grounded, Reacts};
 use super::model::{LIBRARY, Modelled, Search, searches, together};
 use super::rule::Because;
@@ -17,7 +17,7 @@ use super::run::How;
 use super::run::figure::{Figure, Part};
 use super::scenario::Scenario;
 use super::status::{Fix, Model, OfCode, OfScenario, Proven, Ran, Standing, Status, Target};
-use super::words::{Words, plural};
+use super::words::{Tone, Words, plural};
 use crate::contracts::contract::{Excerpt, Outcome, Rests, Watched};
 use crate::contracts::trace::{Judged, href};
 
@@ -114,19 +114,6 @@ pub struct Case {
 /// What a case of no scenario of its property goes by, and is called.
 const OUTSIDE: &str = "outside";
 const UNLISTED: &str = "Not a listed scenario";
-
-/// How good what is said is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Tone {
-    Ok,
-    Bad,
-    Look,
-    Stale,
-    /// The code does something else than the contract says.
-    Parts,
-    None,
-}
 
 /// The switches a property is kept or broken by.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]

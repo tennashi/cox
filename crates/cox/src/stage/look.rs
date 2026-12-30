@@ -35,13 +35,9 @@
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
-use cox_core::tabs::TabId;
 use coxd::daemon::wire::{Looked, Unlooked, View};
 use gpui::{Context, Task};
 use tokio::sync::oneshot;
-
-use crate::stage::Stage;
-use crate::stage::tabs::tab::TabContent;
 
 /// How long a tab waits, at least, between two answers.
 pub const EVERY: Duration = Duration::from_millis(250);
@@ -508,60 +504,6 @@ pub fn pack_png(png: &[u8], most: u32) -> Option<View> {
         pixel.swap(0, 2);
     }
     pack(&(width, height, bgra), most)
-}
-
-impl Stage {
-    /// Answers `answer` what the tab named `tab` shows, for a look from
-    /// away from the window, as the human's phone's, which saw it at
-    /// `after`: a terminal, and the list of the Mac's windows or of the
-    /// Android devices, as text, and a page, a Mac window or an Android
-    /// device, as a picture `width` pixels wide at the most, once it
-    /// shows something else (see [`Looks`]); or at once, that the stage
-    /// has no such tab, or that the tab is of a kind that tells nothing
-    /// of itself as it goes, which coxd reads itself, or shows nothing
-    /// now.
-    pub fn look(
-        &mut self,
-        tab: TabId,
-        after: u64,
-        width: u32,
-        answer: Answer,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(tab) = self.tabs.iter().find(|one| one.id == tab) else {
-            let _ = answer.send(Err(Unlooked::NoTab));
-            return;
-        };
-        match &tab.content {
-            TabContent::Terminal(terminal) => {
-                terminal.update(cx, |terminal, cx| terminal.look(after, answer, cx));
-            }
-            TabContent::Page { page, .. } => {
-                page.update(cx, |page, cx| page.look(after, width, answer, cx));
-            }
-            TabContent::MacWindow(mirror) => {
-                mirror.update(cx, |mirror, cx| mirror.look(after, width, answer, cx));
-            }
-            TabContent::Android(device) => {
-                device.update(cx, |device, cx| device.look(after, width, answer, cx));
-            }
-            TabContent::Windows(windows) => {
-                windows.update(cx, |windows, cx| windows.look(after, answer, cx));
-            }
-            TabContent::Devices(devices) => {
-                devices.update(cx, |devices, cx| devices.look(after, answer, cx));
-            }
-            TabContent::Document(_)
-            | TabContent::Code(_)
-            | TabContent::Files(_)
-            | TabContent::Changes(_)
-            | TabContent::Flow(_)
-            | TabContent::Playground(_)
-            | TabContent::Diagram(_) => {
-                let _ = answer.send(Err(Unlooked::NotLive));
-            }
-        }
-    }
 }
 
 #[cfg(test)]

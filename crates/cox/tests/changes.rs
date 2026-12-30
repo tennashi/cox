@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+use cox::stage::content::Shows as _;
 use cox::stage::files::changes::{Changes, Chosen, CompareWith, Pick, ShowTurn};
-use cox::stage::tabs::tab::Shows as _;
 use cox_git::changes::{Diff, Since};
 use cox_git::commits::{self, Turn};
 use coxd::project::repositories::Repository;
