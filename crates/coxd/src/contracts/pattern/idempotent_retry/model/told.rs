@@ -5,8 +5,8 @@
 use serde::Serialize;
 
 use super::super::declared::Fault;
-use super::super::page::Tone;
 use super::super::status::Model;
+use super::super::words::Tone;
 use super::{LIBRARY, RESEND_LATE, RUNS, STEPS, Search};
 use crate::contracts::contract::{Excerpt, Line};
 

@@ -6,9 +6,8 @@
 
 use std::collections::BTreeSet;
 
-use super::declared::{Declared, Identifies, MatchBy, Property, Retry, Var, When, World};
+use super::declared::{Declared, Identifies, MatchBy, Other, Property, Retry, When, World};
 use super::fields::word_of;
-use super::run::Run;
 use super::scenario::Scenario;
 use super::status::by_rules;
 use super::words::listed;
@@ -225,61 +224,4 @@ fn broken(declared: &Declared) -> BTreeSet<String> {
     breaks
         .map(|(_, property, scenario)| property.target(scenario))
         .collect()
-}
-
-/// Another value of a switch by which the server tells a resend.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Other {
-    When(When),
-    MatchBy(MatchBy),
-}
-
-impl Other {
-    fn all(world: &World) -> Vec<Self> {
-        let when = When::ALL.iter().map(|(_, when)| *when);
-        let when = when.filter(|when| *when != world.server.when.is);
-        let match_by = MatchBy::ALL.iter().map(|(_, match_by)| *match_by);
-        let match_by = match_by.filter(|match_by| *match_by != world.server.match_by.is);
-        when.map(Self::When)
-            .chain(match_by.map(Self::MatchBy))
-            .collect()
-    }
-
-    fn turn(self, world: &mut World) {
-        match self {
-            Self::When(when) => world.server.when.is = when,
-            Self::MatchBy(match_by) => world.server.match_by.is = match_by,
-        }
-    }
-
-    pub(super) fn var(self) -> Var {
-        match self {
-            Self::When(_) => Var::When,
-            Self::MatchBy(_) => Var::MatchBy,
-        }
-    }
-
-    /// As the contract would say it.
-    pub(super) fn code(self) -> String {
-        match self {
-            Self::When(when) => format!("`when: {}`", word_of(&When::ALL, when)),
-            Self::MatchBy(match_by) => {
-                format!("`match_by: {}`", word_of(&MatchBy::ALL, match_by))
-            }
-        }
-    }
-}
-
-impl Run<'_> {
-    /// The contract the server did as, by one switch turned another way,
-    /// where it did something else than this one says.
-    pub(super) fn follows(&self) -> Option<Other> {
-        let world = &self.declared.world;
-        Other::all(world).into_iter().find(|other| {
-            let mut turned = world.clone();
-            other.turn(&mut turned);
-            let ruled = self.ruled_by(&turned);
-            ruled.iter().all(|one| one.rule.is_some() && !one.parts())
-        })
-    }
 }

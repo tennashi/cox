@@ -54,7 +54,7 @@ pub(crate) use self::model::{
     Finds, Itf, Runs, STEPS, Search, Step, Tried, asks, made, searches, together,
 };
 pub(crate) use self::page::Given;
-pub use self::page::{Case, Mutated, Page, Promise, Tone};
+pub use self::page::{Case, Mutated, Page, Promise};
 pub use self::run::drawn::Drawn;
 pub(crate) use self::run::drawn::Told;
 pub use self::run::figure::{Figure, Part};
@@ -63,6 +63,7 @@ pub(crate) use self::status::{By, Checking, Ran, Recorded, shows, standings};
 pub use self::status::{Model, OfCode, OfScenario, Proven, Standing, Status};
 pub use self::under::Under;
 pub(crate) use self::under::under;
+pub use self::words::Tone;
 pub(crate) use self::words::{capitalized, listed};
 
 /// Where what happened in a run is among the scenarios of `declared`, if

@@ -863,6 +863,49 @@ fn world(mut said: Fields<'_>) -> Option<World> {
     Some(world)
 }
 
+/// Another value of a switch by which the server tells a resend.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Other {
+    When(When),
+    MatchBy(MatchBy),
+}
+
+impl Other {
+    pub(super) fn all(world: &World) -> Vec<Self> {
+        let when = When::ALL.iter().map(|(_, when)| *when);
+        let when = when.filter(|when| *when != world.server.when.is);
+        let match_by = MatchBy::ALL.iter().map(|(_, match_by)| *match_by);
+        let match_by = match_by.filter(|match_by| *match_by != world.server.match_by.is);
+        when.map(Self::When)
+            .chain(match_by.map(Self::MatchBy))
+            .collect()
+    }
+
+    pub(super) fn turn(self, world: &mut World) {
+        match self {
+            Self::When(when) => world.server.when.is = when,
+            Self::MatchBy(match_by) => world.server.match_by.is = match_by,
+        }
+    }
+
+    pub(super) fn var(self) -> Var {
+        match self {
+            Self::When(_) => Var::When,
+            Self::MatchBy(_) => Var::MatchBy,
+        }
+    }
+
+    /// As the contract would say it.
+    pub(super) fn code(self) -> String {
+        match self {
+            Self::When(when) => format!("`when: {}`", word_of(&When::ALL, when)),
+            Self::MatchBy(match_by) => {
+                format!("`match_by: {}`", word_of(&MatchBy::ALL, match_by))
+            }
+        }
+    }
+}
+
 impl World {
     /// What its switches cannot be together.
     fn together(&self, problems: &Problems) {
