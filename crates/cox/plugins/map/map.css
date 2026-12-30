@@ -1139,6 +1139,17 @@ svg .mono {
   border-bottom: 1px solid var(--border);
   overflow-wrap: anywhere;
 }
+.codehd .seq-of {
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  color: var(--dim);
+  font-size: 11.5px;
+}
+.codehd .seq-of:hover {
+  background: var(--hover);
+  color: var(--foreground);
+}
 .codehd .says {
   color: var(--dim);
   font-size: 11.5px;
@@ -1185,6 +1196,11 @@ svg .mono {
 .ln.flash {
   background: color-mix(in srgb, var(--accent) 24%, transparent);
   transition: none;
+}
+/* The line of the step of a sequence that is lit. */
+.ln.is-step {
+  background: color-mix(in srgb, var(--k3) 26%, transparent);
+  box-shadow: inset 3px 0 0 var(--k3);
 }
 .lines.asks [data-c],
 .lines .jump {

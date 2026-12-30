@@ -29,6 +29,7 @@
 pub(super) mod ael;
 pub mod cache;
 mod code;
+mod flow;
 pub mod index;
 pub mod indexers;
 mod jobs;
@@ -88,6 +89,8 @@ pub const PAGE: &[(&str, &[u8])] = of_the_page![
     "app.js",
     "area.js",
     "beside.js",
+    "calling.js",
+    "calls.js",
     "canvas.js",
     "card.js",
     "code.js",
@@ -133,6 +136,7 @@ pub const PAGE: &[(&str, &[u8])] = of_the_page![
     "contract/fsm.js",
     "contract/hover.js",
     "contract/inspector.css",
+    "contract/inner.js",
     "contract/inspector.js",
     "contract/lanes.css",
     "contract/lanes.js",
@@ -167,6 +171,7 @@ pub const PAGE: &[(&str, &[u8])] = of_the_page![
     "contract/walk.js",
     "contract/words.js",
     "plain/backing.js",
+    "plain/calls.js",
     "plain/conclusion.js",
     "plain/contract.css",
     "plain/contract.js",
@@ -203,11 +208,54 @@ pub enum Part {
     /// card, as it is on disk now, with the names in it that lead to a
     /// card or a member of the map.
     Code(String),
+    /// What follows from the functions of these keys, and from the code
+    /// at these places, as `src/cart.ts:12`: what each calls and writes in
+    /// the order of its code, and the same of what it calls (see
+    /// [`flow`]).
+    Flow {
+        keys: Vec<String>,
+        places: Vec<String>,
+    },
 }
 
 impl Default for Part {
     fn default() -> Self {
         Self::Outline { seen: None }
+    }
+}
+
+impl Part {
+    /// The part `query` asks for, that of the address the page reads a map
+    /// at: `detail=<id>` a type or a function of no type, `code=<key>` a
+    /// function's code, each `flow=<key>` and `at=<file>:<line>` what
+    /// follows from it, and else the map, with `seen=<tag>` the tag of the
+    /// one the page has.
+    #[must_use]
+    pub fn asked(query: &str) -> Self {
+        let mut of: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (name, value) in url::form_urlencoded::parse(query.as_bytes()) {
+            of.entry(name.into_owned())
+                .or_default()
+                .push(value.into_owned());
+        }
+        let mut all = |name: &str| of.remove(name).unwrap_or_default();
+        let mut first = |name: &str| {
+            let mut all = all(name).into_iter();
+            all.next()
+        };
+        if let Some(id) = first("detail") {
+            return Self::Type(id);
+        }
+        if let Some(key) = first("code") {
+            return Self::Code(key);
+        }
+        let seen = first("seen");
+        let (keys, places) = (all("flow"), all("at"));
+        if keys.is_empty() && places.is_empty() {
+            Self::Outline { seen }
+        } else {
+            Self::Flow { keys, places }
+        }
     }
 }
 
@@ -1181,7 +1229,9 @@ impl Told {
     /// a function, as `"type"` or `"function"`, and `"to"`, after the tag
     /// of the map it is of, with none of them for what the map has not; or
     /// the code of a function, as `"code"`, after that tag, null with why,
-    /// as `"why"`, where it cannot be shown, and without for what has none.
+    /// as `"why"`, where it cannot be shown, and without for what has none;
+    /// or what follows from some functions, as `"roots"` and
+    /// `"functions"`, after that tag.
     #[must_use]
     pub fn json(&self, part: &Part) -> String {
         let failed = |error: serde_json::Error| {
@@ -1199,6 +1249,10 @@ impl Told {
             }
             Part::Code(key) => {
                 return serde_json::to_string(&code::of(self, key)).unwrap_or_else(failed);
+            }
+            Part::Flow { keys, places } => {
+                let flow = flow::of(self, keys, places);
+                return serde_json::to_string(&flow).unwrap_or_else(failed);
             }
         };
         let head = match serde_json::to_string(self) {

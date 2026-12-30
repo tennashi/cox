@@ -61,6 +61,10 @@ struct Named<'m> {
     from: u32,
     to: u32,
     key: &'m str,
+    /// Its place among the names of the function's code as the index has
+    /// it, by which a step of the function's flow tells it (see
+    /// [`super::flow`]).
+    nth: usize,
 }
 
 /// The code of the function `key` of the map `told` has.
@@ -168,7 +172,7 @@ fn hunks_since(path: &Path, commit: &str) -> Result<Vec<Hunk>, String> {
 /// Where one is empty, it starts at the line before which the lines were
 /// or are.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Hunk {
+pub(super) struct Hunk {
     old: Range<usize>,
     new: Range<usize>,
 }
@@ -224,8 +228,9 @@ fn follow<'m>(written: &'m Written, hunks: &[Hunk]) -> Option<Followed<'m>> {
             starts <= last && first < ends
         }
     };
-    let name = |name: &'m Name| {
+    let name = |(nth, name): (usize, &'m Name)| {
         Some(Named {
+            nth,
             line: now(line(name.line), hunks).ok()?,
             from: name.from,
             to: name.to,
@@ -234,9 +239,27 @@ fn follow<'m>(written: &'m Written, hunks: &[Hunk]) -> Option<Followed<'m>> {
     };
     (start < end).then(|| Followed {
         lines: start..end,
-        names: written.names.iter().filter_map(name).collect(),
+        names: written.names.iter().enumerate().filter_map(name).collect(),
         changed: hunks.iter().any(of_it),
     })
+}
+
+/// The line that was, before the hunks `back` turn a file back to it,
+/// what is the line `line` now: that one itself where Git does not tell,
+/// and the first of what was there of a line that came since.
+pub(super) fn indexed(back: &[Hunk], line: usize) -> usize {
+    now(line, back).unwrap_or_else(|hunk| hunk.new.start)
+}
+
+/// The hunks that take `file`, of the project in `root`, back to what it
+/// was at `commit`: none where Git does not tell.
+pub(super) fn back_to(root: &Path, file: &str, commit: &str) -> Vec<Hunk> {
+    let hunks = hunks_since(&root.join(file), commit).unwrap_or_default();
+    let back = |hunk: Hunk| Hunk {
+        old: hunk.new,
+        new: hunk.old,
+    };
+    hunks.into_iter().map(back).collect()
 }
 
 /// Which line `line` is once `hunks` changed the file.
@@ -271,6 +294,7 @@ mod tests {
             from: 4,
             to: 8,
             key: Arc::from(line.to_string()),
+            writes: false,
         };
         Written {
             from: 10,

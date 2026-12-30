@@ -17,6 +17,7 @@ mod objects;
 mod quint;
 mod said;
 mod switches;
+mod takes;
 mod typed;
 mod vals;
 
@@ -29,7 +30,8 @@ use sha2::{Digest as _, Sha256};
 use self::acts::Action;
 pub(crate) use self::files::Files;
 use self::objects::{Defined, Derived, Object};
-use self::quint::{Def, File, Kind, Piece, Spec, Token, words};
+pub(crate) use self::quint::Spec;
+use self::quint::{Def, File, Kind, Piece, Token, words};
 pub(crate) use self::said::In;
 pub use self::said::{Actor, Boundary, Checker, Move};
 use self::said::{Beside, Role, Side as SideSaid, Spot, Unverified};
@@ -43,10 +45,11 @@ pub(crate) use self::switches::{
     judged as switch_judged, plain_flags_of, switches_of,
 };
 use self::switches::{Cell, Switch};
+pub(crate) use self::takes::{INIT, STEP, TAKEN, Takes, takes_of};
 use self::typed::{Declared as TypeDeclared, Typed};
 pub(crate) use self::vals::Ending;
 use self::vals::Vals;
-pub use self::vals::{Arrived, Found, Is};
+pub use self::vals::{Arrived, Found, Is, Take};
 pub(crate) use self::vals::{
     FILE as VALS, RUN as VAL_RUN, Ran, Seeks, file_of as vals_of, is_run as is_val_run,
     runs_of as val_runs_of, written as vals_written,
@@ -126,6 +129,11 @@ pub struct Model {
     /// search of every state and not the simulator.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checker: Option<Checker>,
+    /// Each action a module of the contract's own specification chooses
+    /// among as it steps, with the first run that takes it, of the main
+    /// module or else of a scene.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub takes: Vec<Take>,
     /// The boxes the model is of.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub actors: Vec<Actor>,
@@ -495,6 +503,9 @@ pub struct Seen {
 pub struct Source {
     /// As the contract writes it.
     pub file: String,
+    /// From the project's folder, as the map names it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub href: Option<String>,
     pub watch: Watched,
@@ -701,16 +712,14 @@ impl Declared {
         };
         let own = pairs(&self.said.pairs, None);
         let assumptions = pairs(&self.said.assumptions, Some(Group::Assumption));
-        let observed = self
-            .said
-            .observed
-            .iter()
+        let observed = (self.said.observed.iter())
             .map(|one| telling.seen(one))
             .collect();
         let stores = telling.stores();
         let outside = telling.outside();
         let contrasts = telling.contrasts(&properties);
         telling.gaps(&properties);
+        let takes = telling.takes();
         let Telling {
             sources, problems, ..
         } = telling;
@@ -743,6 +752,7 @@ impl Declared {
             switches,
             checker: (!library && checker_of(&self.said, &files) == Checker::Tlc)
                 .then_some(Checker::Tlc),
+            takes,
             actors: said.actors,
             boundaries: said.boundaries,
             lanes: said.actions,
@@ -1010,6 +1020,39 @@ impl Telling<'_> {
             }
         }
         self.problems.extend(problems);
+    }
+
+    /// The actions the modules that are run choose among, each once, with
+    /// what is known of a run that takes it: none where no property is
+    /// looked for in the specification, as no run of it is.
+    fn takes(&self) -> Vec<Take> {
+        let Some(vals) = self
+            .vals
+            .as_ref()
+            .filter(|_| !self.said.properties.is_empty())
+        else {
+            return Vec::new();
+        };
+        let mut all: Vec<Take> = Vec::new();
+        for module in self.said.modules() {
+            let Ok(Some(takes)) = takes_of(self.spec, module.name) else {
+                continue;
+            };
+            let sum = Ran::sum(self.files, module.name);
+            for action in takes.actions {
+                let known = all.iter().position(|one| one.action == action);
+                if known.is_some_and(|nth| all[nth].is == Arrived::Reached) {
+                    continue;
+                }
+                let take = vals.take(&action, module.kept(), module.name, &sum);
+                match known {
+                    None => all.push(take),
+                    Some(nth) if take.is == Arrived::Reached => all[nth] = take,
+                    Some(_) => {}
+                }
+            }
+        }
+        all
     }
 
     /// The properties: each of a pattern's, and else each invariant.
@@ -1671,6 +1714,7 @@ impl Sources {
                     let each = format!("{}, for {}", why, pairs.join(", "));
                     return Source {
                         file: one.file,
+                        path: None,
                         href: None,
                         watch: Watched::of_all(&one.watch),
                         lines: Vec::new(),
@@ -1686,7 +1730,12 @@ impl Sources {
                 .filter(|line| *line <= text.len())
                 .collect();
             let first = one.named.first().copied().unwrap_or(1);
+            let from_root = path.as_deref().and_then(|path| {
+                let path = path.strip_prefix(given.places.root).ok()?;
+                Some(path.to_str()?.to_owned())
+            });
             Source {
+                path: from_root.filter(|_| !given.alone),
                 href: path
                     .filter(|_| !given.alone)
                     .map(|path| format!("cox://open{}#L{first}", path.display())),

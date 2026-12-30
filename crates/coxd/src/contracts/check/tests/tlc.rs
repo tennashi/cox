@@ -7,7 +7,9 @@ use std::sync::Mutex;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::contracts::check::model::{every_state, vals_by, vals_by_tlc};
+use crate::contracts::check::model::{
+    LookTaken, every_state, taken_by_tlc, takes_by, vals_by, vals_by_tlc,
+};
 use crate::contracts::check::tlc::tests::{FIRST, LOOP, SPEC, STUTTERING, VIOLATION, run_of};
 use crate::contracts::check::tlc::{Ask, Checked};
 
@@ -204,4 +206,92 @@ fn a_temporal_property_left_to_the_simulator_is_refused_before_anything_is_asked
           break: leave `checker` out, or say `tlc`"
         ]
     );
+}
+
+#[test]
+fn a_run_is_kept_that_takes_each_action_the_shortest_known_or_else_one_looked_for() {
+    let project = project_of(&contract());
+    let named = crate::contracts::named::Project::of(&project.0);
+    let own = own(&project);
+    let vals = vals_by_tlc(&own, &tlc(&Mutex::new(Vec::new()))).unwrap();
+    let asked = Mutex::new(Vec::new());
+    // The first action of the main module is taken at once, and no other.
+    let checks = |within: &Path, ask: &Ask<'_>| {
+        let text = std::fs::read_to_string(within.join(ask.file)).unwrap();
+        assert!(text.contains(&format!("module {} {{", ask.main)));
+        assert_eq!(ask.by, Some(("__cox_init", "__cox_step")));
+        asked.lock().unwrap().push(ask.main.to_owned());
+        let took = ask.main == "__cox_takes_System" && ask.holds == "not(__cox_took_0)";
+        let mut run = run_of(FIRST, "System");
+        let mut first = run.steps[0].clone();
+        first.action = "__cox_init".to_owned();
+        first.state.insert("__cox_taken".into(), "\"\"".into());
+        let mut then = first.clone();
+        then.action = "__cox_step".to_owned();
+        then.state.insert("__cox_taken".into(), "\"issue\"".into());
+        then.changes
+            .insert("__cox_taken".into(), "\"issue\"".into());
+        run.steps = vec![first, then];
+        Ok(Checked {
+            distinct: 12,
+            run: took.then_some(run),
+        })
+    };
+    let taken = takes_by(&own, &vals, &|look| taken_by_tlc(&own, look, &checks));
+    assert_eq!(taken.untried, Vec::<String>::new());
+    let found = |action: &str| {
+        let mut all = taken.found.iter().map(|one| &one.ran);
+        all.find(|ran| ran.val == action && ran.reached).unwrap()
+    };
+    let issue = found("issue");
+    let actions: Vec<&str> = issue.steps.iter().map(|step| &*step.action).collect();
+    assert_eq!(
+        (issue.scene.as_deref(), actions),
+        (None, vec!["init", "issue"])
+    );
+    let told = |step: &crate::contracts::pattern::Step| {
+        step.state
+            .keys()
+            .chain(step.changes.keys())
+            .any(|name| name.contains("__cox"))
+    };
+    assert!(!issue.steps.iter().any(told), "it is no variable of theirs");
+    // A run that breaks a property in a scene takes it on its way.
+    let request = found("requestPrint");
+    assert_eq!(request.scene.as_deref(), Some("NoTimeout"));
+    assert_eq!(request.steps.len(), 3);
+    assert_eq!(request.steps[2].action, "requestPrint");
+    assert_eq!(asked.lock().unwrap()[..10], ["__cox_takes_System"; 10]);
+
+    let mut all = vals;
+    all.extend(taken.found);
+    let modelled = Modelled::of(&own.name)
+        .with_vals(&named, &own, all)
+        .unwrap();
+    let said = modelled.to_string();
+    assert!(said.contains(" of its 10 actions: none takes "), "{said}");
+    assert!(project.text(VALS).contains("\"seeks\":\"take\""));
+}
+
+#[test]
+fn what_keeps_a_run_that_takes_an_action_from_being_looked_for_is_told_and_takes_nothing_away() {
+    let project = project_of(&contract());
+    let own = own(&project);
+    let looks = |look: &LookTaken<'_>| {
+        let checks = |_: &Path, ask: &Ask<'_>| {
+            if ask.holds == "not(__cox_took_0)" {
+                Ok(Checked {
+                    distinct: 3,
+                    run: None,
+                })
+            } else {
+                Err("TLC is not there".to_owned())
+            }
+        };
+        taken_by_tlc(&own, look, &checks)
+    };
+    let taken = takes_by(&own, &[], &looks);
+    assert_eq!(taken.found.len(), 4, "what was found before is kept");
+    assert_eq!(taken.untried.len(), 4);
+    assert_eq!(taken.untried[0], "System: TLC is not there");
 }

@@ -2,19 +2,27 @@
 // breaks a property: tiles that count how the properties stand and
 // filter them, a table with a row for each module a property was
 // searched in, which scrolls by itself however many there are, and under
-// it the run open, as a sequence. The step pointed at or pinned is
+// it what the model can be played as: a run for each of its operations,
+// and for each state a property speaks of; and the run open, as a
+// sequence, with what its steps do in the code of the boxes the map has
+// open. The step pointed at or pinned is
 // marked on its row as that changes; nothing here is drawn anew for it.
 
-import { h } from "../dom.js";
+import { graph, want } from "../calling.js";
+import { inBox, isOpened, moving, node, standing } from "../canvas.js";
+import { h, keepFocus } from "../dom.js";
 import { row as fold } from "../plain/folds.js";
 import { coded } from "./figure.js";
-import { laidFor, sequence } from "./lanes.js";
-import { isOpen, live, onLive, open, pin, point, sameRun, shut, stepBy, stepOf } from "./live.js";
+import { openedOf, placesOf, sameStep } from "./inner.js";
+import { inSight, laidFor, mark as marks, sequence, stepNav } from "./lanes.js";
+import { isOpen, keep, live, onLive, open, pin, placed, point, sameRun, shut, stepBy, stepOf } from "./live.js";
 import { soundOf } from "./scenes.js";
 import { change } from "./state.js";
+import { bare } from "./steps.js";
 import { entriesOf as switchesOf } from "./switches.js";
 import { OVERVIEW, formulaOf } from "./terms.js";
 import { countsOf, firstBroken, rowOf, rowsOf, searchedOf, shownOf } from "./verdicts.js";
+import { takenIn, walkOf } from "./walk.js";
 import { counted, endingAs, reachedAs, statesOf } from "./words.js";
 
 const TILES = [
@@ -45,17 +53,85 @@ let tops = { key: "", table: 0, detail: 0 };
 // The filters are of the page, not of its address.
 const redraw = () => change({});
 
+// The run open of `x`, as a row of the table has it: the one that breaks
+// a property, which is one; that comes to a state one speaks of; or that
+// takes an operation. Nothing with none open.
+function opened(x) {
+  if (!live.prop) return null;
+  if (live.run === null) {
+    const row = rowOf(rowsOf(x), live.prop, live.module);
+    return row?.taken ? row : null;
+  }
+  if (live.run === "take") {
+    const take = (x.model.takes ?? []).find((one) => isOpen(one.action, one.module, "take") && one.steps);
+    return take ? { key: `take|${take.action}`, module: take.module ?? null, says: take.action, found: take, badge: ["accent", "\u25b6 Operation"] } : null;
+  }
+  const property = x.properties.find((one) => one.id === live.prop);
+  const reach = property && soundOf(property, x.model.main).find((one) => isOpen(property.id, one.module, `reach:${one.val}`) && one.steps);
+  return reach ? { key: `${property.id}|${reach.module ?? ""}|${reach.val}`, module: reach.module, says: reach.val, found: reach, badge: ["ok", "\u2713 Reached"] } : null;
+}
+
+// The run laid out last, and as it is with the boxes the map has open.
+let zoomed = { of: null, laid: null };
+function zoom(x, laid) {
+  const boxes = laid.lanes.some((lane) => lane.map && isOpened(lane.map));
+  if (!boxes) return laid;
+  want([], laid.rows.flatMap((row) => placesOf(x.model, row)));
+  const next = openedOf(x.model, laid, { roots: [...graph.roots.values()], functions: graph.functions }, { standing, open: isOpened, inside: inBox, name: (id) => node(id).name });
+  if (next.wanted?.length) want(next.wanted);
+  return next;
+}
+const drawnAs = (laid) => JSON.stringify([laid.lanes.map((lane) => lane.id), laid.rows.map((row) => [row.n, row.label, row.from?.id, row.to?.id, row.call?.again, row.call?.deeper, row.call?.line])]);
+
 /// The row of the run open, among those of the contract `x`, and that
 /// run laid out; nothing with none open.
 export function runOf(x) {
-  const row = live.prop ? rowOf(rowsOf(x), live.prop, live.module) : null;
-  return row?.taken ? { row, laid: laidFor(x.model, row.found, row.module) } : null;
+  const row = opened(x);
+  if (!row) return null;
+  const laid = laidFor(x.model, row.found, row.module);
+  if (zoomed.of !== laid) zoomed = { of: laid, laid: zoom(x, laid) };
+  return { row, laid: zoomed.laid };
 }
 
-/// The step lit of the run open of `x`, as its row.
-export function stepOfRun(x) {
+/// The cards inside the boxes open that the run open of `x` has lanes
+/// for, which the contract touches while it is so.
+export function cardsIn(x) {
+  const lanes = runOf(x)?.laid.lanes ?? [];
+  return lanes.filter((lane) => lane.card).map((lane) => lane.card);
+}
+
+const numbers = (laid) => laid.rows.map((row) => row.n);
+
+/// Draws the run open of `x` anew where the map has its boxes open
+/// otherwise than it is drawn: whether it did.
+export function rezoom(x) {
+  if (moving() || !zoomed.of || !detail?.isConnected) return false;
+  const next = zoom(x, zoomed.of);
+  if (drawnAs(next) === drawnAs(zoomed.laid)) return false;
+  const was = zoomed.laid.rows.find((row) => row.n === live.pin);
+  zoomed.laid = next;
+  if (!runOf(x)) return false;
+  const { scrollTop, scrollLeft } = detail;
+  const refocus = keepFocus(detail);
+  detail.replaceChildren(...run(x, rowsOf(x)).filter(Boolean));
+  detail.scrollTo(scrollLeft, scrollTop);
+  refocus();
+  if (live.pin !== null) keep(sameStep(next.rows, was)?.n ?? placed(live.pin, numbers(next)));
+  mark();
+  return true;
+}
+
+/// The step lit of the run open of `x`, as its row: one of the run, or of
+/// what one does in the code.
+export function litOf(x) {
   const n = stepOf();
-  return n === null ? null : (runOf(x)?.laid.rows[n] ?? null);
+  const laid = n === null ? null : runOf(x)?.laid;
+  return laid?.rows.find((row) => row.n === placed(n, numbers(laid))) ?? null;
+}
+/// The step of the run open that is lit, or that what is lit is under.
+export function stepOfRun(x) {
+  const row = litOf(x);
+  return row?.under ?? row;
 }
 
 function tiles(rows) {
@@ -121,7 +197,11 @@ function line(row) {
 // some: the states it speaks of that a run came to, and what turning a
 // switch off came to.
 function sound(x) {
-  const reaches = x.properties.flatMap((property) => soundOf(property, x.model.main).map((one) => h("li", h("i", reachedAs(one.is).glyph), " ", h("code", one.val), ` ${reachedAs(one.is).word}`)));
+  const reaches = x.properties.flatMap((property) =>
+    soundOf(property, x.model.main).map((one) =>
+      h("li", h("i", reachedAs(one.is).glyph), " ", h("code", one.val), ` ${reachedAs(one.is).word}`, one.module && one.module !== x.model.main ? h("small", ` in ${one.module}`) : null, " ", one.steps ? play(property.id, one, `reach:${one.val}`, "Step through") : null),
+    ),
+  );
   const switched = x.properties.flatMap((property) => switchesOf(property).map((one) => h("li", h("i", one.glyph), ` ${one.title}`)));
   if (!reaches.length && !switched.length) return null;
   const made = fold(
@@ -134,26 +214,49 @@ function sound(x) {
   return made;
 }
 
+// What opens `one`, the `run` of `prop` in its module, or closes it.
+function play(prop, one, run, ...says) {
+  const on = isOpen(prop, one.module, run);
+  return h("button.op-play", { "aria-pressed": String(on), title: `${one.val ?? one.action}: ${counted(takenIn(walkOf(one)), "step")}`, onclick: () => (on ? shut() : open(prop, one.module, true, run)) }, says, h("small", counted(takenIn(walkOf(one)), "step")));
+}
+
+// Every operation of the model, each with a run that takes it to step
+// through; one no run takes, and one none was looked for, say so.
+function operations(x) {
+  const takes = x.model.takes ?? [];
+  if (!takes.length) return null;
+  const unlooked = takes.every((one) => one.is === "not_run");
+  const found = takes.filter((one) => one.steps);
+  return h(
+    "div.ops",
+    { role: "group", "aria-label": "Operations" },
+    h("b", "Operations"),
+    unlooked
+      ? h("span.dim", `${counted(takes.length, "operation")}; runs that take them are found as the model is checked again`)
+      : takes.map((one) => (one.steps ? play(one.action, one, "take", h("code", bare(one.action))) : h("span.op-none", { title: one.is === "unreached" ? "No run that was tried takes it" : "No run was looked for" }, one.is === "unreached" ? "\u25b3 " : "\u25cb ", h("code", bare(one.action))))),
+    found.length ? h("span.dim", `${found.length} of ${takes.length} taken`) : null,
+  );
+}
+
+function empty(x, rows) {
+  const broken = rows.some((row) => row.stand === "bad");
+  const more = (x.model.takes ?? []).some((one) => one.steps) ? ". Choose an operation to step through a run that takes it" : "";
+  return h(`div.empty-detail${broken ? "" : ".is-ok"}`, `${broken ? "No counterexample is chosen" : "✓ No counterexamples"}${more}`);
+}
+
 function run(x, rows) {
   const at = runOf(x);
-  if (!at) return h(`div.empty-detail${rows.some((row) => row.stand === "bad") ? "" : ".is-ok"}`, rows.some((row) => row.stand === "bad") ? "No counterexample is chosen" : "✓ No counterexamples");
+  if (!at) return [empty(x, rows)];
   const { row, laid } = at;
-  const last = laid.rows.length - 1;
-  const [tone, badge] = (BADGE[row.ending?.kind] ?? (() => ["bad", "✕ Broken"]))(row);
-  const about = { says: coded(row.property.says), liveness: row.kind === "liveness" };
+  const [tone, badge] = row.badge ?? (BADGE[row.ending?.kind] ?? (() => ["bad", "✕ Broken"]))(row);
+  const about = row.property ? { says: coded(row.property.says), liveness: row.kind === "liveness" } : null;
   return [
     h(
       "div.run-head",
       h("div.rh-title", h(`span.badge.b-${tone}`, badge), h("span", ...coded(row.says))),
       h("span.sq-legend", h("span", h("i"), "Request"), h("span", h("i.dash"), "Answer"), h("span", h("i.lost"), "✕ Not delivered")),
-      h(
-        "span.step-nav",
-        { role: "group", "aria-label": "Step through" },
-        h("button.step-btn", { "data-by": -1, title: "Previous step", "aria-label": "Previous step", onclick: () => stepBy(-1, last) }, "◀"),
-        h("span.step-pos", "Step through"),
-        h("button.step-btn", { "data-by": 1, title: "Next step", "aria-label": "Next step", onclick: () => stepBy(1, last) }, "▶"),
-      ),
-      h("button.rh-back", { onclick: shut }, "Close the counterexample"),
+      stepNav((by) => stepBy(by, numbers(laid))),
+      h("button.rh-back", { onclick: shut }, row.property ? "Close the counterexample" : "Close the run"),
     ),
     sequence(laid, `run-${row.key}`, about, { point, pin }),
   ];
@@ -161,26 +264,14 @@ function run(x, rows) {
 
 // Marks the step lit, and the one pinned, on the rows of the run.
 function mark() {
-  if (!detail?.isConnected) return;
-  const lit = stepOf();
-  for (const one of detail.querySelectorAll(".lane-row")) {
-    const n = Number(one.dataset.step);
-    one.classList.toggle("is-active", n === lit);
-    one.classList.toggle("is-pinned", n === live.pin);
-  }
-  const rows = detail.querySelectorAll(".lane-row").length;
-  const at = detail.querySelector(".step-pos");
-  if (!at) return;
-  at.textContent = lit === null ? "Step through" : `Step ${lit} / ${rows - 1}`;
-  at.classList.toggle("is-live", lit !== null);
-  detail.querySelector('[data-by="-1"]').disabled = live.pin !== null && live.pin <= 0;
-  detail.querySelector('[data-by="1"]').disabled = live.pin !== null && live.pin >= rows - 1;
+  if (!detail?.isConnected || !live.prop || !zoomed.laid) return;
+  marks(detail, stepOf(), live.pin, numbers(zoomed.laid));
 }
 onLive((was) => {
   if (!sameRun(was)) return;
   mark();
   // Stepped to from the keys of the head, the step may be out of sight.
-  if (live.hover === null && live.pin !== null && was.pin !== live.pin) detail?.querySelector(`.lane-row[data-step="${live.pin}"]`)?.scrollIntoView({ block: "nearest" });
+  if (live.hover === null && live.pin !== null && was.pin !== live.pin && detail) inSight(detail, live.pin);
 });
 
 /// Opens the first run of `x` that breaks a property, unless a run is
@@ -195,7 +286,7 @@ export function openFirst(x) {
 /// What the tab holds of the contract `x`.
 export function draw(x) {
   const rows = rowsOf(x);
-  const key = `${x.name}|${live.prop}|${live.module}`;
+  const key = `${x.name}|${live.prop}|${live.module}|${live.run}`;
   tops = { key, table: table?.isConnected ? table.scrollTop : tops.table, detail: detail?.isConnected && tops.key === key ? detail.scrollTop : 0 };
   const listed = shownOf(rows, shown);
   table = h(
@@ -203,7 +294,7 @@ export function draw(x) {
     h("table.pt", h("thead", h("tr", h("th", "Kind"), h("th", "Property"), h("th", "Result"))), h("tbody", listed.length ? listed.map(line) : h("tr", h("td.pt-empty", { colspan: 3 }, "No property matches")))),
   );
   detail = h("div.verify-detail", run(x, rows));
-  return [x.model.problems?.length ? h("ul.problems", x.model.problems.map((text) => h("li", text))) : null, tiles(rows), table, sound(x), detail];
+  return [x.model.problems?.length ? h("ul.problems", x.model.problems.map((text) => h("li", text))) : null, tiles(rows), table, operations(x), sound(x), detail];
 }
 
 /// Puts the table and the run where they were scrolled to, once they are
@@ -222,7 +313,7 @@ export function settle() {
 /// tab is drawn next; a run open of another property is closed.
 export function toProperty(id) {
   Object.assign(shown, { stand: "all", kind: "all", chosen: id, reveal: true });
-  if (live.prop && live.prop !== id) shut();
+  if (live.prop && (live.prop !== id || live.run)) shut();
 }
 
 /// Has nothing filtered and nothing chosen, as another contract is shown.

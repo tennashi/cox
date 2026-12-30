@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { forget, isOpen, live, onLive, open, pin, point, sameRun, shut, stepBy, stepOf, steppedBy } from "../../../plugins/map/contract/live.js";
+import { forget, isOpen, live, onLive, open, pin, placed, point, sameRun, shut, stepBy, stepOf, steppedBy } from "../../../plugins/map/contract/live.js";
 
 const told = [];
 onLive((was) => told.push(was));
@@ -47,6 +47,22 @@ test("stepping goes on from the step pinned, from the first with none, and stops
   forget();
   open("p");
   point(3);
-  stepBy(1, 4);
+  stepBy(1, [0, 1, 2]);
   assert.deepEqual([live.hover, live.pin], [null, 0]);
+});
+
+test("a run that takes an action is another than the one that breaks a property of its name", () => {
+  forget();
+  open("p", null, true, "take");
+  assert.ok(isOpen("p", null, "take") && !isOpen("p"));
+});
+
+test("a step of the code that is no longer drawn gives way to the step of the run it was under", () => {
+  assert.equal(placed("2.3", [0, 1, 2, "2.1"]), 2);
+  assert.equal(placed("2.1", [0, 1, 2, "2.1"]), "2.1");
+  forget();
+  open("p");
+  pin("1.2");
+  stepBy(1, [0, 1, 2]);
+  assert.equal(live.pin, 2);
 });

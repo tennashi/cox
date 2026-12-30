@@ -161,3 +161,26 @@ fn the_code_of_a_member_is_where_the_record_has_it() {
     let same = model.names.iter().find(|name| &*name.key == list).unwrap();
     assert!(std::sync::Arc::ptr_eq(&same.key, &all.names[0].key));
 }
+
+#[test]
+fn a_field_named_where_it_is_written_is_told_apart_from_one_that_is_read() {
+    let mut file = File::new(
+        "src/lib.rs",
+        "struct Cart { count: usize }\nfn add(cart: &mut Cart) { cart.count += cart.count; }",
+    );
+    file.define(&rust("Cart#"), kind::STRUCT, 0, "Cart", (0, 0));
+    file.define(&rust("Cart#count."), kind::FIELD, 0, "count", (0, 0));
+    file.define(&rust("add()."), kind::FUNCTION, 1, "add", (1, 1));
+    file.refer(&rust("Cart#count."), 1, "count");
+    let last = i32::try_from(file.lines[1].rfind("count").unwrap()).unwrap();
+    file.refer(&rust("Cart#count."), 1, "count");
+    file.occurrences.last_mut().unwrap().range = vec![1, last, last + 5];
+    let boxes = one_level("app", [0, 0, 400, 300], &[("all", &["src"], [0, 0])]);
+    let map = generated(&boxes, &index(&[file]));
+    let names = code(&map, "app::add").names.iter();
+    let writes: Vec<_> = names.map(|name| (&*name.key, name.writes)).collect();
+    assert_eq!(
+        writes,
+        [("app/Cart.count", true), ("app/Cart.count", false)]
+    );
+}

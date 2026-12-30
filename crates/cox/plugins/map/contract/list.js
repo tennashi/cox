@@ -84,7 +84,7 @@ export function draw({ title, count, groups, traces = [] }, open, { widen = null
   ];
 }
 
-const KIND = { contract: "contract", trace: "trace", list: "list" };
+const KIND = { contract: "contract", trace: "trace", list: "list", flow: "function" };
 function problem(text) {
   const [says, ...commands] = String(text).split("\n");
   return h("li", h("code", says), commands.length ? h("pre", commands.join("\n")) : null);

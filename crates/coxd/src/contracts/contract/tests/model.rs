@@ -2565,3 +2565,65 @@ fn one_copy_of_a_module_that_the_contract_names_is_told_by_its_own_name() {
     assert_eq!(calls["loseWireB"], json!(["WireB::dropOutbound"]));
     assert_eq!(reads_of(&model, "quiet-WireB"), json!(["oes-WireB"]));
 }
+
+/// Each action a module of the contract's own chooses among is told with
+/// the first run that takes it, of the main module or else of a scene.
+#[test]
+fn each_action_is_told_with_a_run_that_takes_it() {
+    let mut contract = said();
+    contract["model"]["scenes"] = json!([{ "module": "calm" }]);
+    let spec = format!(
+        "{SPEC}module calm {{\n  var on: bool\n  action init = on' = true\n  action rest = on' = \
+         false\n  action wake = on' = true\n  action nap = on' = on\n  action step = any {{ rest, \
+         wake, nap }}\n}}\n"
+    );
+    let project = built(&contract);
+    project.write("contracts/orders/orders.qnt", &spec);
+    let takes = |project: &Project| model_of(project, "orders")["takes"].clone();
+    let of_calm = |all: &Value| -> Vec<Value> {
+        let all = all.as_array().unwrap().iter();
+        all.filter(|one| one["module"] == "calm").cloned().collect()
+    };
+    let unlooked = of_calm(&takes(&project));
+    assert_eq!(unlooked.len(), 3);
+    assert!(unlooked.iter().all(|one| one["is"] == "not_run"));
+
+    let ran = |action: &str, reached| ValRan {
+        seeks: ValSeeks::Take,
+        ..line_of(&spec, action, Some("calm"), false, Some(reached))
+    };
+    keep_lines(&project, &[ran("rest", true), ran("wake", false)]);
+    let walk = json!([{ "action": "init" }, { "action": "receive", "picks": { "id": "1" } }]);
+    assert_eq!(
+        of_calm(&takes(&project)),
+        [
+            json!({ "action": "rest", "module": "calm", "is": "reached", "steps": walk }),
+            json!({ "action": "wake", "module": "calm", "is": "unreached" }),
+            json!({ "action": "nap", "module": "calm", "is": "not_run" }),
+        ]
+    );
+}
+
+/// A contract of a repository names a file from there, and the map from
+/// the project's folder.
+#[test]
+fn a_file_of_a_repositorys_contract_is_told_as_the_map_names_it() {
+    let project = Project::with(&[
+        (
+            "directories/shop/contracts/orders/contract.json",
+            &said().to_string(),
+        ),
+        ("directories/shop/contracts/orders/orders.qnt", SPEC),
+        ("directories/shop/src/order.ts", CODE),
+    ]);
+    std::fs::create_dir_all(project.0.join("directories/shop/.git")).unwrap();
+    let model = model_of(&project, "shop/orders");
+    let source = &model["sources"][0];
+    assert_eq!(
+        (&source["file"], &source["path"]),
+        (
+            &json!("src/order.ts"),
+            &json!("directories/shop/src/order.ts")
+        )
+    );
+}

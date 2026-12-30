@@ -5,8 +5,11 @@
 // short where it never arrives, or a box on the one lane it stays in;
 // beside it what is seen from outside after it, and all of the state
 // behind a button; what each part holds after it is on the map. The lanes
-// stand as the run flows, who asks left of who is asked. Elsewhere each
-// step is a card across its lanes, with what it changed. Then how the run ends, at a state that breaks the
+// stand as the run flows, who asks left of who is asked. What a step does
+// in the code of a box open on the map is under it, each call a row too
+// (see inner.js); and what a function calls, with no run, is drawn as one
+// (see plain/calls.js). Elsewhere each step is a card across its lanes,
+// with what it changed. Then how the run ends, at a state that breaks the
 // property, with nothing more to happen, or going round for ever.
 
 import { h } from "../dom.js";
@@ -184,11 +187,13 @@ export function orderLanes(model, actors, moves) {
 /// what it is called by them, `op`, the changes its row lists, `diffs`,
 /// the way of breaking it is, how it is lit, the variables it `changed`,
 /// those seen from outside that are no variable too, the `values` of
-/// all of the state after it, and whether it goes round for ever; and
-/// its `ending`.
+/// all of the state after it, where each step tells what it changed alone
+/// as those say together, and whether it goes round for ever; and its
+/// `ending`.
 export function laidOf(model, found, module = null) {
   const steps = found?.steps ?? [];
   const walk = walkOf(found);
+  const values = valuesOf(steps);
   const moves = steps.map((step, n) => (n ? moveOf(model, step) : { from: null, to: null, role: "first", label: null, reply: false, lost: false, boundary: null }));
   const taking = new Set(moves.flatMap((one) => [one.from, one.to]));
   const lanes = orderLanes(model, (model.actors ?? []).filter((one) => taking.has(one.id)), moves);
@@ -229,11 +234,23 @@ export function laidOf(model, found, module = null) {
       observed: observedOf(model, steps[n]),
       seen,
       state,
-      values: steps[n].state ?? null,
+      values: values[n],
       looped: ending?.kind === "loop" && n > ending.to,
     };
   });
   return { lanes, rows, ending };
+}
+
+// What every variable holds after each of `steps`: as the step tells its
+// state, or, as the simulator's do not, as the first state and what each
+// step changed since say.
+function valuesOf(steps) {
+  let had = {};
+  return steps.map((step) => {
+    const told = Object.keys(step.state ?? {}).length > 0;
+    had = told ? step.state : { ...had, ...step.changes };
+    return Object.keys(had).length ? had : (step.state ?? null);
+  });
 }
 
 // A run is laid out once, however often its rows are asked for.
@@ -347,6 +364,13 @@ const SEEN = { init: "quiet", quiet: "quiet", changed: "changed", violation: "vi
 // Where the lane `n` of `many` stands across a row, in hundredths.
 const across = (n, many) => ((n * 2 + 1) / (many * 2)) * 100;
 
+// What a call leaves out: what it does, told where it was come to before,
+// or in a box that is shut on the map.
+function moreOf(call) {
+  if (call?.again) return h("small.sq-more", { title: "What it does is told above, where it is first called" }, "\u21ba above");
+  return call?.deeper ? h("small.sq-more", { title: "It does more inside: expand its card on the map to see it" }, "+ inside") : null;
+}
+
 // A step in the sequence: a note of the first state and of a step of no
 // lane, a box of a step that stays in one, an arrow of one that crosses.
 function arrow(one, lanes) {
@@ -357,7 +381,7 @@ function arrow(one, lanes) {
   });
   if (one.role === "first") return h("div.sq", lines, h("div.sq-note", "Initial state"));
   const kind = one.tone === "normal" ? one.role : one.tone;
-  const text = h("span.sq-lbl", one.label ?? pillOf(one));
+  const text = h("span.sq-lbl", one.label ?? pillOf(one), moreOf(one.call));
   const called = named("code.sq-act", one);
   if (!one.from || !one.to) return h("div.sq", lines, h(`div.sq-note.k-${kind}`, text, called));
   const [a, b] = [across(lanes.indexOf(one.from), lanes.length), across(lanes.indexOf(one.to), lanes.length)];
@@ -374,7 +398,7 @@ function arrow(one, lanes) {
   return h("div.sq", lines, made);
 }
 
-function step(key, lanes, one, { point, pin }) {
+function step(key, lanes, one, { point, pin, bare = false }) {
   const id = `${key}-state-${one.n}`;
   const state = one.state ? h("pre.lane-state", { id, hidden: !opened.has(id) }, one.state.map(([name, is]) => `${name}: ${is}`).join("\n")) : null;
   const toggle = (event) => {
@@ -393,33 +417,39 @@ function step(key, lanes, one, { point, pin }) {
     pin(one.n);
   };
   return h(
-    "div.lane-row",
+    `div.lane-row${one.under ? ".is-under" : ""}`,
     { "data-step": one.n, tabindex: 0, onmouseenter: () => point(one.n), onmouseleave: () => point(null), onclick: () => pin(one.n), onkeydown: pressed },
     h(
       "div.lane-grid",
-      h("span.lane-n", one.n ? `Step ${one.n}` : "Initial"),
+      h("span.lane-n", one.under ? one.n : one.n || one.call ? `Step ${one.n}` : "Initial"),
       arrow(one, lanes),
-      h("div.lane-seen", one.seen.length ? one.seen.map(({ name, is, how }) => h(`span.obs-chip.${SEEN[how]}`, `${name}: `, h("code", is))) : h("span.dim", "—")),
-      state ? h("button.lane-all", { "aria-expanded": String(!state.hidden), "aria-controls": id, onclick: toggle }, ALL[Number(!state.hidden)]) : h("span"),
+      bare ? null : h("div.lane-seen", one.seen.length ? one.seen.map(({ name, is, how }) => h(`span.obs-chip.${SEEN[how]}`, `${name}: `, h("code", is))) : h("span.dim", "—")),
+      bare ? null : state ? h("button.lane-all", { "aria-expanded": String(!state.hidden), "aria-controls": id, onclick: toggle }, ALL[Number(!state.hidden)]) : h("span"),
     ),
+    one.left ? h("p.sq-left", `${one.left} more calls are not drawn`) : null,
     state,
   );
 }
 
+// The most lanes that share the width of the pane: with more, each keeps
+// what its names need, and the pane scrolls across them.
+const FIT = 6;
+
 /// The run `laid` as a sequence; `key` names it among what is opened,
 /// `about` is the property it breaks, as `draw` takes it, `point` hears
-/// the step the pointer is on, or none, and `pin` the step pressed.
+/// the step the pointer is on, or none, and `pin` the step pressed. With
+/// `bare`, it has its lanes alone, as what has no state has.
 export function sequence(laid, key, about, hooks) {
   const { lanes, rows, ending } = laid;
   const drawn = (all) => all.map((one) => step(key, lanes, one, hooks));
   const said = about?.says ? [": ", about.says] : null;
   const round = rows.filter((one) => one.looped);
-  const names = h("div.lane-names", lanes.map((one) => h("span", one.name)));
+  const names = h("div.lane-names", lanes.map((one) => h(`span${one.of ? ".is-inner" : ""}`, one.of ? { title: `${one.name}, in ${one.of}` } : {}, one.name)));
   names.style.setProperty("--lanes", String(Math.max(lanes.length, 1)));
-  return h(
-    "div.lanes.seq",
+  const made = h(
+    `div.lanes.seq${hooks.bare ? ".is-bare" : ""}${lanes.length > FIT ? ".is-many" : ""}`,
     { "data-ending": ending?.kind },
-    h("div.lane-head", h("span", "Step"), names, h("span", "Seen from outside"), h("span", "Details (all)")),
+    h("div.lane-head", h("span", "Step"), names, hooks.bare ? null : [h("span", "Seen from outside"), h("span", "Details (all)")]),
     drawn(rows.filter((one) => !one.looped)),
     ending?.kind === "loop"
       ? h(
@@ -432,4 +462,38 @@ export function sequence(laid, key, about, hooks) {
     ending?.kind === "violation" ? h("div.lane-end.e-violation", `✗ ${about?.liveness ? "Liveness broken" : "Safety broken"}`, said) : null,
     ending?.kind === "stuttering" ? h("div.lane-end.e-stuttering", "⏸ Stops here forever (stuttering)", about?.says ? [h("span", " — nothing more happens, and this property is never met"), said] : null) : null,
   );
+  made.style.setProperty("--all", String(lanes.length));
+  return made;
+}
+
+/// What steps through a sequence: `by` hears how many steps on or back.
+export const stepNav = (by) =>
+  h(
+    "span.step-nav",
+    { role: "group", "aria-label": "Step through" },
+    h("button.step-btn", { "data-by": -1, title: "Previous step", "aria-label": "Previous step", onclick: () => by(-1) }, "\u25c0"),
+    h("span.step-pos", "Step through"),
+    h("button.step-btn", { "data-by": 1, title: "Next step", "aria-label": "Next step", onclick: () => by(1) }, "\u25b6"),
+  );
+
+/// Marks, on the sequence in `pane` and on what steps through it, the step
+/// `lit` and the one `pinned`, by what `all` its steps are numbered.
+export function mark(pane, lit, pinned, all) {
+  for (const one of pane.querySelectorAll(".lane-row")) {
+    one.classList.toggle("is-active", one.dataset.step === String(lit));
+    one.classList.toggle("is-pinned", one.dataset.step === String(pinned));
+  }
+  const at = pane.querySelector(".step-pos");
+  if (!at) return;
+  at.textContent = lit === null ? "Step through" : `Step ${lit} / ${all.at(-1)}`;
+  at.classList.toggle("is-live", lit !== null);
+  pane.querySelector('[data-by="-1"]').disabled = pinned !== null && pinned === all[0];
+  pane.querySelector('[data-by="1"]').disabled = pinned !== null && pinned === all.at(-1);
+}
+/// Brings the step `n` of the sequence in `pane` into sight, and what it
+/// goes between where the lanes are wider than the pane.
+export function inSight(pane, n) {
+  const row = pane.querySelector(`.lane-row[data-step="${n}"]`);
+  row?.scrollIntoView({ block: "nearest" });
+  row?.querySelector(":is(.sq-self, .sq-msg)")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }

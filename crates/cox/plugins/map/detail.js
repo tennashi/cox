@@ -10,7 +10,9 @@
 // an area at its top. A function's name, wherever it is, goes to it: to its
 // row of its card, or to its own card. In a map with drivers, the head names
 // the drivers that reach what is chosen, whichever one's slice is drawn.
-// Under it all is the code of the function in focus (see code.js). On a
+// Under it all is the code of the function in focus (see code.js), or,
+// while a sequence is stepped through, of the function that takes the
+// step, with nothing chosen too. On a
 // narrow screen, all of it is in a drawer from below.
 //
 // The map comes without the details of its types and functions, megabytes
@@ -24,6 +26,7 @@ import * as drawer from "./drawer.js";
 import { iconOf } from "./icons.js";
 import { cardAt, cardsIn, inFocus, memberAt } from "./lines.js";
 import { cardsOf, ownerIn } from "./owned.js";
+import { hashOf } from "./place.js";
 import { levelsOf } from "./sits.js";
 import { afterRender, draw, fitAbove, focus, goTo, inSight, moving, node, parentOf, placed, render, view, whenStill } from "./canvas.js";
 
@@ -138,7 +141,7 @@ export const chosenFunction = () => actFn;
 // The detail of the card chosen, if one is, drawn once for each.
 function panel() {
   const id = view.sel && cards[view.sel] && !moving() ? view.sel : null;
-  dt.classList.toggle("on", Boolean(id));
+  comes(id);
   if (id === shownFor && !stale) return;
   // The map read again with this card as it was: the detail stays as the
   // human left it.
@@ -151,6 +154,8 @@ function panel() {
     return;
   }
   const was = shownFor;
+  // A card gone to has its own code, until another step is lit.
+  if (id && id !== was) followed = null;
   const again = stale && id === was ? actFn : null;
   const kept = id && id === was ? keep() : null;
   shownFrom = from;
@@ -193,6 +198,25 @@ function panel() {
   showCode();
 }
 
+// The column tells of the card `id`, or with none, of the code followed
+// alone.
+function comes(id) {
+  dt.classList.toggle("on", Boolean(id || followed));
+  says.hidden = !id;
+}
+
+// Where the code of the step of a sequence is, in place of the function
+// in focus: the function, by its key, and the name of it, `nth`.
+let followed = null;
+/// Shows the code at `at`, as `codeOf` of calls.js has it, with its line
+/// marked, until it is let go of with none.
+export function follow(at) {
+  if (at?.key === followed?.key && at?.nth === followed?.nth) return;
+  followed = at;
+  comes(shownFor);
+  showCode();
+}
+
 // Tells `markup` of the card, with its code kept as it is meanwhile.
 function tell(markup) {
   code.stow();
@@ -203,11 +227,13 @@ function tell(markup) {
 // page is narrow, and a card's under its signature.
 function showCode() {
   const row = actFn && [...dt.querySelectorAll(".m.fn")].find((one) => one.dataset.fn === actFn);
-  const head = says.querySelector(".hd");
-  code.show(shownFor ? inFocus(map, shownFor, actFn) : null, {
+  // What the card said last is still there, out of sight, with none told.
+  const head = shownFor ? says.querySelector(".hd") : null;
+  code.show(followed?.key ?? (shownFor ? inFocus(map, shownFor, actFn) : null), {
+    mark: followed,
     head,
     row: row ?? null,
-    under: says.querySelector(".sig.whole")?.closest(".m") ?? head,
+    under: (shownFor && says.querySelector(".sig.whole")?.closest(".m")) || head,
   });
 }
 
@@ -344,7 +370,7 @@ async function keyAt(place, name, moved) {
   const read = await Promise.all(cardsIn(cards, place.file).map((one) => want(one.id)));
   return memberAt(read.filter(Boolean).map((detail) => detail.card), place, name, moved);
 }
-code.join({ leads, go, keyAt, place: (file, line) => tells.place(file, line) });
+code.join({ leads, go, keyAt, place: (file, line) => tells.place(file, line), sequence: (key) => (location.hash = hashOf("flow", key)) });
 
 function onClick(e) {
   const j = e.target.closest("[data-jump]");

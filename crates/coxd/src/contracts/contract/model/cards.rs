@@ -313,7 +313,7 @@ impl<'s> Scope<'s> {
         self
     }
 
-    fn module(&self, name: &str) -> Option<usize> {
+    pub fn module(&self, name: &str) -> Option<usize> {
         self.modules.iter().position(|module| module.name == name)
     }
 
@@ -357,6 +357,42 @@ impl<'s> Scope<'s> {
         let opened = self.modules[within].opened.iter();
         let mut opened = opened.filter_map(|module| self.module(module));
         opened.find_map(|module| Some((module, self.def(module, name)?)))
+    }
+
+    /// The definition `name` as it is said in `within`, of what `of` calls
+    /// a module there: with the module it is written in.
+    pub fn said_in(&self, within: usize, of: Option<&str>, name: &str) -> Option<(usize, &'s Def)> {
+        let module = match of {
+            Some(of) => self.module_in(within, of)?.0,
+            None => within,
+        };
+        self.found(module, name)
+    }
+
+    /// The file the module at `module` is in, by its place.
+    pub fn file_of(&self, module: usize) -> usize {
+        self.modules[module].file
+    }
+
+    /// What `def`, of the module at `module`, is.
+    pub fn body(&self, module: usize, def: &Def) -> &'s str {
+        self.spec.files[self.modules[module].file].body(def)
+    }
+
+    /// Whether the module at `module` has a variable.
+    pub fn keeps_state(&self, module: usize) -> bool {
+        (self.modules[module].defs.iter()).any(|def| def.kind == Kind::Var)
+    }
+
+    /// The lines of the module at `module`.
+    pub fn text(&self, module: usize) -> String {
+        let of = &self.modules[module];
+        let file = &self.spec.files[of.file];
+        let mut heads = file.defs.iter();
+        let head = heads.find(|def| def.kind == Kind::Module && def.name == of.name);
+        head.map_or_else(String::new, |head| {
+            file.lines[head.from - 1..head.to.min(file.lines.len())].join("\n")
+        })
     }
 
     /// [`Self::found`] in a module read as `within`: what is its own is
