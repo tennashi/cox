@@ -210,7 +210,8 @@ impl ChatView {
     }
 
     /// The entry at `index` among the details: a step as its chip, over
-    /// its title whole, where the chip cut it short, and what it showed,
+    /// its command laid out, or else its title whole, where the chip cut
+    /// it short, and what it showed,
     /// which a click on the chip puts away; a thought whole; a plan's
     /// steps; anything else, as what chats reported, as the timeline
     /// draws it.
@@ -230,6 +231,9 @@ impl ChatView {
             } => {
                 let fold = Fold::Content(index);
                 let open = self.folds.is_open(fold, true);
+                let runs = self.command_at(index);
+                let beyond = runs.as_ref().map(|command| command.beyond_why(content));
+                let content = beyond.as_deref().unwrap_or(content);
                 let chip = self
                     .step_chip(index, SURFACE, false)
                     .debug_selector(move || format!("detail-{index}"))
@@ -240,8 +244,9 @@ impl ChatView {
                         }))
                     });
                 let (shown, _) = step_title(title, *command, about.as_deref());
-                // A command's title is the command between backticks.
-                let whole = (shown != title.trim_matches('`')).then(|| {
+                let laid =
+                    runs.map(|runs| self.render_command(index, &runs, false, &mut writer, cx));
+                let whole = (laid.is_none() && shown != title.trim_matches('`')).then(|| {
                     div()
                         .font_family(CODE_FONT)
                         .text_size(px(12.))
@@ -263,6 +268,7 @@ impl ChatView {
                             .child(flow_button(index, id, cx)),
                     )
                     .children(whole)
+                    .children(laid)
                     .when(open, |call| {
                         call.children(
                             render_content(index, content, &mut writer)

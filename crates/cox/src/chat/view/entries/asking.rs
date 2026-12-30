@@ -3,17 +3,21 @@
 //! line of the answer once it has one.
 
 use cox_core::theme::{
-    ASKING, ASKING_BUTTON, ASKING_EDGE, CONTROL, DIM, FOREGROUND, GROUND, PRIMARY_EDGE,
+    ASKING, ASKING_BUTTON, ASKING_EDGE, CODE_FONT, CONTROL, DIM, FOREGROUND, GROUND, PRIMARY_EDGE,
 };
 use coxd::chats::chat::conversation::{
     self, Check, CheckState, Content, LoginOption, Picked, Question, QuestionAnswer,
 };
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px, rgb, rgba};
+use coxd::chats::commands::{Command, Why};
+use gpui::{
+    AnyElement, Context, FontWeight, SharedString, Stateful, div, prelude::*, px, rgb, rgba,
+};
 
 use super::cards::{ASKING_TONE, answer_button, answer_card};
 use super::checks::render_gathered;
 use super::content::render_content;
-use super::folds::{Fold, folding, line_of};
+use super::folds::{Fold, folding, line_of, line_with};
+use super::work::step_title;
 use crate::chat::view::ChatView;
 use crate::ui::depth::{self, Stand as _};
 use crate::ui::text::Writer;
@@ -35,7 +39,7 @@ impl ChatView {
         if self.conversation.asked_at() == Some(index) {
             let title = conversation::login_title(failed);
             let names: Vec<String> = options.iter().map(conversation::login_label).collect();
-            return render_asking(index, (&title, &[], &[]), &names, writer, cx);
+            return render_asking(index, (&title, &[], &[]), None, &names, writer, cx);
         }
         let chosen = chosen
             .and_then(|chosen| options.get(chosen))
@@ -119,11 +123,14 @@ impl ChatView {
     }
 
     /// A permission request answered with `answer`, on a line that opens
-    /// to what was asked, if the request showed something.
+    /// to what was asked, if the request showed something: for one to run
+    /// a `command`, the line says what the agent said it is for, or else
+    /// its gist, as the call's chip does, and opens to it laid out.
     pub(super) fn render_answered(
         &self,
         index: usize,
         (title, content, gathered): (&str, &[Content], &[Check]),
+        command: Option<&Command>,
         answer: String,
         writer: &mut Writer,
         cx: &mut Context<Self>,
@@ -131,8 +138,23 @@ impl ChatView {
         // What was asked was read when it was answered.
         let fold = Fold::Content(index);
         let open = self.folds.is_open(fold, false);
-        let opens = (!content.is_empty() || !gathered.is_empty()).then_some(open);
-        let line = line_of(index, opens, ("?", ASKING), title, writer).child(
+        let opens =
+            (command.is_some() || !content.is_empty() || !gathered.is_empty()).then_some(open);
+        let line = match command {
+            Some(command) => {
+                let about = match &command.why {
+                    Some(Why::About(about)) => Some(about.as_str()),
+                    _ => None,
+                };
+                let (what, said) = step_title(&command.line, true, about);
+                let what = div()
+                    .when(!said, |what| what.font_family(CODE_FONT))
+                    .child(writer.plain(&what, "\n\n"));
+                line_with(index, opens, ("?", ASKING), what)
+            }
+            None => line_of(index, opens, ("?", ASKING), title, writer),
+        };
+        let line = line.child(
             div()
                 .flex_shrink_0()
                 .text_color(rgb(DIM))
@@ -146,6 +168,10 @@ impl ChatView {
             .child(line)
             .when(open, |asked| {
                 asked
+                    .children(
+                        command
+                            .map(|command| self.render_command(index, command, false, writer, cx)),
+                    )
                     .children(render_gathered(index, gathered, writer))
                     .children(render_content(index, content, writer))
             })
@@ -154,10 +180,12 @@ impl ChatView {
 }
 
 /// The permission request the agent waits on: what it asks to do, and
-/// its options, to click, or to choose by their numbers.
+/// its options, to click, or to choose by their numbers. One to run a
+/// `command` is headed by why the agent runs it, over it laid out.
 pub(super) fn render_asking(
     index: usize,
     (title, content, gathered): (&str, &[Content], &[Check]),
+    command: Option<(Stateful<gpui::Div>, Stateful<gpui::Div>)>,
     options: &[String],
     writer: &mut Writer,
     cx: &mut Context<ChatView>,
@@ -174,10 +202,15 @@ pub(super) fn render_asking(
         )
         .on_hint_click(cx.listener(move |view, _, _, cx| view.choose(i, cx)))
     });
-    let head = line_of(index, None, ("?", ASKING), title, writer);
-    // What the triggers gathered is what the human reads first.
-    let shows = render_gathered(index, gathered, writer)
+    let (head, command) = match command {
+        Some((why, command)) => (why, Some(command.into_any_element())),
+        None => (line_of(index, None, ("?", ASKING), title, writer), None),
+    };
+    // What the triggers gathered is what the human reads first, after
+    // what is asked.
+    let shows = command
         .into_iter()
+        .chain(render_gathered(index, gathered, writer))
         .chain(render_content(index, content, writer));
     let gathering = gathered
         .iter()

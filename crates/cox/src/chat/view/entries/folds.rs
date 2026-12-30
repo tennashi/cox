@@ -22,6 +22,13 @@ pub(in crate::chat::view) enum Fold {
     /// on.
     Quiet(usize),
     Step(usize),
+    /// Text the command of the entry at an index gives a program, by its
+    /// place among the command's, and whether the command waits for the
+    /// human's word, while which it is open at first.
+    Script(usize, usize, bool),
+    /// The command of the entry at an index as the agent gave it, rather
+    /// than laid out.
+    Raw(usize),
     /// What one of what ran as a turn ended said, by its place among
     /// them, under their chips.
     Check(usize, usize),
@@ -61,6 +68,16 @@ pub(super) fn line_of(
     title: &str,
     writer: &mut Writer,
 ) -> Stateful<gpui::Div> {
+    line_with(index, open, (mark, color), writer.markdown(title))
+}
+
+/// As [`line_of`], with `what` in place of a title.
+pub(super) fn line_with(
+    index: usize,
+    open: Option<bool>,
+    (mark, color): (&'static str, u32),
+    what: impl IntoElement,
+) -> Stateful<gpui::Div> {
     div()
         .id(("line", index))
         .debug_selector(move || format!("line-{index}"))
@@ -68,13 +85,7 @@ pub(super) fn line_of(
         .gap_2()
         .child(disclosure(open))
         .child(div().flex_shrink_0().text_color(rgb(color)).child(mark))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_color(rgb(DIM))
-                .child(writer.markdown(title)),
-        )
+        .child(div().flex_1().min_w_0().text_color(rgb(DIM)).child(what))
 }
 
 /// `line`, for a click to open or close `fold`, if there is something to

@@ -20,6 +20,7 @@ mod asking;
 mod cards;
 mod checks;
 mod closing;
+pub(super) mod command;
 mod commits;
 pub(super) mod content;
 pub(super) mod folds;
@@ -35,6 +36,7 @@ pub(super) mod work;
 
 use cox_core::theme::{ACCENT, ACCENT_GROUND, DIM, FAILED, FAINT, LINK};
 use coxd::chats::chat::conversation::{self, Entry, ToolCallResult};
+use coxd::chats::commands::Why;
 use gpui::{AnyElement, Context, FontWeight, div, prelude::*, px, rgb};
 
 use crate::chat::view::ChatView;
@@ -44,7 +46,7 @@ use asking::render_asking;
 use checks::event_label;
 use commits::render_commits;
 use content::render_content;
-use folds::{Fold, folding, line_of};
+use folds::{Fold, folding, line_of, line_with};
 use offers::{render_keep, render_proposal};
 use plan::{drift_revision, render_drift};
 use tiles::{PageShown, render_media, render_page_shown, render_shown};
@@ -212,8 +214,21 @@ impl ChatView {
                 let open = self
                     .folds
                     .is_open(fold, *result == Some(ToolCallResult::Failed));
+                let command = self.command_at(index);
+                let beyond = command.as_ref().map(|command| command.beyond_why(content));
+                let content = beyond.as_deref().unwrap_or(content);
                 let opens = (!content.is_empty()).then_some(open);
-                let line = line_of(index, opens, (mark, color), title, &mut writer);
+                let line = match &command {
+                    // The command shows under it, laid out.
+                    Some(command) => {
+                        let what = match &command.why {
+                            Some(Why::About(about)) => about,
+                            _ => "Command",
+                        };
+                        line_with(index, opens, (mark, color), writer.plain(what, "\n\n"))
+                    }
+                    None => line_of(index, opens, (mark, color), title, &mut writer),
+                };
                 let line = line.child(flow_button(index, id, cx));
                 let line = folding(line, opens.map(|_| fold), cx);
                 div()
@@ -221,6 +236,9 @@ impl ChatView {
                     .flex_col()
                     .gap_1()
                     .child(line)
+                    .children(command.map(|command| {
+                        self.render_command(index, &command, false, &mut writer, cx)
+                    }))
                     .when(open, |call| {
                         call.children(render_content(index, content, &mut writer))
                     })
@@ -291,9 +309,17 @@ impl ChatView {
                 gathered,
                 ..
             } => {
+                let command = self.command_at(index);
+                let beyond = command.as_ref().map(|command| command.beyond_why(content));
+                let content = beyond.as_deref().unwrap_or(content);
+                let asked = (title.as_str(), content, gathered.as_slice());
                 if self.conversation.asked_at() == Some(index) {
-                    let asked = (title.as_str(), content.as_slice(), gathered.as_slice());
-                    render_asking(index, asked, options, &mut writer, cx)
+                    let command = command.map(|command| {
+                        let why = Self::render_why(index, &command, &mut writer);
+                        let laid = self.render_command(index, &command, true, &mut writer, cx);
+                        (why, laid)
+                    });
+                    render_asking(index, asked, command, options, &mut writer, cx)
                 } else {
                     let answer = chosen
                         .and_then(|chosen| options.get(chosen))
@@ -304,8 +330,7 @@ impl ChatView {
                     } else {
                         answer.to_owned()
                     };
-                    let asked = (title.as_str(), content.as_slice(), gathered.as_slice());
-                    self.render_answered(index, asked, answer, &mut writer, cx)
+                    self.render_answered(index, asked, command.as_ref(), answer, &mut writer, cx)
                 }
             }
         }
