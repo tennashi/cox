@@ -3498,11 +3498,10 @@ without. It is no warning and changes no exit status: a constant that
 makes something go wrong, and guards nothing, is written so on purpose.
 
 After the properties, the check looks for a run that takes each action
-that the `step` of a module chooses among, so that a model nothing breaks
-has a run of each to look at. An action that only chooses among others
-stands for those. A run that breaks a property or reaches a state, and
-takes the action on its way, is that run up to it, and is not looked for
-again:
+that the `step` of a module chooses among, so that one the model can
+never take is known. An action that only chooses among others stands for
+those. A run that breaks a property or reaches a state, and takes the
+action on its way, is that run up to it, and is not looked for again:
 
 ```
   a run takes 18 of its 19 actions: none takes dropAbosEvent
@@ -3664,11 +3663,20 @@ for and what it sets. Any other is shown with the actions that change
 it. A property is listed with each actor and boundary whose variables it
 reads.
 
-The tab **Verify** lists every action with a run that takes it, and under
-**Model sanity checks** every state of `reaches` that a run comes to.
-Pressing one plays its run as it plays a run that breaks a property: in
-the lanes, and on the map with the state after each step. A model that
-names no actor and no boundary has no lanes, and no such list.
+The tab **Scenarios · Verify** starts with the runs of the model:
+**Counterexamples**, each run that breaks a property, and **Scenarios**,
+each state of `reaches` with the run that comes to it, once however many
+properties list it. The first that has steps is open, and pressing another
+plays it in its place: in the lanes, and on the map with the state after each
+step. A state no run comes to is listed as not reached. Name in `reaches`
+the states where an exchange settles, as an answer heard, so that a
+contract nothing breaks can be read by its scenarios.
+
+Folded under the run are **Properties**, how each stands and in which
+module, and **Model sanity checks**: which actions no counterexample and
+no scenario takes, which no run takes at all, and what turning each switch
+off came to. A model that names no actor and no boundary has no lanes, and
+no such tab.
 
 A box expanded on the map splits its lane in the run. A step whose action
 is in code of that box, as the pairs of `model` say, has the calls of that

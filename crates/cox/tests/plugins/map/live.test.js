@@ -51,10 +51,10 @@ test("stepping goes on from the step pinned, from the first with none, and stops
   assert.deepEqual([live.hover, live.pin], [null, 0]);
 });
 
-test("a run that takes an action is another than the one that breaks a property of its name", () => {
+test("a run that comes to a state is another than the one that breaks its property", () => {
   forget();
-  open("p", null, true, "take");
-  assert.ok(isOpen("p", null, "take") && !isOpen("p"));
+  open("p", null, true, "reach:landed");
+  assert.ok(isOpen("p", null, "reach:landed") && !isOpen("p"));
 });
 
 test("a step of the code that is no longer drawn gives way to the step of the run it was under", () => {

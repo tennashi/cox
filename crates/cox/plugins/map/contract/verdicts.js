@@ -62,9 +62,6 @@ export const rowOf = (rows, prop, module = null) => rows.find((one) => one.key =
 /// in the order of the table.
 export const standIn = (rows, id) => rows.find((one) => one.id === id)?.stand ?? "unrun";
 
-/// The first row that breaks with a run to show.
-export const firstBroken = (rows) => rows.find((one) => one.stand === "bad" && one.taken > 0) ?? null;
-
 /// The most states a search of `rows` came to, of those TLC searched;
 /// nothing where none tells.
 export function searchedOf(rows) {

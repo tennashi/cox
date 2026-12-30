@@ -2567,9 +2567,9 @@ fn one_copy_of_a_module_that_the_contract_names_is_told_by_its_own_name() {
 }
 
 /// Each action a module of the contract's own chooses among is told with
-/// the first run that takes it, of the main module or else of a scene.
+/// whether a run takes it, of the main module or else of a scene.
 #[test]
-fn each_action_is_told_with_a_run_that_takes_it() {
+fn each_action_is_told_with_whether_a_run_takes_it() {
     let mut contract = said();
     contract["model"]["scenes"] = json!([{ "module": "calm" }]);
     let spec = format!(
@@ -2593,11 +2593,10 @@ fn each_action_is_told_with_a_run_that_takes_it() {
         ..line_of(&spec, action, Some("calm"), false, Some(reached))
     };
     keep_lines(&project, &[ran("rest", true), ran("wake", false)]);
-    let walk = json!([{ "action": "init" }, { "action": "receive", "picks": { "id": "1" } }]);
     assert_eq!(
         of_calm(&takes(&project)),
         [
-            json!({ "action": "rest", "module": "calm", "is": "reached", "steps": walk }),
+            json!({ "action": "rest", "module": "calm", "is": "reached" }),
             json!({ "action": "wake", "module": "calm", "is": "unreached" }),
             json!({ "action": "nap", "module": "calm", "is": "not_run" }),
         ]
