@@ -3,7 +3,9 @@
 //! tells it with a line of the human's ([`echoed`]). When the prompt mentions
 //! "permission", it first announces a tool call to edit `x.txt`, showing the
 //! change, asks permission to make it with the change shown again, the way
-//! `claude-agent-acp` does, and then reports it done. When the prompt
+//! `claude-agent-acp` does, and then reports it done; when it mentions
+//! "runs", it asks to run [`ASKED_COMMAND`] so, saying what it is for with the
+//! call alone. When the prompt
 //! mentions "antigravity", it first asks permission to call a tool of
 //! Cox's own the way Antigravity CLI does, and reports it done; when it
 //! mentions "slackreads" or "slacksends", a tool of a server named
@@ -852,6 +854,14 @@ async fn take_turn(
         }
         finish(turn, session, "call-mcp")?;
     }
+    if mentions(text, "runs") {
+        let answer = ask_to_run(turn, session).await?;
+        answers.lock().unwrap().push(answer.clone());
+        if answer == RequestPermissionOutcome::Cancelled {
+            return Ok(Ended::Turn(StopReason::Cancelled));
+        }
+        finish(turn, session, "call-run")?;
+    }
     if mentions(text, "permission") {
         let answer = ask_permission(turn, session, turns).await?;
         answers.lock().unwrap().push(answer.clone());
@@ -1111,6 +1121,36 @@ async fn ask_permission(
     turns.note(Event::Asked);
     let response = response.await?;
     Ok(response.outcome)
+}
+
+/// A command the agent asks to run, and what it says it is for.
+pub const ASKED_COMMAND: &str = "cd /work && CARGO_TERM_COLOR=never cargo test | tail -5; python3 - <<'EOF'\nprint(1)\nprint(2)\nEOF";
+pub const ASKED_ABOUT: &str = "Run the tests and count";
+
+/// Asks permission to run [`ASKED_COMMAND`] the way `claude-agent-acp` asks for
+/// a Bash call: the call shows what it is for, and the request carries
+/// the title alone.
+async fn ask_to_run(
+    cx: &ConnectionTo<Client>,
+    session: &SessionId,
+) -> Result<RequestPermissionOutcome> {
+    cx.send_notification(SessionNotification::new(
+        session.clone(),
+        SessionUpdate::ToolCall(
+            ToolCall::new("call-run", ASKED_COMMAND)
+                .kind(ToolKind::Execute)
+                .content(vec![ASKED_ABOUT.into()]),
+        ),
+    ))?;
+    let request = RequestPermissionRequest::new(
+        session.clone(),
+        ToolCallUpdate::new("call-run", ToolCallUpdateFields::new().title(ASKED_COMMAND)),
+        vec![
+            PermissionOption::new("allow", "Allow once", PermissionOptionKind::AllowOnce),
+            PermissionOption::new("reject", "Reject once", PermissionOptionKind::RejectOnce),
+        ],
+    );
+    Ok(cx.send_request(request).block_task().await?.outcome)
 }
 
 /// The word of a prompt that has the agent ask permission to call a

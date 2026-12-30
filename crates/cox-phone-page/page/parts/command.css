@@ -1,0 +1,41 @@
+/* A command laid out, as the window's: a row for each command of a
+   chain, after what joins it to the one before, and its code indented as
+   deep as the block it is in. */
+.laid {
+  align-self: stretch;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--raised);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--foreground);
+}
+#details .laid, #queue .laid { background: var(--surface); }
+.card-ask .laid { background: var(--ground); }
+.laid-row { display: flex; }
+.laid .joint { flex: none; width: calc(var(--depth) * 2ch); color: var(--dim); }
+.laid.joined .joint { width: calc(3ch + var(--depth) * 2ch); }
+.laid .code, .laid .raw { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.laid .code { flex: 1; }
+.laid .piece-body { margin: 4px 0; padding: 0 0 0 10px; border-left: 2px solid var(--border-strong); border-radius: 0; background: none; white-space: pre-wrap; overflow-wrap: anywhere; max-height: none; color: var(--dim); }
+.laid button { padding: 4px 10px; border: 0; border-radius: 6px; background: var(--button); color: var(--dim); font: 12px/1.4 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+.laid .piece-fold { margin: 0 4px; }
+.laid .piece-fold:first-child { margin-left: 0; }
+.laid-does { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; }
+.said-before { font-size: 13px; color: var(--dim); overflow-wrap: anywhere; }
+.card-asks .card-head .what { color: var(--foreground); font-weight: 600; }
+
+/* The code's colors, as the code tabs of the window draw them. */
+.hl-keyword, .hl-variable-builtin, .hl-tag, .hl-punctuation-special { color: #569cd6; }
+.hl-function { color: #dcdcaa; }
+.hl-type, .hl-type-builtin, .hl-constructor { color: #4ec9b0; }
+.hl-string, .hl-literal { color: #ce9178; }
+.hl-string-special, .hl-escape { color: #d7ba7d; }
+.hl-number, .hl-constant-builtin { color: #b5cea8; }
+.hl-comment { color: #6a9955; }
+.hl-constant, .hl-uri { color: #4fc1ff; }
+.hl-property, .hl-variable { color: #9cdcfe; }
+.hl-attribute, .hl-label { color: #c586c0; }
+/* What sets up the environment, which the eye can pass over. */
+.hl-quiet { color: var(--faint); }

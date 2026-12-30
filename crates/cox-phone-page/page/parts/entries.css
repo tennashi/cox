@@ -104,6 +104,7 @@
 }
 .card-ask { --tone: var(--asking); --tone-button: var(--asking-button); --tone-edge: var(--asking-edge); background: var(--asking-ground); border-color: var(--asking-edge); }
 .card-offer { --tone: var(--accent); --tone-button: var(--offering-button); --tone-edge: var(--offering-edge); background: var(--offering-ground); border-color: var(--offering-edge); }
+.card-asks { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .card-head { display: flex; align-items: flex-start; gap: 8px; }
 .card-head .sign { flex-shrink: 0; color: var(--tone); }
 .card-head .what { flex: 1; min-width: 0; color: var(--dim); overflow-wrap: anywhere; }

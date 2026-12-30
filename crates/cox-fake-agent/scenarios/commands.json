@@ -1,0 +1,43 @@
+{
+  "turns": [
+    {
+      "steps": [
+        { "say": "I look at what is there first." },
+        { "tool": { "id": "look-1", "title": "cd {cwd} && export CARGO_TERM_COLOR=never && cargo test -p cox-core 2>&1 | tail -5; for f in src/*.rs; do echo \"== $f\"; grep -n 'fn ' \"$f\" | head -3; done", "kind": "execute", "content": [{ "type": "content", "content": { "type": "text", "text": "Run the tests and list the functions" } }] } },
+        { "tool_update": { "id": "look-1", "status": "completed", "content": [{ "type": "content", "content": { "type": "text", "text": "```console\ntest result: ok. 12 passed\n== src/main.rs\n1:fn main() {\n```" } }] } },
+        { "tool": { "id": "look-2", "title": "git status --short", "kind": "execute" } },
+        { "tool_update": { "id": "look-2", "status": "completed" } },
+        { "tool": { "id": "run-1", "title": "cd {cwd} && GREETING=hello python3 - <<'EOF'\nimport os\nimport pathlib\n\nfor path in pathlib.Path('src').glob('*.rs'):\n    text = path.read_text()\n    path.write_text(text.replace('hello', os.environ['GREETING']))\nEOF\ngit add -A && git commit -m \"$(cat <<'EOF'\nfeat: greet by name\n\nThe greeting comes from the environment.\nEOF\n)\" && git push origin HEAD", "kind": "execute", "content": [{ "type": "content", "content": { "type": "text", "text": "Rewrite the greeting, commit it and push the branch" } }] } },
+        {
+          "ask": {
+            "toolCall": { "toolCallId": "run-1", "title": "cd {cwd} && GREETING=hello python3 - <<'EOF'\nimport os\nimport pathlib\n\nfor path in pathlib.Path('src').glob('*.rs'):\n    text = path.read_text()\n    path.write_text(text.replace('hello', os.environ['GREETING']))\nEOF\ngit add -A && git commit -m \"$(cat <<'EOF'\nfeat: greet by name\n\nThe greeting comes from the environment.\nEOF\n)\" && git push origin HEAD" },
+            "options": [
+              { "optionId": "allow", "name": "Yes", "kind": "allow_once" },
+              { "optionId": "reject", "name": "No", "kind": "reject_once" }
+            ],
+            "then": {
+              "allow": [{ "tool_update": { "id": "run-1", "status": "completed" } }],
+              "reject": [{ "tool_update": { "id": "run-1", "status": "failed" } }]
+            }
+          }
+        },
+        { "say": "It is pushed.\n\nNow I clear what the build left." },
+        { "tool": { "id": "run-2", "title": "rm -rf target/debug/incremental", "kind": "execute" } },
+        {
+          "ask": {
+            "toolCall": { "toolCallId": "run-2", "title": "rm -rf target/debug/incremental" },
+            "options": [
+              { "optionId": "allow", "name": "Yes", "kind": "allow_once" },
+              { "optionId": "reject", "name": "No", "kind": "reject_once" }
+            ],
+            "then": {
+              "allow": [{ "tool_update": { "id": "run-2", "status": "completed" } }],
+              "reject": [{ "tool_update": { "id": "run-2", "status": "failed" } }]
+            }
+          }
+        },
+        { "say": "Done." }
+      ]
+    }
+  ]
+}

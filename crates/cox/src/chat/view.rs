@@ -365,6 +365,8 @@ pub struct ChatView {
     finding: Option<find::Finding>,
     /// What the human opened and closed of the conversation.
     folds: Folds,
+    /// The commands the conversation shows laid out.
+    laid: entries::command::LaidOut,
     /// Whether the human folded the card of the plan to its line.
     plan_folded: bool,
     /// What the human picked so far of the questions the agent asks, on
@@ -476,6 +478,7 @@ impl ChatView {
             wheeled,
             finding: None,
             folds: Folds::default(),
+            laid: entries::command::LaidOut::default(),
             plan_folded: false,
             draft: None,
             other_input: None,

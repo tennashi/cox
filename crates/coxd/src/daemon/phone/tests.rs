@@ -19,6 +19,8 @@ use super::reads::{Asked, MOST_LINES, told_changes};
 use super::settings::{how, said_in};
 use super::*;
 use crate::chats::chat::conversation::{Content, Entry};
+use crate::chats::commands::{Command, Why};
+use crate::daemon::Shows;
 use crate::daemon::wire::{FromDaemon, ToDaemon};
 use crate::testing::TempDir;
 
@@ -1397,14 +1399,30 @@ async fn tells_a_paired_phone_what_a_call_shows_as_it_asks() {
             panic!("coxd is not asked what the call shows");
         };
         answer
-            .send(Some(vec![Content::Text("printed".into())]))
+            .send(Some(Shows {
+                content: vec![Content::Text("printed".into())],
+                command: Some((
+                    Command {
+                        line: "cd /work && ls".into(),
+                        why: Some(Why::About("Lists it".into())),
+                        asked: true,
+                    },
+                    "/work".into(),
+                )),
+            }))
+            .ok()
             .unwrap();
         let told = asked.await.unwrap();
         assert!(told.starts_with("HTTP/1.1 200"), "{told}");
-        assert!(
-            told.ends_with(r#"{"content":[{"text":"printed"}]}"#),
-            "{told}"
-        );
+        let (_, told) = told.split_once("\r\n\r\n").unwrap();
+        let told: serde_json::Value = serde_json::from_str(told).unwrap();
+        assert_eq!(told["content"], serde_json::json!([{"text": "printed"}]));
+        // The command comes as the agent gave it, and laid out.
+        let command = &told["command"];
+        assert_eq!(command["line"], "cd /work && ls");
+        assert_eq!(command["about"], "Lists it");
+        assert_eq!(command["said"], serde_json::Value::Null);
+        assert_eq!(command["shown"][1]["joint"], "&&");
 
         let request = get("/content?kept=12&at=4", cookie);
         let asked = tokio::task::spawn_local(async move { ask(port, &request, "").await });
@@ -1415,7 +1433,7 @@ async fn tells_a_paired_phone_what_a_call_shows_as_it_asks() {
         let Some(Internal::Content { answer, .. }) = heard.recv().await else {
             panic!("coxd is not asked what the call shows");
         };
-        answer.send(None).unwrap();
+        answer.send(None).ok().unwrap();
         let none = asked.await.unwrap();
         assert!(none.starts_with("HTTP/1.1 404"), "{none}");
     });

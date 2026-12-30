@@ -68,6 +68,9 @@ pub struct Style {
     pub strikethrough: bool,
     /// Code within a line.
     pub code: bool,
+    /// The color of the text, as of code by what its syntax says it is,
+    /// where it is not that of the text around it.
+    pub color: Option<u32>,
     /// Where the text links to: an address on the web, or a file, by its
     /// path as written, with the lines to show after it if any (see
     /// [`file_link`]). Links elsewhere, such as to an email address, have
@@ -144,6 +147,21 @@ impl Text {
         let mut literal = Self::default();
         literal.push(text, &Style::default());
         literal
+    }
+
+    /// The text of `pieces`, one after another, each in its color, if it
+    /// has one, with nothing in it linked.
+    #[must_use]
+    pub fn colored<'a>(pieces: impl IntoIterator<Item = (&'a str, Option<u32>)>) -> Self {
+        let mut colored = Self::default();
+        for (piece, color) in pieces {
+            let style = Style {
+                color,
+                ..Style::default()
+            };
+            colored.push(piece, &style);
+        }
+        colored
     }
 
     /// The text as [`Text::plain`] has it, but for what it puts between

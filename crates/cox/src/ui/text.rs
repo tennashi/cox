@@ -974,6 +974,12 @@ impl Writer {
         self
     }
 
+    /// The ground code is drawn on.
+    #[must_use]
+    pub fn code_ground(&self) -> u32 {
+        self.code_ground
+    }
+
     /// Gives the code blocks that are snippets the buttons of `runs`.
     #[must_use]
     pub fn running(mut self, runs: Runs) -> Self {
@@ -1245,7 +1251,10 @@ fn highlights(
                 .iter()
                 .find(|(run, _)| run.contains(&range.start))
                 .map(|(_, style)| style)?;
-            let mut highlight = HighlightStyle::default();
+            let mut highlight = HighlightStyle {
+                color: style.color.map(color),
+                ..HighlightStyle::default()
+            };
             if style.strong {
                 highlight.font_weight = Some(FontWeight::BOLD);
             }

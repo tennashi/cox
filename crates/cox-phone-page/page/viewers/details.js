@@ -5,7 +5,7 @@ import { el, settle, shut } from "../kit/dom.js";
 import { closesWith, openSheet } from "../kit/open.js";
 import { drawNow } from "../kit/redraw.js";
 import { PLACES, chat, contents, drawnPlaces, setDrawnPlaces, thread } from "../kit/state.js";
-import { askedAt, content, entryNode, mark, permissionSaid, shownAt, stepsList } from "../parts/entries.js";
+import { askedAt, commandAt, commandCall, content, entryNode, mark, permissionSaid, shownAt, stepsList } from "../parts/entries.js";
 import { line } from "../parts/lines.js";
 import { gathered } from "../parts/proposals.js";
 import { kindOf, rowsOf, summaryOf } from "../readings/bubbles.js";
@@ -101,25 +101,30 @@ function shownInDetails(at, shows) {
 
 // What the entry of Cox's work at `at`, of `kind`, holding `value`, shows
 // in the details: a call as a chip of its title, whole, over what it
-// showed; a thought whole; a plan as its steps; an answered permission
+// showed, and one of a command as what it is for, over the command laid
+// out; a thought whole; a plan as its steps; an answered permission
 // request with what was asked.
 function detailOf(at, kind, value) {
   switch (kind) {
     case "tool_call": {
       const how = value.result === "failed" ? "failed" : value.result === "cancelled" ? "stopped" : "";
       return el("div", { class: "call" },
-        el("span", { class: `chip ${how}` }, mark(value.result), el("span", {}, value.title)),
-        shownInDetails(at, value.shows));
+        el("span", { class: `chip ${how}` }, mark(value.result), el("span", {}, value.command ? value.about ?? "Command" : value.title)),
+        value.command ? commandAt(at, value.title) : null,
+        shownInDetails(at, value.command || value.shows));
     }
     case "thought":
       return el("div", { class: "thought" }, value);
     case "plan":
       return el("div", { class: "call" }, el("div", { class: "label" }, `Plan ${progress(value)}`), stepsList(value));
-    case "permission":
+    case "permission": {
+      const runs = commandCall(value, at);
       return el("div", { class: "call" },
-        line(null, "?", "var(--asking)", value.title, permissionSaid(value), false),
+        line(null, "?", "var(--asking)", (runs && runs.about) || value.title, permissionSaid(value), false),
+        runs ? commandAt(at, value.title) : null,
         gathered(value.gathered),
-        value.content ? value.content.map(content).filter(Boolean) : shownInDetails(at, value.shows));
+        value.content && !runs ? value.content.map(content).filter(Boolean) : shownInDetails(at, runs || value.shows));
+    }
     default:
       return entryNode(at, kind, value, false);
   }

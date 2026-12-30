@@ -215,6 +215,15 @@ pub enum WhoseFolder {
     Project(ProjectId),
 }
 
+/// What a tool call, or a permission request, shows once the human opens
+/// it on the phone.
+pub struct Shows {
+    pub content: Vec<Content>,
+    /// The command it runs, or asks to run, if it is of one, and the
+    /// folder the chat works in, which its paths show from.
+    pub command: Option<(crate::chats::commands::Command, PathBuf)>,
+}
+
 /// The phone's page, as the daemon has it.
 enum Phone {
     /// Served, or not, as the settings said when it was last made.
@@ -375,13 +384,14 @@ pub enum Internal {
         )>,
     },
     /// What the tool call, or the permission request, at `at` in the
-    /// conversation of the chat `key` shows, for the phone, which is told
-    /// the conversation without it, to show as the human opens it, told
-    /// on `answer`, or nothing where there is none.
+    /// conversation of the chat `key` shows, and the command it is of, if
+    /// it is of one, for the phone, which is told the conversation without
+    /// them, to show as the human opens it, told on `answer`, or nothing
+    /// where there is none.
     Content {
         key: u64,
         at: usize,
-        answer: oneshot::Sender<Option<Vec<Content>>>,
+        answer: oneshot::Sender<Option<Shows>>,
     },
     /// The entries of the conversation of the chat `key` from `from` up to
     /// `to`, or as many of them as it holds, for the phone, which is told
@@ -3208,15 +3218,24 @@ impl Daemon {
                 answer.send((told, now)).ok();
             }
             Internal::Content { key, at, answer } => {
-                let content = self.chat(key).and_then(|chat| {
-                    match chat.conversation().entries().get(at)? {
-                        Entry::ToolCall { content, .. } | Entry::Permission { content, .. } => {
-                            Some(content.clone())
-                        }
-                        _ => None,
-                    }
+                let folder = self.work_folder_of(WhoseFolder::Chat(key));
+                let shows = self.chat(key).and_then(|chat| {
+                    let entries = chat.conversation().entries();
+                    let (Entry::ToolCall { content, .. } | Entry::Permission { content, .. }) =
+                        entries.get(at)?
+                    else {
+                        return None;
+                    };
+                    let command = crate::chats::commands::Command::of(entries, at);
+                    Some(Shows {
+                        content: match &command {
+                            Some(command) => command.beyond_why(content),
+                            None => content.clone(),
+                        },
+                        command: command.zip(folder),
+                    })
                 });
-                answer.send(content).ok();
+                answer.send(shows).ok();
             }
             Internal::Entries {
                 key,

@@ -1409,6 +1409,20 @@ fn top(cx: &mut VisualTestContext, selector: &'static str) -> Pixels {
         .top()
 }
 
+/// How tall what `selector` names is, as the last frame drew it.
+fn height(cx: &mut VisualTestContext, selector: &'static str) -> Pixels {
+    cx.run_until_parked();
+    cx.debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"))
+        .size
+        .height
+}
+
+/// The text copied last, if any was.
+fn copied(cx: &mut VisualTestContext) -> Option<String> {
+    cx.update(|_, cx| cx.read_from_clipboard())?.text()
+}
+
 #[gpui::test]
 async fn what_a_tool_call_printed_opens_with_a_click(cx: &mut TestAppContext) {
     let (_agent, view, cx) = open(cx);
@@ -1430,6 +1444,60 @@ async fn what_a_tool_call_printed_opens_with_a_click(cx: &mut TestAppContext) {
     assert_eq!(top(cx, "reply-2"), line);
     click(cx, "step-1");
     assert_eq!(top(cx, "reply-2"), closed);
+}
+
+#[gpui::test]
+async fn a_command_the_agent_asks_to_run_shows_why_over_it_laid_out(cx: &mut TestAppContext) {
+    let (_agent, view, cx) = open(cx);
+
+    cx.simulate_input("runs");
+    cx.simulate_keystrokes("enter");
+    wait_for(cx, &view, State::Asking).await;
+
+    // Why it runs heads the card, over the command, all of which shows.
+    assert!(top(cx, "why-2") < top(cx, "command-2"));
+    let whole = height(cx, "command-2");
+    // The script it runs is open: a click folds it.
+    click(cx, "script-2-0");
+    assert!(height(cx, "command-2") < whole);
+    // It is copied as the agent gave it, however it shows.
+    click(cx, "copy-command-2");
+    assert_eq!(copied(cx).as_deref(), Some(fake_agent::ASKED_COMMAND));
+    click(cx, "raw-2");
+    assert!(top(cx, "command-2") < top(cx, "option-1"));
+
+    click(cx, "option-1");
+    wait_for(cx, &view, State::Idle).await;
+    // Answered, the request and the call each open to the command, the
+    // script folded in the call's.
+    click(cx, "work-1");
+    assert!(top(cx, "line-1") < top(cx, "command-1"));
+    let folded = height(cx, "command-1");
+    click(cx, "script-1-0");
+    assert!(height(cx, "command-1") > folded);
+    let line = top(cx, "reply-3");
+    click(cx, "line-2");
+    assert!(top(cx, "reply-3") > line);
+}
+
+#[gpui::test]
+async fn a_policy_answers_for_a_command_by_the_command_as_the_agent_gave_it(
+    cx: &mut TestAppContext,
+) {
+    // Of the command laid out, no row starts so.
+    let rejects = "execute:cd /work && CARGO_TERM_COLOR=never cargo test*";
+    let (agent, view, cx) = open_set_up(cx, set_up(&[], &[rejects]));
+
+    cx.simulate_input("runs");
+    cx.simulate_keystrokes("enter");
+    wait_for(cx, &view, State::Idle).await;
+
+    assert_eq!(
+        agent.answers(),
+        [RequestPermissionOutcome::Selected(
+            SelectedPermissionOutcome::new("reject")
+        )]
+    );
 }
 
 #[gpui::test]
