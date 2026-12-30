@@ -142,7 +142,7 @@ pub struct Model {
     /// What the contract says of an action of a run, by its name, for a
     /// page that draws the run between the actors.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub lanes: BTreeMap<String, Move>,
+    pub lanes: BTreeMap<String, Lane>,
     /// What the specification says of each state of an actor or a
     /// boundary, and of the actions that change it.
     #[serde(flatten)]
@@ -226,6 +226,17 @@ pub struct BrokeIn {
     /// What happens in it, or its module's name.
     pub says: String,
     pub steps: Vec<Step>,
+}
+
+/// What the contract says of an action of a run (see [`Move`]), with
+/// where the code it enters is now in place of how it says it: none of
+/// it, where it says some and none is there any more.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Lane {
+    #[serde(flatten)]
+    pub said: Move,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<Vec<Token>>,
 }
 
 /// Where the code keeps something.
@@ -725,6 +736,7 @@ impl Declared {
         let outside = telling.outside();
         let contrasts = telling.contrasts(&properties);
         telling.gaps(&properties);
+        let lanes = telling.lanes();
         let takes = telling.takes();
         let Telling {
             sources, problems, ..
@@ -761,7 +773,7 @@ impl Declared {
             takes,
             actors: said.actors,
             boundaries: said.boundaries,
-            lanes: said.actions,
+            lanes,
             cards,
             files: spec.files,
         }
@@ -1322,6 +1334,18 @@ impl Telling<'_> {
             .iter()
             .filter_map(|place| self.sources.token(self.given, id, place));
         found.collect()
+    }
+
+    fn lanes(&mut self) -> BTreeMap<String, Lane> {
+        let actions = self.said.actions.clone();
+        let told = actions.into_iter().map(|(action, mut said)| {
+            let code = said.code.take().and_then(|places| {
+                let there = self.code(&action, &places);
+                (places.is_empty() || !there.is_empty()).then_some(there)
+            });
+            (action, Lane { said, code })
+        });
+        told.collect()
     }
 
     fn stores(&mut self) -> Vec<Store> {

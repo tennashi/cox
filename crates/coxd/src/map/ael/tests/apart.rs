@@ -394,7 +394,7 @@ fn the_real_programs_read_the_package_a_project_keeps() {
     run_git(&upstream, &["init", "-q"]).unwrap();
     run_git(&upstream, &["add", "-A"]).unwrap();
     run_git(&upstream, &["commit", "-qm", "the package"]).unwrap();
-    run_git(&upstream, &["tag", "-am", "0.3.0", "kcl-cox-v0.3.0"]).unwrap();
+    run_git(&upstream, &["tag", "-am", "0.4.0", "kcl-cox-v0.4.0"]).unwrap();
     let module = std::fs::read_to_string(spec.join(".cox/kcl.mod")).unwrap();
     let from = format!("file://{}", upstream.display());
     shop.specify(

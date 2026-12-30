@@ -53,6 +53,74 @@ test("a pair that names no action is of those its links are written in, link by 
   assert.deepEqual(placesOf(model, laid.rows[2]), []);
 });
 
+// The shop's action, written as `order`, calls `take`, which `rest` calls
+// too; `order` is told by its definition alone, as an action that only
+// calls another is.
+const WRITTEN = {
+  ...MODEL,
+  files: [{ defs: [{ kind: "module", name: "Verify", from: 1, to: 9 }, { kind: "action", name: "order", from: 2, to: 4 }, { kind: "val", name: "rest", from: 5, to: 6 }] }],
+  pairs: [
+    { group: "rule", symbols: ["take"], links: [{ quint: [{ file: 0, line: 20 }], code: [{ file: 0, line: 12 }] }] },
+    { group: "rule", symbols: ["orders"], links: [{ quint: [{ file: 0, line: 3 }], code: [{ file: 0, line: 30 }] }, { quint: [{ file: 0, line: 5 }], code: [{ file: 0, line: 31 }] }] },
+    { group: "assumption", symbols: ["order"], links: [{ quint: [{ file: 0, line: 3 }], code: [{ file: 0, line: 32 }] }] },
+  ],
+};
+
+test("the links written in a step's own action are its code, and not those of a pair that names what it calls", () => {
+  assert.deepEqual(placesOf(WRITTEN, laid.rows[1]), ["src/api.ts:30"]);
+});
+
+test("a step whose own action no link is written in has the code of the pairs that name what it calls", () => {
+  const model = { ...WRITTEN, pairs: WRITTEN.pairs.slice(0, 1) };
+  assert.deepEqual(placesOf(model, laid.rows[1]), ["src/api.ts:12"]);
+});
+
+// Two modules that each define `send`, with a link in each, and a pair of
+// what the first of them calls.
+const TWICE = {
+  ...MODEL,
+  actions: [{ module: "Printer", name: "print", file: 0, from: 30, to: 31 }],
+  files: [{ defs: [{ kind: "module", name: "Shop", from: 1, to: 9 }, { kind: "action", name: "send", from: 2, to: 4 }, { kind: "module", name: "Printer", from: 10, to: 19 }, { kind: "action", name: "send", from: 12, to: 14 }] }],
+  pairs: [
+    { group: "rule", symbols: ["orders"], links: [{ quint: [{ file: 0, line: 3 }], code: [{ file: 0, line: 30 }] }, { quint: [{ file: 0, line: 13 }], code: [{ file: 0, line: 31 }] }] },
+    { group: "rule", symbols: ["print"], links: [{ code: [{ file: 0, line: 12 }] }] },
+  ],
+};
+
+test("an action of a name two modules have is told by its module", () => {
+  assert.deepEqual(placesOf(TWICE, { action: "Shop::send", calls: [] }), ["src/api.ts:30"]);
+  assert.deepEqual(placesOf(TWICE, { action: "Printer::send", calls: [] }), ["src/api.ts:31"]);
+});
+
+test("a step that says no module of a name two have goes by what it calls", () => {
+  assert.deepEqual(placesOf(TWICE, { action: "send", calls: ["Printer::print"] }), ["src/api.ts:12"]);
+});
+
+test("the code a contract says an action enters is its step's, in its order, whatever the pairs say", () => {
+  const code = [{ file: 0, line: 40 }, { file: 0, line: 12 }];
+  const model = { ...WRITTEN, lanes: { ...MODEL.lanes, order: { ...MODEL.lanes.order, code } } };
+  assert.deepEqual(placesOf(model, laid.rows[1]), ["src/api.ts:40", "src/api.ts:12"]);
+});
+
+test("a step whose action the contract says enters no code has none, whatever the pairs say", () => {
+  const model = { ...WRITTEN, lanes: { ...MODEL.lanes, order: { ...MODEL.lanes.order, code: [] } } };
+  assert.deepEqual(placesOf(model, laid.rows[1]), []);
+});
+
+test("a step that hands over by a channel has what sends and then what takes it, of the boxes open", () => {
+  const code = [{ file: 0, line: 40 }, { file: 0, line: 50 }];
+  const model = { ...MODEL, lanes: { ...MODEL.lanes, order: { ...MODEL.lanes.order, code } } };
+  const told = {
+    roots: [{ asked: "src/api.ts:40", key: "Mail::send", node: "Mail" }, { asked: "src/api.ts:50", key: "Api::take", node: "Api" }],
+    functions: { ...TOLD.functions, "Api::take": { ...TOLD.functions["Api::take"], steps: TOLD.functions["Api::take"].steps.slice(0, 1) } },
+  };
+  const rows = (...opened) => drawn(openedOf(model, laid, told, mapWith(...opened)))[1];
+  assert.deepEqual(rows("api"), ["0 ->-", "1 Till>Shop", "1.1 api>api take()", "1.2 api>store put()", "2 Shop>Shop"]);
+  const both = { ...model, actors: [...model.actors, { id: "mail", name: "Mailer", role: "system", map: "mailer" }], lanes: { ...model.lanes, rest: { from: "shop", to: "mail" } } };
+  const opened = openedOf(both, laidOf(both, FOUND), told, mapWith("api", "mailer"));
+  assert.deepEqual(drawn(opened)[1].slice(2, 5), ["1.1 mail>mail send()", "1.2 api>api take()", "1.3 api>store put()"]);
+});
+
 test("with its boxes shut a run is as it is told", () => {
   assert.equal(openedOf(MODEL, laid, TOLD, mapWith()), laid);
   assert.equal(openedOf(MODEL, laid, null, mapWith("api")), laid);

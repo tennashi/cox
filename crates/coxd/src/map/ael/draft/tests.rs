@@ -1180,8 +1180,8 @@ fn a_library_stays_the_systems_code_until_the_meaning_says_it_a_box() {
     assert_eq!(plan.system_owns, ["crates/kit"]);
     let written = repo.sound(&json!({}));
     assert!(!written.contains_key(".ael/libraries.k"));
-    assert!(written[".cox/kcl.mod"].contains("tag = \"kcl-cox-v0.3.0\", version = \"0.3.0\""));
-    assert!(written[".cox/kcl.mod.lock"].contains("git_tag = \"kcl-cox-v0.3.0\""));
+    assert!(written[".cox/kcl.mod"].contains("tag = \"kcl-cox-v0.4.0\", version = \"0.4.0\""));
+    assert!(written[".cox/kcl.mod.lock"].contains("git_tag = \"kcl-cox-v0.4.0\""));
     assert!(!written[".cox/c4.k"].contains("library"));
 }
 

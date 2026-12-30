@@ -1835,6 +1835,86 @@ fn what_the_structure_names_that_is_not_there_is_a_problem() {
     );
 }
 
+/// Code that a line is sent from and, over a channel, taken in.
+const LINE: &str = "\
+export function deliver(line: string) {
+  channel.push(line);
+}
+export function take(line: string) {
+  kept.add(line);
+}
+";
+
+/// The contract of [`waiting`], whose action `send` enters `code`, with
+/// what `src/line.ts` is.
+fn entering(code: &Value, line: &str) -> Project {
+    let mut said = waiting();
+    said["model"]["actions"]["send"]["code"] = code.clone();
+    let project = waits(&said);
+    project.write("src/line.ts", line);
+    project
+}
+
+#[test]
+fn the_code_an_action_enters_is_told_where_it_is_now_in_the_order_it_runs() {
+    let code = json!([
+        { "code": "src/line.ts", "has": "export function take(line: string) {" },
+        { "code": "src/line.ts", "has": "export function deliver(line: string) {" },
+    ]);
+    let lines = |line: &str| -> Vec<Value> {
+        let model = model_of(&entering(&code, line), "waits");
+        assert_eq!(model["problems"], json!([]));
+        assert_eq!(model["sources"][0]["path"], "src/line.ts");
+        let code = model["lanes"]["send"]["code"].as_array().unwrap();
+        code.iter().map(|token| token["line"].clone()).collect()
+    };
+    assert_eq!(lines(LINE), [4, 1]);
+    assert_eq!(lines(&format!("// Lines.\n\n{LINE}")), [6, 3]);
+}
+
+#[test]
+fn an_action_that_enters_no_code_is_told_so_apart_from_one_it_is_not_said_of() {
+    let model = model_of(&entering(&json!([]), LINE), "waits");
+    assert_eq!(model["lanes"]["send"]["code"], json!([]));
+    let model = model_of(&waits(&waiting()), "waits");
+    assert_eq!(model["lanes"]["send"].get("code"), None);
+}
+
+#[test]
+fn an_action_that_enters_code_that_is_not_there_once_is_unpaired() {
+    let unpaired = |has: &str| {
+        let code = json!([{ "code": "src/line.ts", "has": has }]);
+        let project = entering(&code, LINE);
+        project.drawn("waits").model.unwrap().unpaired().code
+    };
+    assert_eq!(unpaired("export function take(line: string) {"), [""; 0]);
+    assert_eq!(
+        unpaired("function drop("),
+        ["`function drop(` is not in src/line.ts any more, for send"]
+    );
+    let gone = json!([{ "code": "src/line.ts", "has": "function drop(" }]);
+    let model = model_of(&entering(&gone, LINE), "waits");
+    assert_eq!(model["lanes"]["send"].get("code"), None);
+    assert_eq!(
+        unpaired("line: string"),
+        [
+            "`line: string` is in src/line.ts 2 times, for send: say its lines, as \
+          `src/line.ts:22-26`"
+        ]
+    );
+    let code = json!([{ "code": "src/line.ts" }]);
+    let Told::Invalid { problems, .. } = entering(&code, LINE).told("waits") else {
+        panic!("it reads");
+    };
+    assert_eq!(
+        problems,
+        [
+            "model.actions.send: code: say a text of `src/line.ts` in `has`, or lines, as \
+          `src/line.ts:22-26`"
+        ]
+    );
+}
+
 const PARTS: &str = include_str!("../fixtures/parts/contract.json");
 const PARTS_SHARED: &str = include_str!("../fixtures/parts/oes_printers.json");
 const PARTS_SPEC: &str = include_str!("../fixtures/parts/print_slip.qnt");
@@ -1854,6 +1934,21 @@ fn parts(contract: &Value, shared: &Value) -> Project {
 fn parts_said() -> (Value, Value) {
     let said = serde_json::from_str(PARTS).unwrap();
     (said, serde_json::from_str(PARTS_SHARED).unwrap())
+}
+
+#[test]
+fn a_contract_is_told_anew_as_the_code_an_action_of_a_file_it_shares_enters_changes() {
+    let (said, mut shared) = parts_said();
+    shared["actions"]["sendOk"]["code"] =
+        json!([{ "code": "src/line.ts", "has": "export function take(line: string) {" }]);
+    let project = parts(&said, &shared);
+    project.write("src/line.ts", LINE);
+    let line = || model_of(&project, "print-slip")["lanes"]["sendOk"]["code"][0]["line"].clone();
+    let before = project.tag("print-slip");
+    assert_eq!(line(), 4);
+    project.write("src/line.ts", &format!("\n{LINE}"));
+    assert_ne!(project.tag("print-slip"), before);
+    assert_eq!(line(), 5);
 }
 
 #[test]
