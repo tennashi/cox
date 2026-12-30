@@ -661,7 +661,7 @@ async fn drift_on_what_is_shown_comes_first_and_the_rest_is_counted() {
         "{answered}"
     );
     assert!(
-        answered.contains("\n- and 6 more, in the Map tab's Drift and Grain lists"),
+        answered.contains("\n- and 6 more, in the Map tab's Findings list"),
         "{answered}"
     );
 }
@@ -865,8 +865,8 @@ async fn what_is_told_one_by_one_is_counted_over_the_check_the_drift_and_the_gra
     assert_eq!(listed.count(), DRIFT_TOLD, "{answered}");
     assert!(
         answered.ends_with(
-            "\n- and 4 more, in the Map tab's Drift and Grain lists, as the next show_map at \
-             the boxes they are on tells"
+            "\n- and 4 more, in the Map tab's Findings list, as the next show_map at the boxes \
+             they are on tells"
         ),
         "{answered}"
     );

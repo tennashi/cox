@@ -103,10 +103,11 @@ ol {
 }
 
 /* The map, over what is open of a contract, and the column at the right,
-   which is there while something is told in it, and with a contract open
-   always, so that it neither comes nor goes as one is read. It is as wide
-   as its edge was dragged, which split.js keeps in `--column`, but with a
-   contract open. */
+   which is there while something is told in it, over the map, which keeps
+   its place as the column comes and goes. With a contract open it is there
+   always, beside the map, so that it neither comes nor goes as one is read.
+   It is as wide as its edge was dragged, which split.js keeps in
+   `--column`, but with a contract open. */
 #main {
   --column: clamp(440px, 38vw, 680px);
   --at-right: clamp(340px, var(--column), 70vw);
@@ -119,7 +120,7 @@ ol {
 #main.cut {
   --at-right: clamp(430px, 32vw, 510px);
 }
-#main:is(.cut, :has(#right > .on)) {
+#main.cut {
   grid-template-columns: minmax(0, 1fr) var(--at-right);
 }
 #left {
@@ -170,7 +171,7 @@ ol {
 .key .hole1 {
   width: 18px;
   height: 10px;
-  border: 1px dashed var(--dim);
+  background: color-mix(in srgb, var(--foreground) 10%, transparent);
   border-radius: 3px;
 }
 #sizer {
@@ -195,6 +196,21 @@ ol {
 #sizer:is(:hover, .drag, :focus-visible)::after {
   background: var(--accent);
 }
+@media (min-width: 900.02px) {
+  #main:not(.cut, .nomap) > #right {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: var(--at-right);
+    z-index: 5;
+  }
+  /* What the pointer is on is pressed once more before it comes there. */
+  #main.waits:not(.cut) > :is(#right, #wide) {
+    visibility: hidden;
+  }
+  #main:not(.cut, .waits):has(#right > .on) .mapbar {
+    padding-right: calc(var(--at-right) + 14px);
+  }
+}
 /* Over the edge of the column, wide enough to take hold of. */
 #wide {
   position: absolute;
@@ -203,7 +219,7 @@ ol {
   width: 9px;
   cursor: col-resize;
   touch-action: none;
-  z-index: 2;
+  z-index: 6;
 }
 #wide::after {
   content: "";
@@ -335,8 +351,7 @@ ol {
 /* A narrow page, as a phone's: one column that scrolls, the map at its
    top, and what is chosen in a drawer from below. */
 @media (max-width: 900px) {
-  #main,
-  #main:is(.cut, :has(#right > .on)) {
+  #main.cut {
     grid-template-columns: minmax(0, 1fr);
   }
   .cut > #left {
@@ -404,6 +419,12 @@ ol {
   #right.full:has(> .on) {
     transform: none;
     padding-bottom: 0;
+  }
+  /* What the pointer is on is pressed once more before it comes there. */
+  #main.waits > #right {
+    visibility: hidden;
+    transform: translateY(100%);
+    transition: none;
   }
   #right.drag {
     transition: none !important;

@@ -1,11 +1,10 @@
-/* What only the map has: the edge of what the pointer is on, the color
-   of drift, that of the grain of the code, which is no drift, and how
-   much larger than the drawing the mark that closes a box is drawn. */
+/* What only the map has: the color of its lines, that of what was found,
+   drift or grain, and how much larger than the drawing its marks are
+   drawn, for each to be as large on the screen. */
 :root {
-  --focused-edge: var(--faint);
+  --line: var(--faint);
   --drift: light-dark(#a8660a, #e2a64f);
   --on-drift: light-dark(#ffffff, #1b1408);
-  --grain: light-dark(#5a6996, #a3b1dc);
   --shut: 1;
 }
 /* The colours of the places a map's boxes run in, given to them in the
@@ -23,8 +22,9 @@
 }
 
 /* The bar at the top: the project, the map's tabs or the levels opened,
-   what is open over the map, and the lists. */
+   what is open over the map, the legend of the places, and the lists. */
 .top {
+  position: relative;
   flex: none;
   height: 44px;
   display: flex;
@@ -91,8 +91,7 @@
   box-shadow: inset 0 -2px 0 var(--accent);
 }
 /* The bar of a map's drivers, under the top one: who starts the project
-   working, to choose whose slice of the map is drawn, and how much of
-   the map that is. */
+   working, to choose whose slice of the map is drawn. */
 .drivers {
   flex: none;
   height: 36px;
@@ -107,92 +106,89 @@
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
-.drivers .says,
-.drivers .count {
+.drivers .says {
   color: var(--faint);
   font-size: 12px;
   margin: 0 6px;
 }
 .drivers .tab,
-.drivers .says,
-.drivers .count {
+.drivers .says {
   flex: none;
 }
-/* The bar of a map's places, under the drivers': each with its colour,
-   and what the ring on a line says. */
+/* The legend of the places, under its button in the bar and over all that
+   is under that: each place with its colour, filled as its boxes are. */
 .places {
+  position: relative;
   flex: none;
-  height: 30px;
+}
+.legend {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 9;
   display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0 12px;
-  font-size: 12px;
-  white-space: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
+  flex-direction: column;
+  width: max-content;
+  max-width: 320px;
+  max-height: 60vh;
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
   background: var(--surface);
-  border-bottom: 1px solid var(--border);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+  font-size: 12.5px;
 }
-.places::-webkit-scrollbar {
-  display: none;
-}
-.places .says {
-  flex: none;
-  color: var(--faint);
-  margin: 0 6px;
+.legend button {
   display: flex;
   align-items: center;
-  gap: 6px;
-}
-.places .place {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 2px 8px;
+  gap: 8px;
+  padding: 5px 10px;
   border-radius: 6px;
   color: var(--dim);
 }
-.places .place:hover {
+.legend button:hover {
   background: var(--hover);
   color: var(--foreground);
 }
-.places .dot {
-  width: 10px;
-  height: 10px;
+.legend [aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--foreground);
+  font-weight: 600;
+}
+.legend p {
+  padding: 5px 10px;
+  color: var(--dim);
+}
+.swatch {
+  flex: none;
+  width: 11px;
+  height: 11px;
   border-radius: 3px;
-  border: 2px solid var(--dim);
 }
-.places .dot.p0 {
-  border-color: var(--place-0);
+.swatch.p0 {
+  background: var(--place-0);
 }
-.places .dot.p1 {
-  border-color: var(--place-1);
+.swatch.p1 {
+  background: var(--place-1);
 }
-.places .dot.p2 {
-  border-color: var(--place-2);
+.swatch.p2 {
+  background: var(--place-2);
 }
-.places .dot.p3 {
-  border-color: var(--place-3);
+.swatch.p3 {
+  background: var(--place-3);
 }
-.places .dot.p4 {
-  border-color: var(--place-4);
+.swatch.p4 {
+  background: var(--place-4);
 }
-.places .dot.p5 {
-  border-color: var(--place-5);
+.swatch.p5 {
+  background: var(--place-5);
 }
-.places .dot.p6 {
-  border-color: var(--place-6);
+.swatch.p6 {
+  background: var(--place-6);
 }
-.places .dot.p7 {
-  border-color: var(--place-7);
-}
-.places .ring {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  border: 1.5px solid var(--foreground);
+.swatch.p7 {
+  background: var(--place-7);
 }
 /* What a line does once its `to` end has taken what it carries. */
 svg .fx rect {
@@ -202,47 +198,35 @@ svg .fx rect {
 svg .fx text {
   fill: var(--failed);
 }
-/* A driver's card, while the drivers alone are drawn, is pressed to
-   choose it. */
-svg .pick {
-  cursor: pointer;
-}
-.drift-button {
+/* What of the map the bar shows, each behind a button: the places, the
+   states and the findings. */
+.bar-button {
   flex: none;
-  font-size: 12.5px;
-  padding: 3px 10px;
-  border-radius: 12px;
-  border: 1px solid var(--drift);
-  color: var(--drift);
-}
-.drift-button.on {
-  background: var(--drift);
-  color: var(--on-drift);
-}
-.drift-button.c-grain {
-  margin-right: 4px;
-  border-color: var(--grain);
-  color: var(--grain);
-}
-.drift-button.c-grain.on {
-  background: var(--grain);
-  color: var(--on-drift);
-}
-.states-button {
-  flex: none;
-  font-size: 12.5px;
-  padding: 3px 10px;
-  margin-right: 4px;
-  border-radius: 12px;
-  border: 1px solid var(--border-strong);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 260px;
+  padding: 4px 10px;
+  border-radius: 6px;
   color: var(--dim);
+  font-size: 12.5px;
+  white-space: nowrap;
 }
-.states-button.off {
-  border-color: var(--drift);
+.bar-button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bar-button:is(.found, .off) {
   color: var(--drift);
 }
-.states-button.on {
+.bar-button:hover {
+  background: var(--hover);
+}
+.bar-button.on {
   background: var(--selected);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.bar-button.on:not(.found, .off) {
   color: var(--foreground);
 }
 
@@ -371,166 +355,178 @@ svg text {
 svg .mono {
   font-family: var(--mono);
 }
+/* The hue of a box is the place it runs in, or the foreground's where it is
+   in none. A box of the project is filled with it, as canvas.js says how
+   strong, and one outside it only edged. */
+#w :is(.obj, .region) {
+  --hue: var(--foreground);
+}
+#w .p0 {
+  --hue: var(--place-0);
+}
+#w .p1 {
+  --hue: var(--place-1);
+}
+#w .p2 {
+  --hue: var(--place-2);
+}
+#w .p3 {
+  --hue: var(--place-3);
+}
+#w .p4 {
+  --hue: var(--place-4);
+}
+#w .p5 {
+  --hue: var(--place-5);
+}
+#w .p6 {
+  --hue: var(--place-6);
+}
+#w .p7 {
+  --hue: var(--place-7);
+}
 #w .obj {
   cursor: pointer;
 }
+/* Where the slice drawn ends. */
+#w .ends .body {
+  stroke: color-mix(in srgb, var(--hue) 80%, var(--ground));
+  stroke-dasharray: 5 4;
+}
+/* What is looked at, or chosen. */
 #w .obj:hover .body {
-  stroke: var(--focused-edge);
+  stroke: var(--foreground);
 }
-#w .obj.in:hover .body {
-  stroke: var(--accent);
+#w .obj.on .body {
+  stroke: var(--foreground);
+  stroke-width: 2;
 }
-/* A person, told from a system around the project: a quieter card, round
-   at its ends, its icon on a round ground. */
-#w .obj.person .body {
-  fill: var(--surface);
+/* What changed in a card's code since the last commit. */
+#w .changed .added {
+  fill: var(--ok);
 }
-#w .obj.person .face {
-  fill: var(--ground);
-  stroke: var(--border);
+#w .changed .removed {
+  fill: var(--failed);
 }
-/* A line lit flows toward where it goes for a few seconds, then stands:
-   a page of the stage that moves is drawn again and again. */
+/* The words over a box opened. */
+#w .head {
+  fill: var(--dim);
+}
+#w .head .name {
+  fill: var(--foreground);
+  font-size: 14px;
+  font-weight: 700;
+}
+#w .head .where {
+  fill: color-mix(in srgb, var(--hue) 78%, var(--foreground));
+  font-weight: 600;
+}
+
+/* The lines: those of what is looked at are the foreground's, and of them
+   those that come to it thinner than those that leave it. One that leads
+   back in a ring is dashed, in the color of what is found. */
+#w .wire {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 1.2;
+}
 #w .lit {
-  stroke: var(--accent) !important;
-  stroke-width: 1.8;
-  stroke-dasharray: 6 6;
-  animation: flow 0.6s linear 5;
+  stroke: var(--foreground);
+  stroke-width: 1.9;
 }
-#w .turned.lit {
-  animation-direction: reverse;
+#w .user {
+  stroke-width: 1.2;
 }
-/* What depends on the card looked at, told from what it depends on. */
-#w .user.lit {
-  stroke: var(--k1) !important;
-}
-/* A line that leads back in a ring, against all the others. */
-#w .back:not(.lit) {
-  stroke: var(--unknown);
+#w :is(.back, .arc) {
+  stroke: var(--drift);
   stroke-dasharray: 5 3;
 }
-/* A ring of parts that depend on one another, and a part opened, where it
-   stands, on what only it leads to. */
+#w .fanhit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 14;
+  pointer-events: stroke;
+}
+/* The ends of the lines that come to a card and are not drawn. */
+#w .stubs path {
+  stroke: var(--line);
+  stroke-width: 1.2;
+}
+/* A ring of parts that depend on one another, with the line over it that
+   stands for all that lead back, faint while those of a card are drawn. */
 #w .ring rect {
-  fill: color-mix(in srgb, var(--unknown) 5%, transparent);
-  stroke: color-mix(in srgb, var(--unknown) 60%, transparent);
-  stroke-width: 1.4;
+  fill: color-mix(in srgb, var(--drift) 9%, transparent);
 }
 #w .ring text {
-  fill: var(--unknown);
+  fill: var(--drift);
 }
+#w .arc {
+  fill: none;
+  stroke-width: 1.6;
+}
+#w .arc.faint {
+  opacity: 0.25;
+}
+/* A part opened, where it stands, on what only it leads to. */
 #w .nest {
-  fill: color-mix(in srgb, var(--foreground) 5%, transparent);
-  stroke: var(--focused-edge);
-  stroke-width: 1.2;
+  fill: color-mix(in srgb, var(--foreground) 6%, transparent);
   pointer-events: none;
-}
-/* A folder or a file: shut, with another card's edge under its own, and
-   opened, where it stands, around what it holds. */
-#w .obj .more {
-  fill: var(--ground);
-  stroke: var(--border-strong);
-}
-#w .hold .ground {
-  fill: color-mix(in srgb, var(--foreground) 3%, transparent);
-  stroke: var(--border-strong);
-  stroke-width: 1.2;
-}
-#w .hold.on .ground {
-  fill: color-mix(in srgb, var(--accent) 7%, transparent);
-  stroke: var(--accent);
-  stroke-width: 2;
 }
 #w .asidehead {
   fill: var(--dim);
 }
-/* The lines from one part to most of a level, drawn as one. */
-#w .fan path {
-  fill: none;
-  stroke: var(--focused-edge);
-  stroke-width: 1.4;
+/* The place a card left for the area of what is open or chosen. */
+#w .left {
+  fill: color-mix(in srgb, var(--foreground) 5%, transparent);
 }
-#w .fan .trunk {
-  stroke-width: 2.6;
-}
-#w .fan rect,
-#w .used rect {
-  fill: var(--ground);
-  stroke: var(--border-strong);
-}
-#w .fan text {
-  fill: var(--foreground);
-}
-#w .used text {
-  fill: var(--dim);
-}
-/* Larger as the drawing is zoomed out, more so for a finger, though not so
-   large that it covers its card. */
-#w .fold {
-  --most: 1.25;
+
+/* The marks in a card, at its right: each is pressed on a ground as tall as
+   the card, wider as the drawing is zoomed out, in as much as the other
+   marks beside it leave, and is drawn larger then too. */
+#w .mark {
   cursor: pointer;
-  transform: scale(min(var(--shut), var(--most)));
 }
-@media (pointer: coarse) {
-  #w .fold {
-    --most: 1.8;
-  }
+#w .marks {
+  --most: 1.8;
+  --wide: min(var(--shut), var(--most));
+  transform: scaleX(var(--wide));
 }
-#w .fold .face {
-  fill: var(--accent-ground);
-  stroke: var(--accent);
+#w .marks.n2 {
+  --most: 1.2;
 }
-#w .fold text {
-  fill: var(--accent);
+#w .marks.n3 {
+  --most: 1.15;
 }
-#w .fold:is(:hover, :focus-visible) .face {
-  stroke-width: 2.4;
+#w .marks .glyph {
+  --large: min(var(--shut), 1.6);
+  transform: scale(calc(var(--large) / var(--wide)), var(--large));
 }
-@keyframes flow {
-  to {
-    stroke-dashoffset: -12;
-  }
+#w .marks .found .glyph {
+  --large: min(var(--shut), 1.2);
 }
-#w .open {
-  cursor: zoom-in;
-}
-#w .open:hover rect {
-  fill: var(--button-hover);
-}
-/* The mark that closes a box, as large on the screen however far the
-   drawing is zoomed out: the page tells how much larger to draw it. */
-#w .shut {
-  cursor: zoom-out;
-  transform: scale(var(--shut));
-}
-#w .shut:hover .face {
-  fill: var(--button-hover);
-}
-#w .obj .ch {
+#w :is(.mark, .shut) path {
+  fill: none;
+  stroke: color-mix(in srgb, var(--foreground) 80%, transparent);
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
   pointer-events: none;
 }
-/* What was found at a box: the drift a disc, filled, and the grain a
-   square, only edged, so that they are told apart without their colors.
-   A dependency no line says is a dashed line in the drift's color,
-   pressed on a path wider than it is drawn. */
-#w .fb {
-  cursor: pointer;
+#w .hit {
+  fill: transparent;
 }
-#w .fb.c-drift circle {
+#w .mark:not(.found):is(:hover, :focus-visible) .hit {
+  fill: color-mix(in srgb, var(--foreground) 16%, transparent);
+}
+/* What was found at a box: how much, in a disc. A dependency no line says
+   is a dashed line in its color, pressed on a path wider than it is drawn. */
+#w .found .face {
   fill: var(--drift);
 }
-#w .fb.c-drift text {
+#w .found text {
   fill: var(--on-drift);
 }
-#w .fb.c-grain rect {
-  fill: var(--raised);
-  stroke: var(--grain);
-  stroke-width: 1.5;
-}
-#w .fb.c-grain text {
-  fill: var(--grain);
-}
-#w .fb:is(:hover, :focus-visible) :is(circle, rect) {
+#w .found:is(:hover, :focus-visible) .face {
   stroke: var(--foreground);
   stroke-width: 1.5;
 }
@@ -549,6 +545,21 @@ svg .mono {
 }
 #w .lackhit:is(:hover, :focus-visible) {
   stroke: color-mix(in srgb, var(--drift) 24%, transparent);
+}
+/* The mark that closes a box, as large on the screen however far the
+   drawing is zoomed out: it grows up from the row of the box's name, for the
+   cards under that to stay in sight. */
+#w .shut {
+  cursor: pointer;
+}
+#w .corner {
+  transform: translateY(40px) scale(var(--shut)) translateY(-40px);
+}
+#w .shut .face {
+  fill: color-mix(in srgb, var(--foreground) 12%, var(--ground));
+}
+#w .shut:is(:hover, :focus-visible) .face {
+  fill: color-mix(in srgb, var(--foreground) 28%, var(--ground));
 }
 .zoom {
   display: flex;
@@ -574,7 +585,7 @@ svg .mono {
 }
 
 /* The panes of the column at the right: the detail of a type or a
-   function, the drift and the states. */
+   function, the findings and the states. */
 .pane {
   display: none;
   font-size: 13px;
@@ -819,19 +830,14 @@ svg .mono {
   display: inline;
 }
 
-/* What was found, and the states. A finding: what it is, with the boxes
-   it is on, what it tells and lists, what settles it, and its places in
-   the code; in its class's color at its left edge, in the list as at the
-   box it is told at. */
+/* The findings, and the states. A finding: what it is, with the boxes it
+   is on, what it tells and lists, what settles it, and its places in the
+   code, the same in the list as at the box it is told at. */
 .fd {
-  --c: var(--drift);
   padding: 8px 0 8px 10px;
-  border-left: 2px solid var(--c);
+  border-left: 2px solid var(--drift);
   font-size: 12.5px;
   line-height: 1.6;
-}
-.fd.c-grain {
-  --c: var(--grain);
 }
 .fd + .fd {
   margin-top: 8px;
@@ -856,8 +862,9 @@ svg .mono {
   align-items: center;
   gap: 4px 6px;
 }
-.fd-h b {
-  color: var(--c);
+.fd-h > :is(b, button):first-child {
+  color: var(--drift);
+  font-weight: 600;
 }
 .fd-n {
   display: flex;
@@ -898,45 +905,26 @@ svg .mono {
   color: var(--dim);
   user-select: all;
 }
-/* What was found at a box, told at it: each class under what it is. */
-.finds > h3 b {
+.finds > h3 b,
+#dr .hd2 b {
   color: var(--drift);
-}
-.finds.c-grain > h3 b {
-  color: var(--grain);
-}
-.finds > .fd-s {
-  margin: 0 0 8px;
-  font-size: 11.5px;
-  line-height: 1.6;
-  color: var(--dim);
-}
-#dr .dc + .dc {
-  border-top: 1px solid var(--border);
 }
 #dr .hd2 {
   border-bottom: none;
   padding-bottom: 12px;
 }
-#dr .c-drift .hd2 b {
-  color: var(--drift);
-}
-#dr .c-grain .hd2 b {
-  color: var(--grain);
-}
-#dr .dnone {
-  margin: 0;
-  padding: 0 18px 14px;
-  font-size: 12px;
-  color: var(--dim);
-}
 #dr .fd {
   margin: 0 18px 8px 16px;
   padding-right: 6px;
+  border-radius: 0 6px 6px 0;
   cursor: pointer;
 }
 #dr .fd:hover {
-  background: color-mix(in srgb, var(--c) 8%, transparent);
+  background: var(--hover);
+}
+#dr .fd.on {
+  background: var(--selected);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
 }
 .pane .hd2 {
   padding: 16px 18px 8px;
@@ -952,7 +940,7 @@ svg .mono {
   line-height: 1.6;
 }
 /* A state: its head, which opens it; where it is kept and who is listed;
-   and its writers, box by box, one not listed marked as drift is. */
+   and its writers, box by box, one not listed marked as a finding is. */
 #st .bad {
   color: var(--drift);
   font-weight: 600;
@@ -1060,8 +1048,12 @@ svg .mono {
 #w .region .ground {
   cursor: pointer;
 }
-#w .region .ground:is(:hover, :focus-visible) {
-  stroke: var(--accent);
+#w .region .ground:hover {
+  stroke: color-mix(in srgb, var(--foreground) 30%, transparent);
+}
+#w .region.on .ground {
+  stroke: var(--foreground);
+  stroke-width: 1.6;
 }
 /* What the keyboard is on has its own edge lit, not the square around it. */
 #w :focus-visible {
@@ -1070,9 +1062,9 @@ svg .mono {
 #w .obj:focus-visible .body,
 #w .region .ground:focus-visible,
 #w .state:focus-visible rect,
-#w .shut:focus-visible .face {
-  stroke: var(--accent);
-  stroke-width: 3;
+#w :is(.shut, .mark):focus-visible :is(.face, .hit) {
+  stroke: var(--foreground);
+  stroke-width: 2.6;
 }
 #w .writes {
   fill: none;
@@ -1388,6 +1380,20 @@ svg .mono {
   }
   .top .grow {
     display: none;
+  }
+  /* Over the bar's own edge, wherever in it the button came to stand. */
+  .places {
+    position: static;
+  }
+  .legend {
+    top: calc(100% - 7px);
+    left: 12px;
+    right: auto;
+    max-width: calc(100% - 24px);
+  }
+  .bar-button,
+  .legend button {
+    padding-block: 8px;
   }
   .pane .hd {
     touch-action: none;

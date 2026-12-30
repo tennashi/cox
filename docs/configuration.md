@@ -1785,10 +1785,11 @@ place by an id, and `place_name` what it is called; or `runs_on` says
 it in words, which name the place too. A place is a process, a device
 or a service, which fails as one. A component whose role says none is in
 the place of the nearest component it is inside of whose role says one.
-The Map draws each box's edge in its place's colour, lists the places
-under the map's name, and marks with a small ring each line whose two
-ends are in different places: what such a line carries can be lost, come
-twice, or come late.
+The Map draws each box in its place's colour, so a line between two
+colours goes from one place to another: what it carries can be lost, come
+twice, or come late. **Places**, in the bar at the top, opens a legend of
+the places in view. Point at one to light the boxes that run in it, or
+press it to keep them lit until you press it again.
 
 A boundary that `.cox/` says is `irreversible` has an effect outside
 the system that cannot be taken back, as a message sent or a payment
@@ -1799,25 +1800,28 @@ with the component that keeps it, the components whose operations write
 it, and the drivers whose slices show each of those. Choosing a state
 lights the box it is kept in.
 
-The Map tells two things apart. Drift is where the specification and
-the code disagree: what `ael check` finds wrong with the specification,
-and where the indexes show the code laid out otherwise than the
-specification tells, as a module no box shows, or a dependency no line
-says. It is for you and the agent to talk through, then fix the
-specification or change the code. The code's grain is where they agree,
-and the code itself mixes what is apart: a module of several
-responsibilities, which hardly use one another and which other
-components use each on its own, or a level whose components are no
-independent peers, as where most of them use one another in a ring. That
-is no drift: the code is to change first, if you want it finer, and the
-specification with it. How much there is says nothing of either: a
-schema of many types and a catalog of many components are neither.
+The Map lists its findings behind **Findings**, in the bar at the top. A
+finding says what is wrong, where in the code, and whether to change the
+specification or the code. There are two reasons for one:
 
-The Map counts each on the box of the component it is of, and a closed
-box counts what is inside it too. A box chosen lists what is found of
-it, each with its places in the code, by file and line. A dependency no
-line says is drawn as a dashed line. Both are listed in the bar, behind
-**Drift** and **Grain**.
+- The specification and the code disagree, which the agent calls drift.
+  `ael check` finds the specification wrong, or the indexes show the code
+  laid out otherwise than the specification tells, as a module no box
+  shows, or a dependency no line says. Talk it through with the agent,
+  then fix the specification or change the code.
+- The two agree, and the code itself mixes what is apart, which the agent
+  calls the code's grain. A module is of several responsibilities, which
+  hardly use one another and which other components use each on its own;
+  or the components of a level are no independent peers, as where most of
+  them use one another in a ring. If you want it finer, change the code
+  first, and the specification with it. How much there is says nothing of
+  this: a schema of many types and a catalog of many components are no
+  findings.
+
+Press a finding in the list to go to its box; the list stays open for the
+next. A box counts the findings on it and on what is inside it in one
+chip: press the chip to read them. A dependency no line says is drawn as
+a dashed line, which you can press too.
 
 The agent's `show_map` tool opens the Map at a box or a type, and
 answers what is there, with the drift, and the code's grain apart from

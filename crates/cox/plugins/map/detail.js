@@ -25,7 +25,7 @@ import { iconOf } from "./icons.js";
 import { cardAt, cardsIn, inFocus, memberAt } from "./lines.js";
 import { cardsOf, ownerIn } from "./owned.js";
 import { levelsOf } from "./sits.js";
-import { afterRender, draw, fitAbove, fitAll, focus, goTo, moving, node, parentOf, placed, render, view, whenStill } from "./canvas.js";
+import { afterRender, draw, fitAbove, focus, goTo, inSight, moving, node, parentOf, placed, render, view, whenStill } from "./canvas.js";
 
 const dt = document.getElementById("dt");
 // What is told of the card, over its code.
@@ -164,13 +164,7 @@ function panel() {
   // What the function that was open lit goes dark.
   if (lit) draw();
   dt.classList.remove("focus");
-  if (Boolean(id) !== Boolean(was)) {
-    if (id) fitAbove(id);
-    else {
-      fitAll();
-      drawer.half();
-    }
-  }
+  if (was && !id) drawer.half();
   if (!id) {
     showCode();
     return;
@@ -325,12 +319,14 @@ function showCardNow(id) {
   const card = cards[id];
   if (!card) return;
   const level = placed(id) ? parentOf(id) : card.box;
-  if (view.stack.at(-1) !== level || !placed(id)) goTo(level, id);
-  else {
-    view.sel = id;
-    render();
+  if (view.stack.at(-1) !== level || !placed(id)) {
+    goTo(level, id);
+    fitAbove(id);
+    return;
   }
-  fitAbove(id);
+  view.sel = id;
+  render();
+  inSight(id);
 }
 
 // Whether a name of the code that has the `key` of a card or of a member

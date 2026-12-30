@@ -1569,8 +1569,8 @@ fn drift(map: &Generated, file: &str, shown: &BTreeSet<&str>) -> String {
     if more > 0 {
         let _ = write!(
             text,
-            "\n- and {more} more, in the Map tab's Drift and Grain lists, as the next \
-             show_map at the boxes they are on tells"
+            "\n- and {more} more, in the Map tab's Findings list, as the next show_map \
+             at the boxes they are on tells"
         );
     }
     text

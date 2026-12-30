@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { CLASSES, brief, headOf, kinds, line, read } from "../../../plugins/map/found.js";
+import { brief, fix, headOf, line, read } from "../../../plugins/map/found.js";
 
 const NAMES = { wire: "Wire", chat: "Chat", store: "Store", daemon: "Daemon" };
 const name = (id) => NAMES[id] ?? id;
@@ -31,28 +31,23 @@ const MAP = {
   ],
 };
 
-test("what a map found is read in two classes, the drift apart from the grain of the code", () => {
-  assert.deepEqual(
-    CLASSES.map((one) => one.id),
-    ["drift", "grain"],
-  );
-  const found = read(MAP);
-  assert.deepEqual(
-    found.map((x) => [x.class, x.kind]),
-    [
-      ["drift", "spec"],
-      ["drift", "undeclared-dependency"],
-      ["drift", "unsplit-submodules"],
-      ["grain", "mixed-responsibilities"],
-      ["grain", "crowded-level"],
-    ],
-  );
+// What a map found of the modules a box owns itself.
+const OWNED = [
+  { id: "unmapped-submodule:chat", kind: "unmapped-submodule", nodes: ["chat"], text: "", modules: [{ name: "coxd/chat/said", count: 1 }] },
+  { id: "mixed-modules:store", kind: "mixed-modules", nodes: ["store"], text: "", trees: [{ name: "coxd/store", count: 2 }, { name: "coxd/daemon", count: 1 }] },
+];
+
+test("what a map found is one list, kind by kind whichever of the two arrays it is in, those of a kind the page does not know last", () => {
+  const other = { id: "new-kind:x", kind: "new-kind", nodes: ["x"], text: "something new" };
+  const [spec, dependency, unsplit] = MAP.drift;
+  const [mixed, crowded] = MAP.grain;
+  assert.deepEqual(read({ drift: [other, crowded, dependency], grain: [mixed, unsplit, spec] }), [spec, unsplit, dependency, crowded, mixed, other]);
   // A map drawn before the grain was told has none.
-  assert.deepEqual(read({ drift: [] }), []);
+  assert.deepEqual(read({ drift: [spec] }), [spec]);
 });
 
 test("a finding says in a line what it is and what is wrong, naming its boxes by their names", () => {
-  const [spec, dependency, unsplit, mixed, crowded] = read(MAP);
+  const [spec, unsplit, dependency, crowded, mixed] = read(MAP);
   assert.equal(line(spec, name), "Specification check (ael check): slips must not use till");
   assert.equal(line(dependency, name), "Undeclared dependency: The code of Chat refers to the code of Store (2 files, 5 places, first at Store::put). .ael/ has no line from Chat to Store.");
   assert.equal(
@@ -73,7 +68,7 @@ test("a finding says in a line what it is and what is wrong, naming its boxes by
 });
 
 test("among others a finding is said in short: what it is, its boxes and what it counts", () => {
-  const [spec, dependency, unsplit, mixed, crowded] = read(MAP);
+  const [spec, unsplit, dependency, crowded, mixed] = read(MAP);
   assert.equal(brief(spec, name), "Specification check (ael check): slips must not use till");
   assert.equal(brief(dependency, name), "Undeclared dependency: Chat → Store (5 places)");
   assert.equal(brief(unsplit, name), "Component not split as its modules are: Chat (2 responsibilities)");
@@ -81,16 +76,23 @@ test("among others a finding is said in short: what it is, its boxes and what it
   assert.equal(brief(crowded, name), "Level of components that hang together: Daemon (18 components, 2 in a ring, 40 lines among them, 2 groups)");
 });
 
-test("a module that mixes responsibilities is told as the code's, with nothing for the specification to follow", () => {
-  const mixed = read(MAP)[3];
-  assert.match(line(mixed, name), /The map shows the code as it is/);
-  assert.doesNotMatch(line(mixed, name), /declare/);
+test("each kind says whether the specification or the code is to change first", () => {
+  const first = (x) => fix(x, name).match(/^In (\.ael\/|the code), /)?.[1];
+  assert.deepEqual(Object.fromEntries([...read(MAP), ...OWNED].map((x) => [x.kind, first(x)])), {
+    spec: ".ael/",
+    "unsplit-submodules": ".ael/",
+    "undeclared-dependency": ".ael/",
+    "crowded-level": "the code",
+    "mixed-responsibilities": "the code",
+    "unmapped-submodule": ".ael/",
+    "mixed-modules": ".ael/",
+  });
 });
 
 test("a kind the page does not know is told in the words the map gives", () => {
-  const other = { id: "new-kind:x", kind: "new-kind", nodes: ["x"], text: "something new", class: "drift" };
+  const other = { id: "new-kind:x", kind: "new-kind", nodes: ["x"], text: "something new" };
   assert.equal(line(other, name), "something new");
   assert.equal(brief(other, name), "something new");
   assert.equal(headOf("new-kind"), "new-kind");
-  assert.equal(kinds.includes("new-kind"), false);
+  assert.equal(fix(other, name), null);
 });

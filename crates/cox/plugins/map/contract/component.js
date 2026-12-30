@@ -7,8 +7,7 @@
 
 import { canOpen, holderAt, inBox, node, partsOf, placeOf, placesDrawn, stateOf, statesDrawn, tiesOf, tiesOfHolder } from "../canvas.js";
 import { h } from "../dom.js";
-import { foundIn, rowOf } from "../drift.js";
-import { CLASSES } from "../found.js";
+import { foundIn, rowOf } from "../findings.js";
 import { iconOf } from "../icons.js";
 import { isFunction, ofCode, ownedBy } from "../owned.js";
 import { row as fold } from "../plain/folds.js";
@@ -199,17 +198,13 @@ function tied(target) {
   return [part("Shared state", held.length ? h("p.refs", held.map(aState)) : null), part("Writes to", wrote.length ? h("p.refs", wrote.map(aState)) : null), part("Connections", ties.length ? h("p.refs", ties.map(named)) : null)];
 }
 
-// What was found at the box `id` or inside it, class by class under what
-// the class is: each finding with what it tells, what settles it and its
-// places in the code, and over it the other boxes it is on, to go to.
+// What was found at the box `id` or inside it: each finding with what it
+// tells, what settles it and its places in the code, and over it the
+// other boxes it is on, to go to.
 function found(id) {
   const all = foundIn(id);
-  return CLASSES.map(({ id: of, label, says }) => {
-    const rows = all.filter((x) => x.class === of);
-    if (!rows.length) return null;
-    const on = (x) => x.nodes.filter((at) => at !== id).map(named);
-    return h(`section.part.finds.c-${of}`, h("h3", h("b", label), " ", h("small", rows.length)), h("p.fd-s", says), rows.map((x) => rowOf(x, on(x))));
-  });
+  const on = (x) => x.nodes.filter((at) => at !== id).map(named);
+  return all.length ? h("section.part.finds", h("h3", h("b", "Findings"), " ", h("small", all.length)), all.map((x) => rowOf(x, on(x)))) : null;
 }
 
 function head(target, close) {

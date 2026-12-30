@@ -23,14 +23,10 @@ test("a request with its answer is one line, drawn both ways, and no ring", () =
   assert.ok(of.at.get("a")[0] < of.at.get("b")[0]);
 });
 
-test("a line that says what it does is drawn, though others are quiet or drawn as one, and says so from the card its end is put away in", () => {
+test("a line that says what it does is drawn, though others are quiet, and says so from the card its end is put away in", () => {
   const effect = "irreversible";
   const past = flowOf(level(["a", "b", "c"], [["a", "b"], ["b", "c"], ["a", "c", { effect }]], ["a", "b", "c"]), HINGES);
   assert.deepEqual(wire(laidOut(past, new Set(), 1.5), "a", "c").slice(4), [false, undefined, false, effect]);
-  const many = ["a", "b", "c", "d", "e"];
-  const out = laidOut(flowOf(level(many, many.map((id) => [id, "store", id === "e" ? { effect } : {}]), many), HINGES), new Set(), 1.5);
-  assert.equal(out.bundles[0].count, 4);
-  assert.deepEqual([wire(out, "e", "store")[4], wire(out, "e", "store")[7]], [false, effect]);
   const lines = [["m", "a"], ["a", "b"], ["m", "x"], ["m", "y"], ["x", "w"], ["y", "w"], ["b", "out", { effect }]];
   const shut = laidOut(flowOf(level(["m", "a", "b", "x", "y", "w"], lines, ["m"]), HINGES), new Set(), 1.5);
   assert.equal(wire(shut, "a", "out")[7], effect);
@@ -55,18 +51,17 @@ test("a line out of a part put away is drawn from the part it is put away in", (
   assert.ok(wire(open, "b", "out") && wire(open, "a", "out"));
 });
 
-test("a card a quiet line comes to says how many depend on it", () => {
+test("a card says how many quiet lines come to it", () => {
   const flow = flowOf(level(["a", "b", "c"], [["a", "b"], ["b", "c"], ["a", "c"]], ["a", "b", "c"]), HINGES);
   const of = laidOut(flow, new Set(), 1.5);
   assert.equal(wire(of, "a", "c")[4], true);
-  assert.deepEqual([...of.counts], [["c", 2]]);
+  assert.deepEqual([...of.counts], [["c", 1]]);
 });
 
-test("many parts' lines with one node outside are one, each still told", () => {
+test("the line of each of many parts with one node outside is drawn", () => {
   const ids = ["a", "b", "c", "d"];
   const of = laidOut(flowOf(level(ids, ids.map((id) => [id, "store"]), ids), HINGES), new Set(), 1.5);
-  assert.deepEqual(of.bundles, [{ out: "store", inward: false, both: false, count: 4 }]);
-  assert.ok(ids.every((id) => wire(of, id, "store")[4] === "fan"));
+  assert.ok(ids.every((id) => wire(of, id, "store")[4] === false));
 });
 
 // A box of cards named by where they are, as `a.ts#one`, and its containers
@@ -119,16 +114,15 @@ test("a container opened is an edge around its cards, laid out as a box is; a li
   assert.ok(of.at.get("box@a.ts")[0] < edge.x && edge.x + edge.w < of.at.get("box@c.ts")[0]);
 });
 
-test("a line that others lead to is not lifted to an edge, and a card counts those that depend on it, no edge", () => {
+test("a line that others lead to is not lifted to an edge, and a card counts the quiet lines of cards, no edge's", () => {
   const flow = filed([["a.ts#1", "b.ts#1"], ["b.ts#1", "c.ts#1"], ["a.ts#1", "c.ts#1"], ["c.ts#2", "c.ts#1"]], [], ["a.ts#2", "b.ts#2"]);
   const shut = shutAll(flow);
   assert.deepEqual(seen(shut), ["box@a.ts>box@b.ts", "box@a.ts>box@c.ts?", "box@b.ts>box@c.ts"]);
-  assert.deepEqual([...shut.counts], [["box@c.ts", 2]]);
+  assert.deepEqual([...shut.counts], [["box@c.ts", 1]]);
   const open = laidOut(flow, new Set(["box@c.ts"]), 1.5);
   assert.deepEqual(seen(open), ["box@a.ts>box@b.ts", "box@a.ts>c.ts#1?", "box@b.ts>box@c.ts", "box@b.ts>c.ts#1?", "c.ts#2>c.ts#1"]);
-  assert.deepEqual([...open.counts], [["c.ts#1", 3]]);
-  // With who uses it opened too, the edges are lines' ends and none of its
-  // users, and a card whose one line is drawn from edge to edge says so.
+  assert.deepEqual([...open.counts], [["c.ts#1", 2]]);
+  // With who uses it opened too, the line that is drawn is the edges' own.
   const all = laidOut(filed([["b.ts#1", "a.ts#1"], ["b.ts#2", "c.ts#1"], ["c.ts#2", "a.ts#1"]], [], ["a.ts#2"]), new Set(["box@b.ts", "box@c.ts"]), 1.5);
   assert.deepEqual([...all.counts], [["box@a.ts", 2], ["c.ts#1", 1]]);
 });

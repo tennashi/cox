@@ -16,9 +16,6 @@ import { feedback, rings, strata, way } from "./strata.js";
 
 const kept = new WeakMap();
 const trees = new WeakMap();
-// The lines of so many parts with one node outside the box are drawn as
-// one, with the box.
-const BUNDLE = 4;
 
 /// The folders and files the cards of `level` are gathered in, as `tree` of
 /// folders.js gives them: `file` says where a card is, if in one file, and
@@ -196,12 +193,10 @@ function placed(flow, id, open, aspect) {
 /// and at 7 what it does at its end, which keeps it from being quiet. An end
 /// that is one of `holds`, the containers opened, is its edge: such a line
 /// stands for those of the cards in it, which are quiet and are there too.
-/// `counts` says of each part that a quiet line comes to how many here
-/// depend on it, `folds` what each part out of sight is drawn as, and
-/// `opens`, of each part and container seen that opens, whether it is
-/// `shut`, its `own`, what is out of sight then, and how many cards that is.
-/// `bundles` are the nodes outside, `out`, that many parts have a line to,
-/// or from where it leads `inward`, those drawn as one, and how many.
+/// `counts` says of each part how many quiet lines come to it, `folds` what
+/// each part out of sight is drawn as, and `opens`, of each part and
+/// container seen that opens, whether it is `shut`, its `own`, what is out
+/// of sight then, and how many cards that is.
 export function laidOut(flow, open, aspect) {
   const key = `${aspect}|${[...open].sort().join("\n")}`;
   if (!flow.laid.has(key)) {
@@ -241,7 +236,7 @@ export function laidOut(flow, open, aspect) {
       return [from, to, answered.has(key) ? 1 : 0, undefined, quiet && !effect && (fanned.has(key) ? "fan" : true), undefined, back, effect];
     });
     const counts = new Map();
-    for (const [, to, , , quiet] of wires) if (quiet === true) counts.set(to, wires.filter((wire) => wire[1] === to && !holds.has(wire[0])).length);
+    for (const [from, to, , , quiet] of wires) if (quiet === true && !holds.has(from)) counts.set(to, (counts.get(to) ?? 0) + 1);
     // The lines that leave the box, one for each two cards they join.
     const out = new Map();
     for (const [a, b, both] of flow.wires) {
@@ -255,22 +250,6 @@ export function laidOut(flow, open, aspect) {
       else if (back) out.set(way(to, from), effect ? [from, to, 1, undefined, false, undefined, false, effect] : back.with(2, 1));
       else out.set(way(from, to), [from, to, both, undefined, false, undefined, false, effect]);
     }
-    const groups = new Map();
-    for (const wire of out.values()) {
-      const inward = here.has(wire[1]) || held.by.has(wire[1]);
-      if (wire[7]) continue;
-      if (!inward && !here.has(wire[0]) && !held.by.has(wire[0])) continue;
-      const end = wire[inward ? 0 : 1];
-      const group = `${inward}\n${end}`;
-      groups.set(group, [...(groups.get(group) ?? []), wire]);
-    }
-    const bundles = [];
-    for (const [group, of] of groups) {
-      if (of.length < BUNDLE) continue;
-      const inward = group.startsWith("true");
-      bundles.push({ out: of[0][inward ? 0 : 1], inward, both: of.some((wire) => wire[2]), count: of.length });
-      for (const wire of of) wire[4] = "fan";
-    }
     const away = new Map();
     for (const [id, by] of folds) away.set(by, [...(away.get(by) ?? []), id]);
     // In one order whatever is opened, which tells two ways as good of a line.
@@ -278,7 +257,7 @@ export function laidOut(flow, open, aspect) {
     // In a container are those in it, too.
     const all = (id) => (held.by.has(id) ? [...held.path].filter(([one, path]) => one !== id && path.includes(id)).map(([one]) => one) : own.get(id));
     const opened = new Map(seen.filter((id) => own.has(id)).map((id) => [id, { shut: !open.has(id), own: all(id), count: own.get(id).length }]));
-    flow.laid.set(key, { ...ground, wires: [...wires, ...out.values()], fans, bundles, folds, away, counts, shown, opens: opened });
+    flow.laid.set(key, { ...ground, wires: [...wires, ...out.values()], fans, folds, away, counts, shown, opens: opened });
   }
   return flow.laid.get(key);
 }
