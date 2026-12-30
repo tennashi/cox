@@ -11,14 +11,12 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::Workspace;
+use super::workspace::folder;
 use crate::project::worktrees::WORKTREES;
 use crate::settings::DIRECTORIES;
 
 /// The file of a project's folder that says the choice.
 const FILE: &str = "ael.json";
-/// The folder of a project's folder that holds the specifications kept
-/// there, a folder for each repository.
-const FOLDER: &str = "ael";
 
 /// Where a project keeps the AEL of its repositories.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,11 +108,6 @@ fn folders(within: &Path) -> impl Iterator<Item = PathBuf> + use<> {
     entries
         .map(|entry| entry.path())
         .filter(|path| path.is_dir())
-}
-
-/// Where the project in `root` keeps the specification of `repository`.
-pub(super) fn folder(root: &Path, repository: &str) -> PathBuf {
-    root.join(FOLDER).join(repository)
 }
 
 /// Has the specification the project in `root` keeps of the directory

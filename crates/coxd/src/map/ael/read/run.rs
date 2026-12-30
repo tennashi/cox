@@ -21,11 +21,11 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 
-use super::{AEL, Bundle, COX, GENERATED, MODULE};
+use super::Bundle;
 use crate::map::ael::contract::{self, Declared};
 use crate::map::ael::stand::{Root, Temporary};
 use crate::map::ael::tools::Tools;
-use crate::map::ael::workspace::Workspace;
+use crate::map::ael::workspace::{AEL, COX, GENERATED, MODULE, Workspace};
 
 /// What `kcl` writes beside [`MODULE`].
 const LOCK: &str = "kcl.mod.lock";
@@ -184,6 +184,19 @@ impl Workspace {
         let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
         kept.insert(self.clone(), read.clone());
         read
+    }
+
+    /// The contracts it declares, each by its name and its folder from
+    /// [`Self::spec`]; none of one that is not AEL's, or does not read.
+    pub fn homes(&self) -> Vec<(String, String)> {
+        if !self.is_backed() {
+            return Vec::new();
+        }
+        let read = self.read();
+        let written = read.contracts().iter().filter_map(|one| one.as_ref().ok());
+        written
+            .map(|written| (written.id.clone(), written.folder.clone()))
+            .collect()
     }
 }
 
