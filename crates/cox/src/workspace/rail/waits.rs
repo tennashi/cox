@@ -20,8 +20,7 @@ use crate::ui::text::ellipsis::ellipsis;
 use crate::ui::tip;
 use crate::vim::hints::Hinted as _;
 use cox_core::theme::{ASKING, BUTTON, BUTTON_HOVER, DIM, FAINT, FOREGROUND, GAP};
-use coxd::chats::chat::conversation::State;
-use coxd::chats::needs::{Needs, Stands, ci_failed};
+use coxd::chats::needs::{Needs, ci_failed};
 
 actions!(
     waits,
@@ -37,30 +36,7 @@ pub(in crate::workspace) const WAITS: &str = "Waits";
 /// How wide the list is.
 const WIDTH: f32 = 420.;
 
-/// Those of `chats` that need the human, each with what, the more
-/// pressing first, and each kind in the order given.
-fn in_order<T>(chats: impl IntoIterator<Item = (T, Option<Needs>)>) -> Vec<(T, Needs)> {
-    let mut needing: Vec<(T, Needs)> = chats
-        .into_iter()
-        .filter_map(|(chat, needs)| Some((chat, needs?)))
-        .collect();
-    needing.sort_by_key(|&(_, needs)| needs);
-    needing
-}
-
 impl Chat {
-    /// What it needs of the human, `archived` or not, if anything.
-    fn needs(&self, archived: bool) -> Option<Needs> {
-        Needs::of(&Stands {
-            asking: self.state == State::Asking,
-            working: self.at_work(),
-            cut_off: self.cut_off.is_some(),
-            pulls: &self.pulls,
-            resolved: self.is_resolved(),
-            archived,
-        })
-    }
-
     /// Why its last turn was cut off, as the Activity says it, if it was.
     fn cut_off_says(&self) -> Option<String> {
         let end = self.cut_off.as_ref()?;
@@ -390,57 +366,5 @@ impl Waits {
             )
             .child(open)
             .into_any_element()
-    }
-}
-
-impl Roster {
-    /// The chats that need the human, as every number counts them, each
-    /// with what, in the order of the list, those archived too (see
-    /// [`Needs::of`]).
-    pub(in crate::workspace) fn rings(&self) -> impl Iterator<Item = (&Chat, Needs)> {
-        let listed = self.chats.iter().map(|chat| (chat, false));
-        let archived = self.archived.iter().map(|chat| (chat, true));
-        listed
-            .chain(archived)
-            .filter_map(|(chat, archived)| Some((chat, chat.needs(archived)?)))
-    }
-
-    /// The chats that need the human, but the one shown, each with what,
-    /// those that ask first, each kind in the order of the list (see
-    /// [`Self::rings`]).
-    #[must_use]
-    pub(in crate::workspace) fn waits(&self) -> Vec<(&Chat, Needs)> {
-        let shown = self.shown().map(Chat::key);
-        in_order(
-            self.rings()
-                .map(|(chat, needs)| (chat, (Some(chat.key) != shown).then_some(needs))),
-        )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_chats_that_ask_come_first_each_kind_in_the_list_s_order() {
-        let chats = [
-            ("a", Some(Needs::CiFailed)),
-            ("b", None),
-            ("c", Some(Needs::Asks)),
-            ("d", Some(Needs::CutOff)),
-            ("e", Some(Needs::Asks)),
-            ("f", Some(Needs::CiFailed)),
-        ];
-        assert_eq!(
-            in_order(chats),
-            [
-                ("c", Needs::Asks),
-                ("e", Needs::Asks),
-                ("d", Needs::CutOff),
-                ("a", Needs::CiFailed),
-                ("f", Needs::CiFailed),
-            ]
-        );
     }
 }
