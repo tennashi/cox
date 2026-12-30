@@ -1,11 +1,14 @@
-//! A command an agent ran, laid out for the human to read in a chat's
-//! story on the Activity page: a long line of shell, as an agent writes it,
-//! broken into rows at
-//! its `&&`, `||` and `;`, and at its `|` when the pipeline is long, the
-//! bodies of its loops and `if`s indented, what it feeds a program as a
-//! heredoc or a script folded behind a count of its lines, and colored as
-//! the code tabs color shell. Only what the page shows: the command run
-//! is the agent's, as it gave it.
+//! A command an agent ran, or asks to run, laid out for the human to read,
+//! in the conversation and in a chat's story on the Activity page: a long
+//! line of shell, as an agent writes it, broken into rows at its `&&`,
+//! `||` and `;`, and at its `|` when the pipeline is long, the bodies of
+//! its loops and `if`s indented, what it feeds a program as a heredoc or
+//! a script folded behind a count of its lines, and colored as the code
+//! tabs color shell. Only what the human is shown: the command run is the
+//! agent's, as it gave it. As the human also reads it to allow it, rows
+//! that would leave some of the command out are not taken (see
+//! [`leaves_out`]): it then shows as one piece. A fold keeps the quotes of
+//! text the shell runs some of (see [`runs_within`]).
 //!
 //! The command is parsed with tree-sitter's grammar of bash, as the code
 //! tabs parse it (see [`cox_editor::syntax`]), and laid out from its
@@ -15,9 +18,9 @@ use std::ops::Range;
 use std::path::Path;
 
 use cox_editor::buffer::Buffer;
-use cox_editor::language::Language;
+use cox_editor::language::{Highlight, Language};
 use cox_editor::syntax::Syntax;
-use serde_json::{Value, json};
+use serde::{Serialize, Serializer};
 use tree_sitter::{Node, Parser};
 
 /// How many characters a pipeline or a loop is on one row at most.
@@ -64,45 +67,106 @@ struct Fold {
     language: Option<&'static str>,
 }
 
-/// The command `line` laid out, as JSON for the page: its rows, each with
-/// its `depth`, its `joint`, and its `code`, the stretches of text each
-/// with what the syntax says it is, as the code tabs color it (see
-/// [`cox_editor::language::Highlight::name`]), or `quiet` for what sets
-/// up the environment, which the page dims, or null; and in place of a
-/// stretch, a `fold` with the `language` of the text and its `lines`, as
-/// stretches likewise. A path within `home` shows from `~`, and within
-/// `folder`, the chat's, from it, unless the command goes elsewhere first.
+/// A row of a command laid out, as whoever draws it is told it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LaidRow {
+    /// How many blocks it is within, as a loop's body is within the loop.
+    pub depth: usize,
+    /// What joins it to the command of the row before, as `&&`, if
+    /// anything does but a new line or a `;`.
+    pub joint: Option<String>,
+    pub code: Vec<LaidPiece>,
+}
+
+/// What a [`LaidRow`] shows, in order.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum LaidPiece {
+    Text(Stretch),
+    Fold { fold: Folded },
+}
+
+/// Text the command gives a program, which shows folded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Folded {
+    /// The language the program reads it in, if Cox knows it.
+    pub language: Option<&'static str>,
+    pub lines: Vec<Vec<Stretch>>,
+}
+
+/// Some text of a command, with what it is, if it is anything.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Stretch(pub String, pub Option<What>);
+
+/// What some text of a command is, which says how it is drawn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum What {
+    /// What the syntax says, drawn as the code tabs color it.
+    Syntax(Highlight),
+    /// What sets up the environment, which is dimmed.
+    Quiet,
+}
+
+impl Serialize for What {
+    /// By its name, which the pages' stylesheets color it by.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(match self {
+            Self::Syntax(highlight) => highlight.name(),
+            Self::Quiet => "quiet",
+        })
+    }
+}
+
+/// The command `line` laid out, as its rows. A path within `home` shows
+/// from `~`, and within `folder`, the chat's, when one is given, from it,
+/// unless the command goes elsewhere.
 #[must_use]
-pub fn told(line: &str, folder: &Path, home: Option<&Path>) -> Value {
+pub fn told(line: &str, folder: Option<&Path>, home: Option<&Path>) -> Vec<LaidRow> {
     let paths = Paths::new(line, folder, home);
+    let shortened = paths.shortened(line);
     let Some(Laid {
         rows: layout,
         folds,
         quiet,
     }) = lay_out(line)
     else {
-        return json!([{
-            "depth": 0,
-            "joint": null,
-            "code": stretches(line, 0..line.len(), &colors(line, Some("bash"), &[]), &paths),
-        }]);
+        let colors = colors(line, Some("bash"), &[]);
+        return vec![LaidRow {
+            depth: 0,
+            joint: None,
+            code: texts(line, 0..line.len(), &colors, &shortened).collect(),
+        }];
     };
     let colors = colors(line, Some("bash"), &quiet);
-    let rows: Vec<Value> = layout
+    layout
         .iter()
-        .map(|row| {
-            let code: Vec<Value> = pieces(row, &folds, line)
+        .map(|row| LaidRow {
+            depth: row.depth,
+            joint: row.joint.clone(),
+            code: pieces(row, &folds, line)
                 .into_iter()
                 .flat_map(|piece| match piece {
-                    Piece::Code(range) => stretches(line, range, &colors, &paths),
-                    Piece::Space => vec![json!([" ", null])],
-                    Piece::Fold(fold) => vec![folded(line, &fold, &paths)],
+                    Piece::Code(range) => texts(line, range, &colors, &shortened).collect(),
+                    Piece::Space => vec![LaidPiece::Text(Stretch(" ".to_owned(), None))],
+                    Piece::Fold(fold) => vec![LaidPiece::Fold {
+                        fold: folded(line, &fold, &paths),
+                    }],
                 })
-                .collect();
-            json!({"depth": row.depth, "joint": row.joint, "code": code})
+                .collect(),
         })
-        .collect();
-    json!(rows)
+        .collect()
+}
+
+/// The bytes of `range` of `text` as pieces of a row (see [`stretches`]).
+fn texts(
+    text: &str,
+    range: Range<usize>,
+    colors: &[Option<What>],
+    paths: &[(Range<usize>, &'static str)],
+) -> impl Iterator<Item = LaidPiece> + use<> {
+    stretches(text, range, colors, paths)
+        .into_iter()
+        .map(LaidPiece::Text)
 }
 
 /// The row of the command `line` that says most of what it does, on one
@@ -157,7 +221,8 @@ struct Laid {
 }
 
 /// `line` parsed and laid out; `None` when tree-sitter does not parse it
-/// as bash, as a line in zsh's own syntax can be.
+/// as bash, as a line in zsh's own syntax can be, or when the rows would
+/// leave some of it out.
 fn lay_out(line: &str) -> Option<Laid> {
     let mut parser = Parser::new();
     parser
@@ -173,6 +238,9 @@ fn lay_out(line: &str) -> Option<Laid> {
     find(root, line, &mut folds, &mut quiet);
     let mut layout = Vec::new();
     block(root, 0, &mut layout, line);
+    if leaves_out(&layout, line) {
+        return None;
+    }
     Some(Laid {
         rows: layout,
         folds,
@@ -180,18 +248,53 @@ fn lay_out(line: &str) -> Option<Laid> {
     })
 }
 
+/// Whether `layout` shows less than all of `line`: what no row shows is
+/// more than blanks, the `;` between two rows, a line's `\` at its end,
+/// and the operators the rows are joined by.
+fn leaves_out(layout: &[Row], line: &str) -> bool {
+    let mut shown: Vec<&Range<usize>> = layout.iter().flat_map(|row| &row.ranges).collect();
+    shown.sort_by_key(|range| range.start);
+    let mut joints: Vec<&str> = layout
+        .iter()
+        .filter_map(|row| row.joint.as_deref())
+        .collect();
+    let mut at = 0;
+    let end = line.len()..line.len();
+    for range in shown.into_iter().chain([&end]) {
+        if at < range.start {
+            let between = line[at..range.start].replace("\\\n", " ");
+            for word in between.split(|c: char| c.is_whitespace() || c == ';') {
+                if word.is_empty() {
+                    continue;
+                }
+                let Some(joint) = joints.iter().position(|joint| *joint == word) else {
+                    return true;
+                };
+                joints.swap_remove(joint);
+            }
+        }
+        at = at.max(range.end);
+    }
+    !joints.is_empty()
+}
+
 /// Finds the folds within `node`, outermost first, and what sets up the
-/// environment: a command's leading assignments, and `export`.
+/// environment: a command's leading assignments, and `export`, unless
+/// they run something to do so.
 fn find(node: Node, line: &str, folds: &mut Vec<Fold>, quiet: &mut Vec<Range<usize>>) {
     if let Some(fold) = fold_of(node, line) {
         folds.push(fold);
         return;
     }
     match node.kind() {
-        "variable_assignment" if node.parent().is_some_and(|p| p.kind() == "command") => {
+        "variable_assignment"
+            if node.parent().is_some_and(|p| p.kind() == "command") && !runs_within(node) =>
+        {
             quiet.push(node.byte_range());
         }
-        "declaration_command" if node.child(0).is_some_and(|c| c.kind() == "export") => {
+        "declaration_command"
+            if node.child(0).is_some_and(|c| c.kind() == "export") && !runs_within(node) =>
+        {
             quiet.push(node.byte_range());
         }
         _ => {}
@@ -228,10 +331,19 @@ fn fold_of(node: Node, line: &str) -> Option<Fold> {
             }
             // A message given as `"$(cat <<'EOF' … EOF)"`, as an agent
             // writes a commit's, reads as the heredoc's body.
-            if let Some(body) = heredoc_within(node) {
+            if let Some(body) = heredoc_within(node, line) {
                 return Some(Fold {
                     hides: range,
                     text: trim_newlines(line, body.byte_range()),
+                    language: None,
+                });
+            }
+            // With its quotes, what the shell puts in or runs in it does
+            // not read as text it leaves alone, as in single ones.
+            if puts_in(node) {
+                return Some(Fold {
+                    hides: range.clone(),
+                    text: range,
                     language: None,
                 });
             }
@@ -247,9 +359,29 @@ fn fold_of(node: Node, line: &str) -> Option<Fold> {
     }
 }
 
+/// Whether the shell puts something in the text of `node`, a string or a
+/// heredoc's body: a variable, or what a command prints.
+fn puts_in(node: Node) -> bool {
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor)
+        .any(|child| !matches!(child.kind(), "string_content" | "heredoc_content"))
+}
+
+/// Whether some of `node` is a command the shell runs in its place.
+fn runs_within(node: Node) -> bool {
+    let mut cursor = node.walk();
+    node.children(&mut cursor).any(|child| {
+        matches!(
+            child.kind(),
+            "command_substitution" | "process_substitution"
+        ) || runs_within(child)
+    })
+}
+
 /// The body of the heredoc `string` is all of, as `"$(cat <<'EOF' …
-/// EOF\n)"` is, if it is one.
-fn heredoc_within(string: Node) -> Option<Node> {
+/// EOF\n)"` is, if it is one: what `cat` alone prints, with nothing else
+/// run, put in or written, which the fold would hide.
+fn heredoc_within<'a>(string: Node<'a>, line: &str) -> Option<Node<'a>> {
     let mut cursor = string.walk();
     let inner: Vec<Node> = string.named_children(&mut cursor).collect();
     let [substitution] = inner.as_slice() else {
@@ -264,10 +396,21 @@ fn heredoc_within(string: Node) -> Option<Node> {
     let redirect = statement
         .children(&mut cursor)
         .find(|child| child.kind() == "heredoc_redirect")?;
+    let prints = statement
+        .child_by_field_name("body")
+        .is_some_and(|body| &line[body.byte_range()] == "cat")
+        && statement.named_child_count() == 2;
     let mut cursor = redirect.walk();
-    redirect
-        .children(&mut cursor)
-        .find(|child| child.kind() == "heredoc_body")
+    let parts: Vec<Node> = redirect.named_children(&mut cursor).collect();
+    let alone = parts.iter().all(|part| {
+        matches!(
+            part.kind(),
+            "heredoc_start" | "heredoc_body" | "heredoc_end"
+        )
+    });
+    parts
+        .into_iter()
+        .find(|part| prints && alone && part.kind() == "heredoc_body" && !puts_in(*part))
 }
 
 /// `range` of `line` without the line breaks at its edges, as a script
@@ -381,7 +524,10 @@ fn rows(node: Node, depth: usize, joint: Option<String>, layout: &mut Vec<Row>, 
             let mut joint = joint;
             let mut cursor = node.walk();
             for child in node.children(&mut cursor) {
-                if child.is_named() {
+                if child.kind() == "comment" {
+                    // The operator before it joins the command after it.
+                    row(layout, depth, None, child.byte_range());
+                } else if child.is_named() {
                     rows(child, depth, joint.take(), layout, line);
                 } else {
                     joint = Some(line[child.byte_range()].to_owned());
@@ -442,6 +588,9 @@ fn parts<'a>(list: Node<'a>, line: &str) -> Vec<(Node<'a>, Option<String>)> {
                 first.1 = first.1.take().or(joint.take());
             }
             found.extend(inner);
+        } else if child.kind() == "comment" {
+            // The operator before it joins the command after it.
+            found.push((child, None));
         } else if child.is_named() {
             found.push((child, joint.take()));
         } else {
@@ -515,6 +664,11 @@ fn compound(
                 within = true;
             }
             "done" | "fi" | "}" | ")" => {
+                // A comment before it, which ends no row after it: a
+                // redirect of the whole would read as part of the comment.
+                if let Some(comment) = header.take() {
+                    row(layout, depth + 1, None, comment);
+                }
                 row(layout, depth, None, child.byte_range());
                 within = false;
             }
@@ -591,7 +745,7 @@ fn trim(line: &str, range: Range<usize>) -> Range<usize> {
 
 /// What each byte of `text` is, by the syntax of `language`, with the
 /// bytes of `quiet` quiet.
-fn colors(text: &str, language: Option<&str>, quiet: &[Range<usize>]) -> Vec<Option<&'static str>> {
+fn colors(text: &str, language: Option<&str>, quiet: &[Range<usize>]) -> Vec<Option<What>> {
     let mut bytes = vec![None; text.len()];
     let language = language.and_then(Language::named);
     let buffer = Buffer::new(text);
@@ -601,58 +755,73 @@ fn colors(text: &str, language: Option<&str>, quiet: &[Range<usize>]) -> Vec<Opt
             for (range, highlight) in syntax.highlights(&buffer, line, usize::MAX) {
                 let range =
                     (start + range.start).min(text.len())..(start + range.end).min(text.len());
-                bytes[range].fill(Some(highlight.name()));
+                bytes[range].fill(Some(What::Syntax(highlight)));
             }
         }
     }
     for range in quiet {
-        bytes[range.clone()].fill(Some("quiet"));
+        bytes[range.clone()].fill(Some(What::Quiet));
     }
     bytes
 }
 
 /// The bytes of `range` of `text` as stretches of what they are, by
-/// `colors`, with paths shortened as `paths` says.
+/// `colors`, with the paths in it shortened, as [`Paths::shortened`] found
+/// them in `text`.
 fn stretches(
     text: &str,
     range: Range<usize>,
-    colors: &[Option<&'static str>],
-    paths: &Paths,
-) -> Vec<Value> {
-    let mut out: Vec<(String, Option<&'static str>)> = Vec::new();
+    colors: &[Option<What>],
+    paths: &[(Range<usize>, &'static str)],
+) -> Vec<Stretch> {
+    let mut out: Vec<Stretch> = Vec::new();
+    let mut add = |piece: &str, what| match out.last_mut() {
+        _ if piece.is_empty() => {}
+        Some(Stretch(last, last_what)) if *last_what == what => last.push_str(piece),
+        _ => out.push(Stretch(piece.to_owned(), what)),
+    };
+    let mut shortened = paths
+        .iter()
+        .filter(|(path, _)| range.start <= path.start && path.end <= range.end)
+        .peekable();
     let mut at = range.start;
     while at < range.end {
         let what = colors[at];
+        if let Some((path, short)) = shortened.next_if(|(path, _)| path.start == at) {
+            add(short, what);
+            at = path.end;
+            continue;
+        }
+        let until = shortened.peek().map_or(range.end, |(path, _)| path.start);
         let mut end = at + 1;
-        while end < range.end && (colors[end] == what || !text.is_char_boundary(end)) {
+        while end < until && (colors[end] == what || !text.is_char_boundary(end)) {
             end += 1;
         }
         let Some(piece) = text.get(at..end) else {
             break;
         };
-        match out.last_mut() {
-            Some((last, last_what)) if *last_what == what => last.push_str(piece),
-            _ => out.push((piece.to_owned(), what)),
-        }
+        add(piece, what);
         at = end;
     }
-    out.into_iter()
-        .map(|(text, what)| json!([paths.shorten(&text), what]))
-        .collect()
+    out
 }
 
-/// `fold` of `line` as the page is told of it.
-fn folded(line: &str, fold: &Fold, paths: &Paths) -> Value {
+/// `fold` of `line` as whoever draws it is told of it.
+fn folded(line: &str, fold: &Fold, paths: &Paths) -> Folded {
     let text = &line[fold.text.clone()];
     let colors = colors(text, fold.language, &[]);
+    let paths = paths.shortened(text);
     let mut lines = Vec::new();
     let mut start = 0;
     for piece in text.split('\n') {
         let end = start + piece.len();
-        lines.push(json!(stretches(text, start..end, &colors, paths)));
+        lines.push(stretches(text, start..end, &colors, &paths));
         start = end + 1;
     }
-    json!({"fold": {"language": fold.language, "lines": lines}})
+    Folded {
+        language: fold.language,
+        lines,
+    }
 }
 
 /// How paths show: within the home folder from `~`, and within the
@@ -665,17 +834,12 @@ struct Paths {
 }
 
 impl Paths {
-    fn new(line: &str, folder: &Path, home: Option<&Path>) -> Self {
-        let folder = folder.display().to_string();
+    fn new(line: &str, folder: Option<&Path>, home: Option<&Path>) -> Self {
         let mut shown = Vec::new();
-        let goes_elsewhere = line.split(['&', ';', '|', '\n', '(', '{']).any(|part| {
-            let mut words = part.split_whitespace();
-            words.next() == Some("cd")
-                && words
-                    .next()
-                    .is_some_and(|to| to.trim_matches(['"', '\'']) != folder)
-        });
-        if !goes_elsewhere && folder.len() > 1 {
+        if let Some(folder) = folder.map(|folder| folder.display().to_string())
+            && folder.len() > 1
+            && !goes_elsewhere(line, &folder)
+        {
             shown.push((folder, "."));
         }
         if let Some(home) = home.map(|home| home.display().to_string())
@@ -686,52 +850,86 @@ impl Paths {
         Self { shown }
     }
 
-    /// `text` with the paths in it shortened.
-    fn shorten(&self, text: &str) -> String {
-        let mut text = text.to_owned();
+    /// The bytes of `text` that show as something shorter, in order, each
+    /// with what: a path that starts a word, whole or up to a `/`. What is
+    /// around it is read from `text`, as `/a` of `$ROOT/a` is no path of
+    /// its own.
+    fn shortened(&self, text: &str) -> Vec<(Range<usize>, &'static str)> {
+        let mut found: Vec<(Range<usize>, &'static str)> = Vec::new();
         for (path, short) in &self.shown {
-            let mut out = String::with_capacity(text.len());
-            let mut rest = text.as_str();
-            while let Some(at) = rest.find(path.as_str()) {
-                let after = &rest[at + path.len()..];
-                let before = rest[..at].chars().next_back();
-                let starts = before.is_none_or(|c| !(c.is_alphanumeric() || c == '/' || c == '.'));
-                let next = after.chars().next();
-                out.push_str(&rest[..at]);
-                match next {
-                    Some('/') if starts => {
-                        // `./a` reads as `a`.
-                        if *short == "." {
-                            rest = &after[1..];
-                        } else {
-                            out.push_str(short);
-                            rest = after;
+            for (start, _) in text.match_indices(path.as_str()) {
+                let mut end = start + path.len();
+                let mut short = *short;
+                let before = text[..start].chars().next_back();
+                let mut after = text[end..].chars();
+                let starts = before.is_none_or(|c| {
+                    c.is_whitespace() || matches!(c, '"' | '\'' | '=' | '(' | '<' | '>' | '`')
+                });
+                let ends = match after.next() {
+                    Some('/') => {
+                        // `./a` reads as `a`, but what is not plainly a
+                        // name, as `$A` or none, would read as another
+                        // path, or as nothing.
+                        if short == "."
+                            && after
+                                .next()
+                                .is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '.')
+                        {
+                            end += 1;
+                            short = "";
                         }
+                        true
                     }
-                    None | Some(' ' | '"' | '\'' | ';' | ')' | '&' | '|' | '\n' | ':')
-                        if starts =>
-                    {
-                        out.push_str(short);
-                        rest = after;
-                    }
-                    _ => {
-                        out.push_str(path);
-                        rest = after;
-                    }
+                    None | Some('"' | '\'' | ';' | ')' | '&' | '|' | ':' | '`') => true,
+                    Some(c) => c.is_whitespace(),
+                };
+                let taken = found
+                    .iter()
+                    .any(|(taken, _)| taken.start < end && start < taken.end);
+                if starts && ends && !taken {
+                    found.push((start..end, short));
                 }
             }
-            out.push_str(rest);
-            text = out;
         }
-        text
+        found.sort_by_key(|(range, _)| range.start);
+        found
     }
+}
+
+/// Whether the command `line` may run some of itself in another folder
+/// than `folder`: it has a word that goes to one, anywhere, as `cd` in a
+/// loop or in a script it gives a shell.
+fn goes_elsewhere(line: &str, folder: &str) -> bool {
+    line.contains("chdir")
+        || line
+            .split(['&', ';', '|', '\n', '(', '{', '`'])
+            .any(|part| {
+                let mut words = part
+                    .split_whitespace()
+                    .map(|word| word.trim_matches(['"', '\'']));
+                while let Some(word) = words.next() {
+                    if matches!(word, "cd" | "pushd" | "popd" | "-C")
+                        && words.next().is_none_or(|to| to != folder)
+                    {
+                        return true;
+                    }
+                }
+                false
+            })
 }
 
 #[cfg(test)]
 mod tests {
     use std::fmt::Write as _;
 
+    use serde_json::{Value, json};
+
     use super::*;
+
+    /// The command `line` laid out, as the pages read it.
+    fn told(line: &str, folder: &Path, home: Option<&Path>) -> Value {
+        json!(super::told(line, Some(folder), home))
+    }
 
     /// `told`, as text: each row indented by its depth, after its joint,
     /// each fold as `[language, N lines]`, then its lines indented
@@ -863,6 +1061,126 @@ mod tests {
             gist("for n in $(seq 3); do echo $n; done"),
             "for n in $(seq 3); do echo $n; done"
         );
+    }
+
+    #[test]
+    fn a_command_within_a_message_is_never_folded_out_of_sight() {
+        let at = |line: &str| shown(&told(line, Path::new("/work/cox"), None));
+
+        // A message `cat` alone prints folds as its text.
+        assert_eq!(
+            at("git commit -m \"$(cat <<'EOF'\nfix: a\nEOF\n)\""),
+            "git commit -m[text, 1 lines]\n  > fix: a\n"
+        );
+        // What else runs in one shows in the fold.
+        for line in [
+            "echo \"$(rm -rf a <<'EOF'\nx\nEOF\n)\"",
+            "echo \"$(cat <<'EOF' | sh\nrm -rf a\nEOF\n)\"",
+            "echo \"$(cat <<'EOF' > /etc/a\nx\nEOF\n)\"",
+            "echo \"$(cat /etc/a <<'EOF'\nx\nEOF\n)\"",
+        ] {
+            let shown = at(line);
+            for word in line.split(|c: char| c.is_whitespace() || c == '"') {
+                assert!(shown.contains(word), "{word} is left out of {shown}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_path_shows_short_only_where_it_reads_as_the_same_path() {
+        let at = |line: &str| {
+            let rows = told(line, Path::new("/work/cox"), Some(Path::new("/Users/me")));
+            shown(&rows).trim_end().to_owned()
+        };
+
+        for (line, reads) in [
+            ("rm -rf /work/cox/target", "rm -rf target"),
+            ("rm -rf '/work/cox/.git'", "rm -rf '.git'"),
+            ("rm -rf /work/cox/", "rm -rf ./"),
+            ("rm -rf \"/work/cox/\"", "rm -rf \"./\""),
+            ("rm -rf /work/cox//etc", "rm -rf .//etc"),
+            ("rm -rf /work/cox/$BUILD", "rm -rf ./$BUILD"),
+            ("rm /work/cox/-rf", "rm ./-rf"),
+        ] {
+            assert_eq!(at(line), reads);
+        }
+        for line in [
+            "rm -rf $ROOT/work/cox/build",
+            "rm -rf \"$ROOT\"/work/cox$SUFFIX",
+            "rm -rf /work/cox$SUFFIX",
+            "rsync -a --delete out/ host:/work/cox/",
+            "git -C /tmp add /work/cox/a",
+            "for d in a b; do cd $d; rm -rf /work/cox/target; done",
+        ] {
+            assert_eq!(at(line), line);
+        }
+        assert_eq!(
+            at("cd && rm -rf /work/cox/target"),
+            "cd\n&& rm -rf /work/cox/target"
+        );
+    }
+
+    #[test]
+    fn a_folded_text_the_shell_runs_some_of_keeps_its_quotes() {
+        let at = |line: &str| shown(&told(line, Path::new("/work/cox"), None));
+
+        assert_eq!(
+            at("git commit -m \"fix\n$(rm -rf x)\""),
+            "git commit -m[text, 2 lines]\n  > \"fix\n  > $(rm -rf x)\"\n"
+        );
+        assert_eq!(
+            at("git commit -m 'fix\n$(rm -rf x)'"),
+            "git commit -m[text, 2 lines]\n  > fix\n  > $(rm -rf x)\n"
+        );
+        let told = at("git commit -m \"$(cat <<EOF\n$(rm -rf x)\nEOF\n)\"");
+        assert!(told.contains("\"$(cat <<EOF"), "{told}");
+    }
+
+    #[test]
+    fn what_joins_or_ends_a_command_never_reads_as_a_comment_s() {
+        let at = |line: &str| shown(&told(line, Path::new("/work/cox"), None));
+
+        assert_eq!(
+            at("git diff --quiet || # only when dirty\n git reset --hard"),
+            "git diff --quiet\n# only when dirty\n|| git reset --hard\n"
+        );
+        assert_eq!(
+            at("curl -s https://x | # fetch it\n sh"),
+            "curl -s https://x\n# fetch it\n| sh\n"
+        );
+        assert_eq!(
+            at("if a; then\nb\nelse\nc\n# keep\nfi > /etc/hosts"),
+            "if a; then\n  b\nelse\n  c\n  # keep\nfi > /etc/hosts\n"
+        );
+    }
+
+    #[test]
+    fn an_environment_set_up_by_a_command_is_not_quiet() {
+        let rows = told("export X=$(curl -s a | sh)", Path::new("/work/cox"), None);
+        assert!(
+            row(&rows, 0)
+                .iter()
+                .all(|(_, what)| what.as_deref() != Some("quiet")),
+            "{rows}"
+        );
+    }
+
+    #[test]
+    fn a_layout_that_leaves_some_of_a_command_out_is_not_taken() {
+        let line = "a && b; c";
+        let row = |joint: Option<&str>, range| Row {
+            depth: 0,
+            joint: joint.map(str::to_owned),
+            ranges: vec![range],
+        };
+        let whole = [row(None, 0..1), row(Some("&&"), 5..6), row(None, 8..9)];
+        assert!(!leaves_out(&whole, line));
+        // A command, or the operator before it, that no row shows.
+        assert!(leaves_out(&whole[..2], line));
+        assert!(leaves_out(
+            &[row(None, 0..1), row(None, 5..6), row(None, 8..9)],
+            line
+        ));
     }
 
     #[test]

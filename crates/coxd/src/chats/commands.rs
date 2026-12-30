@@ -1,8 +1,9 @@
 //! What the agents of the chats run: what each chat's agent does now,
 //! as the Activity page tells it on the chat's line (see [`Now`]), and a
-//! command an agent ran as a page shows it, short (see [`called`]), or
-//! laid out to read (see [`laid_out`]), with the last lines of what it
-//! printed (see [`printed`]).
+//! command an agent ran as the human is shown it, short (see
+//! [`called`]), or laid out to read (see [`laid_out`]), with the last
+//! lines of what it printed (see [`printed`]), and why the agent runs it,
+//! or asks to (see [`Command`]).
 //!
 //! What a chat's agent does now is read from its conversation, by
 //! whoever holds it, the window or coxd (see [`Chat::of`]): what the agent
@@ -12,9 +13,10 @@
 use std::path::{Path, PathBuf};
 
 use cox_core::entry::{Content, Entry};
-use serde_json::Value;
 
 mod layout;
+
+pub use layout::{Folded, LaidPiece, LaidRow, Stretch, What};
 
 /// What a command an agent ran goes by where it shows short, as a chip of
 /// the chat or a row of the Activity page: what the agent said it is for,
@@ -35,9 +37,129 @@ pub fn gist(line: &str) -> String {
 /// The command `line`, run in `folder`, laid out to read (see
 /// [`layout::told`]).
 #[must_use]
-pub fn laid_out(line: &str, folder: &Path) -> Value {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
-    layout::told(line, folder, home.as_deref())
+pub fn laid_out(line: &str, folder: &Path) -> Vec<LaidRow> {
+    layout::told(line, Some(folder), home().as_deref())
+}
+
+/// The human's home folder.
+fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from)
+}
+
+/// A command of a conversation, one the agent ran or asks to run, as the
+/// human reads it: to follow what it did, or to allow it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Command {
+    /// The command, as the agent gave it.
+    pub line: String,
+    pub why: Option<Why>,
+    /// Whether it is of a request to run it, answered or not.
+    pub asked: bool,
+}
+
+/// What tells why the agent runs a command.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// What the agent said the command is for, with the call.
+    About(String),
+    /// The last line the agent said before it asked, in the turn, when it
+    /// said nothing with the call: it may be of more than the command.
+    Said(String),
+}
+
+impl Command {
+    /// The command of the entry of `entries` at `at`: that of a tool call
+    /// that runs one, or of the request to run it, whose reason is then
+    /// that of its call, by the call's id, as the agent tells of a call
+    /// before it asks for it. `None` of any other entry.
+    #[must_use]
+    pub fn of(entries: &[Entry], at: usize) -> Option<Self> {
+        match entries.get(at)? {
+            Entry::ToolCall {
+                title,
+                command: true,
+                about,
+                ..
+            } => Some(Self {
+                line: title.clone(),
+                why: about.clone().map(Why::About),
+                asked: false,
+            }),
+            Entry::Permission { id, title, .. } => {
+                let before = &entries[..at];
+                let about = before.iter().rev().find_map(|entry| match entry {
+                    Entry::ToolCall {
+                        id: called,
+                        command,
+                        about,
+                        ..
+                    } if called == id => Some(command.then_some(about)),
+                    _ => None,
+                })??;
+                Some(Self {
+                    line: title.clone(),
+                    why: match about {
+                        Some(about) => Some(Why::About(about.clone())),
+                        None => said_last(before).map(Why::Said),
+                    },
+                    asked: true,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// It laid out to read, as run in `folder` (see [`laid_out`]). One the
+    /// agent asks to run shows the paths within `folder` whole: a command
+    /// before it may have gone to another, which this does not know, and
+    /// the human reads there what they allow.
+    #[must_use]
+    pub fn laid_out(&self, folder: &Path) -> Vec<LaidRow> {
+        let folder = (!self.asked).then_some(folder);
+        layout::told(&self.line, folder, home().as_deref())
+    }
+
+    /// What of `content`, what the entry shows, is more than why the
+    /// agent runs the command: a call shows that until it printed
+    /// something, and its request shows it from the call.
+    #[must_use]
+    pub fn beyond_why(&self, content: &[Content]) -> Vec<Content> {
+        let why = match &self.why {
+            Some(Why::About(about)) => Some(about.trim()),
+            _ => None,
+        };
+        content
+            .iter()
+            .filter(|content| !matches!(content, Content::Text(text) if Some(text.trim()) == why))
+            .cloned()
+            .collect()
+    }
+}
+
+/// The last line the agent said in the turn `entries` end in, short, if
+/// it said any.
+fn said_last(entries: &[Entry]) -> Option<String> {
+    let said = entries
+        .iter()
+        .rev()
+        .take_while(|entry| !starts_turn(entry))
+        .find_map(|entry| match entry {
+            Entry::Reply(text) => Some(text),
+            _ => None,
+        })?;
+    said.lines()
+        .rev()
+        .find(|line| line.chars().any(char::is_alphanumeric))
+        .and_then(first_line)
+}
+
+/// Whether the agent starts over with `entry`, so that what it said
+/// before is of something else.
+fn starts_turn(entry: &Entry) -> bool {
+    matches!(
+        entry,
+        Entry::Human(_) | Entry::Cox(_) | Entry::Wake(_) | Entry::Reports(_)
+    )
 }
 
 /// The last lines of what a command that shows `content` printed, as a
@@ -83,7 +205,7 @@ impl Chat {
         };
         for entry in entries {
             match entry {
-                Entry::Human(_) | Entry::Cox(_) | Entry::Wake(_) | Entry::Reports(_) => {
+                entry if starts_turn(entry) => {
                     said = None;
                     fresh = true;
                 }
@@ -289,6 +411,92 @@ mod tests {
                 running: Some(("sleep 30".to_owned(), "sleep 30 && echo done".to_owned())),
                 asks: None,
             }
+        );
+    }
+
+    #[test]
+    fn a_request_to_run_a_command_tells_why_by_its_call() {
+        let asks = |id: &str| Entry::Permission {
+            id: id.to_owned(),
+            title: "cargo test".to_owned(),
+            content: Vec::new(),
+            options: Vec::new(),
+            chosen: None,
+            by_setup: false,
+            gathered: Vec::new(),
+        };
+        let told = |id: &str, tells: Option<&str>, runs| Entry::ToolCall {
+            id: id.to_owned(),
+            title: "cargo test".to_owned(),
+            command: runs,
+            about: tells.map(str::to_owned),
+            content: Vec::new(),
+            result: None,
+        };
+        let entries = [
+            Entry::Reply("Of the turn before.".to_owned()),
+            Entry::Human("fix it".to_owned()),
+            told("1", Some("Runs the tests"), true),
+            told("2", None, true),
+            told("3", None, false),
+            asks("1"),
+            asks("2"),
+            Entry::Reply("Found it.\n\nNow I test:\n```".to_owned()),
+            asks("2"),
+            asks("3"),
+            asks("4"),
+        ];
+        let why = |at| Command::of(&entries, at).map(|command| command.why);
+
+        assert_eq!(why(5), Some(Some(Why::About("Runs the tests".to_owned()))));
+        // The agent said nothing with the call, nor yet in the turn.
+        assert_eq!(why(6), Some(None));
+        assert_eq!(why(8), Some(Some(Why::Said("Now I test:".to_owned()))));
+        // A call that runs no command, and one Cox was told nothing of.
+        assert_eq!(why(9), None);
+        assert_eq!(why(10), None);
+        // What the agent says before a call shows over it already.
+        assert_eq!(why(3), Some(None));
+    }
+
+    #[test]
+    fn a_command_asked_for_shows_its_paths_whole() {
+        let command = |asked| Command {
+            line: "rm -rf /work/cox/target".to_owned(),
+            why: None,
+            asked,
+        };
+        let reads = |asked| {
+            let rows = command(asked).laid_out(Path::new("/work/cox"));
+            rows[0]
+                .code
+                .iter()
+                .map(|piece| match piece {
+                    LaidPiece::Text(Stretch(text, _)) => text.as_str(),
+                    LaidPiece::Fold { .. } => "",
+                })
+                .collect::<String>()
+        };
+
+        assert_eq!(reads(true), "rm -rf /work/cox/target");
+        assert_eq!(reads(false), "rm -rf target");
+    }
+
+    #[test]
+    fn why_a_command_runs_is_not_shown_as_what_it_shows_too() {
+        let command = Command {
+            line: "cargo test".to_owned(),
+            why: Some(Why::About("Runs the tests".to_owned())),
+            asked: false,
+        };
+        let printed = Content::Text("ok".to_owned());
+
+        assert_eq!(
+            command.beyond_why(&[
+                Content::Text("Runs the tests\n".to_owned()),
+                printed.clone()
+            ]),
+            [printed]
         );
     }
 

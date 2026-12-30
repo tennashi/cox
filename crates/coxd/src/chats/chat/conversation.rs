@@ -1595,7 +1595,9 @@ impl Conversation {
             });
             return;
         };
-        let told_about = told_about().map(str::to_owned);
+        // News of what the call is, which says its title too, and not of
+        // what it printed so far.
+        let told_about = told_about().filter(|_| title.is_some()).map(str::to_owned);
         let content = content.map(|content| {
             let asked = self.entries[index + 1..].iter().any(|entry| {
                 matches!(entry, Entry::Permission { id: asked_id, content: asked, .. }
