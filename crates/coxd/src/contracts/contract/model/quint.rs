@@ -830,6 +830,22 @@ impl Spec {
         Some((place, format!("module {named}{before}false{after}")))
     }
 
+    /// The module `module` once more, as `named`, with `added` after all
+    /// that is in it; with the place of its file.
+    pub(super) fn ending_with(
+        &self,
+        module: &str,
+        named: &str,
+        added: &str,
+    ) -> Option<(usize, String)> {
+        let mut files = self.files.iter().enumerate();
+        files.find_map(|(place, file)| {
+            let whole = file.modules.iter().find(|whole| whole.name == module)?;
+            let inside = file.text.get(whole.named..whole.end)?.strip_suffix('}')?;
+            Some((place, format!("module {named}{inside}{added}}}")))
+        })
+    }
+
     /// Every definition but the modules, in the order of the files.
     pub(super) fn all(&self) -> impl Iterator<Item = (usize, &Def)> {
         let files = self.files.iter().enumerate();

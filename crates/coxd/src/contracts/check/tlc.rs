@@ -43,6 +43,9 @@ pub(super) struct Ask<'a> {
     pub holds: &'a str,
     /// It is a `temporal`, of a whole run.
     pub temporal: bool,
+    /// The actions it begins and goes on by, where those are not `init`
+    /// and `step`.
+    pub by: Option<(&'a str, &'a str)>,
     /// What the specification's names are told apart by.
     pub names: &'a Names,
     /// What is computed of a state and is no variable, as a run names
@@ -79,13 +82,16 @@ pub(super) fn compiles(ask: &Ask<'_>) -> Vec<String> {
     } else {
         "invariant"
     };
-    vec![
+    let mut arguments = vec![
         "compile".to_owned(),
         "--target=tlaplus".to_owned(),
         format!("--main={}", ask.main),
-        format!("--{property}={}", ask.holds),
-        ask.file.to_owned(),
-    ]
+    ];
+    if let Some((init, step)) = ask.by {
+        arguments.extend([format!("--init={init}"), format!("--step={step}")]);
+    }
+    arguments.extend([format!("--{property}={}", ask.holds), ask.file.to_owned()]);
+    arguments
 }
 
 /// The module in what Quint printed: from its heading to the line that
@@ -1004,6 +1010,7 @@ pub(super) mod tests {
             main: "System",
             holds,
             temporal,
+            by: None,
             names: &names,
             seen: &[],
         };

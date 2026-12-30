@@ -80,10 +80,12 @@ pub(crate) use self::model::{
     computed_of as model_computed_of, temporal_of as model_temporal_of,
 };
 pub(crate) use self::model::{
-    Declared as ModelDeclared, In as ModelIn, LinkSaid as ModelLink, Observed as ModelSeen,
-    PairSaid as ModelPair, Place as ModelPlace, Ran as ValRan, Said as ModelSaid,
-    Seeks as ValSeeks, SpotSaid as ModelSpot, SwitchCell, Taken as ModelTaken, Unpaired, VAL_RUN,
-    plain_flags_of, switch_judged, switches_of, val_runs_of, vals_of, vals_written,
+    Declared as ModelDeclared, INIT as TAKES_INIT, In as ModelIn, LinkSaid as ModelLink,
+    Observed as ModelSeen, PairSaid as ModelPair, Place as ModelPlace, Ran as ValRan,
+    STEP as TAKES_STEP, Said as ModelSaid, Seeks as ValSeeks, Spec as ModelSpec,
+    SpotSaid as ModelSpot, SwitchCell, TAKEN, Taken as ModelTaken, Takes as ModelTakes, Unpaired,
+    VAL_RUN, plain_flags_of, switch_judged, switches_of, takes_of, val_runs_of, vals_of,
+    vals_written,
 };
 pub(crate) use self::model::{
     Is as ValIs, ModelSwitch, Module as ModelModule, SwitchOff, Switched,

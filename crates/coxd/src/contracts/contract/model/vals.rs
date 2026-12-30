@@ -32,6 +32,9 @@ pub(crate) enum Seeks {
     Break,
     /// To come to a state in which it is true.
     Reach,
+    /// To take the action it names as its last step. A Cox before there
+    /// were such lines does not read one, and passes over it.
+    Take,
 }
 
 impl Seeks {
@@ -75,7 +78,8 @@ pub(crate) struct Ran {
     /// What it was found of (see [`Ran::sum`]).
     pub of: String,
     pub breaks: bool,
-    /// Of a search for a run that reaches it, whether one was found.
+    /// Of a search for a run that reaches it, or takes it, whether one was
+    /// found.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reached: bool,
     pub tried: Tried,
@@ -167,6 +171,20 @@ pub struct Found {
     pub distinct_states: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checker: Option<Checker>,
+}
+
+/// An action that a module's `step` chooses among, and a run that takes
+/// it as its last step.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Take {
+    pub action: String,
+    /// The module whose run it is: of an action no run takes, the first
+    /// that has it.
+    pub module: String,
+    pub is: Arrived,
+    /// The run, its first state too.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Step>,
 }
 
 /// A state a property speaks of, by its `val`, and whether a run of the
@@ -269,9 +287,12 @@ impl Vals {
         module: &str,
         files: &[(String, String)],
     ) -> Vec<Reach> {
-        let sum = Ran::sum(files, module);
+        self.sought(Seeks::Reach, vals, scene, &Ran::sum(files, module))
+    }
+
+    fn sought(&self, seeks: Seeks, vals: &[&str], scene: Option<&str>, sum: &str) -> Vec<Reach> {
         let reach = |val: &&str| {
-            let ran = self.line(Seeks::Reach, None, val, scene);
+            let ran = self.line(seeks, None, val, scene);
             let ran = ran.filter(|ran| ran.of == sum);
             Reach {
                 val: (*val).to_owned(),
@@ -284,6 +305,20 @@ impl Vals {
             }
         };
         vals.iter().map(reach).collect()
+    }
+
+    /// What is known of `action` in the module `module`, which is the
+    /// scene `scene`, or the main one, and has the sum `sum` as it is.
+    pub fn take(&self, action: &str, scene: Option<&str>, module: &str, sum: &str) -> Take {
+        let reached = self.sought(Seeks::Take, &[action], scene, sum);
+        let (is, steps) = (reached.into_iter().next())
+            .map_or((Arrived::NotRun, Vec::new()), |one| (one.is, one.steps));
+        Take {
+            action: action.to_owned(),
+            module: module.to_owned(),
+            is,
+            steps,
+        }
     }
 
     /// What was found of `val` with the switch `switch` off in the

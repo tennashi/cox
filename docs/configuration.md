@@ -3476,12 +3476,30 @@ begins `note:`, as such a constant may be a check that nothing tries
 without. It is no warning and changes no exit status: a constant that
 makes something go wrong, and guards nothing, is written so on purpose.
 
+After the properties, the check looks for a run that takes each action
+that the `step` of a module chooses among, so that a model nothing breaks
+has a run of each to look at. An action that only chooses among others
+stands for those. A run that breaks a property or reaches a state, and
+takes the action on its way, is that run up to it, and is not looked for
+again:
+
+```
+  a run takes 18 of its 19 actions: none takes dropAbosEvent
+```
+
+An action that no run takes is not a failure: the check exits as the
+properties say. No more searches are begun 15 minutes after the first,
+or in a module where one fails. The check warns of a module that has
+actions left, and keeps what was found. Where a branch of `step` takes
+from several `any { … }` at once, their actions are not told apart.
+
 What it found is kept in `contracts/<contract>/model/vals.jsonl`, a line
 for each `val` in each module, with a run that breaks the `val`, for the
 page to show, and that run as Quint wrote it in
 `model/itf/<module>.<val>.itf.json`. A state of `reaches` has a line of
 its own, with `"seeks": "reach"`, and the run that reaches it is kept
-the same way, for what plays it in the code. What was found with a
+the same way, for what plays it in the code. An action has one with
+`"seeks": "take"`, and its run in the line alone. What was found with a
 switch off has a line of its own, with `"off": "<switch>"`, and its run
 is `model/itf/<module>.off-<switch>.<val>.itf.json`. It counts until the
 model's file, or a file it imports, changes. As with a pattern's model,

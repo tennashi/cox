@@ -21,6 +21,11 @@
 //! is not kept of the modules after it, and is not looked for there once
 //! that is known: one run tells that the switch guards it.
 //!
+//! Then a run is looked for that takes each action the modules choose
+//! among as they step ([`takes_by`]), so that a contract nothing breaks
+//! has a run of each to look at too. One that a run found before took is
+//! that run up to it. An action none takes is told, and breaks nothing.
+//!
 //! The model is made from the contract alone, so that its runs show
 //! nothing of the code: they are traces to look at, in the contract's
 //! folder `model`, and no evidence is written. What is there of an
@@ -37,24 +42,30 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::tlc;
 use super::{Refused, Wrote, text_of, tidy, unbound, write};
 use crate::contracts::contract::{
-    ModelChecker, ModelEnding, ModelModule, ModelPlainFlag, ModelReach, ModelSwitch, OfModel,
-    OfPattern, Patternless, SwitchCell, SwitchOff, Switched, VAL_RUN, ValIs, ValRan, ValSeeks,
-    model_checker_of, model_computed_of, model_temporal_of, of_model, of_pattern, plain_flags_of,
-    switch_judged, switches_of, val_runs_of, vals_of, vals_written,
+    ModelChecker, ModelEnding, ModelModule, ModelPlainFlag, ModelReach, ModelSpec, ModelSwitch,
+    ModelTakes, OfModel, OfPattern, Patternless, SwitchCell, SwitchOff, Switched, TAKEN,
+    TAKES_INIT, TAKES_STEP, VAL_RUN, ValIs, ValRan, ValSeeks, model_checker_of, model_computed_of,
+    model_temporal_of, of_model, of_pattern, plain_flags_of, switch_judged, switches_of, takes_of,
+    val_runs_of, vals_of, vals_written,
 };
 use crate::contracts::named::Project;
-use crate::contracts::pattern::{Finds, Itf, Runs, STEPS, Search, Tried, asks, is_helper};
+use crate::contracts::pattern::{Finds, Itf, Runs, STEPS, Search, Step, Tried, asks, is_helper};
 use crate::contracts::shelf::MODEL;
 use crate::contracts::trace::{made_in, of_the_model};
 use crate::programs::process::{Output, run_with_deadline};
 
 /// How long one run of Quint may take: the first may have to be fetched.
 const DEADLINE: Duration = Duration::from_mins(5);
+
+/// How long searches for a run that takes each action are begun, of all
+/// the modules together: such a run is only to be looked at, and what a
+/// contract claims is not to wait for it without an end.
+const TAKES_WITHIN: Duration = Duration::from_mins(15);
 
 /// How many runs of Quint go at once: each takes a core for as long as
 /// it finds nothing, and a contract may ask for far more than there are.
@@ -164,19 +175,26 @@ pub(super) fn model_by(
     let quint = Quint::found(quints, &std::env::temp_dir()).map_err(not_tried)?;
     let simulates =
         |within: &Path, args: &[String]| quint.run(within, args).map(|output| quint.ended(&output));
+    let asked = AtomicU64::new(0);
+    let checks = |within: &Path, ask: &tlc::Ask<'_>| {
+        let nth = asked.fetch_add(1, Ordering::Relaxed);
+        tlc::checks(&quint, within, ask, nth)
+    };
     // First, as a specification that does not read is told at once.
     let vals = own
         .as_ref()
         .map(|own| {
-            if !every_state(own) {
-                return vals_by(own, &simulates);
-            }
-            let asked = AtomicU64::new(0);
-            let checks = |within: &Path, ask: &tlc::Ask<'_>| {
-                let nth = asked.fetch_add(1, Ordering::Relaxed);
-                tlc::checks(&quint, within, ask, nth)
+            let (mut vals, taken) = if every_state(own) {
+                let vals = vals_by_tlc(own, &checks)?;
+                let taken = takes_by(own, &vals, &|look| taken_by_tlc(own, look, &checks));
+                (vals, taken)
+            } else {
+                let vals = vals_by(own, &simulates)?;
+                let taken = takes_by(own, &vals, &|look| taken_by_sim(look, &simulates));
+                (vals, taken)
             };
-            vals_by_tlc(own, &checks)
+            vals.extend(taken.found);
+            Ok::<_, Refused>((vals, taken.untried))
         })
         .transpose()?;
     let modelled = match &of {
@@ -184,7 +202,11 @@ pub(super) fn model_by(
         None => Modelled::of(own.as_ref().map_or(contract, |own| &own.name)),
     };
     match (own, vals) {
-        (Some(own), Some(vals)) => modelled.with_vals(&project, &own, vals),
+        (Some(own), Some((vals, untried))) => {
+            let mut modelled = modelled.with_vals(&project, &own, vals)?;
+            modelled.vals.untried = untried;
+            Ok(modelled)
+        }
         _ => Ok(modelled),
     }
 }
@@ -234,6 +256,7 @@ impl Modelled {
                 })
                 .collect(),
             ran: vals.into_iter().map(|looked| looked.ran).collect(),
+            untried: Vec::new(),
         };
         Ok(self)
     }
@@ -251,6 +274,9 @@ struct OfVals {
     /// The `bool` constants that are `true` and used, and no switch.
     flags: Vec<ModelPlainFlag>,
     ran: Vec<ValRan>,
+    /// Why a run was not looked for that takes each action of a module,
+    /// of each that has some left.
+    untried: Vec<String>,
 }
 
 /// A property, with its `val` and the states to reach.
@@ -401,6 +427,7 @@ pub(super) fn vals_by(of: &OfModel, simulates: &Simulates<'_>) -> Result<Vec<Loo
     let runs = |module: usize| Runs {
         file,
         main: mains[module],
+        by: None,
     };
     let look = |look| searched(look, &runs, None, &within, simulates);
     let first = (0..modules.len()).map(|module| Look::Together {
@@ -572,6 +599,7 @@ pub(super) fn vals_by_tlc(of: &OfModel, checks: &tlc::Checks<'_>) -> Result<Vec<
             main: mains[module],
             holds,
             temporal,
+            by: None,
             names: &told,
             seen: &seen,
         };
@@ -627,6 +655,259 @@ pub(super) fn vals_by_tlc(of: &OfModel, checks: &tlc::Checks<'_>) -> Result<Vec<
         }
     }
     Ok(looked)
+}
+
+/// What looking for a run that takes each action came to.
+#[derive(Debug, Default)]
+pub(super) struct TakenRuns {
+    pub found: Vec<Looked>,
+    /// Why some were not looked for in a module, of each such one.
+    pub untried: Vec<String>,
+}
+
+/// The copy of a module that tells the action each step took, in a
+/// folder, and the actions of it to look for, by their places.
+pub(super) struct LookTaken<'l> {
+    within: &'l Path,
+    takes: &'l ModelTakes,
+    sought: &'l [usize],
+    /// When no other search is to begin.
+    until: Instant,
+}
+
+impl LookTaken<'_> {
+    /// Looks with `one` for each action, some `at_once`, up to the first
+    /// search that fails and for as long as there is time: what the
+    /// others found is kept.
+    fn each(
+        &self,
+        at_once: usize,
+        one: &(dyn Fn(usize) -> Result<TakenRun, String> + Sync),
+    ) -> SoughtRuns {
+        let failed = Mutex::new(None);
+        let locked = || failed.lock().unwrap_or_else(PoisonError::into_inner);
+        let look = |nth: usize| {
+            if locked().is_some() {
+                return Ok(Done::next(Vec::new()));
+            }
+            let run = if Instant::now() < self.until {
+                one(nth)
+            } else {
+                Err(format!(
+                    "the searches took more than {} minutes",
+                    TAKES_WITHIN.as_secs() / 60
+                ))
+            };
+            Ok(match run {
+                Ok(run) => Done::found(run),
+                Err(why) => {
+                    locked().get_or_insert(why);
+                    Done::next(Vec::new())
+                }
+            })
+        };
+        let found = pooled(self.sought.to_vec(), at_once, &look).unwrap_or_default();
+        let failed = failed.into_inner().unwrap_or_else(PoisonError::into_inner);
+        SoughtRuns { found, failed }
+    }
+}
+
+/// What the searches of a module's copy found, and why they ended before
+/// the last, if they did.
+#[derive(Debug, Default)]
+pub(super) struct SoughtRuns {
+    pub found: Vec<TakenRun>,
+    pub failed: Option<String>,
+}
+
+/// The run that takes the action at a place, if there is one, and how
+/// many states were searched, of a search of them all.
+type TakenRun = (usize, Option<Vec<Step>>, Option<u64>);
+
+/// Finds a run that takes each action the modules of `of` choose among,
+/// in the first module it is taken in. What was found of the `val`s,
+/// `looked`, is asked first, and `looks` for the rest. The copies of the
+/// modules are in folders of their own, and what goes wrong with one is
+/// told and leaves what was found of the `val`s as it is: a run to look
+/// at is no part of what the contract claims.
+pub(super) fn takes_by(
+    of: &OfModel,
+    looked: &[Looked],
+    looks: &dyn Fn(&LookTaken<'_>) -> SoughtRuns,
+) -> TakenRuns {
+    let mut taken = TakenRuns::default();
+    let Ok(files) = of.files.as_ref() else {
+        return taken;
+    };
+    let until = Instant::now() + TAKES_WITHIN;
+    let spec = ModelSpec::read(&files.all, None);
+    let mut known: Vec<String> = Vec::new();
+    for module in of.said.modules() {
+        let asked = match takes_of(&spec, module.name) {
+            Ok(Some(asked)) => asked,
+            Ok(None) => continue,
+            Err(why) => {
+                taken.untried.push(format!("{}: {why}", module.name));
+                continue;
+            }
+        };
+        let sum = ValRan::sum(&files.all, module.name);
+        let line =
+            |action: &str, like: Option<&ValRan>, steps: Option<Vec<Step>>, distinct| Looked {
+                ran: ValRan {
+                    val: action.to_owned(),
+                    scene: module.kept().map(str::to_owned),
+                    off: None,
+                    seeks: ValSeeks::Take,
+                    of: sum.clone(),
+                    breaks: false,
+                    reached: steps.is_some(),
+                    tried: match (like, distinct) {
+                        (Some(like), _) => like.tried,
+                        (None, Some(_)) => Tried::EVERY_STATE,
+                        (None, None) => Tried::ASKED,
+                    },
+                    steps: steps.unwrap_or_default(),
+                    itf: None,
+                    ending: None,
+                    distinct_states: like.map_or(distinct, |like| like.distinct_states),
+                    checker: like.map_or(distinct.map(|_| ModelChecker::Tlc), |like| like.checker),
+                },
+                run: None,
+            };
+        let mut sought = Vec::new();
+        for (nth, action) in asked.actions.iter().enumerate() {
+            if known.contains(action) {
+                continue;
+            }
+            match shortest_taking(looked, module.kept(), action) {
+                Some((ran, steps)) => {
+                    known.push(action.clone());
+                    taken.found.push(line(action, Some(ran), Some(steps), None));
+                }
+                None => sought.push(nth),
+            }
+        }
+        if sought.is_empty() {
+            continue;
+        }
+        let copied = || -> io::Result<(Scratch, PathBuf)> {
+            let scratch = Scratch::new()?;
+            let within = files.copied(&scratch.0)?;
+            let file = within.join(&asked.file);
+            let text = std::fs::read_to_string(&file)?;
+            std::fs::write(&file, format!("{text}\n{}\n", asked.text))?;
+            Ok((scratch, within))
+        };
+        let mut sought_runs = match copied() {
+            Ok((_scratch, within)) => looks(&LookTaken {
+                within: &within,
+                takes: &asked,
+                sought: &sought,
+                until,
+            }),
+            Err(error) => SoughtRuns {
+                found: Vec::new(),
+                failed: Some(error.to_string()),
+            },
+        };
+        sought_runs.found.sort_by_key(|(nth, _, _)| *nth);
+        for (nth, steps, distinct) in sought_runs.found {
+            let action = &asked.actions[nth];
+            if steps.is_some() {
+                known.push(action.clone());
+            }
+            taken.found.push(line(action, None, steps, distinct));
+        }
+        if let Some(why) = sought_runs.failed {
+            taken.untried.push(format!("{}: {why}", module.name));
+        }
+    }
+    taken
+}
+
+/// The shortest beginning of a run of `looked` that ends as it takes
+/// `action`, of those of the module that `scene` is, as it is written.
+fn shortest_taking<'l>(
+    looked: &'l [Looked],
+    scene: Option<&str>,
+    action: &str,
+) -> Option<(&'l ValRan, Vec<Step>)> {
+    let runs = looked.iter().map(|one| &one.ran);
+    let runs = runs.filter(|ran| ran.off.is_none() && ran.scene.as_deref() == scene);
+    let taking = runs.filter_map(|ran| {
+        let mut steps = ran.steps.iter().enumerate().skip(1);
+        let (nth, _) = steps.find(|(_, step)| step.action == action)?;
+        Some((nth, ran))
+    });
+    let (nth, ran) = taking.min_by_key(|(nth, _)| *nth)?;
+    Some((ran, ran.steps[..=nth].to_vec()))
+}
+
+/// How a copy that tells the action each step took is begun, and goes on.
+const TELLS: Option<(&str, &str)> = Some((TAKES_INIT, TAKES_STEP));
+
+/// Looks for the runs of `look` with the simulator, several at once.
+pub(super) fn taken_by_sim(look: &LookTaken<'_>, simulates: &Simulates<'_>) -> SoughtRuns {
+    let of = Runs {
+        file: &look.takes.file,
+        main: &look.takes.main,
+        by: TELLS,
+    };
+    let one = |nth: usize| {
+        let never = format!("not({})", ModelTakes::took(nth));
+        let run = shortest(of, &never, None, look.within, simulates)?;
+        let steps = run.map(|run| as_taken(run.walk()));
+        Ok((nth, steps, None))
+    };
+    look.each(AT_ONCE, &one)
+}
+
+/// The same with a search of every state for each, one after another.
+pub(super) fn taken_by_tlc(
+    of: &OfModel,
+    look: &LookTaken<'_>,
+    checks: &tlc::Checks<'_>,
+) -> SoughtRuns {
+    let Ok(files) = of.files.as_ref() else {
+        return SoughtRuns::default();
+    };
+    let names = tlc::Names::of(&files.all).keeping(of.said.part_modules());
+    let seen = model_computed_of(&of.said, &files.all);
+    let one = |nth: usize| {
+        let never = format!("not({})", ModelTakes::took(nth));
+        let ask = tlc::Ask {
+            file: &look.takes.file,
+            main: &look.takes.main,
+            holds: &never,
+            temporal: false,
+            by: TELLS,
+            names: &names,
+            seen: &seen,
+        };
+        let checked = checks(look.within, &ask)?;
+        let steps = checked.run.map(|run| as_taken(run.steps));
+        Ok((nth, steps, Some(checked.distinct)))
+    };
+    look.each(1, &one)
+}
+
+/// The steps of a run of a copy that tells the action each step took, as
+/// those of the module it is of: each named after what it took, which is
+/// no variable of the specification.
+fn as_taken(mut steps: Vec<Step>) -> Vec<Step> {
+    for (nth, step) in steps.iter_mut().enumerate() {
+        let changed = step.changes.remove(TAKEN);
+        let taken = step.state.remove(TAKEN).or(changed);
+        if nth == 0 {
+            "init".clone_into(&mut step.action);
+        } else if let Some(taken) = taken.filter(|taken| taken != "\"\"") {
+            taken.trim_matches('"').clone_into(&mut step.action);
+        } else if step.action == TAKES_STEP {
+            step.action.clear();
+        }
+    }
+    steps
 }
 
 /// A module that is run with a switch off.
@@ -1639,6 +1920,7 @@ impl fmt::Display for OfVals {
                 }
             }
         }
+        self.taken(f)?;
         self.unreached(f)?;
         self.idle(f)?;
         self.flagged(f)
@@ -1709,6 +1991,42 @@ impl OfVals {
                     )?;
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// How many of the actions a run takes, and which none does.
+    fn taken(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let runs = self.ran.iter().filter(|ran| ran.seeks == ValSeeks::Take);
+        let mut actions: Vec<(&str, bool)> = Vec::new();
+        for ran in runs {
+            match actions.iter_mut().find(|(action, _)| *action == ran.val) {
+                Some((_, taken)) => *taken |= ran.reached,
+                None => actions.push((&ran.val, ran.reached)),
+            }
+        }
+        if !actions.is_empty() {
+            let never: Vec<&str> = (actions.iter())
+                .filter(|(_, taken)| !taken)
+                .map(|(action, _)| *action)
+                .collect();
+            write!(
+                f,
+                "  a run takes {} of its {} actions",
+                actions.len() - never.len(),
+                actions.len()
+            )?;
+            if never.is_empty() {
+                writeln!(f)?;
+            } else {
+                writeln!(f, ": none takes {}", never.join(", "))?;
+            }
+        }
+        for why in &self.untried {
+            writeln!(
+                f,
+                "warning: a run was not looked for that takes each action of {why}"
+            )?;
         }
         Ok(())
     }

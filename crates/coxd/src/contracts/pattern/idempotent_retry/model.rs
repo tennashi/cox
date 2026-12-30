@@ -485,6 +485,9 @@ impl fmt::Display for Tried {
 pub(crate) struct Runs<'r> {
     pub file: &'r str,
     pub main: &'r str,
+    /// The actions it begins and goes on by, where those are not `init`
+    /// and `step`.
+    pub by: Option<(&'r str, &'r str)>,
 }
 
 impl Runs<'static> {
@@ -492,6 +495,7 @@ impl Runs<'static> {
     pub const INSTANCE: Self = Self {
         file: INSTANCE.0,
         main: INSTANCE.1,
+        by: None,
     };
 }
 
@@ -524,7 +528,10 @@ pub(crate) fn asks(of: Runs<'_>, invariants: &[&str], steps: usize, out: &str) -
         "--mbt".to_owned(),
         format!("--out-itf={out}"),
     ];
-    before.into_iter().chain(invariants).chain(after).collect()
+    let by = (of.by.into_iter())
+        .flat_map(|(init, step)| [format!("--init={init}"), format!("--step={step}")]);
+    let asked = before.into_iter().chain(by).chain(invariants);
+    asked.chain(after).collect()
 }
 
 /// Whether `tool`, as a run says it, is the model.
