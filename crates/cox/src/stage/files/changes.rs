@@ -69,13 +69,13 @@ use gpui::{
     rgb,
 };
 
+use crate::stage::content::Shows;
+use crate::stage::content::heading::{CARD_RADIUS, INSET, heading};
 use crate::stage::files::chooser::{
     self, Chip, Chooser, Menus, caret, checkout_button, checkouts_menu, chips as chips_of,
     menu_button, menu_list, name_of, tag, under,
 };
 use crate::stage::files::code::syntax_style;
-use crate::stage::tabs::heading::{CARD_RADIUS, INSET, heading};
-use crate::stage::tabs::tab::Shows;
 use crate::ui::icons::{Icon, icon};
 use crate::ui::text::ellipsis::ellipsis;
 use crate::vim::hints::Hinted as _;

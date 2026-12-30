@@ -20,7 +20,7 @@ use gpui::{
 
 use super::Page;
 use super::keys::modifiers;
-use crate::stage::asked::pointer::paint_agent;
+use crate::stage::content::pointer::paint_agent;
 use cox_browser::{Cursor, Frame, MouseButton};
 use cox_core::theme::{CARD_INNER_RADIUS, RAISED};
 

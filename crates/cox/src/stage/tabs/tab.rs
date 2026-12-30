@@ -8,21 +8,21 @@
 //! asks of one kind alone, such as the page a tab shows, it asks of that
 //! kind, matching on [`TabContent`].
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use cox_core::tabs::{KeptTab, Lines, OnBranch, TabId};
-use gpui::{
-    AnyView, App, Context, Entity, EventEmitter, FocusHandle, Focusable, Image, Render,
-    Subscription,
-};
+use cox_core::tabs::{KeptTab, OnBranch, TabId};
+use gpui::{AnyView, App, Context, Entity, FocusHandle, Image, Subscription};
 
+use super::super::Stage;
+use super::super::content::{Shows, ShowsFile};
 use super::super::diagram::Diagram;
 use super::super::files::changes::Changes;
 use super::super::files::code::Code;
 use super::super::files::document::Document;
 use super::super::files::tree::{FileAt, Unchosen};
 use super::super::flow::Flow;
+use super::super::look::{Answer, Pictured as _, Tells as _};
 use super::super::mirror::android::Android;
 use super::super::mirror::devices::Devices;
 use super::super::mirror::mac_window::MacWindow;
@@ -30,51 +30,9 @@ use super::super::mirror::windows::Windows;
 use super::super::page::Page;
 use super::super::playground::Playground;
 use super::super::terminal::Terminal;
-use crate::ui::LinkClicked;
 use cox_browser::TargetId;
+use coxd::daemon::wire::Unlooked;
 use coxd::programs::terminal::Program;
-
-/// What a tab shows, whichever kind it is.
-pub trait Shows: Render + Focusable + 'static {
-    /// The name the tab goes by.
-    fn title(&self) -> String;
-
-    /// The tab as it is kept, for a closed chat's stage to open again.
-    fn kept(&self) -> KeptTab;
-}
-
-/// What a tab showing a file shows, as Markdown or as it is written: the
-/// stage shows a file the same way whichever it is, on the tab showing it
-/// already or a new one, and opens the links clicked in it.
-pub(in crate::stage) trait ShowsFile: Shows + EventEmitter<LinkClicked> {
-    /// A tab showing the file at `path`, an absolute path, which says
-    /// `text`, at `lines` if it shows lines, for a chat working in `cwd`.
-    fn open(
-        cwd: &Path,
-        path: PathBuf,
-        text: &str,
-        lines: Option<Lines>,
-        cx: &mut Context<Self>,
-    ) -> Self;
-
-    /// The file, as an absolute path.
-    fn path(&self) -> &Path;
-
-    /// The branch no checkout has the file is of, read from Git, if it is
-    /// of one: then it is not the file on disk at its path.
-    fn branch(&self) -> Option<&OnBranch> {
-        None
-    }
-
-    /// Shows `text`, which the file says now, at `lines` if it shows lines.
-    fn show(&mut self, text: &str, lines: Option<Lines>, cx: &mut Context<Self>);
-
-    /// The tab showing `this`, as the stage holds it.
-    fn content(this: Entity<Self>) -> TabContent;
-
-    /// What `content` shows, if it is one of these.
-    fn of(content: &TabContent) -> Option<&Entity<Self>>;
-}
 
 /// A tab, and what it shows.
 pub(in crate::stage) struct Tab {
@@ -114,6 +72,41 @@ pub(in crate::stage) enum TabContent {
     Windows(Entity<Windows>),
     Playground(Entity<Playground>),
     Diagram(Entity<Diagram>),
+}
+
+/// What a tab showing a file shows, told among what the tabs show.
+pub(in crate::stage) trait InTab: ShowsFile {
+    /// The tab showing `this`, as the stage holds it.
+    fn content(this: Entity<Self>) -> TabContent;
+
+    /// What `content` shows, if it is one of these.
+    fn of(content: &TabContent) -> Option<&Entity<Self>>;
+}
+
+impl InTab for Document {
+    fn content(this: Entity<Self>) -> TabContent {
+        TabContent::Document(this)
+    }
+
+    fn of(content: &TabContent) -> Option<&Entity<Self>> {
+        match content {
+            TabContent::Document(document) => Some(document),
+            _ => None,
+        }
+    }
+}
+
+impl InTab for Code {
+    fn content(this: Entity<Self>) -> TabContent {
+        TabContent::Code(this)
+    }
+
+    fn of(content: &TabContent) -> Option<&Entity<Self>> {
+        match content {
+            TabContent::Code(code) => Some(code),
+            _ => None,
+        }
+    }
 }
 
 /// Whose a tab is by what it shows, as the human opens it.
@@ -311,6 +304,60 @@ impl TabContent {
             | Self::Windows(_)
             | Self::Playground(_)
             | Self::Diagram(_) => false,
+        }
+    }
+}
+
+impl Stage {
+    /// Answers `answer` what the tab named `tab` shows, for a look from
+    /// away from the window, as the human's phone's, which saw it at
+    /// `after`: a terminal, and the list of the Mac's windows or of the
+    /// Android devices, as text, and a page, a Mac window or an Android
+    /// device, as a picture `width` pixels wide at the most, once it
+    /// shows something else (see [`crate::stage::look::Looks`]); or at once, that the stage
+    /// has no such tab, or that the tab is of a kind that tells nothing
+    /// of itself as it goes, which coxd reads itself, or shows nothing
+    /// now.
+    pub fn look(
+        &mut self,
+        tab: TabId,
+        after: u64,
+        width: u32,
+        answer: Answer,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.tabs.iter().find(|one| one.id == tab) else {
+            let _ = answer.send(Err(Unlooked::NoTab));
+            return;
+        };
+        match &tab.content {
+            TabContent::Terminal(terminal) => {
+                terminal.update(cx, |terminal, cx| terminal.look(after, answer, cx));
+            }
+            TabContent::Page { page, .. } => {
+                page.update(cx, |page, cx| page.look(after, width, answer, cx));
+            }
+            TabContent::MacWindow(mirror) => {
+                mirror.update(cx, |mirror, cx| mirror.look(after, width, answer, cx));
+            }
+            TabContent::Android(device) => {
+                device.update(cx, |device, cx| device.look(after, width, answer, cx));
+            }
+            TabContent::Windows(windows) => {
+                windows.update(cx, |windows, cx| windows.look(after, answer, cx));
+            }
+            TabContent::Devices(devices) => {
+                devices.update(cx, |devices, cx| devices.look(after, answer, cx));
+            }
+            TabContent::Document(_)
+            | TabContent::Code(_)
+            | TabContent::Files(_)
+            | TabContent::Changes(_)
+            | TabContent::Flow(_)
+            | TabContent::Playground(_)
+            | TabContent::Diagram(_) => {
+                let _ = answer.send(Err(Unlooked::NotLive));
+            }
         }
     }
 }

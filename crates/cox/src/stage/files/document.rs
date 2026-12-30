@@ -13,15 +13,15 @@ use std::path::{Path, PathBuf};
 use cox_core::entry::Attachment;
 use cox_core::tabs::{KeptTab, Lines};
 use gpui::{
-    App, Bounds, Context, Entity, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseButton,
+    App, Bounds, Context, EventEmitter, FocusHandle, Focusable, KeyBinding, MouseButton,
     MouseDownEvent, MouseUpEvent, Pixels, Point, ScrollHandle, Task, Window, div, point,
     prelude::*, px, rgb,
 };
 
 use crate::chat::region::{self, Described};
+use crate::stage::content::{Shows, ShowsFile};
 use crate::stage::files::follow::{self, Follows};
 use crate::stage::files::tree;
-use crate::stage::tabs::tab::{Shows, ShowsFile, TabContent};
 use crate::ui::markdown::{self, Block};
 use crate::ui::text::Reading;
 use crate::ui::text::drag::{self, Dragging, Drags};
@@ -223,28 +223,6 @@ impl ShowsFile for Document {
 
     fn show(&mut self, text: &str, _: Option<Lines>, cx: &mut Context<Self>) {
         self.show(text.to_owned(), cx);
-    }
-
-    fn content(this: Entity<Self>) -> TabContent {
-        TabContent::Document(this)
-    }
-
-    fn of(content: &TabContent) -> Option<&Entity<Self>> {
-        match content {
-            TabContent::Document(document) => Some(document),
-            TabContent::Page { .. }
-            | TabContent::Code(_)
-            | TabContent::Files(_)
-            | TabContent::Changes(_)
-            | TabContent::Flow(_)
-            | TabContent::Terminal(_)
-            | TabContent::Android(_)
-            | TabContent::Devices(_)
-            | TabContent::MacWindow(_)
-            | TabContent::Windows(_)
-            | TabContent::Playground(_)
-            | TabContent::Diagram(_) => None,
-        }
     }
 }
 

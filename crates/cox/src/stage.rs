@@ -42,13 +42,15 @@
 //! through its relay, the commands it runs, and the Mac windows and
 //! Android devices it uses, stays behind the tab shown, whichever chat is
 //! shown, and takes no keyboard: the human looks at it when they choose
-//! to (see [`asked::acting`]).
+//! to (see [`tabs::acting`]).
 //!
 //! The stage keeps its tabs as they change, with the chat each is of. A
 //! stage opens again on the pages and files kept, for the human to look
 //! at; its terminals are not started again. Once the human sends to a
 //! chat again, its agent works on its own pages.
 //!
+//! - [`content`] is what the stage asks of what a tab shows, whichever kind
+//!   it is, and what the kinds draw alike.
 //! - [`tabs::tab`] is a tab, and what it shows, whichever kind it is, [`tabs::groups`]
 //!   and [`tabs::owners`] whose it is, [`column`] the column that lists the
 //!   tabs by their groups, and [`bar`] the bar of the tabs, which keeps
@@ -84,6 +86,7 @@
 mod asked;
 pub(crate) mod bar;
 mod column;
+pub mod content;
 pub mod diagram;
 pub mod files;
 pub mod flow;
@@ -112,7 +115,7 @@ use coxd::agent::mcp::ToolRequest;
 
 use cox_android::device::Boot;
 
-use crate::stage::asked::acting::Acting;
+use crate::stage::content::Shows;
 use crate::stage::diagram::Diagram;
 use crate::stage::files::code::Code;
 use crate::stage::files::document::Document;
@@ -124,7 +127,8 @@ use crate::stage::mirror::windows::{ShowWindow, Windows};
 use crate::stage::page::{Opens, Page};
 use crate::stage::playground::Playground;
 use crate::stage::plugins::Plugins;
-use crate::stage::tabs::tab::{Kind, Shows, Tab, TabContent};
+use crate::stage::tabs::acting::Acting;
+use crate::stage::tabs::tab::{Kind, Tab, TabContent};
 use crate::stage::terminal::{Exited, Terminal};
 use crate::ui::Panel;
 use crate::ui::snippet::Snippet;

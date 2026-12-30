@@ -15,7 +15,7 @@
 //!
 //! Over the picture, the tab draws the agent's pointer: where the agent
 //! points, clicks and types, as the relay saw it (see
-//! [`crate::stage::asked::pointer`]).
+//! [`crate::stage::content::pointer`]).
 //!
 //! The right button over text selected in the page opens a menu of what
 //! to do with it, "Translate", "Add to chat" and "Copy", as the browser
@@ -47,9 +47,9 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use self::address::{AddressLine, Asked};
 use self::picture::Picture;
 use crate::chat::region::{self, Described};
-use crate::stage::asked::pointer;
+use crate::stage::content::Shows;
+use crate::stage::content::pointer;
 use crate::stage::look::{Bgra, Pictured, Pictures};
-use crate::stage::tabs::tab::Shows;
 use crate::ui::text::translation::Written;
 use crate::vim::hints::Hinted as _;
 use cox_browser::pointer::{AgentPointer, Look};

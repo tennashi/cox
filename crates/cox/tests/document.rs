@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
+use cox::stage::content::Shows as _;
 use cox::stage::files::document::Document;
-use cox::stage::tabs::tab::Shows as _;
 use cox::ui::LinkClicked;
 use gpui::{Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px};
 use std::fmt::Write as _;

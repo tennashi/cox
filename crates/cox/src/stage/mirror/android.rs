@@ -25,10 +25,10 @@ use gpui::{
 use tokio::sync::mpsc::UnboundedReceiver;
 
 use crate::chat::region::{self, Described};
-use crate::stage::asked::pointer;
+use crate::stage::content::Shows;
+use crate::stage::content::pointer;
 use crate::stage::look::{Bgra, Pictured, Pictures};
 use crate::stage::mirror::{Display, Mirrored, Press, Screen, Touched, pass_on, scaled};
-use crate::stage::tabs::tab::Shows;
 use crate::ui::controls::button::{Kind, button};
 use crate::vim::hints::Hinted as _;
 use cox_core::theme::{BORDER, DIM, FAILED, FOREGROUND, RAISED};

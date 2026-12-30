@@ -20,8 +20,8 @@ use gpui::{
 };
 use resvg::{tiny_skia, usvg};
 
-use crate::stage::tabs::heading::{INSET, body, heading, note};
-use crate::stage::tabs::tab::Shows;
+use crate::stage::content::Shows;
+use crate::stage::content::heading::{INSET, body, heading, note};
 use crate::ui::diagram;
 use crate::vim::hints::Hinted as _;
 use cox_core::theme::{BUTTON, BUTTON_HOVER, DIM, FAILED, FOREGROUND, RAISED, SURFACE};
