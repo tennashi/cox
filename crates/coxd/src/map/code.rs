@@ -271,6 +271,7 @@ mod tests {
             from: 4,
             to: 8,
             key: Arc::from(line.to_string()),
+            writes: false,
         };
         Written {
             from: 10,

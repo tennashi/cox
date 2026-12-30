@@ -614,6 +614,9 @@ pub struct Name {
     /// The id of the card, or the key of the member: one text for all the
     /// names that lead there.
     pub key: Arc<str>,
+    /// Whether it is a field that is written there, as by `=` or
+    /// `.push(`.
+    pub writes: bool,
 }
 
 /// A place a type or a member is named.

@@ -126,14 +126,10 @@ impl Language {
         let rest = after.trim_start();
         let mut chars = rest.chars();
         let (first, second) = (chars.next(), chars.next());
-        // An assignment, but not a comparison (`==`), nor TypeScript's
-        // arrow (`=>`).
+        // An assignment, but not a comparison (`==`), nor an arrow (`=>`)
+        // of a function or of what is matched.
         if first == Some('=') {
-            return match second {
-                Some('=') | None => false,
-                Some('>') => self != Self::TypeScript,
-                Some(_) => true,
-            };
+            return !matches!(second, Some('=' | '>') | None);
         }
         if let Some(method) = rest.strip_prefix('.') {
             return self.changes(method);
@@ -342,6 +338,7 @@ mod tests {
         assert!(rust.writes(".sort_by_key(|x| x);"));
         assert!(rust.writes(".get_or_insert_with(f)"));
         assert!(!rust.writes(" == 3"));
+        assert!(!rust.writes(" => 3,"));
         assert!(!rust.writes(".len()"));
         assert!(!rust.writes(".pushed"));
         assert!(!rust.writes(" ="));

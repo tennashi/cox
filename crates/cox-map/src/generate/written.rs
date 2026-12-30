@@ -31,7 +31,7 @@ impl Map<'_, '_> {
             for (at, function) in card.functions.iter().enumerate() {
                 let document = &code.documents[function.document];
                 let (spans, names) = read.entry(function.document).or_insert_with(|| {
-                    let names = self.names(document, &mut keys);
+                    let names = self.names(function.document, &mut keys);
                     (spans(document), names)
                 });
                 let span = handed.get(&function.symbol);
@@ -46,10 +46,12 @@ impl Map<'_, '_> {
         }
     }
 
-    /// The names of `document` that lead somewhere on the map, none over
-    /// another: none where the index does not hold its text, which where
-    /// they are is counted by. `keys` has the keys met so far, each once.
-    fn names(&self, document: &Doc<'_>, keys: &mut HashMap<SymbolId, Arc<str>>) -> Names {
+    /// The names of the document at `at` that lead somewhere on the map,
+    /// none over another: none where the index does not hold its text,
+    /// which where they are is counted by. `keys` has the keys met so far,
+    /// each once.
+    fn names(&self, at: usize, keys: &mut HashMap<SymbolId, Arc<str>>) -> Names {
+        let document = &self.code.documents[at];
         let mut names = Names::new();
         for occurrence in &document.occurrences {
             let span = &occurrence.span;
@@ -63,6 +65,8 @@ impl Map<'_, '_> {
             let Some(key) = self.key(id) else {
                 continue;
             };
+            let writes = self.fields.contains_key(key)
+                && (self.code).writes(at, occurrence, self.code.after(at, span));
             let key = keys.entry(id).or_insert_with(|| Arc::from(key));
             let column = |character| {
                 let byte = document.encoding.byte(line, character);
@@ -73,6 +77,7 @@ impl Map<'_, '_> {
                 from: column(span.start_character),
                 to: column(span.end_character),
                 key: Arc::clone(key),
+                writes,
             };
             if name.from < name.to {
                 names.push((span.start(), name));
