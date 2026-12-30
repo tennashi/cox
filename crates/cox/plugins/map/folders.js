@@ -24,9 +24,10 @@ const byName = (a, b) => (a < b ? -1 : 1);
 /// The tree of the box `box` with the cards `ids`, of which `file` says
 /// where each is, if in one file. Gives what stands in the box, `within`,
 /// by id; the containers, `by` id, each a node as the map's are, with what
-/// it holds, `within`, and `all` of the cards in it; and the `path` of
-/// every card and container: the containers around it, from the outermost,
-/// and it.
+/// it holds, `within`, and `all` of the cards in it; the `path` of every
+/// card and container: the containers around it, from the outermost, and
+/// it; and whether no two cards are told to be in different files,
+/// `oneFile`, as none of a level of boxes are.
 export function tree(box, ids, file) {
   const files = new Map();
   for (const id of ids.toSorted()) if (file(id)) files.set(file(id), [...(files.get(file(id)) ?? []), id]);

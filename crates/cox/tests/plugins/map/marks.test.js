@@ -1,12 +1,12 @@
 // Where the marks of a card and of the boxes opened are.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { asides, downward, inward, roomOf } from "../../../plugins/map/marks.js";
+import { EACH, asides, downward, inward, roomOf } from "../../../plugins/map/marks.js";
 
 test("the marks of a card stand side by side, in what it keeps free of words", () => {
-  const at = [0, 1, 2].map(inward);
-  assert.ok(at[0] < at[1] && at[1] - at[0] === at[2] - at[1]);
-  for (const n of [1, 2, 3]) assert.ok(at[n - 1] < roomOf(n));
+  const at = [0, 1].map(inward);
+  assert.ok(at[1] - at[0] >= EACH);
+  for (const n of [1, 2]) assert.ok(at[n - 1] < roomOf(n));
 });
 
 test("the marks of a card stand at its middle, and of one that holds what is opened by its name", () => {

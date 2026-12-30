@@ -467,10 +467,10 @@ svg .mono {
 #w .arc.faint {
   opacity: 0.25;
 }
-/* A part opened, where it stands, on what only it leads to. */
+/* The ground of a part opened, where it stands, on what only it leads to:
+   pressed, it is that part. */
 #w .nest {
   fill: color-mix(in srgb, var(--foreground) 6%, transparent);
-  pointer-events: none;
 }
 #w .asidehead {
   fill: var(--dim);
@@ -493,9 +493,6 @@ svg .mono {
 }
 #w .marks.n2 {
   --most: 1.2;
-}
-#w .marks.n3 {
-  --most: 1.15;
 }
 #w .marks .glyph {
   --large: min(var(--shut), 1.6);
@@ -546,7 +543,7 @@ svg .mono {
 #w .lackhit:is(:hover, :focus-visible) {
   stroke: color-mix(in srgb, var(--drift) 24%, transparent);
 }
-/* The mark that closes a box, as large on the screen however far the
+/* The mark that collapses a box opened, as large on the screen however far the
    drawing is zoomed out: it grows up from the row of the box's name, for the
    cards under that to stay in sight. */
 #w .shut {
@@ -1045,10 +1042,10 @@ svg .mono {
 /* What a contract open, or one broken, says on the map: how much of it
    rests on a card, the states it counts under the card that keeps each,
    and the names of what is pointed at inside a card. */
-#w .region .ground {
+#w :is(.region .ground, .nest) {
   cursor: pointer;
 }
-#w .region .ground:hover {
+#w :is(.region .ground, .nest):hover {
   stroke: color-mix(in srgb, var(--foreground) 30%, transparent);
 }
 #w .region.on .ground {

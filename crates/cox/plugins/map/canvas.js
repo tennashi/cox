@@ -16,8 +16,8 @@
 // opened is a ground in its hue, a little stronger for each around it.
 //
 // The parts of a level stand from the left to the right as they depend on
-// one another (see strata.js), those only one other leads to put away in
-// its card until it is opened on them where it stands. Of the lines
+// one another (see strata.js), the code only one other leads to put away in
+// its card until it is opened on that where it stands. Of the lines
 // between them the skeleton is drawn; the rest while an end is pointed at
 // or chosen, and a card that such a line comes to has short ends of lines
 // at its foot, as many as there are, up to a few. Of the lines that lead
@@ -25,6 +25,11 @@
 // a card that is not its end (see detour.js). The cards of a box whose code
 // is in many files are gathered in the folders and files they are in (see
 // folders.js), each a card that opens where it stands on what it holds.
+//
+// Whatever a card opens on, the level inside it or what it has where it
+// stands, one mark expands it, a plus, and collapses it, a minus: in the
+// card, or at the corner of the box or the container opened. Two presses of
+// the card, or of its ground once opened, do the same.
 //
 // A line that says what it does once its `to` end has taken what it
 // carries, what cannot be taken back, says so in a mark at that end.
@@ -248,7 +253,7 @@ function engine(level, id) {
 const levelOf = (f, stack = view.stack) => engine(sit.level(f, stack), f);
 
 // What flow.js asks of the parts of a level.
-const HINGES = { starts: (id) => isRoute(nodes[id] ?? {}), around: (id) => around(kindOf(id)), file: (id) => files.get(id) };
+const HINGES = { starts: (id) => isRoute(nodes[id] ?? {}), around: (id) => around(kindOf(id)), code: (id) => ofCode(kindOf(id)), file: (id) => files.get(id) };
 
 const pairKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -875,9 +880,6 @@ let other = null;
 /// sight: the parts it has put away, or what the container it is holds.
 export const puttingAway = (id) => shown?.away?.get(id) ?? [];
 
-// A mark, `glyph`, whose middle is at `x`, `y`, pressed on a ground `tall`.
-const markAt = (data, does, glyph, x, y, tall, more = "") =>
-  `<g class="mark" ${data} tabindex="0" role="button" ${more} aria-label="${esc(does)}" transform="translate(${x},${y})"><title>${esc(does)}</title>${hitOf(tall)}<path class="glyph" d="${glyph}"/></g>`;
 // What opens the part or the container `id` where it stands, or puts that
 // away again, if the level drawn has it do so.
 function foldOf(id) {
@@ -886,29 +888,49 @@ function foldOf(id) {
   // What a contract or a function shows the parts of stays open for it.
   return !of || (!of.shut && shown.pinned.has(id)) ? null : of;
 }
-function foldMark(id, { shut, count }, x, tall) {
-  const parts = `the ${count} ${count === 1 ? "part" : "parts"} ${isHolder(kindOf(id)) ? `in ${node(id).name}` : `only ${node(id).name} leads to`}`;
-  return markAt(`data-fold="${esc(id)}"`, shut ? `Show ${parts}` : `Put ${parts} away`, `M-4 0H4${shut ? "M0 -4V4" : ""}`, x, 0, tall, `aria-expanded="${!shut}"`);
+// Whether `id` is a box opened, the one shown or one around it.
+const isOpen = (id) => view.stack.indexOf(id) > 0;
+// How the card `id` expands: whether it is `expanded`, and what is in it, in
+// words; null of one that does not.
+function expansionOf(id) {
+  if (isOpen(id)) return { expanded: true };
+  if (canOpen(id)) {
+    const count = partsOf(id).length;
+    return { expanded: false, holds: count ? `${count} inside` : "" };
+  }
+  const fold = foldOf(id);
+  if (!fold) return null;
+  const { shut, count } = fold;
+  return { expanded: !shut, holds: isHolder(kindOf(id)) ? `${count} inside` : `${count} ${count === 1 ? "part" : "parts"} only it leads to` };
+}
+// The mark that expands `id`, or collapses it, as `expansionOf` says it is:
+// what it `does`, in words, and what has it reached and pressed, `data`.
+function expanding(id, { expanded, holds }) {
+  const does = esc(expanded ? `Collapse ${node(id).name}` : `Expand ${node(id).name}${holds ? `, ${holds}` : ""}`);
+  return { does, data: `data-expand="${esc(id)}" tabindex="0" role="button" aria-expanded="${expanded}" aria-label="${does}"` };
+}
+// It in a row of marks, its middle at `x`, pressed on a ground `tall`.
+function expandMark(id, expansion, x, tall) {
+  const { does, data } = expanding(id, expansion);
+  return `<g class="mark" ${data} transform="translate(${x},0)"><title>${does}</title>${hitOf(tall)}<path class="glyph" d="M-4 0H4${expansion.expanded ? "" : "M0 -4V4"}"/></g>`;
 }
 // The marks of the card `id`, `w` wide, in a row whose middle is `y` under
-// its top, from the right, and how many they are: what opens it, what opens
-// it where it stands, and what was found.
+// its top, from the right, and how many they are: what expands it or
+// collapses it, and what was found.
 function marksOf(id, w, y, tall) {
-  const [fold, found, within] = [foldOf(id), foundAtNode(id), canOpen(id) ? partsOf(id).length : 0];
+  const [expansion, found] = [expansionOf(id), foundAtNode(id)];
   const row = [
-    canOpen(id) && ((x) => markAt(`data-open="${esc(id)}"`, `Open ${node(id).name}${within ? `, ${within} inside` : ""}`, "M-2 -4L2 0L-2 4", x, 0, tall)),
-    fold && ((x) => foldMark(id, fold, x, tall)),
+    expansion && ((x) => expandMark(id, expansion, x, tall)),
     found.length && ((x) => foundDisc(id, found, x, 0, tall)),
   ].filter(Boolean);
   return { count: row.length, marks: markRow(row, w, y) };
 }
 const markRow = (row, w, y) => (row.length ? `<g transform="translate(${w},${y})"><g class="marks n${row.length}">${row.map((one, n) => one(-inward(n))).join("")}</g></g>` : "");
-// Where the mark that opens the part or the container `id` where it stands
-// is in the level `g`, or the one that shuts it.
+// Where the mark that expands or collapses the part or the container `id` is
+// in the level `g`.
 function foldAt(g, id) {
-  const hold = edgeOf(g, id);
-  const q = hold ?? g.r[id];
-  return { x: q.x + q.w - inward(!hold && canOpen(id) ? 1 : 0), y: q.y + downward(q.h) };
+  const q = rectIn(g, id);
+  return { x: q.x + q.w - inward(0), y: q.y + downward(q.h) };
 }
 // How many short ends of lines are drawn of those not drawn that come to a
 // card, at most.
@@ -997,11 +1019,11 @@ function holdGround(q) {
 function ground(g, op) {
   if (op <= 0 || (!g.decor && !g.holds.length)) return "";
   const { nests = [], rings = [], asides: alone = [] } = g.decor ?? {};
-  const nestGround = (q) => `<rect class="nest" x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" rx="12"/>`;
+  const nestGround = (q) => `<rect class="nest" data-region="${esc(q.id)}" x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" rx="12"/>`;
   const all = [[g.holds, holdGround], [rings, (q) => tangle(q, g)], [nests, nestGround]].flatMap(([of, drawn]) => of.map((q) => [q.w * q.h, drawn(q)]));
   const out = all.sort(([a], [b]) => b - a).map(([, drawn]) => drawn);
   for (const { x, y } of alone) out.push(`<text class="asidehead" x="${x}" y="${y}" font-size="12">No lines to the others</text>`);
-  // Pressed, it is the ground of the box it is in.
+  // Pressed where nothing on it is of its own, it is the ground of the box.
   return `<g data-region="${esc(g.id)}" opacity="${op}">${out.join("")}</g>`;
 }
 // The ground of a ring, and one line over its cards for all of those that
@@ -1018,7 +1040,7 @@ function tangle(q, g) {
   const [from, to] = [over(0, Math.max), over(1, Math.min)];
   const [x1, x0, y, k] = [from && from.x + from.w / 2, to && to.x + to.w / 2, q.y + 15, 14];
   const arc = from && to && x1 - x0 > 2 * k ? `<path class="arc${eyed ? " faint" : ""}" d="M${x1} ${from.y - 3}V${y + k}Q${x1} ${y} ${x1 - k} ${y}H${x0 + k}Q${x0} ${y} ${x0} ${y + k}V${to.y - 4}" marker-end="url(#hd)"/>` : "";
-  return `<g class="ring"><title>${says}</title><rect x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" rx="12"/><text x="${q.x + 12}" y="${q.y + 19}" font-size="12" font-weight="600">Tangle</text>${arc}</g>`;
+  return `<g class="ring" data-region="${esc(q.within ?? g.id)}"><title>${says}</title><rect x="${q.x}" y="${q.y}" width="${q.w}" height="${q.h}" rx="12"/><text x="${q.x + 12}" y="${q.y + 19}" font-size="12" font-weight="600">Tangle</text>${arc}</g>`;
 }
 
 // The lines of the level `g` that are drawn as one, from the part, or its
@@ -1048,15 +1070,15 @@ function fansOf(g, rect, goes) {
   });
 }
 
-// The mark that closes the open box `id`, inside the top right corner of
+// The mark that collapses the open box `id`, inside the top right corner of
 // its ground `r`, over all that is drawn there. It is as large on the screen
 // however far the drawing is zoomed out, so that of boxes close inside one
 // another each mark is moved aside of those before it (see `setShuts`).
 function shut(id, r) {
-  if (view.stack.indexOf(id) <= 0) return "";
-  const name = esc(node(id).name);
+  if (!isOpen(id)) return "";
+  const { does, data } = expanding(id, expansionOf(id));
   const [x, y] = [r.x + r.w, r.y];
-  return `<g class="shut" data-shut="${esc(id)}" data-x="${x}" data-y="${y}" tabindex="0" role="button" aria-label="Close ${name}" transform="translate(${x},${y})"><title>Close ${name}</title><g class="corner"><rect class="hit" x="-40" y="2" width="38" height="38"/><rect class="face" x="-35" y="8" width="28" height="26" rx="6"/><path d="M-26 16L-16 26M-16 16L-26 26"/></g></g>`;
+  return `<g class="shut" ${data} data-x="${x}" data-y="${y}" transform="translate(${x},${y})"><title>${does}</title><g class="corner"><rect class="hit" x="-40" y="2" width="38" height="38"/><rect class="face" x="-35" y="8" width="28" height="26" rx="6"/><path d="M-26 21H-16"/></g></g>`;
 }
 const SHUT = 40;
 function setShuts() {
@@ -1410,13 +1432,14 @@ function rearrange(change, whole = false) {
 
 /// Opens the part or the container `id` of the level shown, where it
 /// stands, on what it has to itself or holds, or puts that away: the mark
-/// that does so stays where it is on the screen.
+/// that does so stays where it is on the screen. Whether it did: not where a
+/// contract or a function keeps it open.
 export function fold(id) {
   const level = view.stack.at(-1);
-  if (pair || anim) return;
+  if (pair || anim) return false;
   const from = geo(level);
   const of = from.opens?.get(id);
-  if (!of || (!of.shut && from.pinned.has(id))) return;
+  if (!of || (!of.shut && from.pinned.has(id))) return false;
   const was = arranged(from);
   if (of.shut) unfold(id);
   else {
@@ -1430,6 +1453,7 @@ export function fold(id) {
   byHand = true;
   travel(level, { from: was.now, t: 0, cam0: { ...cam }, cam1: { k, x: x + k * (at.x - to.x), y: y + k * (at.y - to.y) } });
   render();
+  return true;
 }
 
 // Has the cards of the `level` go from where they were to where they are
@@ -1778,16 +1802,18 @@ export function draw() {
     const op = (onlyA(id) ? 1 - t1 : 1) * dim(id);
     if (op > 0) o.push(card(id, g[id], op));
   }
+  // A card on its way out of the one it was put away in goes under that, whose
+  // mark may be pressed again meanwhile.
+  const covers = (id) => !shift?.from.folds?.has(id);
   if (gB)
-    for (const id in gB.r) {
+    for (const id of Object.keys(gB.r).sort((x, y) => covers(x) - covers(y))) {
       if (id === b || !onlyB(id) || t2 === 0) continue;
       o.push(card(id, g[id], t2 * dim(id), own.has(id) ? t2 : 1));
     }
-  // Over the cards, what puts away what is opened where it stands, and
-  // what closes each box.
+  // Over the cards, what collapses each container opened, and each box.
   for (const q of here.holds) {
-    const fold = foldOf(q.id);
-    if (fold) o.push(`<g transform="translate(${q.x},${q.y})">${markRow([(x) => foldMark(q.id, fold, x, IH - 2)], q.w, downward(q.h))}</g>`);
+    const expansion = expansionOf(q.id);
+    if (expansion) o.push(`<g transform="translate(${q.x},${q.y})">${markRow([(x) => expandMark(q.id, expansion, x, IH - 2)], q.w, downward(q.h))}</g>`);
   }
   const edges = { ...bA, ...bB };
   for (const id in edges) o.push(shut(id, g[id] ?? edges[id]));
@@ -1825,17 +1851,19 @@ export function draw() {
   redrawn(o.join(""));
 }
 
-// What the keyboard is on: the state, the node or the closing mark, by
-// its id. The drawing is made anew under it many times, and what a node
-// is drawn as, a card or the edge of a box, changes as levels open.
+// What the keyboard is on: the state, the node or the mark that expands or
+// collapses it, by its id. The drawing is made anew under it many times, and
+// what a node is drawn as, a card or the edge of a box, changes as levels
+// open: the mark is the same one in either, and while a level is on its way,
+// which has none, the keyboard is on the node.
 let held = null;
 let redrawing = false;
 function heldAt(el) {
   const at = (name) => el.closest(`[data-${name}]`)?.dataset[name];
-  const [contracts, fold, opened, state, shut, node] = [at("contracts"), at("fold"), at("open"), at("state"), at("shut"), at("id") ?? at("region")];
+  const [contracts, expand, state, node] = [at("contracts"), at("expand"), at("state"), at("id") ?? at("region")];
   const line = lineAt(el);
   const found = foundAt(el);
-  return found ? { found } : contracts ? { contracts } : fold ? { fold } : opened ? { open: opened, node } : state ? { state } : shut ? { shut, node: shut } : node ? { node } : line ? { line } : null;
+  return found ? { found } : contracts ? { contracts } : expand ? { expand, node: expand } : state ? { state } : node ? { node } : line ? { line } : null;
 }
 // The line a part of the drawing is of: the line itself, or what is
 // written of it.
@@ -1849,13 +1877,12 @@ function foundAt(el) {
   const one = el.closest("[data-found]");
   return one ? { id: one.dataset.found, to: one.dataset.lack ?? null } : null;
 }
-function drawnOf({ contracts, fold, open: opened, state, shut, node, line, found }) {
+function drawnOf({ contracts, expand, state, node, line, found }) {
   const find = (selector, id) => id && W.querySelector(selector.replace("*", CSS.escape(id)));
   if (found) return [...W.querySelectorAll(`[data-found="${CSS.escape(found.id)}"]`)].find((one) => (one.dataset.lack ?? null) === found.to);
   if (contracts) return find('[data-contracts="*"]', contracts);
-  if (fold) return find('[data-fold="*"]', fold);
   if (line) return W.querySelector(`.wirehit[data-from="${CSS.escape(line.from)}"][data-to="${CSS.escape(line.to)}"]`);
-  return find('[data-state="*"]', state) ?? find('[data-open="*"]', opened) ?? find('[data-shut="*"]', shut) ?? find('.obj[data-id="*"]', node) ?? find('[data-region="*"] > .ground', node);
+  return find('[data-state="*"]', state) ?? find('[data-expand="*"]', expand) ?? find('.obj[data-id="*"]', node) ?? find('[data-region="*"] > .ground', node);
 }
 function redrawn(html) {
   redrawing = true;
@@ -2148,10 +2175,10 @@ function pressLine(line) {
   view.at = on ? null : { kind: "line", ...line };
   render();
 }
-// A press chooses a box, which lights its lines; the marks in a card open
-// it, or what it holds where it stands, and that of a box opened closes it.
-// A second press opens the card it is on, or shuts it, and on the ground
-// goes up a level. A drag moves the drawing; two fingers, as on a phone,
+// A press chooses a box, which lights its lines; its mark expands it or
+// collapses it. A second press does as the mark of the card it is on, or of
+// the box, the container or the part whose ground it is on, and beside them
+// all goes up a level. A drag moves the drawing; two fingers, as on a phone,
 // move it and pinch it larger or smaller, and choose nothing. No press moves
 // the drawing: only once no second one may come is a card chosen brought in
 // sight, from under what tells of it.
@@ -2161,18 +2188,19 @@ const count = counting();
 let before = null;
 // Whether the card, the container or the box opened `id` is drawn.
 const isHere = (id) => Boolean(shown && (rectIn(shown, id) || id in shown.frames));
+// Expands the card `id`, or collapses it: opens the level inside it or
+// closes that, or has it open or shut where it stands. Whether it did.
+function toggle(id) {
+  if (isOpen(id)) close(id);
+  else if (canOpen(id) && isHere(id)) open(id);
+  else return fold(id);
+  return true;
+}
 // Does what a mark or a line pressed says, if `on` is on one.
 function act(on) {
   if (on.found) isHere(on.found.id) && pressFound(on.found);
   else if (on.contracts) listContracts(on.contracts);
-  else if (on.fold) fold(on.fold);
-  else if (on.open) isHere(on.open) && open(on.open);
-  else if (on.shut) {
-    // The mark goes with the box: what is reached by the keyboard from there
-    // is its card.
-    held = { node: on.shut };
-    close(on.shut);
-  }
+  else if (on.expand) toggle(on.expand);
   else if (on.line) pressLine(on.line);
   else return false;
   return true;
@@ -2191,12 +2219,12 @@ function carryOut(e) {
   settle(e);
 }
 // The second press where the press `was` was: what that one did but choose.
+// A card that does not expand stays chosen, if it was before the two.
 function again({ on, region }) {
   const id = on ?? region;
-  if (id && isHolder(kindOf(id))) fold(id);
-  else if (on && canOpen(on)) isHere(on) && open(on);
-  else if (!on && view.stack.length > 1) up(view.stack.length - 2);
-  else if (on && before === on) {
+  if (!id) {
+    if (view.stack.length > 1) up(view.stack.length - 2);
+  } else if (!toggle(id) && on && before === on) {
     view.sel = on;
     render();
   }
@@ -2240,12 +2268,10 @@ cv.addEventListener("pointerdown", (e) => {
     cy: cam.y,
     moved: 0,
     contracts: e.target.closest("[data-contracts]")?.dataset.contracts,
-    fold: e.target.closest("[data-fold]")?.dataset.fold,
+    expand: e.target.closest("[data-expand]")?.dataset.expand,
     found: foundAt(e.target),
     on: e.target.closest(".obj")?.dataset.id ?? e.target.closest("[data-pick]")?.dataset.pick,
     line: lineAt(e.target),
-    open: e.target.closest("[data-open]")?.dataset.open,
-    shut: e.target.closest("[data-shut]")?.dataset.shut,
     state: e.target.closest("[data-state]")?.dataset.state,
     region: e.target.closest("[data-region]")?.dataset.region,
   };
@@ -2286,7 +2312,9 @@ addEventListener("pointercancel", (e) => {
 addEventListener("pointerup", (e) => {
   lift(e);
   if (drag && drag.moved <= 4) {
-    const counts = drag.open || drag.shut ? "once" : drag.fold || drag.found || drag.contracts || drag.line || drag.state ? "each" : "twice";
+    // The mark of a box goes from under the pointer with the level; that of
+    // what opens where it stands stays there, to be pressed again.
+    const counts = drag.expand && canOpen(drag.expand) ? "once" : drag.expand || drag.found || drag.contracts || drag.line || drag.state ? "each" : "twice";
     const pressed = { ...drag, x: e.clientX, y: e.clientY, at: e.timeStamp, counts };
     whenStill(() => carryOut(pressed));
   }
@@ -2325,8 +2353,9 @@ cv.addEventListener("pointerleave", () => {
   pointAt(null);
 });
 // The keyboard on a part of the drawing is as the pointer on it; Enter
-// presses it, and once more opens the box it chose. It is heard around
-// the drawing: what of an SVG hears the focus itself is reached by Tab.
+// presses it, and once more expands or collapses what it chose. It is heard
+// around the drawing: what of an SVG hears the focus itself is reached by
+// Tab.
 document.addEventListener("focusin", (e) => {
   if (redrawing) return;
   held = W.contains(e.target) && e.target.matches(":focus-visible") ? heldAt(e.target) : null;
@@ -2347,12 +2376,11 @@ cv.addEventListener("keydown", (e) => {
   if (!held || (e.key !== "Enter" && e.key !== " ")) return;
   e.preventDefault();
   if (e.repeat) return;
-  const [on, card] = [held, e.target.matches(".obj")];
+  const on = held;
   whenStill(() => {
     if (!act(on) && (!on.node || isHere(on.node))) {
-      if (card && on.node === view.sel && canOpen(on.node)) open(on.node);
-      else if (on.node && on.node === view.sel && isHolder(kindOf(on.node))) fold(on.node);
-      else press(on.state, on.node);
+      const chosen = on.node && on.node === view.sel;
+      if (!chosen || !toggle(on.node)) press(on.state, on.node);
     }
     chosenInSight();
   });
