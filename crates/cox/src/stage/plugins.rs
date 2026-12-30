@@ -23,7 +23,10 @@
 //!   the tag of the map the page has, it leaves the map out while it is
 //!   the same (see [`coxd::map::Part`]). Asked with `?code=<key>`, it tells
 //!   the code of the function of that key, as it is on disk now, with its
-//!   colors (see [`crate::stage::plugins::code::colored`]).
+//!   colors (see [`crate::stage::plugins::code::colored`]). Asked with
+//!   `?flow=<key>`, and `&at=<file>:<line>`, each as often as there is one
+//!   to ask for, it tells what follows from those functions and from the
+//!   code there.
 //! - `cox://api/code/server`, `cox://api/code/hover` and
 //!   `cox://api/code/definition`: what the language server of a file of the
 //!   project's says of itself, of a name in the file, and of where the name
@@ -463,11 +466,8 @@ impl Plugins {
     }
 
     /// The map `cox://api/map/<rest>` asks for, as coxd draws it (see
-    /// [`map::told`]), without the map itself when `query` gives the tag
-    /// of the map the page has, `seen=<tag>`, and it is the same; or the
-    /// detail of the type or the function `query` names, `detail=<id>`; or
-    /// the code of the function it names, `code=<key>`, colored (see
-    /// [`coxd::map::Part`]).
+    /// [`map::told`]), or the part of it `query` asks for (see
+    /// [`coxd::map::Part::asked`]), the code of a function colored.
     fn map(&self, rest: &str, query: &str) -> Option<Resource> {
         let (again, name) = match rest.strip_prefix("again/") {
             Some(name) => (true, name),
@@ -475,20 +475,10 @@ impl Plugins {
             None => return None,
         };
         let name = (!name.is_empty()).then(|| percent_decoded(name));
-        let asked = |name: &str| {
-            url::form_urlencoded::parse(query.as_bytes())
-                .find_map(|(one, value)| (one == name).then(|| value.into_owned()))
-        };
-        let told = |part| map::told(&self.root, name.as_deref(), again, part);
-        let json = if let Some(id) = asked("detail") {
-            told(coxd::map::Part::Type(id))
-        } else if let Some(key) = asked("code") {
-            code::colored(told(coxd::map::Part::Code(key)))
-        } else {
-            told(coxd::map::Part::Outline {
-                seen: asked("seen"),
-            })
-        };
+        let part = coxd::map::Part::asked(query);
+        let codes = matches!(part, coxd::map::Part::Code(_));
+        let told = map::told(&self.root, name.as_deref(), again, part);
+        let json = if codes { code::colored(told) } else { told };
         Some(Resource {
             mime: "application/json".to_owned(),
             body: json.into_bytes(),
@@ -1259,6 +1249,12 @@ mod tests {
         assert_eq!(json["part"]["type"], "my shop/Cart");
         let json = asked("cox://api/map?code=my+shop%2FCart%3A%3Aadd", Asker::Anyone).unwrap();
         assert_eq!(json["part"]["code"], "my shop/Cart::add");
+        let flow = "cox://api/map?flow=Cart%3A%3Aadd&flow=pay&at=src%2Fpay.ts%3A3";
+        let json = asked(flow, Asker::Anyone).unwrap();
+        assert_eq!(
+            json["part"]["flow"],
+            serde_json::json!({ "keys": ["Cart::add", "pay"], "places": ["src/pay.ts:3"] })
+        );
     }
 
     #[test]

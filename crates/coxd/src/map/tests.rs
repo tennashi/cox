@@ -591,6 +591,60 @@ fn code_of(told: &Told, key: &str) -> serde_json::Value {
 }
 
 #[test]
+fn what_follows_from_a_function_or_from_the_code_at_a_place_is_told_in_its_order() {
+    const FILE: &str = "directories/shop/src/lib.rs";
+    let fake = Fake::new();
+    let (shop, _) = shop();
+    let told = fake.settled(shop.root());
+    let flow = |keys: &[&str], places: &[String]| -> serde_json::Value {
+        let part = Part::Flow {
+            keys: keys.iter().map(|&key| key.to_owned()).collect(),
+            places: places.to_vec(),
+        };
+        serde_json::from_str(&told.json(&part)).unwrap()
+    };
+    let (root, items) = ("shop/Cart::add", "shop/Cart.items");
+    let asked = flow(&[root, items], &[]);
+    assert_eq!(asked["tag"].as_str(), told.tag.as_deref());
+    assert_eq!(
+        asked["roots"],
+        serde_json::json!([{ "asked": root, "key": root, "node": "shop/Cart" }, { "asked": items }]),
+        "a field is no function"
+    );
+    let write = |key: &str, name: &str, line: u32, nth: usize| serde_json::json!({ "key": key, "node": "shop/Cart", "name": name, "line": line, "nth": nth, "writes": true });
+    let add = &asked["functions"][root];
+    assert_eq!(
+        (&add["node"], &add["name"], &add["file"]),
+        (
+            &serde_json::json!("shop/Cart"),
+            &serde_json::json!("add"),
+            &serde_json::json!(FILE)
+        )
+    );
+    assert_eq!(
+        add["steps"],
+        serde_json::json!([
+            write(items, "items", 10, 0),
+            write("shop/Cart.count", "count", 11, 1)
+        ])
+    );
+
+    let at = |line: usize| format!("{FILE}:{line}");
+    let places = [at(10), at(3), at(99), "src/none.rs:1".to_owned()];
+    let asked = flow(&[], &places);
+    assert_eq!(
+        asked["roots"],
+        serde_json::json!([
+            { "asked": at(10), "key": root, "node": "shop/Cart" },
+            { "asked": at(3), "node": "shop/Cart" },
+            { "asked": at(99) },
+            { "asked": "src/none.rs:1" },
+        ])
+    );
+    assert_eq!(asked["functions"].as_object().unwrap().len(), 1);
+}
+
+#[test]
 fn the_code_of_a_function_is_told_as_it_is_on_disk_now() {
     const ADD: &str = "shop/Cart::add";
     let fake = Fake::new();
@@ -600,7 +654,7 @@ fn the_code_of_a_function_is_told_as_it_is_on_disk_now() {
     let as_indexed = code_of(&fake.settled(root), ADD);
     let lines: Vec<&str> = LIB.lines().skip(7).take(5).collect();
     let path = root.join("directories/shop/src/lib.rs");
-    let name = |line: u32, key: &str| serde_json::json!({ "line": line, "from": 13, "to": 18, "key": key });
+    let name = |line: u32, nth: usize, key: &str| serde_json::json!({ "line": line, "from": 13, "to": 18, "key": key, "nth": nth });
     assert_eq!(
         as_indexed,
         serde_json::json!({ "code": {
@@ -609,7 +663,7 @@ fn the_code_of_a_function_is_told_as_it_is_on_disk_now() {
             "line": 8,
             "lines": lines,
             "of": 5,
-            "names": [name(10, "shop/Cart.items"), name(11, "shop/Cart.count")],
+            "names": [name(10, 0, "shop/Cart.items"), name(11, 1, "shop/Cart.count")],
             "changed": false,
         } })
     );
@@ -639,7 +693,7 @@ fn the_code_of_a_function_is_told_as_it_is_on_disk_now() {
     assert_eq!(code["lines"][4], "        self.count += 0;");
     assert_eq!(
         code["names"],
-        serde_json::json!([name(12, "shop/Cart.items")])
+        serde_json::json!([name(12, 0, "shop/Cart.items")])
     );
 
     // One too long is cut, and says how long it is.

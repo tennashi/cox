@@ -3388,6 +3388,13 @@ async fn asks_for_the_part_of_the_map_the_phone_asks_for() {
                 "code=shop%2FCart%3A%3Aadd",
                 crate::map::Part::Code("shop/Cart::add".to_owned()),
             ),
+            (
+                "flow=Cart%3A%3Aadd&flow=pay&at=src%2Fpay.ts%3A3",
+                crate::map::Part::Flow {
+                    keys: vec!["Cart::add".to_owned(), "pay".to_owned()],
+                    places: vec!["src/pay.ts:3".to_owned()],
+                },
+            ),
         ] {
             let request = get(&format!("/map/api/map?kept=12&{query}"));
             let told = tokio::task::spawn_local(async move { ask(port, &request, "").await });
