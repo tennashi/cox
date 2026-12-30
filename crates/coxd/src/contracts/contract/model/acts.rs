@@ -6,8 +6,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
+use tree_sitter::Node;
 
-use super::quint::{Is, Kind, Piece};
+use super::quint::{Kind, Piece, body};
+use super::syntax::each;
 use super::typed::{Made, Reading, Typed};
 
 /// How far actions that call each other are followed.
@@ -147,14 +149,9 @@ impl<'t, 's> Acts<'t, 's> {
             }
             let mut raws = Vec::new();
             let mut binds = false;
-            clauses(
-                read,
-                (read.body, read.words.len()),
-                None,
-                &mut raws,
-                &mut binds,
-                0,
-            );
+            if let Some(body) = body(read.node) {
+                clauses(read, body, None, &mut raws, &mut binds, 0);
+            }
             acts.read.insert(name, (raws, binds));
             acts.names.push(name);
         }
@@ -428,7 +425,7 @@ impl<'t, 's> Acts<'t, 's> {
             let (shown, switch) = self.typed.shown(read, within, fields).unzip();
             let line = |at: usize| {
                 let word = read.words.get(at.min(read.words.len().saturating_sub(1)));
-                read.line + word.map_or(1, |word| word.line) - 1
+                word.map_or(1, |word| word.line)
             };
             Clause {
                 kind: if is_post { "post" } else { "pre" },
@@ -459,115 +456,79 @@ fn and(when: Option<&str>, more: &str) -> String {
     }
 }
 
-/// Reads the words `from..to` of an action into clauses: what is bound
-/// first is none, `all { … }` and `any { … }` are each of theirs, and an
-/// `if` whose branches change something is those of each branch.
+/// Reads `node`, of the action `read`, into clauses: what is bound first
+/// is none, `all { … }` and `any { … }` are each of theirs, and an `if`
+/// whose branches change something is those of each branch.
 fn clauses<'s>(
     read: &Reading<'s>,
-    (from, to): (usize, usize),
+    node: Node<'s>,
     when: Option<&str>,
     raws: &mut Vec<Raw<'s>>,
     binds: &mut bool,
     deep: usize,
 ) {
-    let to = to.min(read.words.len());
     if deep > DEEP * 4 {
         return;
     }
-    let mut at = from;
-    loop {
-        let word = at + usize::from(read.text_is(at, "pure"));
-        let is_bound = (read.text_is(word, "val") || read.text_is(word, "nondet"))
-            && (read.text_is(word + 2, "=") || read.text_is(word + 2, ":"));
-        if !is_bound || word + 2 >= to {
-            break;
-        }
-        let mut equals = word + 2;
-        while equals < to && !read.text_is(equals, "=") {
-            equals += 1;
-        }
-        *binds = true;
-        at = read.after(equals + 1, to).max(equals + 1);
-    }
-    if at >= to {
-        return;
-    }
-    let last = to - 1;
-    let text = read.words[at].text;
-    let mut inner = |within: (usize, usize), when: Option<&str>| {
-        clauses(read, within, when, raws, binds, deep + 1);
+    let mut inner = |node: Node<'s>, when: Option<&str>| {
+        clauses(read, node, when, raws, binds, deep + 1);
     };
-    if matches!(text, "all" | "any") && read.text_is(at + 1, "{") && read.close(at + 1, to) == last
-    {
-        for (nth, part) in read.parts(at + 2, last).into_iter().enumerate() {
-            if text == "any" {
-                inner(part, Some(&and(when, &format!("any {}", nth + 1))));
-            } else {
-                inner(part, when);
+    let of = |field: &str| node.child_by_field_name(field);
+    let (from, to) = read.span(node);
+    match node.kind() {
+        "block_expression" | "nested_definition_expression" => {
+            if let Some(rest) = of("expression").or_else(|| of("body")) {
+                inner(rest, when);
             }
+            *binds |= of("binding").or_else(|| of("definition")).is_some();
+            return;
         }
-        return;
-    }
-    if text == "{" && read.close(at, to) == last && !read.is_record(at, last) {
-        inner((at + 1, last), when);
-        return;
-    }
-    if text == "if" && read.text_is(at + 1, "(") {
-        let close = read.close(at + 1, to);
-        let then = close + 1;
-        let changes = (then..to).any(|nth| {
-            let is_action = (read.notes[nth].as_ref()).is_some_and(|note| note.kind == "action");
-            let is_all =
-                matches!(read.words[nth].text, "all" | "any") && read.text_is(nth + 1, "{");
-            read.text_is(nth, "'") || is_action || is_all
-        });
-        if changes && then < to {
-            let ends = if read.text_is(then, "{") {
-                read.close(then, to) + 1
-            } else {
-                otherwise(read, then, to)
-            };
-            let condition = read.text(at + 2, close);
-            inner((then, ends.min(to)), Some(&and(when, &condition)));
-            if read.text_is(ends, "else") && ends + 1 < to {
-                if read.text_is(ends + 1, "if") {
-                    inner((ends + 1, to), when);
-                } else {
-                    inner((ends + 1, to), Some(&and(when, "else")));
-                }
+        "all_expression" => {
+            for part in each(node, "conjunct") {
+                inner(part, when);
             }
             return;
         }
+        "any_expression" => {
+            for (nth, part) in each(node, "choice").into_iter().enumerate() {
+                inner(part, Some(&and(when, &format!("any {}", nth + 1))));
+            }
+            return;
+        }
+        "if_expression" => {
+            if let (Some(asked), Some(then)) = (of("condition"), of("consequence"))
+                && changes(read, (read.span(then).0, to))
+            {
+                let (from, to) = read.span(asked);
+                inner(then, Some(&and(when, &read.text(from, to))));
+                if let Some(or) = of("alternative") {
+                    let when_else = and(when, "else");
+                    let is_if = or.kind() == "if_expression";
+                    inner(or, if is_if { when } else { Some(&when_else) });
+                }
+                return;
+            }
+        }
+        _ => {}
     }
-    let name = read.words[at];
-    let assigns = name.is == Is::Name && read.text_is(at + 1, "'") && read.text_is(at + 2, "=");
-    if assigns && at + 4 == to && read.text_is(at + 3, name.text) {
+    if read.syntax.stays(node) {
         return;
     }
-    let is_action = (read.notes[at].as_ref()).is_some_and(|note| note.kind == "action");
-    let calls = is_action && read.after_chain(at, to) == to;
+    let calls = matches!(node.kind(), "name_reference" | "call_expression") && read.is_action(from);
     raws.push(Raw {
-        from: at,
+        from,
         to,
         when: when.map(str::to_owned),
-        var: assigns.then_some(name.text),
-        calls: calls.then_some(name.text),
+        var: read.syntax.assigned(node).map(|(name, _)| name),
+        calls: calls.then(|| read.words[from].text),
     });
 }
 
-/// Where the `else` of the `if` whose first branch begins at `from` is,
-/// or `to`.
-fn otherwise(read: &Reading<'_>, from: usize, to: usize) -> usize {
-    let (mut depth, mut ifs) = (0_usize, 0_usize);
-    for (nth, word) in read.words.iter().enumerate().take(to).skip(from) {
-        match word.text {
-            "(" | "[" | "{" if word.is == Is::Mark => depth += 1,
-            ")" | "]" | "}" if word.is == Is::Mark => depth = depth.saturating_sub(1),
-            "if" if depth == 0 => ifs += 1,
-            "else" if depth == 0 && ifs == 0 => return nth,
-            "else" if depth == 0 => ifs -= 1,
-            _ => {}
-        }
-    }
-    to
+/// Whether the words `from..to` of `read` give a variable a value, call an
+/// action or are of several clauses.
+fn changes(read: &Reading<'_>, (from, to): (usize, usize)) -> bool {
+    (from..to).any(|nth| {
+        let is_all = matches!(read.words[nth].text, "all" | "any") && read.text_is(nth + 1, "{");
+        read.text_is(nth, "'") || read.is_action(nth) || is_all
+    })
 }

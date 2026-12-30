@@ -1777,6 +1777,7 @@ dependencies = [
  "tracing-subscriber",
  "tree-sitter",
  "tree-sitter-bash",
+ "tree-sitter-quint",
  "ureq",
  "url",
  "zip",
