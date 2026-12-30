@@ -3219,6 +3219,9 @@ right, so that each is read against the others:
 
 - Over them, the map draws the parts the contract is of side by side, or
   leaves them where they are and fades the rest, as chosen at its top.
+  A box expanded side by side opens there, on what in it the contract
+  names, or else on what in it leads to the other parts, or on all of it
+  where nothing does.
 - At the left is each property to keep: how it stands, what the model
   says of it, and its scenarios. A name in it that stands for something
   in the code can be pressed.

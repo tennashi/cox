@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { faintBeside, pulled, tiedTo } from "../../../plugins/map/area.js";
+import { faintBeside, inOpened, pulled, tiedTo } from "../../../plugins/map/area.js";
 
 const CARD = { w: 236, h: 76 };
 
@@ -299,4 +299,67 @@ test("a card taken to the area leaves the side its lines left it at in its colum
   assert.equal(to.wires[1][5], undefined);
   // What stays in its column keeps the side that faces the project.
   assert.equal(to.wires[2], wires[2]);
+});
+
+// A shop of a window and a daemon, each of parts: what is inside what, and
+// the levels opened, each as the map has it.
+const AROUND = { window: ["shop"], daemon: ["shop"], desk: ["shop", "window"], view: ["shop", "window"], panes: ["shop", "window", "view"], bar: ["shop", "window", "view"], loop: ["shop", "daemon"] };
+const within = (id, box) => id === box || Boolean(AROUND[id]?.includes(box));
+const SHOP = { id: "shop", cards: ["window", "daemon"], wires: [["person", "window"], ["window", "daemon"]] };
+const WINDOW = { id: "window", cards: ["desk", "view", "spare"], wires: [["person", "desk"], ["view", "web"], ["window", "daemon"]] };
+
+test("a box opened that the contract is on as a whole has those of its parts that a line joins to the rest of the contract", () => {
+  const on = ["person", "window", "daemon"];
+  assert.deepEqual(inOpened([SHOP, WINDOW], on, within), ["desk"]);
+  assert.deepEqual(inOpened([SHOP], on, within), [], "shut, it is the card it was");
+});
+
+test("a box opened none of whose parts is joined to the rest of the contract has all of them", () => {
+  const alone = { ...WINDOW, wires: [["view", "web"], ["window", "daemon"]] };
+  assert.deepEqual(inOpened([SHOP, alone], ["person", "window", "daemon"], within), ["desk", "view", "spare"]);
+});
+
+test("a box opened that holds what the contract names has that alone, and one the contract is not on has nothing", () => {
+  assert.deepEqual(inOpened([SHOP, WINDOW], ["person", "window", "view"], within), []);
+  assert.deepEqual(inOpened([SHOP, WINDOW], ["person", "daemon"], within), []);
+});
+
+test("a part opened inside a box opened stays, with what is in it, beside the parts that were there", () => {
+  const both = { ...WINDOW, wires: [["person", "desk"], ["agent", "view"]] };
+  const view = { id: "view", cards: ["panes", "bar"], wires: [["agent", "panes"], ["person", "desk"]] };
+  assert.deepEqual(inOpened([SHOP, both, view], ["person", "agent", "window"], within), ["desk", "view", "panes"]);
+  assert.deepEqual(inOpened([SHOP, WINDOW, view], ["person", "window"], within), ["desk"], "one that was not in the area does not come into it");
+});
+
+test("what a part opened where it stands has to itself comes with it", () => {
+  const led = new Map([["desk", ["drawer"]], ["view", ["lens"]]]);
+  assert.deepEqual(inOpened([SHOP, { ...WINDOW, led }], ["person", "window"], within), ["desk", "drawer"]);
+});
+
+test("a line to the edge of a box opened is the contract's, and goes from side to side as one to its card did", () => {
+  const g = levelAt({ person: [0, 0], desk: [300, 0], daemon: [600, 0], window: [280, -40], web: [900, 0] }, [["person", "desk"], ["window", "daemon"], ["window", "web"]]);
+  const of = contract("person", { person: [], desk: ["shop", "window"], daemon: ["shop"] });
+  const p = pulled(g, of);
+  sound(p, of);
+  assert.ok(leftOf(boxOf(p, "window"), p.r.daemon), "what the box calls is right of it");
+  assert.deepEqual(p.wires[1][3], ["r", "l"]);
+  assert.equal(p.wires[2][3], undefined);
+  assert.ok(p.own.has("daemon|window"));
+  assert.ok(!p.own.has("web|window"));
+});
+
+test("a line to what a box opened has out of the area goes to the box's edge there, once however many there are", () => {
+  const places = { person: [0, 0], desk: [300, 0], view: [300, 120], panes: [300, 240], agent: [600, 0], web: [900, 0], window: [280, -40] };
+  const wires = [["person", "desk", 0], ["agent", "view", 0], ["panes", "agent", 0], ["view", "web", 0], ["desk", "view", 0], ["window", "person", 0], ["person", "view", 0]];
+  const g = levelAt(places, wires);
+  const around = (id) => (["desk", "view", "panes"].includes(id) ? ["shop", "window"] : []);
+  const of = contract("person", { person: [], desk: ["shop", "window"], agent: [] }, { around });
+  const p = pulled(g, of);
+  sound(p, of);
+  assert.deepEqual(
+    p.wires.map((wire) => wire.slice(0, 3)),
+    [["person", "desk", 0], ["agent", "window", 1], ["view", "web", 0], ["desk", "view", 0], ["window", "person", 0]],
+    "one line both ways for the two, none beside the edge's own, and those of what is not the contract's as they are",
+  );
+  assert.ok(p.own.has("agent|window"));
 });

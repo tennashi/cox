@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { laidFor } from "../../../plugins/map/contract/lanes.js";
 import { entriesOf, missedOf, reachedOf, saidOf, sideOf, soundOf, talliedOf, underOf } from "../../../plugins/map/contract/scenes.js";
 import { calledOf, walkOf } from "../../../plugins/map/contract/walk.js";
 import { foundOf, standOf } from "../../../plugins/map/contract/words.js";
@@ -146,4 +147,9 @@ test("every state a property speaks of is listed apart, with the module it was l
   assert.deepEqual([all[0].fold, all[2].fold], ["found-cancel-reach-reachesCancel", "found-cancel-normal-reach-reachesCancel"], "the fold a run that comes to it always had");
   assert.equal(soundOf({ id: "p", found: held(TO_CANCEL) })[0].module, null);
   assert.deepEqual(soundOf({ id: "p", found: { is: "holds" } }), []);
+});
+
+test("a run that comes to a state is laid out once, however often it is listed", () => {
+  const [first, again] = [soundOf(REACHING, "main")[0], soundOf(REACHING, "main")[0]];
+  assert.equal(laidFor({}, first), laidFor({}, again));
 });

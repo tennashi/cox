@@ -4,6 +4,9 @@
 // no line says, each card within the edges of the boxes it is inside of.
 // Every other card moves down by as much and stays, faint, and the place
 // each card left is marked. No card and no line is the contract's own.
+//
+// A card of the area that is a box opens there: it gives way to its edge,
+// with what of it the contract is on inside, and never leaves the area.
 
 const GAP = { across: 84, down: 40, label: 26, pad: 26, out: 44, head: 30, side: 22, foot: 20, row: 24, clear: 16 };
 // How many cards a column has, before it goes on in another.
@@ -90,22 +93,77 @@ function columns(items, lines) {
   return { column, to, from };
 }
 
+// What of a level the contract is on may end a line of its: its cards, and
+// the edges of the boxes they are inside of.
+const endsOf = ({ ids, inside }) => new Set([...ids, ...[...inside.values()].flat()]);
 // The lines of the level `g` between what the contract is on.
-const between = (g, { ids, lines }) => g.wires.filter(([x, y]) => lines.has(pairKey(x, y)) || (ids.has(x) && ids.has(y)));
+function between(g, of) {
+  const ends = endsOf(of);
+  return g.wires.filter(([x, y]) => of.lines.has(pairKey(x, y)) || (ends.has(x) && ends.has(y)));
+}
+
+// The lines of the level `g` as the area has them. One that leads from what
+// the contract is on to what a box opened in the area has out of it, is to
+// the edge of that box: one for all that lead there from the same, and none
+// where the edge has one.
+function lifted(g, of) {
+  const ends = endsOf(of);
+  const around = of.around ?? ((id) => of.inside.get(id) ?? []);
+  const up = (id) => (ends.has(id) ? id : (around(id).findLast((box) => ends.has(box)) ?? id));
+  const drawn = new Set(g.wires.map(([a, b]) => pairKey(a, b)));
+  const out = new Map();
+  for (const wire of g.wires) {
+    const [a, b] = [up(wire[0]), up(wire[1])];
+    // A line that stays in a box is no line of its edge.
+    const crosses = a !== b && ends.has(a) && ends.has(b) && !around(a).includes(b) && !around(b).includes(a);
+    if (!crosses || (a === wire[0] && b === wire[1])) {
+      out.set(wire, wire);
+      continue;
+    }
+    const key = pairKey(a, b);
+    if (drawn.has(key)) continue;
+    const had = out.get(key);
+    out.set(key, had ? had.with(2, had[2] || wire[2] || Number(had[0] !== a)) : Object.assign([...wire], { 0: a, 1: b }));
+  }
+  return [...out.values()];
+}
+
+/// The cards the area has for the boxes opened on the `way` down to the
+/// level shown, from the outermost, beside those of what the contract is
+/// `on`, by id. `within` says whether a node is a box or inside it. Each box
+/// has its `id`, the `cards` of the level inside it, the `wires` there, and
+/// what those of its cards opened where they stand have to themselves, by
+/// card, `led`. A box the area has a card for gives way to what the contract
+/// is on inside it; where it is on the box as a whole, to the cards that a
+/// line joins to the rest of the contract; and where none is, to all of them.
+export function inOpened(way, on, within) {
+  const held = [...on];
+  for (const { id, cards, wires, led = new Map() } of way) {
+    if (!held.some((at) => within(at, id)) || held.some((at) => at !== id && within(at, id))) continue;
+    const others = held.filter((at) => !within(at, id) && !within(id, at));
+    const met = (end) => others.some((at) => within(at, end));
+    const joined = new Set(wires.flatMap(([a, b]) => (met(a) ? [b] : met(b) ? [a] : [])));
+    const tied = cards.filter((card) => joined.has(card));
+    held.push(...new Set((tied.length ? tied : cards).flatMap((card) => [card, ...(led.get(card) ?? [])])));
+  }
+  return held.slice(on.length);
+}
 
 // The `cards` under the boxes each is inside of, from the outermost:
 // what the area's edge has in it, and each box in turn, with all the
-// cards `held` in it and in the boxes in it.
+// cards `held` in it and in the boxes in it, and the `edges` of those and
+// its own.
 function nested(cards, inside) {
-  const all = { id: null, cards: [], held: [], boxes: new Map() };
+  const all = { id: null, cards: [], held: [], edges: new Set(), boxes: new Map() };
   for (const card of cards) {
     let at = all;
     at.held.push(card);
-    for (const id of inside.get(card)) {
-      if (!at.boxes.has(id)) at.boxes.set(id, { id, cards: [], held: [], boxes: new Map() });
+    inside.get(card).forEach((id, n, way) => {
+      if (!at.boxes.has(id)) at.boxes.set(id, { id, cards: [], held: [], edges: new Set(), boxes: new Map() });
       at = at.boxes.get(id);
       at.held.push(card);
-    }
+      for (const inner of way.slice(n)) at.edges.add(inner);
+    });
     at.cards.push(card);
   }
   return all;
@@ -115,10 +173,12 @@ function nested(cards, inside) {
 /// `own` among them, the one it is of, and `keeps`, those that keep a
 /// state it touches, which `writes` say who writes, each from a card to
 /// one that keeps; under `name`. Those `added` had no place in it. Each
-/// is `inside` the boxes named, from the outermost, whose edges the area
-/// draws around what is in them, no narrower than `wide` says of a box;
-/// under a card are as many `rows` of what it keeps as said.
-export function pulled(g, of) {
+/// is `inside` the boxes named, from the outermost, as `around` says it of
+/// any card of the level; the area draws their edges around what is in them,
+/// no narrower than `wide` says of a box. Under a card are as many `rows` of
+/// what it keeps as said.
+export function pulled(level, of) {
+  const g = { ...level, wires: lifted(level, of) };
   const { own, name, ids, keeps, added, inside, rows, wide, writes = [] } = of;
   const mine = between(g, of);
   const flows = [...mine, ...writes];
@@ -142,7 +202,7 @@ export function pulled(g, of) {
       ...group.cards.map((id) => ({ card: id, held: [id], keeps: keeps.has(id) })),
       ...[...group.boxes.values()].map((box) => ({ box, held: box.held, keeps: false })),
     ].map((item) => ({ ...item, x: mean(item.held.map((id) => middle(id).x)), y: mean(item.held.map((id) => middle(id).y)) }));
-    const holds = new Map(items.flatMap((item, n) => item.held.map((id) => [id, n])));
+    const holds = new Map(items.flatMap((item, n) => [...item.held, ...(item.box?.edges ?? [])].map((id) => [id, n])));
     const ends = flows.map(([a, b, both]) => [holds.get(a), holds.get(b), both]);
     const lines = ends.filter(([a, b]) => a !== undefined && b !== undefined);
     // What is called from outside the box is nearer its left edge than
@@ -218,12 +278,15 @@ export function pulled(g, of) {
   // A line between two columns of the area leaves and meets its cards at
   // their sides, as the calls flow, under what is written over them.
   const across = new Set(mine);
+  const edges = new Map(boxes.map((box) => [box.id, box]));
+  const at = (id) => edges.get(id) ?? r[id];
+  const taken = endsOf(of);
   const leaving = (wire, sides) => Object.assign([...wire], { 3: sides, 5: undefined });
   const wires = g.wires.map((wire) => {
-    const [from, to] = [r[wire[0]], r[wire[1]]];
+    const [from, to] = [at(wire[0]), at(wire[1])];
     // A card taken has left the column it stood in, and with it the side
     // its lines left it at there.
-    const free = wire[5] && (ids.has(wire[0]) || ids.has(wire[1])) ? leaving(wire, wire[3]) : wire;
+    const free = wire[5] && (taken.has(wire[0]) || taken.has(wire[1])) ? leaving(wire, wire[3]) : wire;
     if (!across.has(wire) || (from.x < to.x + to.w && to.x < from.x + from.w)) return free;
     const sides = from.x < to.x ? ["r", "l"] : ["l", "r"];
     return leaving(wire, sides);
