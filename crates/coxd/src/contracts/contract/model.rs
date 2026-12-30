@@ -22,7 +22,7 @@ mod typed;
 mod vals;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
@@ -95,6 +95,10 @@ pub struct Model {
     /// The pattern whose tests and checks the contract has.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pattern: Option<&'static str>,
+    /// The folder each of the files is named from, where they are files
+    /// of the project's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<PathBuf>,
     pub files: Vec<File>,
     pub properties: Vec<Property>,
     pub pairs: Vec<Pair>,
@@ -741,6 +745,7 @@ impl Declared {
             name: self.said.file.clone(),
             main: self.said.main.clone(),
             pattern: given.pattern,
+            folder: (!library).then(|| given.home.to_owned()),
             properties,
             pairs: own,
             assumptions,

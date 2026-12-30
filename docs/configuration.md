@@ -1593,7 +1593,8 @@ the `.tf*.hcl` and `.policy*.hcl` kinds), which Cox installs with `go
 install` the first time it needs them (so `go` has to be on `PATH`),
 `quint-language-server` for [Quint](https://quint.sh) (`.qnt`), which Cox
 installs with `npm install` the same way (so `npm` and `node` have to be
-on `PATH`), or `pyright-langserver`, `typescript-language-server` or
+on `PATH`; the server itself leaves two files in your home folder,
+`quint-lsp.log` and `quint-lsp-worker.log`), or `pyright-langserver`, `typescript-language-server` or
 `clangd`, if it is on `PATH`. You name
 servers of your own, for every project, in `servers.json` in the
 [data folder](#the-data-folder), as the settings screen's "Language
@@ -3279,7 +3280,10 @@ Any contract can have a [Quint](https://quint.sh) model of its own, with
 or without a pattern. It is a `.qnt` file in the contract's folder, and
 `model` in `contract.json` says which `val` each invariant is, and which
 code each definition stands for. The page then shows the two beside each
-other:
+other. On the stage, the Quint is read by its
+[language server](#language-servers), as the code of a function is: rest
+on a name to be told what it is, and press it to go to where it is
+defined.
 
 ```json
 "model": {

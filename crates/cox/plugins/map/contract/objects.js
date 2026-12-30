@@ -6,7 +6,7 @@
 
 import { h } from "../dom.js";
 import { row as fold, set as setFold } from "../plain/folds.js";
-import { line } from "./face.js";
+import { quintLine } from "./face.js";
 import { coded } from "./figure.js";
 import { card as linkCard, gap, lines, mark, tally, where } from "./links.js";
 import { concerns, objectOf, propertyOf, rowsOf, standOf, typeOf } from "./model.js";
@@ -69,7 +69,7 @@ function whole(x, { action, pair, spot }) {
     ["The Quint action and the code around it"],
     h(
       "div.cmp",
-      h("div", h("p.from", h("code", file.name)), h("pre.src", file.lines.slice(action.from - 1, action.to).map((text, n) => line("quint", action.file, action.from + n, text, pair?.links ?? [])))),
+      h("div", h("p.from", h("code", file.name)), h("pre.src", file.lines.slice(action.from - 1, action.to).map((_, n) => quintLine(x, action.file, action.from + n, pair?.links ?? [])))),
       h("div", pair ? sources(x, pair) : null),
     ),
   );

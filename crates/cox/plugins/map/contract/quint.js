@@ -5,7 +5,7 @@
 import { h } from "../dom.js";
 import { row } from "../plain/folds.js";
 import { glyph } from "./chips.js";
-import { brief, face, line } from "./face.js";
+import { brief, face, quintLine } from "./face.js";
 import { pairOf, pairOfSymbol } from "./model.js";
 import { now } from "./state.js";
 import { counted, foundOf } from "./words.js";
@@ -18,8 +18,8 @@ function text(x, at, from, to) {
   const named = new Map(file.defs.map((one) => [one.from, pairOfSymbol(x, one.name)]));
   return h(
     "pre.qnt.src",
-    file.lines.slice(from - 1, to).map((words, n) => {
-      const made = line("quint", at, from + n, words, x.links);
+    file.lines.slice(from - 1, to).map((_, n) => {
+      const made = quintLine(x, at, from + n, x.links);
       made.dataset.spot = spotOf(at, from + n);
       const pair = named.get(from + n);
       if (pair) {
@@ -48,7 +48,7 @@ export function draw(x) {
   return [
     h(
       "section.qntview",
-      h("div.shead", h("h3", name)),
+      h("div.shead", h("h3", name), h("small.dim.server")),
       tried.length ? h("dl.tries1", tried.map((one) => [h("dt", h("code", one.val)), h("dd", glyph(foundOf(one.found)), one.found?.tried ? h("small.dim", ` ${one.found.tried}`) : null)])) : null,
       files.map((file, at) => [
         files.length > 1 ? h("h4.filename", h("code", file.name)) : null,

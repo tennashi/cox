@@ -88,6 +88,7 @@ macro_rules! of_the_page {
 pub const PAGE: &[(&str, &[u8])] = of_the_page![
     "app.js",
     "area.js",
+    "asking.js",
     "beside.js",
     "calling.js",
     "calls.js",

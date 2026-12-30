@@ -9,12 +9,14 @@
 // lit in all three; and so are the map, what a function calls and its
 // code.
 
+import * as asking from "./asking.js";
 import * as calling from "./calling.js";
 import { codeOf, lightOf } from "./calls.js";
 import * as canvas from "./canvas.js";
 import * as chips from "./contract/chips.js";
 import * as component from "./contract/component.js";
 import * as doc from "./contract/doc.js";
+import { writtenAt } from "./contract/face.js";
 import * as hover from "./contract/hover.js";
 import * as inspector from "./contract/inspector.js";
 import * as list from "./contract/list.js";
@@ -238,6 +240,39 @@ function inspect(spot, pair = null) {
   change({ spot, ...(pair ? { pair: pair.id, setting: null } : {}) });
   if (target && !(here && chosen())) toTarget(target);
 }
+// The lines of the model, on the stage, are asked of its language server.
+const written = asking.read({
+  within: ".cl.qn",
+  at: writtenAt,
+  inSight: () => [...document.querySelectorAll(".cl.qn")].some((one) => one.getClientRects().length),
+  told: () => {
+    const said = at("colb").querySelector(".shead .server");
+    if (said) said.textContent = asking.says(written);
+    document.body.classList.toggle("quint-asks", asking.ready(written));
+  },
+  // The contract is read again as its files change.
+  moved: () => {},
+  lead: (places) => {
+    for (const place of places) {
+      const file = x?.model.files.findIndex((one) => one.path === place.path) ?? -1;
+      if (file >= 0) return () => toQuint({ file, from: place.line });
+    }
+    return null;
+  },
+});
+function askQuint() {
+  const paths = x.model.files.map((one) => one.path).filter(Boolean);
+  if (paths.some((path) => asking.isOpen(written, path))) written.told();
+  else if (paths.length) asking.start(written, paths[0]);
+}
+// The name at `one` that a press asks the server of: not one that a link
+// names, whose press is for its pair.
+const askedAt = (one) => (asking.ready(written) && !one.closest(".tok") ? one.closest(".cl.qn [data-c]") : null);
+document.addEventListener("click", (event) => {
+  const word = askedAt(event.target);
+  if (!word || !getSelection().isCollapsed) return;
+  asking.define(word, () => pressLine(word));
+});
 // Leads to where the model writes `at`, an action, a definition or a
 // type, in the Quint.
 const toQuint = (at) => change({ tab: "quint", spot: quint.spotOf(at.file, at.from) });
@@ -285,8 +320,12 @@ function pick(pair) {
 // The Quint is pressed line by line and name by name, but for what is
 // selected to be copied.
 function pressQuint(event) {
-  if (!x || now.tab !== "quint" || event.target.closest("button, a, summary") || !getSelection().isCollapsed) return;
-  const found = hover.pairAt(event.target);
+  if (event.target.closest("button, a, summary") || !getSelection().isCollapsed) return;
+  if (event.type !== "click" || !askedAt(event.target)) pressLine(event.target);
+}
+function pressLine(one) {
+  if (!x || now.tab !== "quint") return;
+  const found = hover.pairAt(one);
   if (found && found.pair.id !== now.pair) pin(found.pair, true);
 }
 at("colb").addEventListener("click", pressQuint);
@@ -536,6 +575,7 @@ function drawDoc() {
   if (now.tab === "table") plain.shown(told, null, true);
   else plain.hide();
   hover.over(x);
+  if (now.tab === "quint") askQuint();
 }
 onChange((was) => {
   if (!x) return;
