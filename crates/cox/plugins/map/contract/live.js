@@ -1,16 +1,15 @@
 // The run open under the map, and the step of it that is lit: the run
-// that breaks a property, one that comes to a state it speaks of, or one
-// that takes an action, in the module it was found in; or what a function
-// calls; the step the pointer is on, and the step pinned by a press. The rows of the run,
-// the map and the column at the right each read this, and are told as it
+// that breaks a property, or one that comes to a state it speaks of, in
+// the module it was found in; or what a function calls; the step the
+// pointer is on, and the step pinned by a press. The rows of the run, the
+// map and the column at the right each read this, and are told as it
 // changes; none keeps a copy.
 
 const START = { prop: null, module: null, run: null, hover: null, pin: null, asked: false };
 
 /// What is open and lit: the property `prop` and the `module` its run
 /// is of, none for the main one; which `run` of it, none for the one that
-/// breaks it, `reach:<val>` for one that comes to that state, `take` for
-/// one that takes the action `prop` names in place of a property, and
+/// breaks it, `reach:<val>` for one that comes to that state, and
 /// `calls` for what the function `prop` names calls; the step pointed at,
 /// `hover`, and the one pinned, `pin`, by what each is numbered; and whether a run was ever
 /// `asked` for or closed by hand, of this contract.

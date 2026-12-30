@@ -22,9 +22,9 @@
 //! that is known: one run tells that the switch guards it.
 //!
 //! Then a run is looked for that takes each action the modules choose
-//! among as they step ([`takes_by`]), so that a contract nothing breaks
-//! has a run of each to look at too. One that a run found before took is
-//! that run up to it. An action none takes is told, and breaks nothing.
+//! among as they step ([`takes_by`]), so that one the model can never
+//! take is known. One that a run found before took is that run up to it.
+//! An action none takes is told, and breaks nothing.
 //!
 //! The model is made from the contract alone, so that its runs show
 //! nothing of the code: they are traces to look at, in the contract's

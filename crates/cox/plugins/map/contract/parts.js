@@ -18,7 +18,7 @@ export const structured = (x) => Boolean(x) && (x.model.actors ?? []).length + (
 // The tabs of the lower pane, in the order a model that names no part
 // has them: what each is called and whether the contract has it.
 const TABS = [
-  ["verify", "Verify · Counterexamples", (x) => structured(x)],
+  ["verify", "Scenarios · Verify", (x) => structured(x)],
   ["objects", (x) => `Objects (${x.objects.length})`, (x) => x.objects.length > 0],
   ["env", (x) => `Assumptions (${x.model.assumptions.length})`, (x) => x.model.assumptions.length > 0],
   ["model", "All pairings", (x) => x.modelled],

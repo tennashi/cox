@@ -467,7 +467,7 @@ canvas.onContracts((id) => {
 
 // Leads to `property` in the table of what was verified.
 function toProperty(property) {
-  verify.toProperty(property.id);
+  verify.toProperty(x, property.id);
   change({ tab: "verify" });
 }
 // What the step lit is on the map: of a run, what it goes between, with

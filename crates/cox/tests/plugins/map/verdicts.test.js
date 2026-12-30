@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { countsOf, firstBroken, rowOf, rowsOf, searchedOf, shownOf, standIn } from "../../../plugins/map/contract/verdicts.js";
-import { DOUBLE, STUTTER, X } from "./slip.fixture.js";
+import { countsOf, rowOf, rowsOf, searchedOf, shownOf, standIn } from "../../../plugins/map/contract/verdicts.js";
+import { STUTTER, X } from "./slip.fixture.js";
 
 const rows = rowsOf(X);
 
@@ -29,9 +29,7 @@ test("a scene is told by what it says of itself, over the property it is of, and
 test("a row that breaks tells how its run ends and how many steps it took", () => {
   assert.deepEqual(rowOf(rows, "every-slip-lands").ending, { kind: "stuttering" });
   assert.equal(rowOf(rows, "every-slip-lands").taken, STUTTER.steps.length - 1);
-  assert.equal(firstBroken(rows).found, DOUBLE);
   assert.equal(rowOf(rows, "stays-landed").taken, 0);
-  assert.equal(firstBroken(rowsOf({ properties: [{ id: "p", says: "p", status: "broken", scenes: [] }] })), null, "broken with no run to show");
 });
 
 test("a property with no kind is of safety, and one no search tells of stands as its status says", () => {

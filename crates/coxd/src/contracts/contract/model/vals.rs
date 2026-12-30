@@ -173,8 +173,8 @@ pub struct Found {
     pub checker: Option<Checker>,
 }
 
-/// An action that a module's `step` chooses among, and a run that takes
-/// it as its last step.
+/// An action that a module's `step` chooses among, and whether a run
+/// takes it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Take {
     pub action: String,
@@ -182,9 +182,6 @@ pub struct Take {
     /// that has it.
     pub module: String,
     pub is: Arrived,
-    /// The run, its first state too.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub steps: Vec<Step>,
 }
 
 /// A state a property speaks of, by its `val`, and whether a run of the
@@ -311,13 +308,10 @@ impl Vals {
     /// scene `scene`, or the main one, and has the sum `sum` as it is.
     pub fn take(&self, action: &str, scene: Option<&str>, module: &str, sum: &str) -> Take {
         let reached = self.sought(Seeks::Take, &[action], scene, sum);
-        let (is, steps) = (reached.into_iter().next())
-            .map_or((Arrived::NotRun, Vec::new()), |one| (one.is, one.steps));
         Take {
             action: action.to_owned(),
             module: module.to_owned(),
-            is,
-            steps,
+            is: (reached.first()).map_or(Arrived::NotRun, |one| one.is),
         }
     }
 

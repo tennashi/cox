@@ -129,8 +129,8 @@ pub struct Model {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub checker: Option<Checker>,
     /// Each action a module of the contract's own specification chooses
-    /// among as it steps, with the first run that takes it, of the main
-    /// module or else of a scene.
+    /// among as it steps, with whether a run takes it, of the main module
+    /// or else of a scene.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub takes: Vec<Take>,
     /// The boxes the model is of.
