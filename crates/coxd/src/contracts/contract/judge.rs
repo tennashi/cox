@@ -15,8 +15,7 @@
 
 use std::collections::BTreeMap;
 
-use super::recovery::Via;
-use super::table::{Decision, EventIx, Item, Kind, Situation, StateIx, Table, ViewIx};
+use super::table::{Decision, EventIx, Item, Kind, Situation, StateIx, Table, Via, ViewIx};
 use crate::contracts::trace::{
     Believed, Binding, Carried, CheckSaid as Said, Clock, Exercise, Finding, FindingIs, GivenFrom,
     GivenJudged, Judged, Judges, Lost, Observed, Ruled, Telling, Timed, Viewed, WayJudged,

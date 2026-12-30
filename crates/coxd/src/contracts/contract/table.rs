@@ -9,7 +9,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 
 use super::model;
-use super::recovery;
 use crate::contracts::refs::Ref;
 
 mod read;
@@ -133,6 +132,92 @@ pub(super) struct Invariant {
     pub paths: Vec<String>,
 }
 
+/// A way out of the unknown situations it is from.
+#[derive(Debug)]
+pub(super) struct Path {
+    pub id: String,
+    pub from: Cover,
+    pub by: By,
+    pub via: Via,
+    /// None is a finding, shown and counted, not a problem.
+    pub within: Option<Deadline>,
+    pub says: Option<String>,
+    pub see: Vec<Ref>,
+}
+
+/// How a way out leaves: by an event the table decides, or out of the
+/// table, to a person.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Via {
+    Event { on: EventIx },
+    HandOff,
+}
+
+/// Who or what takes a way out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum By {
+    Query,
+    Retry,
+    Takeover,
+    Wait,
+    Person,
+}
+
+impl By {
+    pub(super) const ALL: [(&'static str, Self); 5] = [
+        ("query", Self::Query),
+        ("retry", Self::Retry),
+        ("takeover", Self::Takeover),
+        ("wait", Self::Wait),
+        ("person", Self::Person),
+    ];
+}
+
+/// By when a way out is taken, as written and in milliseconds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Deadline {
+    pub millis: u64,
+    pub text: String,
+}
+
+impl Deadline {
+    /// A number and a unit, as `500ms`, `30s`, `5m`, `24h` or `2d`.
+    ///
+    /// # Errors
+    ///
+    /// When `text` is none of those: the text, with how one is written,
+    /// to come after the name of what says it.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let wrong = || {
+            format!("`{text}`: write a number and a unit, as `500ms`, `30s`, `5m`, `24h` or `2d`")
+        };
+        let digits = text.chars().take_while(char::is_ascii_digit).count();
+        let (number, unit) = text.split_at(digits);
+        let number: u64 = number.parse().map_err(|_| wrong())?;
+        let each = match unit {
+            "ms" => 1,
+            "s" => 1_000,
+            "m" => 60_000,
+            "h" => 3_600_000,
+            "d" => 86_400_000,
+            _ => return Err(wrong()),
+        };
+        Ok(Self {
+            millis: number.checked_mul(each).ok_or_else(wrong)?,
+            text: text.to_owned(),
+        })
+    }
+
+    /// One deadline after another, as `30s + 24h`.
+    pub(super) fn then(&self, other: &Self) -> Self {
+        Self {
+            millis: self.millis.saturating_add(other.millis),
+            text: format!("{} + {}", self.text, other.text),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Mutation {
     pub id: String,
@@ -163,7 +248,7 @@ pub(super) struct Table {
     pub events: Vec<Event>,
     pub rules: Vec<Rule>,
     pub invariants: Vec<Invariant>,
-    pub recovery: Vec<recovery::Path>,
+    pub recovery: Vec<Path>,
     pub mutations: Vec<Mutation>,
     /// The contract's own specification, beside the code.
     pub model: Option<model::Said>,

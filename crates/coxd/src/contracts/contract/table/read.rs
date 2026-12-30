@@ -9,11 +9,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    Cover, Decision, Event, EventIx, Invariant, Item, Kind, Mutation, Named, Next, Rule, RuleIx,
-    Situation, StateIx, Table, ViewIx, file_of,
+    By, Cover, Deadline, Decision, Event, EventIx, Invariant, Item, Kind, Mutation, Named, Next,
+    Path, Rule, RuleIx, Situation, StateIx, Table, Via, ViewIx, file_of,
 };
 use crate::contracts::contract::model;
-use crate::contracts::contract::recovery::{self, By, Deadline, Via};
 use crate::contracts::pattern;
 use crate::contracts::refs::Ref;
 
@@ -391,7 +390,7 @@ pub(in crate::contracts::contract) fn read(text: &str) -> Result<Table, Vec<Stri
                     None
                 }
             });
-        paths.push(recovery::Path {
+        paths.push(Path {
             id: path.id,
             from,
             by: by.unwrap_or(By::Person),

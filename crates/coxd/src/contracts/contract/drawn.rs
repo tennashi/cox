@@ -24,9 +24,9 @@ use super::fresh::{Facts, Fresh, Measured, Misplaced, Watch};
 use super::grounds::Places;
 use super::model::{self, Model};
 use super::patterned::{self, OfPattern, Patterned};
-use super::recovery::{self, By, Going, Via};
-use super::table::{self, Cover, Decision, Item, Kind, Situation, Table};
-use crate::contracts::pattern::{Checking, Pattern, Standing};
+use super::recovery::{self, Going};
+use super::table::{self, By, Cover, Decision, Item, Kind, Situation, Table, Via};
+use crate::contracts::pattern::{Checking, Pattern, Standing, Status};
 use crate::contracts::refs::{Atlas, Link, Ref};
 use crate::contracts::shelf::Home;
 use crate::contracts::trace::{Judged, Stands, Which};
@@ -771,22 +771,44 @@ pub(super) fn finish(drawing: &Drawing<'_>) -> Contract {
 fn modelled(drawing: &Drawing<'_>, contract: &Contract) -> Option<Model> {
     let pattern = drawing.pattern.as_ref().map(|of| of.pattern);
     let decided_by = |key: &str| pattern.and_then(|pattern| pattern.decided_by(key));
-    Some(drawing.model.as_ref()?.told(&model::Given {
-        home: &drawing.home.folder(),
-        places: Places {
-            within: &drawing.home.within,
-            root: drawing.root,
-        },
-        measured: drawing.measured,
-        watch: drawing.watch,
-        atlas: drawing.atlas,
-        invariants: &contract.invariants,
-        standings: pattern.map(|_| contract.properties()),
-        titles: &pattern.map_or_else(Default::default, Pattern::titles),
-        pattern: pattern.map(Pattern::id),
-        decided_by: &decided_by,
-        alone: drawing.alone,
-    }))
+    Some(
+        drawing.model.as_ref()?.told(&model::Given {
+            home: &drawing.home.folder(),
+            places: Places {
+                within: &drawing.home.within,
+                root: drawing.root,
+            },
+            measured: drawing.measured,
+            watch: drawing.watch,
+            atlas: drawing.atlas,
+            invariants: (contract.invariants.iter())
+                .map(|one| model::Claim {
+                    id: &one.id,
+                    says: &one.says,
+                    status: status(one),
+                })
+                .collect(),
+            standings: pattern.map(|_| contract.properties()),
+            titles: &pattern.map_or_else(Default::default, Pattern::titles),
+            pattern: pattern.map(Pattern::id),
+            decided_by: &decided_by,
+            alone: drawing.alone,
+        }),
+    )
+}
+
+/// How an invariant of a contract of no pattern stands by its evidence.
+fn status(invariant: &Invariant) -> Status {
+    let tally = &invariant.proof.tally;
+    if tally.non_conformant > 0 {
+        Status::Broken
+    } else if tally.conformant == 0 {
+        Status::NotVerified
+    } else if tally.stale > 0 {
+        Status::Stale
+    } else {
+        Status::Verified
+    }
 }
 
 fn evidence_note(evidence: &Evidence) -> EvidenceNote {
