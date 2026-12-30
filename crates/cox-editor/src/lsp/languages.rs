@@ -83,6 +83,7 @@ pub fn id_of(path: &Path) -> Option<&'static str> {
             "json" | "jsonc" => "json",
             "yaml" | "yml" => "yaml",
             "toml" => "toml",
+            "qnt" => "quint",
             "tf" => "terraform",
             "tfvars" => "terraform-vars",
             "md" | "markdown" => "markdown",
@@ -106,6 +107,7 @@ mod tests {
         assert_eq!(of("deploy.sh"), Some("shellscript"));
         assert_eq!(of("Cargo.lock"), Some("toml"));
         assert_eq!(of("Makefile"), Some("makefile"));
+        assert_eq!(of("specs/order/verify.qnt"), Some("quint"));
         assert_eq!(of("LICENSE"), None);
         assert_eq!(of("notes.txt"), None);
     }

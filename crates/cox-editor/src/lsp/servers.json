@@ -17,6 +17,12 @@
       "languages": ["python"],
       "markers": ["pyproject.toml", "pyrightconfig.json", "setup.py", "setup.cfg"]
     },
+    "quint-language-server": {
+      "command": ["quint-language-server", "--stdio"],
+      "languages": ["quint"],
+      "source": { "npm": "@informalsystems/quint-language-server" },
+      "version": "0.21.0"
+    },
     "rust-analyzer": {
       "command": ["rust-analyzer"],
       "languages": ["rust"],
