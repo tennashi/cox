@@ -70,12 +70,13 @@ export function stepBy(by, all) {
   set({ hover: null, pin: all[steppedBy(at, by, all.length - 1)] });
 }
 
-/// The step `n` among `all`, or where it is there no more, as a step of
-/// the code of a box shut since is not, the one of the run it was under.
+/// The step `n` among `all`, or where it is there no more, as a step
+/// inside a box shut since is not, the one of the run it was under or
+/// else the last before it.
 export function placed(n, all) {
   if (n === null || all.includes(n)) return n;
   const over = Number.parseInt(n, 10);
-  return all.includes(over) ? over : (all.at(-1) ?? null);
+  return all.findLast((one) => typeof one === "number" && one <= over) ?? all.at(-1) ?? null;
 }
 
 /// Has nothing open, as another contract is shown.

@@ -2,9 +2,11 @@
 // the map has open: the functions the contract's pairs say the action is
 // in, followed as calls.js follows them. A box shut stays one lane with
 // one step; opened, its lane has those of what is inside it beside it,
-// and the step the calls that cross between them under it.
+// and the step the calls that cross between them under it. A box shut
+// around some of the actors is one lane for them all.
 
 import { callsFrom, calledOf, cardsOf } from "../calls.js";
+import { orderLanes } from "./lanes.js";
 import { same } from "./steps.js";
 
 /// The most steps of the code drawn under one of a run.
@@ -26,6 +28,36 @@ export function placesOf(model, row) {
   });
   const places = links.flatMap((link) => link.code).map((token) => [model.sources?.[token.file]?.path, token.line]);
   return [...new Set(places.filter(([path]) => path).map((at) => at.join(":")))];
+}
+
+/// The run `laid`, as `laidOf` of lanes.js has it, with one lane for each
+/// box of the map shut around its actors, in place of theirs. A step that
+/// stays in such a box is left out, and the step before it counts it as
+/// `inside`; one that is a fault, that the run ends with or that its loop
+/// starts at is drawn all the same, on the lane of the box. `map` is as
+/// `openedOf` takes it. The same run, where no such box is shut.
+export function foldedOf(laid, map) {
+  const boxes = new Map();
+  const lanes = new Map();
+  for (const lane of laid.lanes) {
+    const box = lane.map ? map.standing(lane.map) : null;
+    if (!box || box === lane.map || !map.inside(lane.map, box)) continue;
+    const own = laid.lanes.find((one) => one.map === box);
+    if (!boxes.has(box)) boxes.set(box, own ?? { id: `box:${box}`, map: box, name: map.name(box), role: "system" });
+    lanes.set(lane, boxes.get(box));
+  }
+  if (!lanes.size) return laid;
+  const shut = new Set(boxes.values());
+  const at = (lane) => lanes.get(lane) ?? lane;
+  const stays = (row) => row.from !== null && at(row.from) === at(row.to) && shut.has(at(row.from));
+  const marks = (row, n) => row.tone !== "normal" || n === laid.rows.length - 1 || (row.looped && !laid.rows[n - 1].looped);
+  const rows = [];
+  laid.rows.forEach((row, n) => {
+    if (!stays(row) || marks(row, n)) rows.push({ ...row, from: at(row.from), to: at(row.to), inside: 0 });
+    else rows.at(-1).inside += 1;
+  });
+  const moves = rows.map(({ from, to, reply }) => ({ from: from?.id, to: to?.id, reply }));
+  return { ...laid, rows, lanes: orderLanes({}, [...new Set(rows.flatMap((row) => [row.from, row.to]).filter(Boolean))], moves) };
 }
 
 /// The run `laid`, as `laidOf` of lanes.js has it, with what its steps do

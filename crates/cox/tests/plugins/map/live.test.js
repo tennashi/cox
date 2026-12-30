@@ -66,3 +66,8 @@ test("a step of the code that is no longer drawn gives way to the step of the ru
   stepBy(1, [0, 1, 2]);
   assert.equal(live.pin, 2);
 });
+
+test("a step inside a box shut since gives way to the last one drawn before it", () => {
+  assert.equal(placed(3, [0, 1, 4]), 1);
+  assert.equal(placed(3, [0, 1, "1.1", 4]), 1);
+});
