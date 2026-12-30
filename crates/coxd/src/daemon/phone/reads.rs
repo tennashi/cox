@@ -48,11 +48,12 @@ use super::answers::{Body, TEXT, answer, blocking, frameable, kind_of};
 use super::events::{TAIL, told_entry};
 use super::{Page, Refused, number_asked, place_asked, text_asked};
 use crate::chats::activity;
-use crate::daemon::{Internal, WhoseFolder};
+use crate::chats::commands::Why;
+use crate::daemon::{Internal, Shows, WhoseFolder};
 
 impl Page {
     /// What the tool call, or the permission request, `request` names
-    /// shows, `?kept=<number>&at=<place>`, as JSON, `{"content": [...]}`,
+    /// shows, `?kept=<number>&at=<place>`, as JSON (see [`told_shows`]),
     /// which the stream of events leaves out (see
     /// [`super::events::for_the_phone`]).
     pub(super) async fn content(&self, request: &Request<Incoming>) -> Response<Body> {
@@ -78,13 +79,13 @@ impl Page {
         {
             return answer(StatusCode::SERVICE_UNAVAILABLE, TEXT, "coxd is stopping");
         }
-        let Ok(Some(content)) = self.telemetry.waited("content", content).await else {
+        let Ok(Some(shows)) = self.telemetry.waited("content", content).await else {
             return answer(StatusCode::NOT_FOUND, TEXT, "Nothing there");
         };
         answer(
             StatusCode::OK,
             "application/json",
-            serde_json::json!({ "content": content }).to_string(),
+            told_shows(&shows).to_string(),
         )
     }
 
@@ -544,6 +545,27 @@ async fn told_as_json(
         Ok(Err(error)) => answer(StatusCode::INTERNAL_SERVER_ERROR, TEXT, error.to_string()),
         Err(error) => answer(StatusCode::INTERNAL_SERVER_ERROR, TEXT, error.to_string()),
     }
+}
+
+/// What a tool call, or a permission request, `shows`, as the page reads
+/// it: its `content`, and the `command` it is of, or null: its `line`, as
+/// the agent gave it, to copy, it laid out, as `shown`, and why it runs,
+/// as what the agent said it is `about`, or else `said` before it asked.
+fn told_shows(shows: &Shows) -> serde_json::Value {
+    let command = shows.command.as_ref().map(|(command, folder)| {
+        let (about, said) = match &command.why {
+            Some(Why::About(about)) => (Some(about), None),
+            Some(Why::Said(said)) => (None, Some(said)),
+            None => (None, None),
+        };
+        serde_json::json!({
+            "line": command.line,
+            "about": about,
+            "said": said,
+            "shown": command.laid_out(folder),
+        })
+    });
+    serde_json::json!({ "content": shows.content, "command": command })
 }
 
 /// The file `file` of the page whose files are `page`, as the window's

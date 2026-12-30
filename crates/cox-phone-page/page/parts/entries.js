@@ -5,6 +5,7 @@ import { el } from "../kit/dom.js";
 import { redraw } from "../kit/redraw.js";
 import { chat, contents, opened } from "../kit/state.js";
 import { act } from "../kit/wire.js";
+import { keepLaid, laidAt, laidOut } from "./command.js";
 import { cardHead, flip, line } from "./lines.js";
 import { firstLine, markdown, shorten } from "./markdown.js";
 import { aboutProposal, buttons, checks, choose, gathered, iconProposal, keep, nameProposal, projectProposal } from "./proposals.js";
@@ -196,37 +197,81 @@ function call(at, value) {
   const key = `content-${at}`;
   const marks = { completed: ["✓", "var(--accent)"], failed: ["✗", "var(--failed)"], cancelled: ["–", "var(--dim)"] };
   const [sign, color] = marks[value.result] || ["●", "var(--link)"];
-  const opens = value.shows > 0;
+  // What a command that runs shows may be only what it is for, which its
+  // line says: coxd tells once the command came into view.
+  const known = contents.get(at);
+  const opens = value.command && known && known.content ? known.content.length > 0 : value.shows > 0;
   if (value.result === "failed" && !opened.has(`seen-${key}`)) {
     opened.add(`seen-${key}`);
     opened.add(key);
   }
   return el("div", { class: "call" },
-    line(key, sign, color, value.title, null, opens),
+    line(key, sign, color, value.command ? value.about ?? "Command" : value.title, null, opens),
+    value.command ? commandAt(at, value.title) : null,
     opens && opened.has(key) ? shownAt(at) : null);
 }
 
-// What the entry at `at` shows, as coxd tells it, asked for the first
-// time it is drawn open, and a hint while it comes.
+// The command `line` of the entry at `at`, laid out once coxd told it,
+// and as it is until then: coxd is asked once it comes into view, as the
+// commands of a long turn, opened, are many.
+function commandAt(at, line) {
+  const command = laidAt(chat.kept, at, line);
+  const node = command ? laidOut(command, `command-${at}`, false) : el("div", { class: "laid" }, el("div", { class: "raw" }, line));
+  if (contents.has(at)) return node;
+  const { kept } = chat;
+  const seen = new IntersectionObserver((now) => {
+    if (!now.some((one) => one.isIntersecting)) return;
+    seen.disconnect();
+    if (chat && chat.kept === kept) showsAt(at);
+  });
+  seen.observe(node);
+  return node;
+}
+
+// The call the permission request `asked`, at `at`, is of, if it runs a
+// command and the page holds it.
+function commandCall(asked, at) {
+  for (let before = at - 1; before >= 0; before--) {
+    const [kind, value] = chat.entries[before] ? kindOf(chat.entries[before]) : [];
+    if (kind === "tool_call" && value.id === asked.id) return value.command ? value : null;
+  }
+  return null;
+}
+
+// What the entry at `at` shows, as coxd tells it, and a hint while it
+// comes.
 function shownAt(at) {
+  const known = showsAt(at);
+  return known.content ? known.content.map(content).filter(Boolean) : el("p", { class: "hint" }, "Reading…");
+}
+
+// What coxd told the entry at `at` shows, as `content` once it did: asked
+// for the first time it is drawn.
+function showsAt(at) {
   const known = contents.get(at);
-  if (known && known.content) return known.content.map(content).filter(Boolean);
   if (!known) {
     const asked = {};
     contents.set(at, asked);
-    const key = chat.key;
-    fetch(`/content?kept=${chat.kept}&at=${at}`)
+    const { key, kept } = chat;
+    fetch(`/content?kept=${kept}&at=${at}`)
       .then((answer) => (answer.ok ? answer.json() : { content: [] }))
       .catch(() => null)
       .then((told) => {
+        // The command stays as it was, though what it shows changed since.
+        if (told) keepLaid(kept, at, told.command);
         if (contents.get(at) !== asked || !chat || chat.key !== key) return;
-        // Asked again as it is drawn next, when coxd could not be reached.
-        if (!told) contents.delete(at);
-        else asked.content = told.content || [];
+        // Asked again as it is drawn next, when coxd could not be reached:
+        // the page draws again once it is.
+        if (!told) {
+          contents.delete(at);
+          return;
+        }
+        asked.content = told.content || [];
         redraw();
       });
+    return asked;
   }
-  return el("p", { class: "hint" }, "Reading…");
+  return known;
 }
 
 // What the agent thought, as an aside: its start, in italics, which a tap
@@ -297,10 +342,9 @@ function permissionSaid(asked) {
 function permission(at, asked, asks, whose = chat) {
   if (asks) {
     const gathering = (asked.gathered || []).some((check) => check.state === "running");
+    const tag = gathering ? "gathering" : "waiting for you";
     return el("div", { class: "card-ask" },
-      cardHead("?", asked.title, gathering ? "gathering" : "waiting for you"),
-      gathered(asked.gathered),
-      asked.content.map(content),
+      whatAsked(at, asked, tag, whose),
       el("div", { class: "answers options" }, asked.options.map((option, index) =>
         el("button", { type: "button", class: index === 0 ? "first" : null, onclick: (event) => choose(event, index, whose) },
           `${index + 1} · ${option}`))));
@@ -312,10 +356,52 @@ function permission(at, asked, asks, whose = chat) {
   // for once it is.
   const shows = asked.content ? asked.content.map(content).filter(Boolean) : null;
   const more = shows ? shows.length > 0 : asked.shows > 0;
-  const opens = Boolean(found) || more;
+  const runs = commandCall(asked, at);
+  const opens = Boolean(runs || found) || more;
+  // Drawn while it is open alone, as it has coxd asked for the command.
+  const under = () => {
+    const shown = runs || (more && !shows) ? shownAt(at) : shows;
+    return [runs ? commandAt(at, asked.title) : null, found, shown];
+  };
   return el("div", { class: "call" },
-    line(key, "?", "var(--asking)", asked.title, answer, opens),
-    opens && opened.has(key) ? [found].concat(more ? shows || shownAt(at) : []) : null);
+    line(key, "?", "var(--asking)", (runs && runs.about) || asked.title, answer, opens),
+    opens && opened.has(key) ? under() : null);
+}
+
+// What the permission request `asked`, at `at` in the chat `whose`, asks
+// for, on its card, whose head says `tag`: the call's title, what
+// triggers gathered and what it shows; and, once coxd told the command it
+// is of, why the agent runs it, over the command laid out, in place of
+// the title.
+function whatAsked(at, asked, tag, whose) {
+  const node = el("div", { class: "card-asks" });
+  const draw = (command, shows) => node.replaceChildren(...[
+    command ? cardHead("?", command.about || "Run this command?", tag) : cardHead("?", asked.title, tag),
+    command && command.said ? el("div", { class: "said-before" }, `Said before: ${command.said}`) : null,
+    command ? laidOut(command, `asks-${whose.kept}-${at}`, true) : null,
+    gathered(asked.gathered),
+    ...shows.map(content),
+  ].filter(Boolean));
+  const kept = laidAt(whose.kept, at, asked.title);
+  draw(kept, (kept && kept.shows) || asked.content);
+  if (kept) return node;
+  fetch(`/content?kept=${whose.kept}&at=${at}`)
+    .then((answer) => (answer.ok ? answer.json() : null))
+    .catch(() => null)
+    .then((told) => {
+      // A command other than the one the card asks for is never put in
+      // its place.
+      if (!told || !told.command || told.command.line !== asked.title) return;
+      told.command.shows = told.content;
+      keepLaid(whose.kept, at, told.command);
+      // The card grows over its answers: they stay where they are under
+      // the human's finger, if they are in view.
+      const foot = () => node.getBoundingClientRect().bottom;
+      const was = foot();
+      draw(told.command, told.content);
+      if (was < window.innerHeight) (node.closest(".body") || window).scrollBy(0, foot() - was);
+    });
+  return node;
 }
 
 // What the human answered of `questions`, as the window's line says it.
@@ -422,4 +508,4 @@ function media(shown) {
   return el("figure", { class: "media" }, seen, el("figcaption", {}, shown.caption || shown.from));
 }
 
-export { askedAt, content, driftList, entryNode, lastIndexOf, mark, permission, permissionSaid, place, question, reportOf, shownAt, stepsList, work };
+export { askedAt, commandAt, commandCall, content, driftList, entryNode, lastIndexOf, mark, permission, permissionSaid, place, question, reportOf, shownAt, stepsList, work };
