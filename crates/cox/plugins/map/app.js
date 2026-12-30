@@ -69,6 +69,7 @@ import {
   whenElsewhere,
   whenStill,
 } from "./canvas.js";
+import * as calling from "./calling.js";
 import * as code from "./code.js";
 import { esc } from "./dom.js";
 import * as drawer from "./drawer.js";
@@ -284,6 +285,20 @@ async function codeOf(key) {
     return null;
   }
 }
+// Reads what follows from what is `asked` of the map drawn, each the key
+// of a function as `flow` or a place of the code as `at`, or nothing when
+// it does not read.
+async function flowOf(asked) {
+  try {
+    const path = address(told?.name, {});
+    const response = await fetch(`${path}${path.includes("?") ? "&" : "?"}${new URLSearchParams(asked)}`);
+    const json = response.ok ? await response.json() : null;
+    return json?.functions ? json : null;
+  } catch {
+    return null;
+  }
+}
+calling.join(flowOf);
 // Whether `file` may not say what its index does: it changed since it was
 // committed, or was indexed at an earlier commit than it is at.
 const moves = (file) =>
@@ -549,7 +564,9 @@ function shown(json) {
   // Another map's drivers are not this one's.
   drawFor(over.keepsWhole() ? EVERYTHING : was === told.name ? driver : null);
   // What the lines of a function are read again as it changes.
-  code.freshen(JSON.stringify([told.name, tag, told.changed, (told.indexes ?? []).map((index) => index.drawn ?? index.commit)]));
+  const stamp = JSON.stringify([told.name, tag, told.changed, (told.indexes ?? []).map((index) => index.drawn ?? index.commit)]);
+  code.freshen(stamp);
+  calling.freshen(stamp);
   setCards(map, tag, detail, told.root, onStage);
   findings.setFindings(map, relative(told.file), told.root, onStage);
   setStates(map, relative(told.file), told.root, onStage);
@@ -628,6 +645,7 @@ drawer.onShut(() => {
   findings.hide();
   hideStates();
   over.unlist();
+  over.unfollow();
   view.sel = null;
   view.at = null;
   render();

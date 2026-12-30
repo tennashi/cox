@@ -7,9 +7,9 @@
 export const EVERYTHING = "*";
 
 /// Whether what stands over the map at `place`, as place.js reads a hash,
-/// has all of the map drawn: a contract or a trace is on boxes of any
-/// driver's, so a slice of one would leave some of them out. From the hash
-/// alone, so it holds before the contract is read.
+/// has all of the map drawn: a contract, a trace or what a function calls
+/// is on boxes of any driver's, so a slice of one would leave some of them
+/// out. From the hash alone, so it holds before the contract is read.
 export const keepsWhole = (place) => Boolean(place && place.view !== "list");
 
 /// Whether the page keeps the map it has drawn in place of `answer`: when
@@ -104,7 +104,8 @@ export function byDriver(contracts, drivers, reach) {
 
 /// Whose contracts the column lists, a driver's or `EVERYTHING`, or null
 /// for no list. Beside a contract `open` on the map there is none. Else
-/// it is `picked`, what was asked for on the map; else, with something
+/// it is `picked`, what was asked for on the map; else none beside what a
+/// function calls, whose code is there; else, with something
 /// at `place` over the map, all of them, where the page is wide or the
 /// place is the list itself; else those of `driver`, whose slice is
 /// drawn, where the page is wide, that slice's list was not `shut`, and
@@ -112,6 +113,7 @@ export function byDriver(contracts, drivers, reach) {
 export function listOf({ picked, place, open, driver, shut, narrow, count }) {
   if (open) return null;
   if (picked) return picked;
+  if (place?.view === "flow") return null;
   if (place) return place.view === "list" || !narrow ? EVERYTHING : null;
   return driver && !narrow && shut !== driver && count(driver) > 0 ? driver : null;
 }

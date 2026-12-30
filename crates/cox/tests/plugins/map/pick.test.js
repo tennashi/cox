@@ -9,6 +9,7 @@ const from = (driver, whole = false) => ({ driver, drivers: DRIVERS, whole });
 test("a contract or a trace over the map has all of it drawn, from the hash alone; the list and the map alone do not", () => {
   assert.equal(keepsWhole({ view: "contract", name: "pos-checkout", at: null }), true);
   assert.equal(keepsWhole({ view: "trace", name: "a-run", at: "3" }), true);
+  assert.equal(keepsWhole({ view: "flow", name: "Cart::add", at: null }), true);
   assert.equal(keepsWhole({ view: "list", name: null, at: null }), false);
   assert.equal(keepsWhole(null), false);
 });

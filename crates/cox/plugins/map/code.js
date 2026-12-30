@@ -7,6 +7,9 @@
 // Wherever the server does not answer, the lines and the links of the map
 // are all there is.
 //
+// A sequence is asked for from its head, and the step of one that is lit is
+// marked on its line.
+//
 // The dock stands over the foot of the column, which scrolls behind it, so
 // that what is told of the function stays in sight; its top edge is dragged.
 // On a narrow page it is part of what is told, under the signature, or in
@@ -27,8 +30,8 @@ const known = document.getElementById("known");
 // What the page around it does for it: `read` the code of a key, ask the
 // language `server`, and tell whether a file `moves` from what the map has
 // of it, whether a key `leads` anywhere, `go` there, the `keyAt` a line of a
-// file, and the `place` of one as markup.
-const host = { read: async () => null, server: null, moves: () => false, leads: () => false, go: () => {}, keyAt: async () => null, place: () => "" };
+// file, the `place` of one as markup, and the `sequence` of a function.
+const host = { read: async () => null, server: null, moves: () => false, leads: () => false, go: () => {}, keyAt: async () => null, place: () => "", sequence: () => {} };
 /// Has the page do `what` of those for the code.
 export const join = (what) => Object.assign(host, what);
 
@@ -45,7 +48,9 @@ let reading = null;
 
 /// Shows the code of the function `key`, or none: under the element `under`
 /// of a narrow page, or in the member's `row`, and elsewhere over the foot
-/// of the column, clear of that row, which is told under `head`.
+/// of the column, clear of that row, which is told under `head`. With
+/// `mark`, the name of the code its `nth` is, or with no `nth` the
+/// `line` it is declared on, is marked, in sight.
 export function show(key, at) {
   spot = at;
   if (key !== now) {
@@ -59,7 +64,21 @@ export function show(key, at) {
     if (!key) dock.hidden = true;
   }
   stand();
+  markLine();
   if (key) read();
+}
+
+// Marks the line of the step lit, as the code has it now.
+function markLine() {
+  const mark = code && spot?.mark;
+  // Its declaration is under its comment; of code changed since, only
+  // where it starts is known.
+  const line = mark ? (mark.nth === null ? (code.changed ? code.line : mark.line) : code.names?.find((name) => name.nth === mark.nth)?.line) : null;
+  for (const one of lines.querySelectorAll(".ln.is-step")) one.classList.toggle("is-step", one.dataset.line === String(line));
+  const at = line && lines.querySelector(`[data-line="${line}"]`);
+  if (!at) return;
+  at.classList.add("is-step");
+  toLine(at);
 }
 
 /// Has the code read again once it is shown, when `stamp`, which tells what
@@ -99,6 +118,9 @@ function readAgain() {
   read();
 }
 
+const SEQUENCE = '<button class="seq-of" type="button" title="What it calls and writes, step by step, under the map">Sequence</button>';
+head.addEventListener("click", (event) => event.target.closest(".seq-of") && now && host.sequence(now));
+
 function draw(answer) {
   const text = JSON.stringify([answer.code, answer.why]);
   if (text === drawn) return;
@@ -110,7 +132,7 @@ function draw(answer) {
   forget();
   if (!code) {
     clearTimeout(again);
-    head.innerHTML = `<b>Code</b><span class="none">${esc(answer.why)}</span>`;
+    head.innerHTML = `<b>Code</b>${SEQUENCE}<span class="none">${esc(answer.why)}</span>`;
     lines.hidden = true;
     lines.innerHTML = "";
     return;
@@ -118,7 +140,7 @@ function draw(answer) {
   const at = first ? [0, 0] : [lines.scrollTop, lines.scrollLeft];
   const last = code.line + code.lines.length - 1;
   const cut = code.of > code.lines.length;
-  head.innerHTML = `<b>Code</b><span class="k">${host.place(code.file, code.line)}</span>${code.changed ? '<span class="says">changed since the map was indexed</span>' : ""}<span class="says server"></span>${cut ? `<span class="says cut">${code.lines.length} of ${code.of} lines, the rest in ${host.place(code.file, last + 1)}</span>` : ""}`;
+  head.innerHTML = `<b>Code</b>${SEQUENCE}<span class="k">${host.place(code.file, code.line)}</span>${code.changed ? '<span class="says">changed since the map was indexed</span>' : ""}<span class="says server"></span>${cut ? `<span class="says cut">${code.lines.length} of ${code.of} lines, the rest in ${host.place(code.file, last + 1)}</span>` : ""}`;
   lines.hidden = false;
   lines.innerHTML = listing();
   // The numbers are as wide as some tabs of two are, which count from the
@@ -126,6 +148,7 @@ function draw(answer) {
   lines.style.setProperty("--no", `${Math.ceil((String(last).length + 2) / 2) * 2}ch`);
   [lines.scrollTop, lines.scrollLeft] = at;
   if (first) uncover();
+  markLine();
   if (server?.path !== code.path) server = null;
   tellServer();
   askServer();
@@ -383,8 +406,11 @@ const definedIn = ({ path, file, line }) =>
 // Scrolls the lines to `line` and lights it for a moment.
 function light(line) {
   const at = lines.querySelector(`[data-line="${line}"]`);
-  const by = at.getBoundingClientRect().top - lines.getBoundingClientRect().top;
-  lines.scrollTo({ top: lines.scrollTop + by - lines.clientHeight / 3, behavior: "smooth" });
+  toLine(at);
   at.classList.add("flash");
   setTimeout(() => at.classList.remove("flash"), 900);
+}
+function toLine(at) {
+  const by = at.getBoundingClientRect().top - lines.getBoundingClientRect().top;
+  lines.scrollTo({ top: lines.scrollTop + by - lines.clientHeight / 3, behavior: "smooth" });
 }

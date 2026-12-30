@@ -1,7 +1,8 @@
 // Where the page is, which is its hash. Of the map alone it is app.js's to
 // read; a hash that starts with `#/` is of what stands over the map:
 // `#/contracts` the list of the contracts, `#/contract/<name>` a contract,
-// and `#/trace/<name>` a trace, each name encoded. After a `:` is where in
+// `#/trace/<name>` a trace, and `#/flow/<key>` what a function of the map
+// calls, each name encoded. After a `:` is where in
 // it, encoded too: of a contract, an item's id, a situation `state/view`
 // or a cell `state/view/event`, or of a pattern's, a property, a scenario
 // of it as `property.scenario`, a mutation, a variable as `world.<key>`,
@@ -11,7 +12,7 @@
 // the hash; what is chosen on the page writes it back with
 // `replaceState`, which tells nobody.
 
-const VIEWS = ["contract", "trace"];
+const VIEWS = ["contract", "trace", "flow"];
 
 function decoded(text) {
   try {
@@ -35,8 +36,8 @@ export function hashOf(view, name, at = null) {
   return `#/${view}/${encodeURIComponent(name)}${where}`;
 }
 
-/// What stands over the map at `hash`: the `list`, a `contract` or a
-/// `trace`; or nothing, of a hash of the map alone.
+/// What stands over the map at `hash`: the `list`, a `contract`, a
+/// `trace` or the `flow` of a function; or nothing, of a hash of the map alone.
 export function parsed(hash) {
   if (hash === LIST) return { view: "list", name: null, at: null };
   for (const view of VIEWS) if (hash.startsWith(`#/${view}/`)) return named(view, hash.slice(view.length + 3));

@@ -3,7 +3,7 @@
    seen from outside beside it. What our system does, what the outside
    does, a boundary breaking and a wrong answer differ by their edge and
    their words, never by a color alone. */
-@scope (#doc, .side, #peek, #said) to (#contract) {
+@scope (#doc, .side, #peek, #said, #calls) to (#contract) {
   .lanes {
     --loop: var(--k3);
     container: lanes / inline-size;
@@ -25,6 +25,10 @@
      the room. */
   :where(.seq) :is(.lane-head, .lane-grid) {
     grid-template-columns: 54px minmax(0, 3fr) minmax(0, 2fr) 84px;
+  }
+  /* What has no state after a step has its lanes alone. */
+  :where(.seq.is-bare) :is(.lane-head, .lane-grid) {
+    grid-template-columns: 54px minmax(0, 1fr);
   }
   .lane-head {
     padding: 5px 10px;
@@ -257,11 +261,36 @@
    An answer is dashed, what does not arrive ends in a cross, and a break
    has a dashed edge. The step the pointer is on, and the one pinned, are
    marked at the left of their rows. */
-@scope (#doc, .side, #peek, #said) to (#contract) {
+@scope (#doc, .side, #peek, #said, #calls) to (#contract) {
   .seq .lane-head {
     position: sticky;
     top: 0;
     z-index: 1;
+  }
+  .seq.is-many {
+    /* How many lanes there are, set as the run is drawn. */
+    --all: 1;
+    --wide: calc(var(--all) * 84px);
+    min-width: calc(var(--wide) + 370px);
+    overflow: clip;
+  }
+  .seq.is-many :is(.lane-head, .lane-grid) {
+    grid-template-columns: 54px minmax(var(--wide), 3fr) minmax(170px, 2fr) 84px;
+  }
+  .seq.is-many.is-bare {
+    min-width: calc(var(--wide) + 90px);
+  }
+  .seq.is-many.is-bare :is(.lane-head, .lane-grid) {
+    grid-template-columns: 54px minmax(var(--wide), 1fr);
+  }
+  .seq.is-many .lane-head {
+    position: static;
+  }
+  .seq.is-many .lane-n {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    background: var(--ground);
   }
   .seq .lane-row {
     cursor: pointer;
@@ -283,6 +312,40 @@
   }
   .seq .lane-row:focus-visible {
     outline-offset: -2px;
+  }
+  /* What a step does in the code is under it, a row for each call, and
+     the lanes of what is inside a box beside that of the box. */
+  .seq .lane-names > span {
+    min-width: 0;
+    padding: 0 3px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .seq .lane-names > .is-inner {
+    font-weight: 400;
+  }
+  .seq .lane-row.is-under {
+    padding-block: 4px;
+    border-top-style: dashed;
+    background: color-mix(in srgb, var(--quiet-fill) 45%, var(--ground));
+  }
+  .seq .lane-row.is-under:is(.is-active, .is-pinned) {
+    background: color-mix(in srgb, var(--loop) 9%, var(--ground));
+  }
+  .seq .is-under .lane-n {
+    padding-left: 8px;
+    font-weight: 400;
+  }
+  .sq-more {
+    margin-left: 6px;
+    color: var(--dim);
+    font-weight: 400;
+  }
+  .sq-left {
+    padding: 4px 10px;
+    color: var(--dim);
+    font-size: 11.5px;
+    text-align: center;
   }
   .sq {
     position: relative;
@@ -371,7 +434,11 @@
     width: 100%;
     border-top: 2px solid var(--c);
   }
+  .sq-self.k-writes {
+    border-style: dashed;
+  }
   .sq-msg.is-reply .sq-line,
+  .sq-msg.k-writes .sq-line,
   .sq-msg.k-fault .sq-line {
     border-top-style: dashed;
   }

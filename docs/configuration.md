@@ -1862,6 +1862,24 @@ runs the build scripts and builds the procedural macros of the code it
 reads, the first time as long as a build: Cox keeps what it builds in
 `cache/index-builds`, so that the next commit builds only what changed.
 
+#### What a function calls
+
+**Sequence**, beside the code of a function in the Map page's column,
+shows what the function calls and which fields it writes, below the map.
+A method, an HTTP route and a member of an operation record have it too.
+No contract is needed.
+
+- The lanes are the cards the map shows. Expand a box, a folder, a file
+  or the helpers of a card, and its lane splits into what is inside it.
+  A call between two functions of one closed card is not drawn.
+- The steps are in the order of the code. Every branch is told, so the
+  sequence is what the code may do, and not what one run did.
+- The step under the pointer, or the one pressed, is marked in the lanes,
+  on the map and in the code. The arrow keys go to the next step and back.
+- A function that was called before is not followed again.
+- A call that the index does not lead anywhere, as one of a function kept
+  in a local variable, is not followed.
+
 ### Traces
 
 A trace shows what the project's parts did, step by step: what was true,
@@ -3642,6 +3660,18 @@ its module that takes it from one to another, by what the action asks
 for and what it sets. Any other is shown with the actions that change
 it. A property is listed with each actor and boundary whose variables it
 reads.
+
+The tab **Verify** lists every action with a run that takes it, and under
+**Model sanity checks** every state of `reaches` that a run comes to.
+Pressing one plays its run as it plays a run that breaks a property: in
+the lanes, and on the map with the state after each step. A model that
+names no actor and no boundary has no lanes, and no such list.
+
+A box expanded on the map splits its lane in the run. A step whose action
+is in code of that box, as the pairs of `model` say, has the calls of that
+code under it, numbered `4.1`, `4.2` and so on, between the parts the map
+shows. Collapsing the box puts them away again. See
+[What a function calls](#what-a-function-calls).
 
 It is a problem of the contract when two actors, or two boundaries, have
 one id; when a boundary ends at what is no actor, or at a `person`; when

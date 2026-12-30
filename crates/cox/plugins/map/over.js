@@ -1,13 +1,16 @@
-// What stands over the map or beside it, as the hash says: the list of
-// the contracts, a contract, or a trace. This file has them read, opens
-// the lower pane for them, has the map show what the contract open is on,
-// and the column at the right tell of what is chosen, or with nothing
-// chosen, list the contracts of whoever starts the slice drawn, or those
-// asked for on a driver's card or on the project's. Of a contract whose
-// model names its parts, the map, the run open under it and the part
-// told at the right are one picture: the step lit in the run is lit in
-// all three.
+// What stands over the map or beside it, as the hash says: the list of the
+// contracts, a contract, a trace, or what a function calls. This file has
+// them read, opens the lower pane for them, has the map show what the
+// contract open is on, and the column at the right tell of what is chosen,
+// or with nothing chosen, list the contracts of whoever starts the slice
+// drawn, or those asked for on a driver's card or on the project's. Of a
+// contract whose model names its parts, the map, the run open under it and
+// the part told at the right are one picture: the step lit in the run is
+// lit in all three; and so are the map, what a function calls and its
+// code.
 
+import * as calling from "./calling.js";
+import { codeOf, lightOf } from "./calls.js";
 import * as canvas from "./canvas.js";
 import * as chips from "./contract/chips.js";
 import * as component from "./contract/component.js";
@@ -24,10 +27,12 @@ import * as seats from "./contract/seats.js";
 import { change, forget as forgetChosen, now, onChange } from "./contract/state.js";
 import * as verify from "./contract/verify.js";
 import { keepFocus } from "./dom.js";
+import { follow as followCode } from "./detail.js";
 import * as drawer from "./drawer.js";
 import * as findings from "./findings.js";
 import * as legend from "./legend.js";
 import * as quint from "./contract/quint.js";
+import * as calls from "./plain/calls.js";
 import * as plain from "./plain/contract.js";
 import * as folds from "./plain/folds.js";
 import * as trace from "./plain/trace.js";
@@ -43,7 +48,8 @@ const main = at("main");
 const below = at("below");
 const said = at("said");
 const lowbar = at("lowbar");
-const PLAIN = { contract: plain, trace };
+const PLAIN = { contract: plain, trace, flow: calls };
+const flowing = () => place?.view === "flow" && told?.state === "drawn";
 
 // What the hash asks for over the map, what coxd told of it, and the
 // contract of a pattern or a model it is, if it is one.
@@ -306,9 +312,14 @@ function arrange() {
   if (anew) canvas.draw();
 }
 function placed() {
+  if (flowing() && map.there) {
+    map.whole();
+    canvas.render();
+  }
   if (!x || !map.there) return canvas.pull(null);
   map.whole();
-  const targets = seats.touched(x);
+  const within = parts.structured(x) && now.tab === "verify" ? verify.cardsIn(x) : [];
+  const targets = [...seats.touched(x), ...within.map((id) => ({ kind: "node", id }))];
   const counts = {};
   for (const one of x.settings) {
     const id = canvas.nodeOf(seats.ofSetting(x, one)[0] ?? { kind: "none" });
@@ -324,6 +335,11 @@ function unlisted() {
   findings.hide();
   states.hide();
   return true;
+}
+/// Lets go of the step of the code that is lit, as the column that shows
+/// its code is shut.
+export function unfollow() {
+  if (coding) live.letGo();
 }
 /// Takes the list of the contracts out of the column, for another.
 export function unlist() {
@@ -391,7 +407,7 @@ function side() {
   const part = !x || !parts.structured(x) || other || who ? null : target ? (there.find((one) => one.id === asked) ?? there[0] ?? null) : (wanted ?? (narrow() ? null : parts.firstOf(x.model)));
   beside = part?.id ?? null;
   let body = null;
-  if (other || who) body = null;
+  if (other || who || (coding && !target)) body = null;
   else if (part) body = inspector.draw(x, part, verify.stepOfRun(x), { close: target ? letGo : wanted ? unask : null, toProperty, press, toSpot, toQuint });
   else if (target && !(coded && !component.told(target, read)))
     body = component.draw(target, x, read, {
@@ -445,7 +461,7 @@ canvas.onContracts((id) => {
     picked = null;
     shut = driver;
   } else picked = who;
-  if (x || (on && place?.view === "list" && closes(who))) close();
+  if (x || place?.view === "flow" || (on && place?.view === "list" && closes(who))) close();
   canvas.render();
 });
 
@@ -454,21 +470,62 @@ function toProperty(property) {
   verify.toProperty(property.id);
   change({ tab: "verify" });
 }
-// The step lit of the run open, on the map.
+// What the step lit is on the map: of a run, what it goes between, with
+// what each part holds after it; of the code, who calls whom, and what
+// the step of the run it is under left.
+function lit() {
+  if (flowing()) {
+    // On a narrow page the code covers the sequence: it comes as a step
+    // is chosen.
+    const on = live.stepOf() !== null;
+    return { row: on ? calls.lit() : null, code: on || !narrow() ? calls.codeAt() : null };
+  }
+  const row = x && parts.structured(x) ? verify.litOf(x) : null;
+  return { row, code: codeOf(row?.call) };
+}
+// Whether a step of the code is lit, whose code the column shows in place
+// of the parts of the model.
+let coding = false;
 function traced() {
-  const row = x && parts.structured(x) ? verify.stepOfRun(x) : null;
-  const next = parts.traceOf(x?.model, row);
+  const { row, code } = lit();
+  followCode(code);
+  if (coding !== Boolean(code)) {
+    coding = Boolean(code);
+    side();
+  }
+  let next = null;
+  if (row?.call) {
+    const light = lightOf(row.call);
+    const left = row.under ? parts.statesOf(x.model, row.under) : null;
+    next = { ...light, states: left ? { nodes: [...left.nodes, ...(light.states?.nodes ?? [])], lines: left.lines } : light.states };
+  } else if (row) next = { ...parts.traceOf(x.model, row), states: parts.statesOf(x.model, row) };
   if (!next && !canvas.view.trace) return;
-  canvas.view.trace = next && { ...next, states: parts.statesOf(x.model, row) };
+  canvas.view.trace = next;
   canvas.draw();
+}
+// The sequence under the map as the map has its boxes open now, or as
+// more of the code is told.
+function rezoomed() {
+  if (flowing()) {
+    if (calls.rezoom()) traced();
+  } else if (x && parts.structured(x) && now.tab === "verify" && verify.rezoom(x)) {
+    pull();
+    traced();
+  }
 }
 // A run opened or closed is drawn; a step of it lit lights only what is
 // there, so that nothing scrolls away and each card stays as it was.
 live.onLive((was) => {
+  if (flowing()) {
+    calls.marked();
+    traced();
+    return;
+  }
   if (!x || !parts.structured(x)) return;
   if (live.sameRun(was)) inspector.sync(verify.stepOfRun(x));
   else if (!opening) {
     if (now.tab === "verify") drawDoc();
+    pull();
     side();
   }
   traced();
@@ -483,6 +540,7 @@ function drawDoc() {
 onChange((was) => {
   if (!x) return;
   drawDoc();
+  if (now.tab !== was.tab) pull();
   if (now.pair && now.tab === "quint" && was.tab !== "quint") reveal(now.pair);
   if (now.tab === "scene" && (was.tab !== now.tab || was.prop !== now.prop || was.scene !== now.scene)) revealScene();
   if (now.spot && was.spot !== now.spot) doc.show();
@@ -539,6 +597,7 @@ function shown(json, again) {
     if (!again && now.tab === "scene") revealScene();
   } else {
     hover.over(null);
+    if (place.view !== "flow") live.forget();
     PLAIN[place.view].shown(json, place.at, again);
   }
   if (!x) hover.over(null);
@@ -630,7 +689,7 @@ async function load() {
     if (asked.view === "list") {
       if (listNew || !told) shown(list0.json, Boolean(told));
     } else {
-      const { json, fresh } = await reader.read(asked);
+      const { json, fresh } = await (asked.view === "flow" ? calls.read(asked.name) : reader.read(asked));
       if (ask !== asks || asked !== place) return;
       const was = told;
       if (fresh || !was) shown(json, was?.state === "drawn" && json.state === "drawn");
@@ -667,7 +726,7 @@ export function go() {
   told = null;
   for (const one of Object.values(PLAIN)) one.forget();
   doc.forget();
-  const last = reader.last(next);
+  const last = next.view === "flow" ? null : reader.last(next);
   if (last && last.state !== "listed") shown(last, false);
   load();
   return true;
@@ -685,9 +744,15 @@ export function onMap({ json, there, none }) {
     drawDoc();
   }
   side();
+  if (place?.view === "flow") {
+    if (told?.state === "drawn") rezoomed();
+    else load();
+  }
 }
 
 canvas.afterRender(side);
+canvas.afterRender(rezoomed);
+calling.onGraph(rezoomed);
 canvas.whenPointed(hover.fromMap);
 onTurn(() => {
   if (x) drawDoc();
@@ -725,7 +790,7 @@ canvas.onEscape((event) => {
 });
 addEventListener("keydown", (event) => {
   if (event.key === "Escape" || event.metaKey || event.ctrlKey || event.altKey) return;
-  if (place?.view === "trace" && told?.state === "drawn") trace.key(event);
+  if ((place?.view === "trace" || place?.view === "flow") && told?.state === "drawn") PLAIN[place.view].key(event);
 });
 
 at("lowclose").addEventListener("click", close);

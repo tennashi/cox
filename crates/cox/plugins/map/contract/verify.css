@@ -2,7 +2,7 @@
    and filter, a table that scrolls by itself, and under it the run open,
    which scrolls by itself too, its head kept in sight. How a property
    stands is said by a glyph and a word, never by a color alone. */
-@scope (#doc, .side, #peek, #said) to (#contract) {
+@scope (#doc, .side, #peek, #said, #calls) to (#contract) {
   :scope.doc.wide > .colb:has(> .tabbody.verify) {
     display: flex;
     flex-direction: column;
@@ -303,10 +303,44 @@
     font-weight: 700;
   }
 
+  /* The operations, each a run to step through. */
+  .ops {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 6px;
+    max-height: 92px;
+    overflow: auto;
+    font-size: 12px;
+  }
+  .op-play,
+  .op-none {
+    padding: 1px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    white-space: nowrap;
+  }
+  .op-play small {
+    margin-left: 5px;
+    color: var(--dim);
+  }
+  .op-play:hover {
+    background: var(--hover);
+  }
+  .op-play[aria-pressed="true"] {
+    border-color: var(--accent);
+    background: color-mix(in srgb, var(--accent) 16%, var(--ground));
+    font-weight: 600;
+  }
+  .op-none {
+    border-style: dashed;
+    color: var(--dim);
+  }
+
   :scope.doc .tabbody.verify > .verify-detail {
     flex: 1 1 0;
     min-height: 120px;
-    overflow: hidden auto;
+    overflow: auto;
   }
   .empty-detail {
     padding: 18px;
@@ -321,6 +355,7 @@
   .run-head {
     position: sticky;
     top: 0;
+    left: 0;
     z-index: 2;
     display: flex;
     flex-wrap: wrap;

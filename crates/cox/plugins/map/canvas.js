@@ -412,6 +412,17 @@ function seatIn(target, g) {
   const cards = id ? allFor(id, g) : [];
   return { cards, line: null, ends: [], inside: cards[0] && cards[0] !== id ? node(id).name : null };
 }
+/// The card that stands for the node `id` in the level shown: its own, or
+/// that of what is closed around it, with the cards an open contract adds.
+/// Of what the level has no card for, the box shut around it, or else
+/// itself, as of a box that is open.
+export function standing(id) {
+  const level = geo(view.stack.at(-1));
+  const g = view.pull && !view.pull.stays ? withAll(level).g : level;
+  return standsFor(id, g) ?? chain(id).find((at) => !view.stack.includes(at)) ?? id;
+}
+/// Whether the box `id` is open: the one shown, or one around it.
+export const isOpened = (id) => isOpen(id);
 /// Whether `target` has a card or a line of its own in the level shown,
 /// with the cards an open contract adds to it.
 export function seated(target) {
@@ -727,7 +738,8 @@ const WORSE = ["normal", "fault", "bad"];
 function statesIn(states, g) {
   const cards = new Map();
   for (const one of states.nodes) {
-    const at = standsFor(one.id, g);
+    // Of a box that is open, what it holds stands at its edge.
+    const at = standsFor(one.id, g) ?? (isOpen(one.id) ? one.id : undefined);
     const had = at && cards.get(at);
     if (had) cards.set(at, { changed: had.changed || one.changed, tone: WORSE[Math.max(WORSE.indexOf(had.tone), WORSE.indexOf(one.tone))] ?? null, entries: [...had.entries, ...one.entries] });
     else if (at) cards.set(at, one);
@@ -748,7 +760,8 @@ function clear(box, taken) {
 // What the step lit is on in the level `g`: its cards, and its line.
 function tracedIn({ nodes, line, tone }, g) {
   const seat = line ? seatIn({ kind: "line", ...line }, g) : null;
-  return { cards: new Set(nodes.flatMap((id) => allFor(id, g))), line: seat?.line ?? null, first: seat?.ends[0], tone };
+  const lit = nodes.flatMap((id) => (isOpen(id) ? [id] : allFor(id, g)));
+  return { cards: new Set(lit), line: seat?.line ?? null, first: seat?.ends[0], tone };
 }
 // What a line that comes to its end at `b` says it does there, its `effect`,
 // if it does something, as faint as the line is.
@@ -1820,7 +1833,7 @@ export function draw() {
   if (act?.e === 1) for (const q of act.to.boxes ?? []) o.push(shut(q.id, q));
   if (act && !anim) o.push(under(here, hot, pointing));
   if (states) {
-    for (const [at, one] of states.cards) if (g[at]) held.unshift({ one, rows: stateRows(one, false), x: g[at].x + g[at].w / 2, y: g[at].y + g[at].h + 6, data: `data-pick="${esc(at)}"`, on: "", of: node(at).name });
+    for (const [at, one] of states.cards) if (g[at]) held.unshift({ one, rows: stateRows(one, false), x: g[at].x + g[at].w / 2, y: isOpen(at) ? g[at].y + 10 : g[at].y + g[at].h + 6, data: `data-pick="${esc(at)}"`, on: "", of: node(at).name });
     // What nothing written there is to cover: the cards, then each box
     // as it is placed. A card that is faint, away from what is told, may
     // be written over.
