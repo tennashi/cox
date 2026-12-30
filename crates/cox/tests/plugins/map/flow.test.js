@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { allOf, flowOf, hiding, laidOut, openIn } from "../../../plugins/map/flow.js";
 
-const HINGES = { starts: (id) => id.startsWith("route"), around: (id) => id === "person" };
+const HINGES = { starts: (id) => id.startsWith("route"), around: (id) => id === "person", code: (id) => !id.startsWith("box:") };
 function level(ids, lines, entered = []) {
   return { parts: ids, entered, wires: lines.map(([from, to, { both = 0, mutual = false, effect } = {}]) => [from, to, both, undefined, false, undefined, false, effect, mutual]) };
 }
@@ -39,6 +39,22 @@ test("what a person's line comes to is a gate, and is not put away", () => {
   const flow = flowOf(level(ids, [...lines, ["person", "b"]], ["m"]), HINGES);
   assert.equal(flow.read.held.size, 0);
   assert.ok(flow.read.levels[0].some((block) => block.ids.includes("m")));
+});
+
+test("what only one box leads to stays beside it, for only code is put away", () => {
+  const drawn = (...boxes) => {
+    const as = (id) => (boxes.includes(id) ? `box:${id}` : id);
+    const ids = ["app", "chat", "acp", "ui", "store"];
+    const lines = [["app", "chat"], ["chat", "acp"], ["app", "ui"], ["app", "store"], ["ui", "store"]];
+    return laidOut(flowOf(level(ids.map(as), lines.map((line) => line.map(as)), [as("app")]), HINGES), new Set(), 1.5);
+  };
+  const boxes = drawn("app", "chat", "acp", "ui", "store");
+  assert.ok(boxes.shown.includes("box:chat") && boxes.shown.includes("box:acp"));
+  assert.deepEqual([boxes.opens.size, boxes.folds.size], [0, 0]);
+  const code = drawn();
+  assert.deepEqual([[...code.folds], [...code.opens.keys()]], [[["acp", "chat"]], ["chat"]]);
+  const both = drawn("ui");
+  assert.deepEqual([both.shown.length, both.opens.size, both.folds.size], [5, 0, 0]);
 });
 
 test("a line out of a part put away is drawn from the part it is put away in", () => {
@@ -156,14 +172,14 @@ test("files a ring of the code goes through are a ring, and with it alone", () =
   const ring = [["a.ts#1", "b.ts#1"], ["b.ts#1", "a.ts#1"]];
   const flow = filed([...ring, ["a.ts#1", "a.ts#2"], ["b.ts#1", "b.ts#2"], ["c.ts#1", "a.ts#1"], ["b.ts#2", "c.ts#2"], ["c.ts#1", "c.ts#2"]]);
   const of = shutAll(flow);
-  assert.deepEqual(of.rings.map((q) => q.ids.toSorted()), [["box@a.ts", "box@b.ts"]]);
+  assert.deepEqual(of.rings.map((q) => [q.within, q.ids.toSorted()]), [[null, ["box@a.ts", "box@b.ts"]]]);
   // `c` depends on them and they on it, but no code does.
   assert.deepEqual(flow.scopes.get(null).rounds.get("box@c.ts"), ["box@a.ts", "box@b.ts"]);
   assert.equal(of.wires.filter((one) => one[6]).length, 1);
   // Of a ring in one file, that file has the edge.
   const inside = filed([["a.ts#1", "a.ts#2"], ["a.ts#2", "a.ts#1"], ["b.ts#1", "a.ts#1"]]);
   assert.equal(shutAll(inside).rings.length, 0);
-  assert.equal(laidOut(inside, allOf(inside), 1.5).rings.length, 1);
+  assert.deepEqual(laidOut(inside, allOf(inside), 1.5).rings.map((q) => q.within), ["box@a.ts"]);
 });
 
 test("in a file, what only one card leads to is put away under it, but for what is used from outside the file", () => {

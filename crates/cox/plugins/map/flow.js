@@ -28,17 +28,19 @@ export function treeOf(level, { file = () => null }) {
 // The level inside each container of `held`, and the box's own, under no
 // name, as strata.js reads it: `ids`, what stands in it, `lines`, those of
 // the cards by what of `ids` each end is or is in, and what is made of them,
-// `read`. The code of a file is as that of a box: what only one card of it
-// leads to is put away under that. A folder shows all it holds.
+// `read`. The code of a file is as that of a box whose code is in one file:
+// what only one card of it leads to is put away under that. A folder shows
+// all it holds, and so does a level with boxes in it, as `code` tells them
+// from code: a box is never put away under another.
 //
 // Lines lifted may lead around where no code does, as between two files that
 // each use a card of the other: such a ring is none of the code's. It is cut
 // where the fewest of the cards' lines lead back, `loose`, and `rounds` says
 // of each thing in one which others are.
-function scopesOf(held, lines, entered, gates) {
+function scopesOf(held, lines, entered, gates, code) {
   const scopes = new Map();
   const scope = (id, ids, code) => scopes.set(id, { ids: ids.toSorted(), code, lines: new Map(), joins: [], entered: new Set(), gates: new Set() });
-  scope(null, held.within, held.oneFile);
+  scope(null, held.within, held.oneFile && held.within.every(code));
   for (const one of held.by.values()) scope(one.id, one.within, one.kind === "file");
 
   for (const [a, b] of lines) {
@@ -93,10 +95,11 @@ function readOf({ ids, code, lines, joins, entered, gates }) {
 /// cards are in, `held` (see `treeOf`), and what strata.js makes of the
 /// level and of each container, `scopes`, the level's own being `read`. A
 /// part `starts` says is one that what works starts at, as a route, or that
-/// a line from around the project comes to, as a person's, is a gate.
+/// a line from around the project comes to, as a person's, is a gate. What
+/// `code` says is one is code a box owns, not a box.
 export function flowOf(level, hinges) {
   if (!kept.has(level)) {
-    const { starts, around } = hinges;
+    const { starts, around, code } = hinges;
     const ids = level.parts.toSorted();
     const here = new Set(ids);
     const lines = new Map();
@@ -119,7 +122,7 @@ export function flowOf(level, hinges) {
     }
     const between = [...lines.values()].filter(([from, to]) => from !== to);
     const held = treeOf(level, hinges);
-    const scopes = scopesOf(held, between, entered, gates);
+    const scopes = scopesOf(held, between, entered, gates, code);
     const { read } = scopes.get(null);
     const start = opening(held, (one) => [...scopes.get(one.id).read.stands].filter(([id, by]) => id === by).length);
     kept.set(level, { ids, here, lines: between, held, scopes, read, start, wires: level.wires, laid: new Map() });
@@ -152,7 +155,8 @@ export function hiding(flow, id) {
 // The box, or the container `id` of it, placed with those of `open` opened,
 // and all that is opened in it: `at`, where each card is and how large, and
 // the edges on its ground, `holds` those of the containers opened. The lines
-// are those its own things have, to the edge of a container opened.
+// are those its own things have, to the edge of a container opened. Each of
+// `rings` says the container it is `within`, or null in the box itself.
 function placed(flow, id, open, aspect) {
   const { ids, lines, loose, read } = flow.scopes.get(id);
   const inner = new Map(ids.filter((one) => open.has(one) && flow.held.by.has(one)).map((one) => [one, placed(flow, one, open, aspect)]));
@@ -165,7 +169,7 @@ function placed(flow, id, open, aspect) {
     size,
     at: new Map([...at].filter(([one]) => !inner.has(one)).map(([one, [x, y]]) => [one, [x, y, ...card]])),
     nests,
-    rings: tangles.map((ring) => ({ ...ring, ids: ring.ids.flatMap(all) })),
+    rings: tangles.map((ring) => ({ ...ring, within: id, ids: ring.ids.flatMap(all) })),
     holds: [],
     asides: aside ? [aside] : [],
     wires: [...wires, ...loose.map(([from, to]) => ({ from, to, quiet: false, back: false }))],
