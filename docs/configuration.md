@@ -3673,6 +3673,12 @@ code under it, numbered `4.1`, `4.2` and so on, between the parts the map
 shows. Collapsing the box puts them away again. See
 [What a function calls](#what-a-function-calls).
 
+A box collapsed around some of the actors is one lane for them all, so
+that with the system collapsed, a run is what passes between the system
+and what is outside of it. A step inside the box is not drawn, and the
+step before it says how many follow, as `+ 2 inside`. A fault is drawn,
+and so is the step the run ends with.
+
 It is a problem of the contract when two actors, or two boundaries, have
 one id; when a boundary ends at what is no actor, or at a `person`; when
 an actor's `module` is no module of the model, nor a name the main

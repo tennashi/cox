@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { openedOf, placesOf, sameStep } from "../../../plugins/map/contract/inner.js";
+import { foldedOf, openedOf, placesOf, sameStep } from "../../../plugins/map/contract/inner.js";
 import { laidOf } from "../../../plugins/map/contract/lanes.js";
 
 // A till that asks the shop, whose code is an API over a store.
@@ -87,4 +87,50 @@ test("a step stays the same call as more boxes open before it", () => {
   assert.equal(sameStep(now, was[2]).n, 2);
   assert.equal(sameStep([run(1), run(2)], was[1]), undefined);
   assert.equal(sameStep(now, undefined), undefined);
+});
+
+// A person who asks a till, a shop and its store, both inside one system,
+// and a bank outside of it.
+const SYSTEM = {
+  actors: [
+    { id: "clerk", name: "Clerk", role: "person", map: "clerk" },
+    { id: "till", name: "Till", role: "system", map: "till" },
+    { id: "shop", name: "Shop", role: "system", map: "shop" },
+    { id: "bank", name: "Bank", role: "outside", map: "bank" },
+  ],
+  boundaries: [{ id: "wire", from: "till", to: "shop" }],
+  lanes: {
+    press: { from: "clerk", to: "till" },
+    order: { from: "till", to: "shop" },
+    note: { from: "shop" },
+    pay: { from: "shop", to: "bank" },
+    lose: { from: "shop", to: "till", role: "fault" },
+    show: { from: "shop", to: "till" },
+  },
+};
+const took = (...actions) => ({ steps: ["init", ...actions].map((action) => ({ action, changes: {} })) });
+const shutAround = (...inside) => ({ open: () => false, inside: (id, box) => id === box || (box === "all" && inside.includes(id)), standing: (id) => (inside.includes(id) ? "all" : id), name: () => "System" });
+
+test("a box shut around some actors is one lane, and what goes on inside it is counted, not drawn", () => {
+  const run = laidOf(SYSTEM, took("press", "order", "note", "pay", "order", "press"));
+  const folded = foldedOf(run, shutAround("till", "shop"));
+  assert.deepEqual(drawn(folded), [["Clerk", "System", "Bank"], ["0 ->-", "1 Clerk>System", "4 System>Bank", "6 Clerk>System"]]);
+  assert.deepEqual(folded.rows.map((row) => row.inside), [0, 2, 1, 0]);
+  assert.equal(folded.lanes[1].map, "all");
+});
+
+test("a fault inside a box shut, and the step a run ends with, are drawn on its lane", () => {
+  const folded = foldedOf(laidOf(SYSTEM, took("press", "order", "lose", "order", "show")), shutAround("till", "shop"));
+  assert.deepEqual(drawn(folded)[1], ["0 ->-", "1 Clerk>System", "3 System>System", "5 System>System"]);
+});
+
+test("a run whose actors no box is shut around is as it is told", () => {
+  const run = laidOf(SYSTEM, took("press", "order"));
+  assert.equal(foldedOf(run, shutAround()), run);
+});
+
+test("a box that is an actor itself keeps its lane for what is inside it", () => {
+  const model = { ...SYSTEM, actors: [...SYSTEM.actors, { id: "whole", name: "Whole", role: "system", map: "all" }], lanes: { ...SYSTEM.lanes, wake: { from: "whole" } } };
+  const folded = foldedOf(laidOf(model, took("wake", "press", "order", "pay")), shutAround("till", "shop"));
+  assert.deepEqual(drawn(folded)[0], ["Clerk", "Whole", "Bank"]);
 });

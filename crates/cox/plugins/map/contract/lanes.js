@@ -364,9 +364,11 @@ const SEEN = { init: "quiet", quiet: "quiet", changed: "changed", violation: "vi
 // Where the lane `n` of `many` stands across a row, in hundredths.
 const across = (n, many) => ((n * 2 + 1) / (many * 2)) * 100;
 
-// What a call leaves out: what it does, told where it was come to before,
-// or in a box that is shut on the map.
-function moreOf(call) {
+// What a step leaves out: the steps after it inside a box that is shut
+// on the map; and of a call what it does, told where it was come to
+// before, or in such a box.
+function moreOf({ call, inside }) {
+  if (inside) return h("small.sq-more", { title: "What goes on inside the closed box is not drawn: expand its card on the map to see it" }, `+ ${inside} inside`);
   if (call?.again) return h("small.sq-more", { title: "What it does is told above, where it is first called" }, "\u21ba above");
   return call?.deeper ? h("small.sq-more", { title: "It does more inside: expand its card on the map to see it" }, "+ inside") : null;
 }
@@ -379,9 +381,9 @@ function arrow(one, lanes) {
     line.style.left = `${across(n, lanes.length)}%`;
     return line;
   });
-  if (one.role === "first") return h("div.sq", lines, h("div.sq-note", "Initial state"));
+  if (one.role === "first") return h("div.sq", lines, h("div.sq-note", "Initial state", moreOf(one)));
   const kind = one.tone === "normal" ? one.role : one.tone;
-  const text = h("span.sq-lbl", one.label ?? pillOf(one), moreOf(one.call));
+  const text = h("span.sq-lbl", one.label ?? pillOf(one), moreOf(one));
   const called = named("code.sq-act", one);
   if (!one.from || !one.to) return h("div.sq", lines, h(`div.sq-note.k-${kind}`, text, called));
   const [a, b] = [across(lanes.indexOf(one.from), lanes.length), across(lanes.indexOf(one.to), lanes.length)];

@@ -13,7 +13,7 @@ import { inBox, isOpened, moving, node, standing } from "../canvas.js";
 import { h, keepFocus } from "../dom.js";
 import { row as fold } from "../plain/folds.js";
 import { coded } from "./figure.js";
-import { openedOf, placesOf, sameStep } from "./inner.js";
+import { foldedOf, openedOf, placesOf, sameStep } from "./inner.js";
 import { inSight, laidFor, mark as marks, sequence, stepNav } from "./lanes.js";
 import { isOpen, keep, live, onLive, open, pin, placed, point, sameRun, shut, stepBy, stepOf } from "./live.js";
 import { soundOf } from "./scenes.js";
@@ -73,11 +73,13 @@ function opened(x) {
 
 // The run laid out last, and as it is with the boxes the map has open.
 let zoomed = { of: null, laid: null };
-function zoom(x, laid) {
+function zoom(x, told) {
+  const map = { standing, open: isOpened, inside: inBox, name: (id) => node(id).name };
+  const laid = foldedOf(told, map);
   const boxes = laid.lanes.some((lane) => lane.map && isOpened(lane.map));
   if (!boxes) return laid;
   want([], laid.rows.flatMap((row) => placesOf(x.model, row)));
-  const next = openedOf(x.model, laid, { roots: [...graph.roots.values()], functions: graph.functions }, { standing, open: isOpened, inside: inBox, name: (id) => node(id).name });
+  const next = openedOf(x.model, laid, { roots: [...graph.roots.values()], functions: graph.functions }, map);
   if (next.wanted?.length) want(next.wanted);
   return next;
 }
