@@ -269,7 +269,8 @@ impl Generated {
 
     /// The field keyed `key`, and its card: a field's key is its card's
     /// id, `.` and its name.
-    fn field(&self, key: &str) -> Option<(Card<'_>, &Field)> {
+    #[must_use]
+    pub fn field(&self, key: &str) -> Option<(Card<'_>, &Field)> {
         key.rmatch_indices('.').find_map(|(at, _)| {
             let card = self.card(&key[..at])?;
             let field = card.fields().iter().find(|field| field.key == key)?;
