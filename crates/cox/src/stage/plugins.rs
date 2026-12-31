@@ -487,7 +487,7 @@ impl Plugins {
     }
 
     /// The contracts of the project, or the one `rest` names, as the page
-    /// asks with `query`.
+    /// asks with `query`, its specification colored.
     fn contract(&self, rest: &str, query: &str) -> Option<serde_json::Value> {
         let seen = seen(query);
         if rest.is_empty() {
@@ -499,7 +499,11 @@ impl Plugins {
         }
         let told =
             coxd::contracts::contract::told(&self.root, &percent_decoded(rest), seen.as_deref());
-        serde_json::to_value(told).ok()
+        let mut told = serde_json::to_value(told).ok()?;
+        if let Some(model) = told.pointer_mut("/contract/model") {
+            code::specified(coxd::map::project_of(&self.root), model);
+        }
+        Some(told)
     }
 
     /// What goes on in the folder, as `cox://api/activity` tells it, once
@@ -1064,6 +1068,29 @@ mod tests {
             plugins.resource("cox://tour/theme.css").unwrap().body,
             b"body{}"
         );
+    }
+
+    #[test]
+    fn every_module_the_map_page_imports_is_served() {
+        let served = |name: &str| coxd::map::PAGE.iter().any(|(one, _)| *one == name);
+        for (name, body) in coxd::map::PAGE {
+            if mime(name) != "text/javascript" {
+                continue;
+            }
+            let folder = name.rsplit_once('/').map_or("", |(folder, _)| folder);
+            let base = url::Url::parse(&format!("cox://map/{folder}/")).unwrap();
+            for line in std::str::from_utf8(body).unwrap().lines() {
+                let from = line.strip_suffix("\";").and_then(|line| {
+                    line.split_once(" from \"")
+                        .or_else(|| line.split_once("import \""))
+                });
+                if let Some((_, module)) = from {
+                    let module = base.join(module).unwrap();
+                    let module = module.path().trim_start_matches('/');
+                    assert!(served(module), "{name} imports {module}");
+                }
+            }
+        }
     }
 
     #[test]

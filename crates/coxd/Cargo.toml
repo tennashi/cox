@@ -23,6 +23,9 @@ cox-editor.workspace = true
 # `src/chats/commands/layout.rs`.
 tree-sitter = "0.27.1"
 tree-sitter-bash = "0.25.1"
+# Reading the Quint models of contracts, with the grammar cox-editor
+# colors them with: see `src/contracts/contract/model/syntax.rs`.
+tree-sitter-quint = "0.1.1"
 cox-git.workspace = true
 cox-map.workspace = true
 cox-phone-page.workspace = true

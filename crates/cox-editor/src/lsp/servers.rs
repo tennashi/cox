@@ -45,7 +45,11 @@
 //!   },
 //!   "version": "2026-11-09"
 //! },
-//! "gopls": { "source": { "go": "golang.org/x/tools/gopls" }, "version": "v0.24.0" }
+//! "gopls": { "source": { "go": "golang.org/x/tools/gopls" }, "version": "v0.24.0" },
+//! "quint-language-server": {
+//!   "source": { "npm": "@informalsystems/quint-language-server" },
+//!   "version": "0.21.0"
+//! }
 //! ```
 //!
 //! From GitHub, Cox downloads the `asset` of the release tagged with the
@@ -54,7 +58,8 @@
 //! (`aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`, ...), and `{os}`
 //! and `{arch}` for it as Cox does (`darwin`, `linux`; `aarch64`,
 //! `x86_64`). With Go, Cox installs the package at the version, as `go
-//! install` does. The program then runs in place of the command's own,
+//! install` does, and from npm, as `npm install` does, whose program is
+//! the one of the package that the command names. The program then runs in place of the command's own,
 //! found on `PATH`, which still runs where the source has no program for
 //! the platform. A file that gives a server of Cox's a `command` and no
 //! `source` runs its command, not what Cox gets.
@@ -122,6 +127,11 @@ pub enum Source {
         /// The package, as `golang.org/x/tools/gopls`.
         package: String,
     },
+    /// A package of npm, installed as `npm install` does.
+    Npm {
+        /// The package, as `@informalsystems/quint-language-server`.
+        package: String,
+    },
 }
 
 /// A source as a file of servers writes it.
@@ -132,31 +142,33 @@ struct SourceEntry {
     asset: Option<String>,
     program: Option<String>,
     go: Option<String>,
+    npm: Option<String>,
 }
 
 impl SourceEntry {
     /// The source `self` writes, for the server `name`.
     fn source(self, name: &str) -> Result<Source, String> {
-        let given = |what: &str, field: Option<String>| {
+        let given = |from: &str, what: &str, field: Option<String>| {
             field
                 .filter(|given| !given.is_empty())
-                .ok_or_else(|| format!("the server {name} is got from GitHub with no {what}"))
+                .ok_or_else(|| format!("the server {name} is got from {from} with no {what}"))
         };
-        match (self.github, self.go) {
-            (Some(repository), None) => Ok(Source::GitHub {
-                repository: given("repository", Some(repository))?,
-                asset: given("asset", self.asset)?,
-                program: given("program", self.program)?,
+        let whole = self.asset.is_none() && self.program.is_none();
+        match (self.github, self.go, self.npm) {
+            (Some(repository), None, None) => Ok(Source::GitHub {
+                repository: given("GitHub", "repository", Some(repository))?,
+                asset: given("GitHub", "asset", self.asset)?,
+                program: given("GitHub", "program", self.program)?,
             }),
-            (None, Some(package)) if self.asset.is_none() && self.program.is_none() => {
-                if package.is_empty() {
-                    return Err(format!("the server {name} is got from Go with no package"));
-                }
-                Ok(Source::Go { package })
-            }
+            (None, Some(package), None) if whole => Ok(Source::Go {
+                package: given("Go", "package", Some(package))?,
+            }),
+            (None, None, Some(package)) if whole => Ok(Source::Npm {
+                package: given("npm", "package", Some(package))?,
+            }),
             _ => Err(format!(
                 "the source of the server {name} is to be either github, with its asset and \
-                 program, or go"
+                 program, or go, or npm"
             )),
         }
     }
@@ -207,6 +219,14 @@ pub enum Got<'a> {
         /// The program `go install` makes of it.
         program: String,
     },
+    /// The package `package` of npm at `version`, installed.
+    Npm {
+        package: &'a str,
+        version: &'a str,
+        /// The program of it that the server's command names, by its path
+        /// where `npm install` puts it.
+        program: String,
+    },
 }
 
 impl Got<'_> {
@@ -214,7 +234,19 @@ impl Got<'_> {
     #[must_use]
     pub fn version(&self) -> &str {
         match self {
-            Self::GitHub { version, .. } | Self::Go { version, .. } => version,
+            Self::GitHub { version, .. } | Self::Go { version, .. } | Self::Npm { version, .. } => {
+                version
+            }
+        }
+    }
+
+    /// The program, by its path in the folder Cox gets it in.
+    #[must_use]
+    pub fn program(&self) -> &str {
+        match self {
+            Self::GitHub { program, .. } | Self::Go { program, .. } | Self::Npm { program, .. } => {
+                program
+            }
         }
     }
 }
@@ -261,6 +293,11 @@ impl Server {
                 package,
                 version,
                 program: go_program(package),
+            }),
+            Source::Npm { package } => Some(Got::Npm {
+                package,
+                version,
+                program: format!("node_modules/.bin/{}", self.command.first()?),
             }),
         }
     }
@@ -557,6 +594,7 @@ mod tests {
         assert_eq!(name("python"), Some("pyright"));
         assert_eq!(name("typescriptreact"), Some("typescript-language-server"));
         assert_eq!(name("go"), Some("gopls"));
+        assert_eq!(name("quint"), Some("quint-language-server"));
         for language in ["terraform", "terraform-vars", "terraform-test"] {
             assert_eq!(name(language), Some("terraform-ls"));
         }
@@ -597,7 +635,7 @@ mod tests {
     }
 
     #[test]
-    fn gets_coxs_rust_analyzer_from_github_and_gopls_from_go() {
+    fn gets_coxs_servers_from_github_go_and_npm() {
         let servers = Servers::built_in();
         let rust = servers.of("rust").unwrap();
         let Some(Got::GitHub {
@@ -630,6 +668,16 @@ mod tests {
                 package: "github.com/hashicorp/terraform-ls",
                 version: "v0.39.1",
                 program: "terraform-ls".to_owned(),
+            })
+        );
+        let quint = servers.of("quint").unwrap();
+        assert_eq!(quint.command, ["quint-language-server", "--stdio"]);
+        assert_eq!(
+            quint.got_on("linux-x86_64"),
+            Some(Got::Npm {
+                package: "@informalsystems/quint-language-server",
+                version: "0.21.0",
+                program: "node_modules/.bin/quint-language-server".to_owned(),
             })
         );
         assert_eq!(servers.of("python").unwrap().got_on("linux-x86_64"), None);
@@ -692,7 +740,7 @@ mod tests {
     }
 
     #[test]
-    fn a_source_is_github_with_its_asset_and_program_or_go() {
+    fn a_source_is_github_with_its_asset_and_program_or_go_or_npm() {
         let fails = |source: &str| {
             Servers::over(
                 &Servers::default(),
@@ -709,6 +757,11 @@ mod tests {
             "the server zls is got from GitHub with no program"
         );
         assert!(fails(r#"{ "go": "example.com/zls", "asset": "x" }"#).contains("either github"));
+        assert!(fails(r#"{ "go": "example.com/zls", "npm": "zls" }"#).contains("either github"));
+        assert_eq!(
+            fails(r#"{ "npm": "" }"#),
+            "the server zls is got from npm with no package"
+        );
         assert!(fails("{}").contains("either github"));
         assert!(fails(r#"{ "gitlab": "zigtools/zls" }"#).contains("gitlab"));
         let no_version = Servers::over(

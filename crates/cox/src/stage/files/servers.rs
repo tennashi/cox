@@ -146,18 +146,14 @@ pub fn binary(server: &Server) -> Binary {
 /// The programs of `server` on `path`, a `PATH`, what Cox gets of it, and
 /// which runs, with `choice` as what the human chose.
 fn binary_on(server: &Server, path: &OsStr, choice: Option<&Choice>) -> Binary {
-    let managed =
-        server
-            .got_on(&download::platform())
-            .map_or(Managed::None, |got| {
-                let version = got.version().to_owned();
-                let (lsp::servers::Got::GitHub { program, .. }
-                | lsp::servers::Got::Go { program, .. }) = got;
-                let installed =
-                    download::installed_at(Kept::ServerDownloads, &server.name, &version)
-                        .map(|folder| folder.join(program));
-                Managed::Download { version, installed }
-            });
+    let managed = server
+        .got_on(&download::platform())
+        .map_or(Managed::None, |got| {
+            let version = got.version().to_owned();
+            let installed = download::installed_at(Kept::ServerDownloads, &server.name, &version)
+                .map(|folder| folder.join(got.program()));
+            Managed::Download { version, installed }
+        });
     let here = std::env::current_dir().unwrap_or_default();
     let found = server
         .command

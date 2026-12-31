@@ -1,76 +1,17 @@
 //! A Quint specification as a page shows it: where each definition is,
-//! what it is made of, and what it changes. It is read by its words
-//! alone, and nothing here runs it or checks that it is right: what does
-//! not read as Quint has fewer definitions, and no error.
+//! what it is made of, and what it changes. It is read from its tree
+//! ([`syntax`]), and what does not read as Quint has fewer definitions,
+//! and no error.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
+use std::sync::Arc;
 
 use serde::Serialize;
+use tree_sitter::Node;
 
+use super::syntax::{Is, Syntax, Word, first, parts, within};
 use super::typed::Note;
-
-/// A run of letters, digits and `_`, a string, or a mark.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Word<'t> {
-    pub text: &'t str,
-    /// Where it begins in the text, its line, from 1, and where in that.
-    pub at: usize,
-    pub line: usize,
-    pub column: usize,
-    pub is: Is,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Is {
-    Name,
-    Text,
-    Mark,
-}
-
-/// The marks of more than one character, the longest first.
-const MARKS: [&str; 7] = ["==", "!=", "=>", "->", "<=", ">=", "::"];
-
-pub(super) fn words(text: &str) -> Vec<Word<'_>> {
-    let mut words = Vec::new();
-    let (mut at, mut line, mut begins) = (0, 1, 0);
-    while let Some(next) = text[at..].chars().next() {
-        let rest = &text[at..];
-        let is_name = |c: char| c.is_alphanumeric() || c == '_';
-        let (len, is) = if next.is_whitespace() {
-            (next.len_utf8(), None)
-        } else if rest.starts_with("//") {
-            (rest.find('\n').unwrap_or(rest.len()), None)
-        } else if rest.starts_with("/*") {
-            (rest.find("*/").map_or(rest.len(), |end| end + 2), None)
-        } else if next == '"' {
-            let end = rest[1..].find('"').map_or(rest.len(), |end| end + 2);
-            (end, Some(Is::Text))
-        } else if is_name(next) {
-            let end = rest.find(|c| !is_name(c)).unwrap_or(rest.len());
-            (end, Some(Is::Name))
-        } else {
-            let mark = MARKS.iter().find(|mark| rest.starts_with(**mark));
-            (
-                mark.map_or(next.len_utf8(), |mark| mark.len()),
-                Some(Is::Mark),
-            )
-        };
-        let text = &rest[..len];
-        words.extend(is.map(|is| Word {
-            text,
-            at,
-            line,
-            column: at - begins,
-            is,
-        }));
-        line += text.matches('\n').count();
-        if let Some(last) = text.rfind('\n') {
-            begins = at + last + 1;
-        }
-        at += len;
-    }
-    words
-}
 
 /// What a definition is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -132,10 +73,10 @@ pub struct Def {
     /// Where its first word begins in the text.
     #[serde(skip)]
     at: usize,
-    /// Its body, or a constant's and a variable's type, by its place in
-    /// the text.
+    /// Its body, or a constant's and a variable's type, or what comes
+    /// after a module's name, by its place in the text.
     #[serde(skip)]
-    body: (usize, usize),
+    pub(super) body: Range<usize>,
     /// The names in it, but its own.
     #[serde(skip)]
     uses: BTreeSet<String>,
@@ -148,6 +89,19 @@ pub struct Def {
     /// Of a type that is one of several, what each is named.
     #[serde(skip)]
     variants: BTreeSet<String>,
+}
+
+impl Def {
+    /// Whether `other` is in it.
+    pub(super) fn has(&self, other: &Self) -> bool {
+        self.at <= other.at && other.body.end <= self.body.end
+    }
+
+    /// The type of a constant or of a variable, as it is written.
+    pub(super) fn typed(&self) -> &str {
+        let typed = self.says.split_once(':');
+        typed.map_or("", |(_, typed)| typed.trim())
+    }
 }
 
 /// Definitions that belong together, with the comment that heads them.
@@ -166,37 +120,43 @@ pub struct File {
     pub sections: Vec<Section>,
     pub defs: Vec<Def>,
     #[serde(skip)]
-    text: String,
-    /// What each constant is given where a module is imported, in the
-    /// module it is imported in.
+    pub(super) syntax: Arc<Syntax>,
     #[serde(skip)]
-    given: Vec<Given>,
-    /// Where each module is in the text.
-    #[serde(skip)]
-    modules: Vec<Whole>,
-    /// The file that each `import … from "…"` names, as it is written.
-    #[serde(skip)]
-    pub(super) imports: Vec<String>,
+    pub(super) imports: Vec<Import>,
+}
+
+/// An `import` of a module.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Import {
+    /// The module it is in.
+    pub within: String,
+    /// The module it imports.
+    pub module: String,
+    pub named: Named,
+    /// What it gives the constants of the module it imports.
+    pub given: Vec<Given>,
+    /// The file it takes that module from, as it is written.
+    pub file: Option<String>,
+    /// As it is written.
+    pub says: String,
+}
+
+/// What the names of a module are where it is imported.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Named {
+    /// The names of the module it is imported in too (`import m.*`).
+    Own,
+    /// Of this, as `m::name`.
+    Of(String),
 }
 
 /// What an import gives a constant of the module it imports.
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct Given {
-    /// The module the import is in.
-    within: String,
+pub(super) struct Given {
     name: String,
     value: String,
     /// Where the value begins in the text.
     at: usize,
-}
-
-/// A module that is closed, by where in the text its name ends and it
-/// ends itself.
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Whole {
-    name: String,
-    named: usize,
-    end: usize,
 }
 
 /// A piece of an expression, and what it names of the specification.
@@ -265,103 +225,72 @@ impl Token {
 
 impl File {
     pub fn read(name: &str, text: &str) -> Self {
-        let words = words(text);
+        let syntax = Syntax::of(text);
         let mut file = Self {
             name: name.to_owned(),
             lines: text.lines().map(str::to_owned).collect(),
             sections: Vec::new(),
             defs: Vec::new(),
-            text: text.to_owned(),
-            given: Vec::new(),
-            modules: Vec::new(),
-            imports: Vec::new(),
+            imports: imports(&syntax),
+            syntax: syntax.clone(),
         };
-        let mut next = 0;
-        while next < words.len() {
-            next = if words[next].text == "module" {
-                file.module(&words, next)
-            } else {
-                next + 1
-            };
+        for module in declared(syntax.root()) {
+            file.module(module);
         }
         file.sections = file.sections();
         file
     }
 
-    /// Reads the module that begins at the word `at`, and answers where
-    /// what is after it begins.
-    fn module(&mut self, words: &[Word<'_>], at: usize) -> usize {
-        let Some(name) = words.get(at + 1).filter(|word| word.is == Is::Name) else {
-            return at + 1;
+    fn module(&mut self, module: Node<'_>) {
+        let Some(name) = module_name(module) else {
+            return;
         };
-        let end = closing(words, at + 2);
-        if let Some(closes) = words.get(end) {
-            self.modules.push(Whole {
-                name: name.text.to_owned(),
-                named: name.at + name.text.len(),
-                end: closes.at + closes.text.len(),
-            });
-        }
+        let named = self.syntax.text(name).to_owned();
         self.defs.push(Def {
-            name: name.text.to_owned(),
             kind: Kind::Module,
-            from: words[at].line,
-            to: words[end.min(words.len() - 1)].line,
-            says: format!("module {}", name.text),
+            from: module.start_position().row + 1,
+            to: module.end_position().row + 1,
+            says: format!("module {named}"),
+            name: named,
             value: None,
             temporal: false,
-            at: words[at].at,
-            body: (words[at].at, words[at].at),
+            at: module.start_byte(),
+            body: name.end_byte()..module.end_byte(),
             uses: BTreeSet::new(),
             changes: BTreeSet::new(),
             fields: BTreeSet::new(),
             variants: BTreeSet::new(),
         });
-        let inside = &words[(at + 3).min(end)..end];
-        let starts = starts(inside);
-        for (nth, &from) in starts.iter().enumerate() {
-            let to = starts.get(nth + 1).copied().unwrap_or(inside.len());
-            let of_it = &inside[from..to];
-            if of_it[0].text == "import" {
-                self.imported(name.text, of_it);
-            } else {
-                self.defs.extend(self.def(of_it));
-            }
+        for one in declared(module) {
+            self.defs.extend(self.def(one));
         }
-        end + 1
     }
 
-    /// The definition that `words` are.
-    fn def(&self, words: &[Word<'_>]) -> Option<Def> {
-        let head = usize::from(words[0].text == "pure");
+    /// The definition that `node` is.
+    fn def(&self, node: Node<'_>) -> Option<Def> {
+        let words = self.syntax.words(node.byte_range());
+        let head = usize::from(words.first()?.text == "pure");
         let kind = Kind::of(words.get(head)?.text)?;
-        let name = words.get(head + 1).filter(|word| word.is == Is::Name)?;
+        let name = node.child_by_field_name("name")?;
         let last = words.last()?;
         let end = last.at + last.text.len();
-        let mut depth = 0_usize;
-        let equals = words.iter().position(|word| {
-            deeper(&mut depth, word);
-            depth == 0 && word.text == "="
-        });
-        let body = match equals {
-            Some(equals) => words.get(equals + 1)?.at,
-            None => words.get(head + 3).map_or(end, |word| word.at),
-        };
-        let whole = self.text[name.at..end].trim();
+        let whole = self.syntax.text[name.start_byte()..end].trim();
         let short = !whole.contains('\n') && whole.chars().count() <= SHORT;
-        let says = match equals {
+        let says = match first(node, "=") {
             Some(equals) if !(short && matches!(kind, Kind::Val | Kind::Type)) => {
-                self.text[name.at..words[equals].at].trim()
+                &self.syntax.text[name.start_byte()..equals.start_byte()]
             }
             _ => whole,
         };
-        let is_field = |nth: usize| {
-            words[nth].is == Is::Name && words.get(nth + 1).is_some_and(|next| next.text == ":")
-        };
-        let rest = head + 2..words.len();
-        let names = rest.clone().filter(|nth| words[*nth].is == Is::Name);
+        let body = body(node);
+        // A field, and what is given a type, is no use of its name.
+        let is_field = |nth: usize| words.get(nth + 1).is_some_and(|next| next.text == ":");
+        let names = (head + 2..words.len()).filter(|nth| words[*nth].is == Is::Name);
+        let (fields, uses): (Vec<usize>, Vec<usize>) = names.partition(|nth| is_field(*nth));
+        let set = |all: Vec<usize>| all.iter().map(|nth| words[*nth].text.to_owned()).collect();
+        let changes = body.into_iter().flat_map(|body| self.syntax.changes(body));
         Some(Def {
-            name: name.text.to_owned(),
+            name: self.syntax.text(name).to_owned(),
             kind,
             from: words[0].line,
             to: last.line + last.text.matches('\n').count(),
@@ -369,61 +298,19 @@ impl File {
             value: None,
             temporal: words[head].text == "temporal",
             at: words[0].at,
-            body: (body, end),
-            uses: (names.clone().filter(|nth| !is_field(*nth)))
-                .map(|nth| words[nth].text.to_owned())
-                .collect(),
-            changes: rest.filter_map(|nth| changed(&words[nth..])).collect(),
+            body: body.map_or(end, |body| body.start_byte())..end,
+            uses: set(uses),
+            changes: changes.map(|(name, _)| name.to_owned()).collect(),
             fields: if kind == Kind::Type {
-                names
-                    .filter(|nth| is_field(*nth))
-                    .map(|nth| words[nth].text.to_owned())
-                    .collect()
+                set(fields)
             } else {
                 BTreeSet::new()
             },
-            variants: match equals {
-                Some(equals) if kind == Kind::Type => variants(&words[equals + 1..]),
-                _ => BTreeSet::new(),
-            },
+            variants: body.map_or_default(|body| {
+                let variants = self.syntax.variants(body).into_iter();
+                variants.map(str::to_owned).collect()
+            }),
         })
-    }
-
-    /// What the import `words` in the module `within` gives the constants
-    /// of the module it imports, and the file it takes that module from.
-    fn imported(&mut self, within: &str, words: &[Word<'_>]) {
-        if let [.., from, file] = words
-            && from.text == "from"
-            && file.is == Is::Text
-        {
-            self.imports.push(file.text.trim_matches('"').to_owned());
-        }
-        let Some(open) = words.iter().position(|word| word.text == "(") else {
-            return;
-        };
-        let end = closing(words, open);
-        let mut depth = 0_usize;
-        let mut from = open + 1;
-        for nth in open + 1..=end.min(words.len() - 1) {
-            if nth < end {
-                deeper(&mut depth, &words[nth]);
-            }
-            if nth < end && (depth > 0 || words[nth].text != ",") {
-                continue;
-            }
-            if let [name, equals, value, ..] = &words[from..nth]
-                && equals.text == "="
-            {
-                let last = &words[nth - 1];
-                self.given.push(Given {
-                    within: within.to_owned(),
-                    name: name.text.to_owned(),
-                    value: self.text[value.at..last.at + last.text.len()].to_owned(),
-                    at: value.at,
-                });
-            }
-            from = nth + 1;
-        }
     }
 
     /// The definitions by what each comment between them heads: one with
@@ -456,14 +343,16 @@ impl File {
 
     /// The text of the body of `def`.
     pub fn body(&self, def: &Def) -> &str {
-        &self.text[def.body.0..def.body.1]
+        &self.syntax.text[def.body.clone()]
     }
 
-    /// All of `def`, from its first word, and where in that its body
-    /// begins.
-    pub(super) fn whole(&self, def: &Def) -> (&str, usize) {
-        let whole = self.text.get(def.at..def.body.1).unwrap_or_default();
-        (whole, def.body.0.saturating_sub(def.at))
+    /// What `def` is before its body, from its first word.
+    pub(super) fn head(&self, def: &Def) -> &str {
+        &self.syntax.text[def.at..def.body.start]
+    }
+
+    pub(super) fn node(&self, def: &Def) -> Node<'_> {
+        self.syntax.node(def.at..def.body.end)
     }
 
     /// The comment above `def`, on one line.
@@ -494,95 +383,118 @@ pub(super) fn whole_words<'l>(line: &'l str, has: &'l str) -> impl Iterator<Item
     })
 }
 
-pub(super) fn deeper(depth: &mut usize, word: &Word<'_>) {
-    if word.is == Is::Mark {
-        match word.text {
-            "(" | "[" | "{" => *depth += 1,
-            ")" | "]" | "}" => *depth = depth.saturating_sub(1),
-            _ => {}
-        }
-    }
+/// What a module, or a file, declares: also what comes after what does
+/// not read.
+fn declared(node: Node<'_>) -> Vec<Node<'_>> {
+    let all = parts(node).into_iter();
+    all.flat_map(|one| match one.kind() {
+        "ERROR" => parts(one),
+        _ => vec![one],
+    })
+    .collect()
 }
 
-/// The place of the word that closes what the word at `open` opens, or
-/// the end.
-fn closing(words: &[Word<'_>], open: usize) -> usize {
-    let mut depth = 0_usize;
-    for (nth, word) in words.iter().enumerate().skip(open) {
-        deeper(&mut depth, word);
-        if depth == 0 {
-            return nth;
-        }
-    }
-    words.len()
+/// The name of the module that `node` is.
+fn module_name(node: Node<'_>) -> Option<Node<'_>> {
+    let is_module = node.kind() == "module_definition";
+    is_module.then(|| node.child_by_field_name("name"))?
 }
 
-/// Where each definition and import of a module begins, `words` being all
-/// in it.
-fn starts(words: &[Word<'_>]) -> Vec<usize> {
-    let mut depth = 0_usize;
-    let mut starts = Vec::new();
-    for (nth, word) in words.iter().enumerate() {
-        let before = nth.checked_sub(1).map_or("", |before| words[before].text);
-        let after_pure = before == "pure";
-        // A module may have the name of a kind, as `import invariant.*`.
-        let is_named = ["import", "export", "as", "."].contains(&before);
-        let begins = word.is == Is::Name
-            && depth == 0
-            && !after_pure
-            && !is_named
-            && (Kind::of(word.text).is_some()
-                || ["pure", "import", "export", "assume"].contains(&word.text));
-        // What a definition has before its body with no braces, as
-        // `val later = now + 1`, follows its `=`, or is further in on a
-        // line below.
-        let within = starts.last().is_some_and(|&from: &usize| {
-            let head = from + usize::from(words[from].text == "pure");
-            let has_body = matches!(
-                Kind::of(words[head].text),
-                Some(Kind::Val | Kind::Def | Kind::Action | Kind::Run)
-            );
-            let further_in = word.line > words[from].line && word.column > words[from].column;
-            has_body && (words[nth - 1].text == "=" || further_in)
-        });
-        if begins && !within {
-            starts.push(nth);
-        }
-        deeper(&mut depth, word);
+/// What each module of a file imports, in the order it is written.
+pub(super) fn imports(syntax: &Syntax) -> Vec<Import> {
+    let mut all = Vec::new();
+    for module in declared(syntax.root()) {
+        let Some(within) = module_name(module) else {
+            continue;
+        };
+        let within = syntax.text(within);
+        let read = declared(module).into_iter();
+        all.extend(read.filter_map(|node| import(syntax, within, node)));
     }
-    starts
+    all
 }
 
-/// What a type of `words` may be, when it is one of several.
-fn variants(words: &[Word<'_>]) -> BTreeSet<String> {
-    let mut depth = 0_usize;
-    let mut named = BTreeSet::new();
-    let mut bars = 0;
-    for (nth, word) in words.iter().enumerate() {
-        let bar = depth == 0 && word.text == "|";
-        bars += usize::from(bar);
-        let begins = nth == 0 || depth == 0 && words[nth - 1].text == "|";
-        if begins && word.is == Is::Name {
-            named.insert(word.text.to_owned());
-        }
-        deeper(&mut depth, word);
-    }
-    if bars > 0 { named } else { BTreeSet::new() }
-}
-
-/// The variable that the beginning of `words` gives a new value, as
-/// `orders' = orders.union(more)`: not one that is said to stay.
-fn changed(words: &[Word<'_>]) -> Option<String> {
-    let [name, prime, equals, value, rest @ ..] = words else {
-        return None;
-    };
-    if name.is != Is::Name || prime.text != "'" || equals.text != "=" {
-        return None;
-    }
-    let ends = rest.first().is_none_or(|next| {
-        [",", "}", ")"].contains(&next.text) || next.line > value.line && next.text != "."
+/// The import that `node` is, in the module `within`.
+fn import(syntax: &Syntax, within: &str, node: Node<'_>) -> Option<Import> {
+    first(node, "import")?;
+    let text = |of: Node<'_>| syntax.text(of).to_owned();
+    let of = |field: &str| node.child_by_field_name(field).map(text);
+    let module = of("module")?;
+    let given = parts(node).into_iter().filter_map(|one| {
+        let value = one.child_by_field_name("value")?;
+        Some(Given {
+            name: text(one.child_by_field_name("name")?),
+            value: text(value),
+            at: value.start_byte(),
+        })
     });
-    (!(value.text == name.text && ends)).then(|| name.text.to_owned())
+    Some(Import {
+        within: within.to_owned(),
+        given: given.collect(),
+        named: if first(node, "*").is_some() {
+            Named::Own
+        } else {
+            Named::Of(of("alias").unwrap_or_else(|| module.clone()))
+        },
+        module,
+        file: of("source").map(|file| file.trim_matches('"').to_owned()),
+        says: text(node).trim().to_owned(),
+    })
+}
+
+/// The body of the definition that `node` is, or a constant's and a
+/// variable's type.
+pub(super) fn body(node: Node<'_>) -> Option<Node<'_>> {
+    let field = match node.kind() {
+        "constant_declaration" | "variable_declaration" => "type",
+        "operator_definition" => "body",
+        _ => "value",
+    };
+    node.child_by_field_name(field)
+}
+
+/// What the assignment `node` gives a value.
+fn target(node: Node<'_>) -> Option<Node<'_>> {
+    // Most nodes are none, and a field is looked for by its name.
+    let assigns = node.kind() == "assignment_expression";
+    let primed = assigns.then(|| node.child_by_field_name("target"));
+    primed.flatten()?.child_by_field_name("name")
+}
+
+impl Syntax {
+    /// What the type that `node` says may be, when it is one of several.
+    pub(super) fn variants(&self, node: Node<'_>) -> Vec<&str> {
+        let variants = parts(node).into_iter();
+        let variants = variants.filter(|one| one.kind() == "sum_type_variant");
+        let names = variants.filter_map(|one| one.child_by_field_name("name"));
+        names.map(|name| self.text(name)).collect()
+    }
+
+    /// The variables that `node` gives a new value, each with that value,
+    /// as `orders' = orders.union(more)`: not one that is said to stay.
+    pub(super) fn changes<'t>(
+        &'t self,
+        node: Node<'t>,
+    ) -> impl Iterator<Item = (&'t str, Node<'t>)> {
+        let all = within(node).filter_map(|one| Some((one, self.assigned(one)?)));
+        all.filter(|(one, _)| !self.stays(*one))
+            .map(|(_, assigned)| assigned)
+    }
+
+    /// The variable that `node` itself gives a value, with the value.
+    pub(super) fn assigned<'t>(&'t self, node: Node<'t>) -> Option<(&'t str, Node<'t>)> {
+        let name = target(node)?;
+        // `m::orders'` is of the module `m`.
+        let name = name.child_by_field_name("name").unwrap_or(name);
+        Some((self.text(name), node.child_by_field_name("value")?))
+    }
+
+    /// Whether `node` says that a variable stays as it is: `now' = now`.
+    pub(super) fn stays(&self, node: Node<'_>) -> bool {
+        let value = node.child_by_field_name("value");
+        let both = target(node).zip(value);
+        both.is_some_and(|(name, value)| self.text(name) == self.text(value))
+    }
 }
 
 /// All the files of a specification, read as one.
@@ -610,8 +522,9 @@ impl Spec {
             files: files.collect(),
             ..Self::default()
         };
-        let given = spec.files.iter().flat_map(|file| &file.given);
-        let given = given.filter(|given| main.is_none_or(|main| main == given.within));
+        let imports = spec.files.iter().flat_map(|file| &file.imports);
+        let imports = imports.filter(|one| main.is_none_or(|main| main == one.within));
+        let given = imports.flat_map(|import| &import.given);
         let given: BTreeMap<String, String> = given
             .map(|given| (given.name.clone(), given.value.clone()))
             .collect();
@@ -683,14 +596,16 @@ impl Spec {
         def.fields.contains(field).then_some((place, def))
     }
 
-    /// The expression `text` in pieces, each name of the specification on
-    /// its own; a field by the one of `fields`, written `Order.intent`,
-    /// that is of its name. It comes on one line, without its comments.
-    pub fn pieces(&self, text: &str, fields: &BTreeSet<&str>) -> Vec<Piece> {
-        self.pieces_of(&words(text), &[], fields)
+    /// The body of `def`, of the file at `place`, in pieces.
+    pub fn pieces(&self, (place, def): (usize, &Def), fields: &BTreeSet<&str>) -> Vec<Piece> {
+        let words = self.files[place].syntax.words(def.body.clone());
+        self.pieces_of(&words, &[], fields)
     }
 
-    /// [`Self::pieces`] of `words`, each with what `notes` has of it.
+    /// `words` in pieces, each name of the specification on its own, with
+    /// what `notes` has of it; a field by the one of `fields`, written
+    /// `Order.intent`, that is of its name. They come on one line, without
+    /// the comments between them.
     pub(super) fn pieces_of(
         &self,
         words: &[Word<'_>],
@@ -755,7 +670,7 @@ impl Spec {
     pub(super) fn switches(&self) -> Vec<&str> {
         let mut guards = BTreeSet::new();
         for file in &self.files {
-            let words = words(&file.text);
+            let words = file.syntax.words(0..file.syntax.text.len());
             let guard = words.windows(2).filter_map(|pair| {
                 let is = pair[0].is == Is::Name && pair[1].is == Is::Name;
                 (is && pair[1].text == "implies").then_some(pair[0].text)
@@ -779,16 +694,13 @@ impl Spec {
     pub(super) fn plain_flags<'s>(&'s self, modules: &[&'s str]) -> Vec<(&'s str, Vec<&'s str>)> {
         let switches = self.switches();
         let gives_true = |module: &str, constant: &str| {
-            let place = self.modules.get(module).map(|&(place, _)| place);
-            let given = place.into_iter().flat_map(|place| &self.files[place].given);
-            let mut given = given.filter(|given| given.within == module && given.name == constant);
-            given.any(|given| given.value == "true")
+            let mut given = self.given(module);
+            given.any(|(_, given)| given.name == constant && given.value == "true")
         };
         let mut flags: Vec<(&str, Vec<&str>)> = Vec::new();
         for (_, def) in self.all() {
             let name = def.name.as_str();
-            let typed = def.says.rsplit_once(':').map(|(_, typed)| typed.trim());
-            let is_flag = def.kind == Kind::Const && typed == Some("bool");
+            let is_flag = def.kind == Kind::Const && def.typed() == "bool";
             if !is_flag || switches.contains(&name) || flags.iter().any(|(one, _)| *one == name) {
                 continue;
             }
@@ -804,15 +716,15 @@ impl Spec {
         flags
     }
 
-    /// The import of the module `module` that gives `constant` the value
-    /// `true`, with the place of its file: none where the module gives
-    /// it more than once, as then no one text turns it off.
-    fn turned_on(&self, module: &str, constant: &str) -> Option<(usize, &Given)> {
-        let &(place, _) = self.modules.get(module)?;
-        let given = self.files[place].given.iter();
-        let mut given = given.filter(|given| given.within == module && given.name == constant);
-        let one = given.next().filter(|given| given.value == "true")?;
-        given.next().is_none().then_some((place, one))
+    /// What the imports of the module `module` give, each with the place
+    /// of its file.
+    fn given(&self, module: &str) -> impl Iterator<Item = (usize, &Given)> {
+        let place = self.modules.get(module).map(|&(place, _)| place);
+        place.into_iter().flat_map(move |place| {
+            let imports = self.files[place].imports.iter();
+            let imports = imports.filter(move |import| import.within == module);
+            imports.flat_map(move |import| import.given.iter().map(move |given| (place, given)))
+        })
     }
 
     /// The module `module` once more, as `named`, with `false` where it
@@ -820,12 +732,21 @@ impl Spec {
     /// with the place of its file. None of a module that does not give
     /// the constant `true`.
     pub(super) fn off(&self, module: &str, constant: &str, named: &str) -> Option<(usize, String)> {
-        let (place, given) = self.turned_on(module, constant)?;
-        let file = &self.files[place];
-        let whole = file.modules.iter().find(|whole| whole.name == module)?;
+        let mut all = self
+            .given(module)
+            .filter(|(_, given)| given.name == constant);
+        // Of one given more than once, no one text turns it off.
+        let (Some((place, given)), None) = (all.next(), all.next()) else {
+            return None;
+        };
+        if given.value != "true" {
+            return None;
+        }
+        let (_, whole) = self.at(self.modules.get(module))?;
+        let text = &self.files[place].syntax.text;
         let (before, after) = (
-            file.text.get(whole.named..given.at)?,
-            file.text.get(given.at + given.value.len()..whole.end)?,
+            &text[whole.body.start..given.at],
+            &text[given.at + given.value.len()..whole.body.end],
         );
         Some((place, format!("module {named}{before}false{after}")))
     }
@@ -838,12 +759,9 @@ impl Spec {
         named: &str,
         added: &str,
     ) -> Option<(usize, String)> {
-        let mut files = self.files.iter().enumerate();
-        files.find_map(|(place, file)| {
-            let whole = file.modules.iter().find(|whole| whole.name == module)?;
-            let inside = file.text.get(whole.named..whole.end)?.strip_suffix('}')?;
-            Some((place, format!("module {named}{inside}{added}}}")))
-        })
+        let (place, whole) = self.at(self.modules.get(module))?;
+        let inside = self.files[place].body(whole).strip_suffix('}')?;
+        Some((place, format!("module {named}{inside}{added}}}")))
     }
 
     /// Every definition but the modules, in the order of the files.
@@ -959,15 +877,14 @@ module now { import orders(WITHIN = 30, FAULTS = Set("late", "lost")).* }
     fn a_property_is_told_in_pieces_by_what_each_names() {
         let spec = spec();
         let (file, def) = spec.def("one").unwrap();
-        let body = spec.files[file].body(def);
-        let pieces = spec.pieces(body, &BTreeSet::from(["Order.intent"]));
+        let pieces = spec.pieces((file, def), &BTreeSet::from(["Order.intent"]));
         let named: Vec<_> = pieces
             .iter()
             .filter_map(|one| one.symbol.as_deref())
             .collect();
         assert_eq!(named, ["INTENTS", "orders", "Order.intent"]);
         let whole: String = pieces.iter().map(|one| one.text.as_str()).collect();
-        assert_eq!(whole, body);
+        assert_eq!(whole, spec.files[file].body(def));
     }
 
     #[test]
@@ -1036,8 +953,7 @@ module now { import orders(WITHIN = 30, FAULTS = Set("late", "lost")).* }
 }
 ",
         );
-        let (file, def) = spec.def("noNeg").unwrap();
-        let pieces = spec.pieces(spec.files[file].body(def), &BTreeSet::new());
+        let pieces = spec.pieces(spec.def("noNeg").unwrap(), &BTreeSet::new());
         let whole: String = pieces.iter().map(|one| one.text.as_str()).collect();
         assert_eq!(whole, "and { b >= 0, b.isSmall(), }");
         let named: Vec<_> = pieces
@@ -1076,12 +992,13 @@ module now { import orders(WITHIN = 30, FAULTS = Set("late", "lost")).* }
   import b.*
   val from = \"not/a/file\"
   import invariant.* from \"./invariant\"
-  import spec.run as run from \"spec\" // the last
+  import spec.last from \"spec\" // the last
 }
 ",
         );
+        let from = file.imports.iter().filter_map(|one| one.file.as_deref());
         assert_eq!(
-            file.imports,
+            from.collect::<Vec<_>>(),
             ["./lib/types", "../shared/retry", "./invariant", "spec"]
         );
         let most = file.defs.iter().map(|def| def.name.as_str());

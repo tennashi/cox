@@ -70,6 +70,7 @@ import {
   whenStill,
 } from "./canvas.js";
 import * as calling from "./calling.js";
+import * as asking from "./asking.js";
 import * as code from "./code.js";
 import { esc } from "./dom.js";
 import * as drawer from "./drawer.js";
@@ -314,7 +315,8 @@ async function askServer(what, asked) {
     return null;
   }
 }
-code.join({ read: codeOf, moves, server: onStage ? askServer : null });
+code.join({ read: codeOf, moves });
+asking.join(onStage ? askServer : null);
 
 // How many times the page asked for the map: only the last ask's answer
 // is drawn.

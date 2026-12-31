@@ -230,6 +230,7 @@ impl Language {
                 "tsx" => &TSX,
                 "py" | "pyi" => &PYTHON,
                 "go" => &GO,
+                "qnt" => &QUINT,
                 _ => return None,
             },
         };
@@ -253,6 +254,7 @@ impl Language {
             "tsx" => &TSX,
             "python" | "py" => &PYTHON,
             "go" | "golang" => &GO,
+            "quint" | "qnt" => &QUINT,
             _ => return None,
         };
         Some(language)
@@ -382,6 +384,16 @@ static GO: LazyLock<Language> = LazyLock::new(|| {
     )
 });
 
+/// Quint, whose grammar comes with no queries: the highlights are Cox's.
+static QUINT: LazyLock<Language> = LazyLock::new(|| {
+    Language::new(
+        "quint",
+        tree_sitter_quint::LANGUAGE,
+        &[include_str!("quint.scm")],
+        None,
+    )
+});
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -401,6 +413,7 @@ mod tests {
             "tsx",
             "python",
             "go",
+            "quint",
         ] {
             let language = Language::named(name).unwrap();
             assert_eq!(language.name(), name);
@@ -415,6 +428,7 @@ mod tests {
         assert_eq!(of("README.md"), Some("markdown"));
         assert_eq!(of("ci.yml"), Some("yaml"));
         assert_eq!(of("cmd/cox/main.go"), Some("go"));
+        assert_eq!(of("specs/order/verify.qnt"), Some("quint"));
         assert_eq!(of("LICENSE"), None);
         assert_eq!(of("notes.txt"), None);
     }

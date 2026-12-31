@@ -3,19 +3,26 @@
 // the other; and a line of either with the places its links name told
 // apart. Which those are, coxd says.
 
-import { h } from "../dom.js";
+import { esc, h } from "../dom.js";
+import { piecesOf } from "../lines.js";
+import { colorHTML, nameHTML } from "../asking.js";
 import { called, place } from "./chips.js";
 import { base, short } from "./model.js";
 import { ofPair } from "./seats.js";
 
 const SIDES = {
-  quint: { file: (x, at) => x.model.files[at].name, text: (x, { file, line }) => x.model.files[file].lines[line - 1] ?? "" },
-  code: { file: (x, at) => short(x.model.sources[at].file), text: (x, { file, line }) => x.model.sources[file].lines.find(({ n }) => n === line)?.text ?? "" },
+  quint: { file: (x, at) => x.model.files[at].name, line: (x, { file, line: n }, links) => quintLine(x, file, n, links, true) },
+  code: {
+    file: (x, at) => short(x.model.sources[at].file),
+    line: (x, { file, line: n }, links) => line("code", file, n, x.model.sources[file].lines.find((one) => one.n === n)?.text ?? "", links, { cut: true }),
+  },
 };
 
 /// The line `n` of the file `file` at `side`, holding `text`, with the
-/// places `links` name in it; `cut` leaves out what it is indented by.
-export function line(side, file, n, text, links, cut = false) {
+/// places `links` name in it, in the `colors` of its syntax, if given;
+/// `cut` leaves out what it is indented by. The names in it are apart where
+/// they are `asked` of a language server.
+export function line(side, file, n, text, links, { cut = false, colors = [], asked = false } = {}) {
   const from = cut ? text.length - text.trimStart().length : 0;
   const spots = new Map();
   for (const link of links)
@@ -27,16 +34,38 @@ export function line(side, file, n, text, links, cut = false) {
       else spots.set(key, { ...token, links: [link] });
     }
   const keys = new Set();
-  const parts = [];
-  let at = from;
+  const apart = [];
   for (const spot of [...spots.values()].sort((a, b) => a.from - b.from || b.to - a.to)) {
     for (const link of spot.links) keys.add(link.key);
-    if (spot.from < at) continue;
-    parts.push(text.slice(at, spot.from), h(`span.tok.${spot.links[0].hue}`, { "data-k": spot.links.map((link) => link.key).join(" "), "data-hue": spot.links[0].hue }, text.slice(spot.from, spot.to)));
-    at = spot.to;
+    if (spot.from >= (apart.at(-1)?.to ?? from)) apart.push({ from: spot.from, to: spot.to, key: spot.links });
   }
-  parts.push(text.slice(at));
-  return h("span.cl", { "data-k": keys.size ? [...keys].join(" ") : null }, h("span.ln", n), h("span.tx", ...parts));
+  const pieces = piecesOf(text, colors, apart, from);
+  const markup = [...Map.groupBy(pieces, (piece) => piece.key ?? piece)].map(([, all]) => {
+    const inside = all.map((piece) => colorHTML(piece, asked ? nameHTML(piece) : esc(piece.text))).join("");
+    const links = all[0].key;
+    return links ? `<span class="tok ${links[0].hue}" data-k="${esc(links.map((link) => link.key).join(" "))}" data-hue="${links[0].hue}">${inside}</span>` : inside;
+  });
+  const shown = h("span.tx");
+  shown.innerHTML = markup.join("");
+  return h("span.cl", { "data-k": keys.size ? [...keys].join(" ") : null }, h("span.ln", n), shown);
+}
+
+// Where each line of Quint drawn is written, by its element.
+const written = new WeakMap();
+/// The file, the line and the text of the line of Quint that `one` is in,
+/// for the language server to be asked of it: nothing of a line in no file
+/// of the project's.
+export const writtenAt = (one) => written.get(one.closest(".cl")) ?? null;
+/// The line `n` of the file `at` of the model, as `line`.
+export function quintLine(x, at, n, links, cut = false) {
+  const { path, colors, lines } = x.model.files[at];
+  const text = lines[n - 1] ?? "";
+  const made = line("quint", at, n, text, links, { cut, colors: colors?.[n - 1], asked: Boolean(path) });
+  if (path) {
+    made.classList.add("qn");
+    written.set(made, { path, line: n, text });
+  }
+  return made;
 }
 
 // The lines a link names at `side`, each once, under the name of its file
@@ -50,7 +79,7 @@ function cell(x, link, side, first) {
     done.add(key);
     const label = token.file === was ? null : h("small.file", base(SIDES[side].file(x, token.file)));
     was = token.file;
-    return [label, line(side, token.file, token.line, SIDES[side].text(x, token), [link], true)];
+    return [label, SIDES[side].line(x, token, [link])];
   });
 }
 

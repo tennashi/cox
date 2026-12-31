@@ -1,9 +1,10 @@
-//! What the window adds to the code of a function that the Map page shows
-//! (see [`coxd::map::Part::Code`]), which coxd reads from the file: the
-//! colors of its syntax (see [`colored`]), and, at `cox://api/code/<ask>`,
-//! what the language servers of the code tabs say of the names in it (see
-//! [`Servers`]): how the file's server is, what a name is, and where it is
-//! defined.
+//! What the window adds to the code that the Map page shows, which coxd
+//! reads from its files: that of a function (see
+//! [`coxd::map::Part::Code`]), and the specification of a contract. It is
+//! the colors of its syntax (see [`colored`] and [`specified`]), and, at
+//! `cox://api/code/<ask>`, what the language servers of the code tabs say
+//! of the names in it (see [`Servers`]): how the file's server is, what a
+//! name is, and where it is defined.
 //!
 //! The stage answers its pages on threads of their own, and the servers
 //! are the window's: what a page asks goes to the window (see [`start`]),
@@ -62,16 +63,51 @@ fn colors(code: &Value) -> Option<Value> {
     if numbered().any(|(at, line)| line.as_str() != Some(&*buffer.line(at))) {
         return None;
     }
-    let syntax = Syntax::parse(language, &buffer, None)?;
-    let of = |(at, _)| {
+    highlighted(language, &buffer, numbered().map(|(at, _)| at))
+}
+
+/// Adds to each file of `model`, the specification of a contract as coxd
+/// tells it, the `colors` of its lines, as [`colored`] does, and, for the
+/// page to ask of the names in it, its absolute `path`, where it is a file
+/// of the project in `project`.
+pub fn specified(project: &Path, model: &mut Value) {
+    let folder = model.get("folder").and_then(Value::as_str);
+    let folder = folder.map(PathBuf::from);
+    let files = model.get_mut("files").and_then(Value::as_array_mut);
+    for file in files.into_iter().flatten() {
+        let Some(name) = file.get("name").and_then(Value::as_str) else {
+            continue;
+        };
+        let path = (folder.as_ref()).and_then(|folder| within(project, &folder.join(name)));
+        let lines = file.get("lines").and_then(Value::as_array);
+        let colors = Language::of_path(Path::new(name))
+            .zip(lines)
+            .and_then(|(language, lines)| {
+                let lines: Vec<&str> = lines.iter().filter_map(Value::as_str).collect();
+                let buffer = Buffer::new(&lines.join("\n"));
+                highlighted(language, &buffer, 0..lines.len())
+            });
+        file["path"] = json!(path);
+        file["colors"] = json!(colors);
+    }
+}
+
+/// The colors of `lines` of `buffer`, from 0, written in `language`.
+fn highlighted(
+    language: &'static Language,
+    buffer: &Buffer,
+    lines: impl Iterator<Item = usize>,
+) -> Option<Value> {
+    let syntax = Syntax::parse(language, buffer, None)?;
+    let of = |at| {
         let line = buffer.line(at);
-        let spans = syntax.highlights(&buffer, at, LINE_LENGTH).into_iter();
+        let spans = syntax.highlights(buffer, at, LINE_LENGTH).into_iter();
         let mut columns = Columns::of(&line);
         let spans = spans
             .map(|(span, what)| json!([columns.at(span.start), columns.at(span.end), what.name()]));
         spans.collect::<Value>()
     };
-    Some(numbered().map(of).collect())
+    Some(lines.map(of).collect())
 }
 
 /// The columns of a line in UTF-16 units, as a page counts them, by its
@@ -532,6 +568,33 @@ mod tests {
 
         let none = r#"{"tag":"t","code":null,"why":"cart.ts is gone."}"#;
         assert_eq!(colored(none.to_owned()), none);
+    }
+
+    #[test]
+    fn a_specification_is_colored_and_its_files_of_the_project_have_paths() {
+        let project = scratch::made("map-specified");
+        let folder = project.join("specs/orders");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(project.join("specs/retry.qnt"), "").unwrap();
+        let file =
+            |name: &str| json!({ "name": name, "lines": ["module m {", "  // \u{3042}", "}"] });
+        let mut model = json!({
+            "folder": folder,
+            "files": [file("../retry.qnt"), file("gone.qnt"), file("notes.unknown")],
+        });
+        specified(&project, &mut model);
+        let of = |at: usize, what: &str| model["files"][at][what].clone();
+        assert_eq!(of(0, "path"), json!(project.join("specs/retry.qnt")));
+        assert_eq!(of(1, "path"), Value::Null);
+        assert_eq!(of(0, "colors")[0][0], json!([0, 6, "keyword"]));
+        assert_eq!(of(0, "colors")[1], json!([[2, 6, "comment"]]));
+        assert_eq!(of(2, "colors"), Value::Null);
+
+        // A specification of a pattern's own is no file of the project's.
+        let mut library = json!({ "files": [file("retry.qnt")] });
+        specified(&project, &mut library);
+        assert_eq!(library["files"][0]["path"], Value::Null);
+        assert!(library["files"][0]["colors"].is_array());
     }
 
     #[test]

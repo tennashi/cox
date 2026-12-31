@@ -11,8 +11,11 @@
 
 use std::fmt::Write as _;
 
+use tree_sitter::Node;
+
 use super::cards::Scope;
-use super::quint::{Def, Is, Kind, Spec, Word, deeper, words};
+use super::quint::{Def, Kind, Spec, body};
+use super::syntax::{Is, Syntax, each, first, within};
 
 /// What the copy's own `init` and `step` are named.
 pub(crate) const INIT: &str = "__cox_init";
@@ -51,20 +54,24 @@ impl Takes {
 /// `step` that names an action, and why where a copy would not take the
 /// steps it takes.
 pub(crate) fn takes_of(spec: &Spec, module: &str) -> Result<Option<Takes>, String> {
-    let scope = Scope::of(spec, &[]);
+    let scope = Scope::of(spec);
     let Some(own) = scope.module(module) else {
         return Ok(None);
     };
     let Some((within, step)) = scope.said_in(own, None, "step") else {
         return Ok(None);
     };
+    let Some(step) = body(scope.file(within).node(step)) else {
+        return Ok(None);
+    };
     let mut told = Told {
         scope: &scope,
         spec,
         within,
+        syntax: &scope.file(within).syntax,
         actions: Vec::new(),
     };
-    let steps = told.chosen(scope.body(within, step), 0);
+    let steps = told.chosen(step, 0);
     let actions = told.actions;
     if actions.is_empty() {
         return Ok(None);
@@ -72,7 +79,7 @@ pub(crate) fn takes_of(spec: &Spec, module: &str) -> Result<Option<Takes>, Strin
     let imported = if within == own {
         String::new()
     } else {
-        brought(spec, &scope, own, within)?
+        brought(&scope, own, within)?
     };
     let main = format!("__cox_takes_{module}");
     let took = actions
@@ -99,30 +106,29 @@ pub(crate) fn takes_of(spec: &Spec, module: &str) -> Result<Option<Takes>, Strin
 /// another copy of its module, and so is each module that `from` imports
 /// where `own` gives constants to `from`: the variables of such a copy
 /// are not those that `step` changes.
-fn brought(spec: &Spec, scope: &Scope<'_>, own: usize, from: usize) -> Result<String, String> {
-    let named = |module: usize| scope.text(module);
-    let (of_own, of_from) = (named(own), named(from));
-    let given = (imports(&of_own).iter())
-        .any(|import| import.constants && scope.module(import.module) == Some(from));
-    let (to, at) = (scope.file_of(own), scope.file_of(from));
+fn brought(scope: &Scope<'_>, own: usize, from: usize) -> Result<String, String> {
+    let given = (scope.imports(own).iter())
+        .any(|import| !import.given.is_empty() && scope.module(&import.module) == Some(from));
+    let (to, at) = (&scope.file(own).name, &scope.file(from).name);
     let mut all = String::new();
-    for import in imports(&of_from) {
-        let stateful = (scope.module(import.module)).is_none_or(|module| scope.keeps_state(module));
-        if import.constants || given && stateful {
+    for import in scope.imports(from) {
+        let module = scope.module(&import.module);
+        let stateful = module.is_none_or(|module| scope.keeps_state(module));
+        if !import.given.is_empty() || given && stateful {
             return Err(format!(
                 "its `step` is in a module that has a copy of its own of `{}`",
                 import.module
             ));
         }
         all.push_str("  ");
-        all.push_str(import.says);
+        all.push_str(&import.says);
         if to != at {
-            let folder = |place: usize| spec.files[place].name.rsplit_once('/').map(|(to, _)| to);
+            let folder = |name: &str| name.rsplit_once('/').map(|(to, _)| to.to_owned());
             if folder(to) != folder(at) {
                 return Err("its `step` is in a file of another folder".to_owned());
             }
             if import.file.is_none() {
-                let name = spec.files[at].name.rsplit('/').next().unwrap_or_default();
+                let name = at.rsplit('/').next().unwrap_or_default();
                 let name = name.strip_suffix(".qnt").unwrap_or(name);
                 let _ = write!(all, " from \"./{name}\"");
             }
@@ -132,80 +138,39 @@ fn brought(spec: &Spec, scope: &Scope<'_>, own: usize, from: usize) -> Result<St
     Ok(all)
 }
 
-/// An `import` as it is written.
-struct Import<'t> {
-    module: &'t str,
-    /// It gives the module constants.
-    constants: bool,
-    /// The file it takes the module from.
-    file: Option<&'t str>,
-    says: &'t str,
-}
-
-fn imports(text: &str) -> Vec<Import<'_>> {
-    let words = words(text);
-    let text_at = |nth: usize| words.get(nth).map_or("", |word| word.text);
-    let mut all = Vec::new();
-    for (at, word) in words.iter().enumerate() {
-        let Some(module) = words.get(at + 1).filter(|_| word.text == "import") else {
-            continue;
-        };
-        let mut last = at + 1;
-        let constants = text_at(last + 1) == "(";
-        if constants {
-            last = branches(&words, last + 1).1;
-        }
-        if matches!(text_at(last + 1), "." | "as") {
-            last += 2;
-        }
-        let file = (text_at(last + 1) == "from").then(|| text_at(last + 2));
-        if file.is_some() {
-            last += 2;
-        }
-        let Some(end) = words.get(last) else {
-            continue;
-        };
-        all.push(Import {
-            module: module.text,
-            constants,
-            file,
-            says: &text[word.at..end.at + end.text.len()],
-        });
-    }
-    all
-}
-
-/// The actions told so far, as `step` is read in the module `within`.
+/// The actions told so far, as `step` is read in the module `within`,
+/// which is of the text `syntax`.
 struct Told<'s> {
     scope: &'s Scope<'s>,
     spec: &'s Spec,
     within: usize,
+    syntax: &'s Syntax,
     actions: Vec<String>,
 }
 
-impl Told<'_> {
-    /// `text` with each branch of its `any { … }` telling the action it
+impl<'s> Told<'s> {
+    /// `node` with each branch of its `any { … }` telling the action it
     /// calls, or the whole where it has none. Of one with several, no
     /// one action is what it takes.
-    fn chosen(&mut self, text: &str, deep: usize) -> String {
-        let words = words(text);
-        let Some(open) = opened(&words, 0) else {
-            return self.branch(text, deep);
+    fn chosen(&mut self, node: Node<'s>, deep: usize) -> String {
+        let mut all = choosing(node);
+        let Some(any) = all.next() else {
+            return self.branch(node, deep);
         };
-        let (branches, close) = branches(&words, open);
-        if opened(&words, close).is_some() {
-            return telling(text, "");
+        let (Some(open), Some(close)) = (first(any, "{"), first(any, "}")) else {
+            return telling(self.syntax.text(node), "");
+        };
+        if all.any(|other| other.start_byte() >= any.end_byte()) {
+            return telling(self.syntax.text(node), "");
         }
-        let mut told = text[..=words[open].at].to_owned();
-        for (from, to) in branches {
-            let last = &words[to - 1];
-            let one = &text[words[from].at..last.at + last.text.len()];
+        let mut told = self.syntax.text[node.start_byte()..open.end_byte()].to_owned();
+        for choice in each(any, "choice") {
             told.push_str("\n    ");
-            told.push_str(&self.branch(one, deep));
+            told.push_str(&self.branch(choice, deep));
             told.push(',');
         }
         told.push_str("\n  ");
-        told.push_str(words.get(close).map_or("", |close| &text[close.at..]));
+        told.push_str(&self.syntax.text[close.start_byte()..node.end_byte()]);
         told
     }
 
@@ -213,21 +178,21 @@ impl Told<'_> {
     /// one's own branches where it only chooses among others and is of
     /// the module `step` is in, whose names it is written with, and
     /// nothing where it calls none.
-    fn branch(&mut self, text: &str, deep: usize) -> String {
-        let words = words(text);
-        if opened(&words, 0).is_some() {
+    fn branch(&mut self, node: Node<'s>, deep: usize) -> String {
+        let text = self.syntax.text(node);
+        if choosing(node).next().is_some() {
             return if deep < DEEP {
-                self.chosen(text, deep + 1)
+                self.chosen(node, deep + 1)
             } else {
                 telling(text, "")
             };
         }
-        let Some((said, module, def)) = self.called(&words) else {
+        let Some((said, module, def)) = self.called(node) else {
             return telling(text, "");
         };
         if deep < DEEP && text == said && module == Some(self.within) {
-            let body = self.scope.body(self.within, def);
-            if chooses(body) {
+            let body = body(self.scope.file(self.within).node(def));
+            if let Some(body) = body.filter(|body| body.kind() == "any_expression") {
                 return self.chosen(body, deep + 1);
             }
         }
@@ -237,9 +202,10 @@ impl Told<'_> {
         telling(text, &said)
     }
 
-    /// The first action that `words` name, as they name it, with the
+    /// The first action that `node` names, as it names it, with the
     /// module it is written in, where that is known.
-    fn called(&self, words: &[Word<'_>]) -> Option<(String, Option<usize>, &Def)> {
+    fn called(&self, node: Node<'_>) -> Option<(String, Option<usize>, &'s Def)> {
+        let words = self.syntax.words(node.byte_range());
         let mut names = words.iter().enumerate().filter(|(nth, word)| {
             let next = words.get(nth + 1).map(|next| next.text);
             word.is == Is::Name && word.text != "unchanged" && next != Some("::")
@@ -261,42 +227,9 @@ fn telling(text: &str, action: &str) -> String {
     format!("all {{ {text}, {TAKEN}' = \"{action}\" }}")
 }
 
-/// The bracket of the first `any { … }` of `words` from the one at `from`.
-fn opened(words: &[Word<'_>], from: usize) -> Option<usize> {
-    let mut twos = words.windows(2).enumerate().skip(from);
-    let (nth, _) = twos.find(|(_, two)| two[0].text == "any" && two[1].text == "{")?;
-    Some(nth + 1)
-}
-
-/// The branches between the bracket at `open` and the one that closes it,
-/// each by its first word and the one after its last, and the place of
-/// that bracket.
-fn branches(words: &[Word<'_>], open: usize) -> (Vec<(usize, usize)>, usize) {
-    let mut all = Vec::new();
-    let mut depth = 1_usize;
-    let mut from = open + 1;
-    for (nth, word) in words.iter().enumerate().skip(open + 1) {
-        deeper(&mut depth, word);
-        if depth == 0 || depth == 1 && word.text == "," {
-            if from < nth {
-                all.push((from, nth));
-            }
-            from = nth + 1;
-        }
-        if depth == 0 {
-            return (all, nth);
-        }
-    }
-    (all, words.len())
-}
-
-/// Whether `body` is an `any { … }` and no more.
-fn chooses(body: &str) -> bool {
-    let words = words(body);
-    let [any, open, ..] = words.as_slice() else {
-        return false;
-    };
-    any.text == "any" && open.text == "{" && branches(&words, 1).1 + 1 == words.len()
+/// Each `any { … }` in `node`, the outer before what is in it.
+fn choosing(node: Node<'_>) -> impl Iterator<Item = Node<'_>> {
+    within(node).filter(|one| one.kind() == "any_expression")
 }
 
 #[cfg(test)]

@@ -17,12 +17,13 @@ mod objects;
 mod quint;
 mod said;
 mod switches;
+mod syntax;
 mod takes;
 mod typed;
 mod vals;
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
@@ -31,7 +32,7 @@ use self::acts::Action;
 pub(crate) use self::files::Files;
 use self::objects::{Defined, Derived, Object};
 pub(crate) use self::quint::Spec;
-use self::quint::{Def, File, Kind, Piece, Token, words};
+use self::quint::{Def, File, Kind, Piece, Token};
 pub(crate) use self::said::In;
 pub use self::said::{Actor, Boundary, Checker, Move};
 use self::said::{Beside, Role, Side as SideSaid, Spot, Unverified};
@@ -95,6 +96,10 @@ pub struct Model {
     /// The pattern whose tests and checks the contract has.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pattern: Option<&'static str>,
+    /// The folder each of the files is named from, where they are files
+    /// of the project's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<PathBuf>,
     pub files: Vec<File>,
     pub properties: Vec<Property>,
     pub pairs: Vec<Pair>,
@@ -188,7 +193,7 @@ pub(crate) fn checker_of(said: &Said, files: &[(String, String)]) -> Checker {
 /// it: a search of every state tells its value in each state too.
 pub(crate) fn computed_of(said: &Said, files: &[(String, String)]) -> Vec<String> {
     let spec = Spec::read(files, Some(&said.main));
-    let scope = cards::Scope::of(&spec, &[]).keeping(said.part_modules());
+    let scope = cards::Scope::of(&spec).keeping(said.part_modules());
     let seen = said.actors.iter().flat_map(|actor| &actor.observes);
     scope.computed(&said.main, seen.filter_map(|seen| seen.variable.as_deref()))
 }
@@ -731,7 +736,7 @@ impl Declared {
         } = telling;
         name(&self.said, &mut derived);
         placed(&self.said, &spec, &mut derived.actions);
-        let (said, cards) = parts(&self.said, library, &spec, &derived.types, &mut properties);
+        let (said, cards) = parts(&self.said, library, &typed, &mut properties);
         Model {
             kind: if library {
                 Whose::Library
@@ -741,6 +746,7 @@ impl Declared {
             name: self.said.file.clone(),
             main: self.said.main.clone(),
             pattern: given.pattern,
+            folder: (!library).then(|| given.home.to_owned()),
             properties,
             pairs: own,
             assumptions,
@@ -768,24 +774,23 @@ impl Declared {
     }
 }
 
-/// The model `said` as a page is told its parts, and what `spec`, with
-/// its `types`, says of them: each of `properties` is told the parts it
+/// The model `said` as a page is told its parts, and what `typed` says
+/// of them: each of `properties` is told the parts it
 /// reads, and what is seen of an actor is named as a run says it,
 /// whatever an import calls its module. One that says no part, or is a
 /// library's, is told nothing more.
 fn parts(
     said: &Said,
     library: bool,
-    spec: &Spec,
-    types: &[TypeDeclared],
+    typed: &Typed<'_>,
     properties: &mut [Property],
 ) -> (Said, cards::Cards) {
     let mut said = said.clone();
     if library || said.actors.len() + said.boundaries.len() == 0 {
         return (said, cards::Cards::default());
     }
-    let scope = cards::Scope::of(spec, types).keeping(said.part_modules());
-    let cards = scope.cards(&said);
+    let scope = cards::Scope::of(typed.spec).keeping(said.part_modules());
+    let cards = scope.cards(&said, typed);
     for one in properties {
         let val = one.val.as_deref();
         one.reads_parts = val.map_or_default(|val| scope.reads_parts(&said, val));
@@ -983,7 +988,7 @@ impl Telling<'_> {
     fn structure(&mut self) {
         let file = &self.said.file;
         // A module, or what the module that is run calls a copy of one.
-        let scope = cards::Scope::of(self.spec, &[]);
+        let scope = cards::Scope::of(self.spec);
         let is_module = |name: &str| scope.is_module_in(&self.said.main, name);
         let is_action = |name: &str| {
             let name = name.rsplit("::").next().unwrap_or(name);
@@ -1094,7 +1099,7 @@ impl Telling<'_> {
                         let body = (read.body, read.words.len());
                         self.typed.pieces(read, body, &self.fields)
                     }
-                    None => self.spec.pieces(text.body(def), &self.fields),
+                    None => self.spec.pieces((file, def), &self.fields),
                 };
                 stands = self.derived.stands(self.typed, name);
             } else if !self.spec.files.is_empty() {
@@ -1397,15 +1402,11 @@ impl Telling<'_> {
         });
         // The text among the words of its definition, so that each name
         // has its type.
-        let has: Vec<&str> = words(&side.has).iter().map(|word| word.text).collect();
-        let typed = self.typed.reading(&side.within).and_then(|read| {
-            let from = (0..read.words.len()).find(|from| {
-                let mut each = has.iter().enumerate();
-                !has.is_empty() && each.all(|(nth, text)| read.text_is(from + nth, text))
-            })?;
+        let typed = self.typed.reading(&side.within);
+        let typed = typed.and_then(|read| {
             Some(
                 self.typed
-                    .pieces(read, (from, from + has.len()), &self.fields),
+                    .pieces(read, read.found(&side.has)?, &self.fields),
             )
         });
         Side {

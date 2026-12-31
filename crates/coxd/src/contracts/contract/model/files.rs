@@ -12,9 +12,10 @@ use std::path::{Path, PathBuf};
 
 use super::super::grounds;
 use super::quint;
+use super::syntax::Syntax;
 
 /// How many files a specification may be of.
-const MOST: usize = 64;
+pub(super) const MOST: usize = 64;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Files {
@@ -110,7 +111,8 @@ impl Walk<'_> {
         }
         let text = grounds::text(&self.home.join(&written), self.root);
         let (_, text) = text.map_err(|why| imported(why.says(&written), by))?;
-        let imports = quint::File::read(&written, &text).imports;
+        let imports = quint::imports(&Syntax::of(&text)).into_iter();
+        let imports = imports.filter_map(|import| import.file);
         self.read.push((name.clone(), text));
         self.open.push(name);
         for path in imports {

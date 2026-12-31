@@ -1590,9 +1590,12 @@ Cox starts a language server for a code tab's language:
 `rust-analyzer`, which Cox downloads the first time it needs it,
 `gopls`, and `terraform-ls` for Terraform's files (`.tf`, `.tfvars`, and
 the `.tf*.hcl` and `.policy*.hcl` kinds), which Cox installs with `go
-install` the first time it needs them (so `go` has to be on `PATH`), or
-`pyright-langserver`, `typescript-language-server` or `clangd`, if it is
-on `PATH`. You name
+install` the first time it needs them (so `go` has to be on `PATH`),
+`quint-language-server` for [Quint](https://quint.sh) (`.qnt`), which Cox
+installs with `npm install` the same way (so `npm` and `node` have to be
+on `PATH`; the server itself leaves two files in your home folder,
+`quint-lsp.log` and `quint-lsp-worker.log`), or `pyright-langserver`, `typescript-language-server` or
+`clangd`, if it is on `PATH`. You name
 servers of your own, for every project, in `servers.json` in the
 [data folder](#the-data-folder), as the settings screen's "Language
 servers" does, and a project names its own in `servers.json` in its
@@ -1648,6 +1651,7 @@ A `source` is one of:
 | --- | --- |
 | `{"github": "<owner>/<repo>", "asset": "...", "program": "..."}` | The `asset` of the GitHub release tagged with the version, and the `program`'s path in it once unpacked. Cox checks the asset by the SHA-256 GitHub gives of it, and does not download an asset GitHub gives none of. |
 | `{"go": "<package>"}` | The Go package, installed with `go install <package>@<version>`, which checks it by Go's checksum database. |
+| `{"npm": "<package>"}` | The package of npm, installed with `npm install <package>@<version>`, which checks it by the hash the registry gives of it. No install script runs. The program is the one of the package that `command` names. |
 
 In `asset` and `program`, `{version}` stands for the version, `{target}`
 for the platform as Rust names it (`aarch64-apple-darwin`,
@@ -3276,7 +3280,10 @@ Any contract can have a [Quint](https://quint.sh) model of its own, with
 or without a pattern. It is a `.qnt` file in the contract's folder, and
 `model` in `contract.json` says which `val` each invariant is, and which
 code each definition stands for. The page then shows the two beside each
-other:
+other. On the stage, the Quint is read by its
+[language server](#language-servers), as the code of a function is: rest
+on a name to be told what it is, and press it to go to where it is
+defined.
 
 ```json
 "model": {

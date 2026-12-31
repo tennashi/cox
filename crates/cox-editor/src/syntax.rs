@@ -354,6 +354,25 @@ mod tests {
     }
 
     #[test]
+    fn highlights_quint() {
+        let text = "module orders {\n  var sent: Set[Order]\n  \
+                    // Sends it.\n  action send(o) = all { sent' = sent.union(Set(o)), o.id > 0 }\n}\n";
+        let found = highlights("quint", text, 1);
+        assert!(has(&found, "var", Highlight::Keyword), "{found:?}");
+        assert!(has(&found, "sent", Highlight::Variable), "{found:?}");
+        assert!(has(&found, "Set", Highlight::TypeBuiltin), "{found:?}");
+        assert!(has(&found, "Order", Highlight::Type), "{found:?}");
+        let found = highlights("quint", text, 2);
+        assert!(has(&found, "// Sends it.", Highlight::Comment), "{found:?}");
+        let found = highlights("quint", text, 3);
+        assert!(has(&found, "action", Highlight::Keyword), "{found:?}");
+        assert!(has(&found, "send", Highlight::Function), "{found:?}");
+        assert!(has(&found, "union", Highlight::Function), "{found:?}");
+        assert!(has(&found, "id", Highlight::Property), "{found:?}");
+        assert!(has(&found, "0", Highlight::Number), "{found:?}");
+    }
+
+    #[test]
     fn highlights_only_the_bytes_asked_for() {
         let found = highlights("rust", "let x = \"a long string\";\n", 0);
         assert!(has(&found, "\"a long string\"", Highlight::String));

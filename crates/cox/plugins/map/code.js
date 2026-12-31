@@ -2,10 +2,8 @@
 // tells of its card: the function's lines, as its file is now, read as it
 // is shown. A name that is on the map goes to its card or to its member.
 // On the stage, the language server of the file says of the others what
-// they are, as one is rested on, and where they are defined, as one is
-// pressed: on the map, in the lines shown, or in a file of its own.
-// Wherever the server does not answer, the lines and the links of the map
-// are all there is.
+// they are, and where they are defined (see asking.js): on the map, in the
+// lines shown, or in a file of its own.
 //
 // A sequence is asked for from its head, and the step of one that is lit is
 // marked on its line.
@@ -18,20 +16,20 @@
 import * as drawer from "./drawer.js";
 import { esc } from "./dom.js";
 import { edge } from "./edge.js";
-import { answers, asksAgain, indentOf, piecesOf, wordsOf } from "./lines.js";
+import { indentOf, piecesOf } from "./lines.js";
+import * as asking from "./asking.js";
 import { narrow, onTurn } from "./wide.js";
 
 const dt = document.getElementById("dt");
 const dock = document.getElementById("code");
 const head = document.getElementById("code-head");
 const lines = document.getElementById("code-lines");
-const known = document.getElementById("known");
 
-// What the page around it does for it: `read` the code of a key, ask the
-// language `server`, and tell whether a file `moves` from what the map has
+// What the page around it does for it: `read` the code of a key, and tell
+// whether a file `moves` from what the map has
 // of it, whether a key `leads` anywhere, `go` there, the `keyAt` a line of a
 // file, the `place` of one as markup, and the `sequence` of a function.
-const host = { read: async () => null, server: null, moves: () => false, leads: () => false, go: () => {}, keyAt: async () => null, place: () => "", sequence: () => {} };
+const host = { read: async () => null, moves: () => false, leads: () => false, go: () => {}, keyAt: async () => null, place: () => "", sequence: () => {} };
 /// Has the page do `what` of those for the code.
 export const join = (what) => Object.assign(host, what);
 
@@ -57,8 +55,8 @@ export function show(key, at) {
     now = key;
     drawn = null;
     code = null;
-    forget();
-    clearTimeout(again);
+    asking.forget();
+    asking.stop(reader);
     // The dock keeps its size while the next function is read.
     dock.classList.add("waits");
     if (!key) dock.hidden = true;
@@ -129,9 +127,9 @@ function draw(answer) {
   code = answer.code ?? null;
   dock.classList.remove("waits");
   dock.hidden = !code && !answer.why;
-  forget();
+  asking.forget();
   if (!code) {
-    clearTimeout(again);
+    asking.stop(reader);
     head.innerHTML = `<b>Code</b>${SEQUENCE}<span class="none">${esc(answer.why)}</span>`;
     lines.hidden = true;
     lines.innerHTML = "";
@@ -149,9 +147,7 @@ function draw(answer) {
   [lines.scrollTop, lines.scrollLeft] = at;
   if (first) uncover();
   markLine();
-  if (server?.path !== code.path) server = null;
-  tellServer();
-  askServer();
+  asking.start(reader, code.path);
 }
 
 // The lines, without the indentation they share. Each keeps the columns of
@@ -168,14 +164,7 @@ function listing() {
   return `<pre>${listed.join("\n")}</pre>`;
 }
 function pieceHTML(piece) {
-  const inside = piece.key
-    ? `<span class="jump" data-key="${esc(piece.key)}" data-c="${piece.from}">${esc(piece.text)}</span>`
-    : host.server
-      ? wordsOf(piece)
-          .map((part) => (part.word ? `<span data-c="${part.from}">${esc(part.text)}</span>` : esc(part.text)))
-          .join("")
-      : esc(piece.text);
-  return piece.color ? `<span class="h-${esc(piece.color.replaceAll(".", "-"))}">${inside}</span>` : inside;
+  return asking.colorHTML(piece, piece.key ? `<span class="jump" data-key="${esc(piece.key)}" data-c="${piece.from}">${esc(piece.text)}</span>` : asking.nameHTML(piece));
 }
 
 // Puts the dock where it stands on the page as it is now, scrolled as it
@@ -222,186 +211,42 @@ edge(document.getElementById("pull"), {
   says: (percent) => 100 - percent,
 });
 
-// How the language server of the file is, as it said last, with the `path`
-// of that file.
-let server = null;
-let again = 0;
-
-function tellServer() {
-  const at = head.querySelector(".server");
-  if (at) at.textContent = server && server.state !== "ready" ? (server.says ?? "") : "";
-  lines.classList.toggle("asks", answers(server?.state));
-}
-// Asks how the server is, which starts it: again while it is not as it
-// will be, as long as the code is in sight.
-async function askServer() {
-  clearTimeout(again);
-  if (!host.server || !code) return;
-  const { path } = code;
-  if (document.hidden || !dock.getClientRects().length) {
-    again = setTimeout(askServer, asksAgain("starting"));
-    return;
-  }
-  heard(await host.server("server", { path }), path);
-}
-// Keeps how the server of `path` says it is in an answer: one that gives
-// none is not asked again until other code is shown.
-function heard(told, path) {
-  if (code?.path !== path) return;
-  server = { state: "none", ...told, path };
-  tellServer();
-  clearTimeout(again);
-  const wait = asksAgain(server.state);
-  if (wait) again = setTimeout(askServer, wait);
-}
-// Asks the server `what` of the name in `word`: nothing when it does not
-// say, or when other code is shown by then.
-async function ask(what, word) {
-  const from = code;
-  const line = lineOf(word);
-  const told = await host.server(what, { path: from.path, line, column: Number(word.dataset.c), text: from.lines[line - from.line] });
-  if (from !== code) return null;
-  if (!told) return null;
-  if (told.state === "changed") {
-    readAgain();
-    return null;
-  }
-  heard(told, from.path);
-  return told;
-}
-const lineOf = (word) => Number(word.closest(".ln").dataset.line);
-
-// What the server says of a name stands by it: while the pointer is on
-// the name, or on what is said, and a little longer, for it to get there.
-const RESTS = 300;
-const LINGERS = 250;
-let pointed = null;
-let resting = 0;
-let leaving = 0;
-// The name what is said is of: its line and its columns.
-let about = null;
-
-function say(word, markup, { from, to } = {}) {
-  const start = Number(word.dataset.c);
-  about = { line: lineOf(word), from: from ?? start, to: to ?? start + word.textContent.length };
-  clearTimeout(leaving);
-  known.innerHTML = markup;
-  for (const a of known.querySelectorAll("a[href]")) if (!a.getAttribute("href").startsWith("cox://open/")) a.target = "_blank";
-  known.hidden = false;
-  const by = word.getBoundingClientRect();
-  const [above, below] = [by.top - 12, innerHeight - by.bottom - 12];
-  known.style.maxHeight = `${Math.min(320, Math.max(above, below))}px`;
-  const { width, height } = known.getBoundingClientRect();
-  known.style.left = `${Math.max(8, Math.min(by.left, innerWidth - width - 8))}px`;
-  known.style.top = `${height <= below || below >= above ? by.bottom + 4 : by.top - 4 - height}px`;
-  known.scrollTop = 0;
-}
-function hush() {
-  clearTimeout(leaving);
-  about = null;
-  known.hidden = true;
-}
-// Lets go of what is said, and of what was to be asked.
-function forget() {
-  clearTimeout(resting);
-  pointed = null;
-  pressed = null;
-  hush();
-}
-const hushSoon = () => {
-  clearTimeout(leaving);
-  if (about) leaving = setTimeout(hush, LINGERS);
-};
-
-function rest(word) {
-  if (word === pointed) return;
-  pointed = word;
-  clearTimeout(resting);
-  const column = word && Number(word.dataset.c);
-  if (word && about?.line === lineOf(word) && about.from <= column && column < about.to) {
-    clearTimeout(leaving);
-    return;
-  }
-  hushSoon();
-  if (word && answers(server?.state)) resting = setTimeout(() => hover(word), RESTS);
-}
-async function hover(word) {
-  const told = await ask("hover", word);
-  if (told?.html && pointed === word && !pressed) say(word, told.html, told);
-}
-lines.addEventListener("pointerover", (event) => {
-  if (host.server && !event.buttons) rest(event.target.closest("[data-c]"));
-});
-lines.addEventListener("pointerleave", () => rest(null));
-known.addEventListener("pointerenter", () => clearTimeout(leaving));
-known.addEventListener("pointerleave", hushSoon);
-document.addEventListener("scroll", (event) => event.target !== known && !known.contains(event.target) && forget(), true);
-document.addEventListener("pointerdown", (event) => !known.contains(event.target) && forget(), true);
-// Before the map hears it, which lets go of its card.
-addEventListener(
-  "keydown",
-  (event) => {
-    if (event.key !== "Escape" || known.hidden) return;
-    event.stopImmediatePropagation();
-    forget();
+const reader = asking.read({
+  within: "#code-lines",
+  at: (word) => {
+    const line = Number(word.closest(".ln").dataset.line);
+    return code && { path: code.path, line, text: code.lines[line - code.line] };
   },
-  true,
-);
+  inSight: () => dock.getClientRects().length > 0,
+  told: () => {
+    const at = head.querySelector(".server");
+    if (at) at.textContent = asking.says(reader);
+    lines.classList.toggle("asks", asking.ready(reader));
+  },
+  moved: readAgain,
+  // What the lines shown have is looked for there first: a name of theirs
+  // may be that of a card of the same file.
+  lead: async (places, word) => {
+    const here = places.find((place) => inFunction(place) && place.line < code.line + code.lines.length);
+    if (here) return () => light(here.line);
+    for (const place of places) {
+      const key = place.file && !inFunction(place) && (await host.keyAt(place, word.textContent, host.moves(place.file)));
+      if (key) return () => host.go(key);
+    }
+    return null;
+  },
+});
+const inFunction = ({ path, line }) => path === code?.path && line >= code.line && line < code.line + code.of;
 
-// The name pressed last, while the server is asked of it.
-let pressed = null;
 lines.addEventListener("click", (event) => {
   // A press that ends a selection is of the text.
   if (!getSelection().isCollapsed) return;
   const word = event.target.closest("[data-c]");
   if (word?.dataset.key) {
-    forget();
+    asking.forget();
     host.go(word.dataset.key);
-  } else if (word && host.server) define(word);
+  } else if (word) asking.define(word);
 });
-
-async function define(word) {
-  if (server?.state === "starting") return say(word, `<p>${esc(server.says ?? "The language server is starting")}</p>`);
-  if (!answers(server?.state)) return;
-  clearTimeout(resting);
-  pressed = word;
-  const told = await ask("definition", word);
-  if (pressed !== word) return;
-  if (!told) {
-    pressed = null;
-    return;
-  }
-  if (!told.places) {
-    pressed = null;
-    if (answers(told.state)) say(word, "<p>The language server did not answer</p>");
-    return;
-  }
-  const { places } = told;
-  // What the lines shown have is looked for there first: a name of theirs
-  // may be that of a card of the same file.
-  const here = places.find(within);
-  if (here) {
-    forget();
-    light(here.line);
-    return;
-  }
-  for (const place of places) {
-    const key = place.file && !inFunction(place) && (await host.keyAt(place, word.textContent, host.moves(place.file)));
-    if (pressed !== word) return;
-    if (!key) continue;
-    forget();
-    host.go(key);
-    return;
-  }
-  pressed = null;
-  if (!answers(told.state)) return;
-  say(word, places.length ? places.map(definedIn).join("") : "<p>The language server knows no definition of it</p>");
-}
-const inFunction = ({ path, line }) => path === code.path && line >= code.line && line < code.line + code.of;
-const within = (place) => inFunction(place) && place.line < code.line + code.lines.length;
-// A file of the project by its path in it, and another by the end of it.
-const definedIn = ({ path, file, line }) =>
-  `<p>Defined in <a href="${esc(`cox://open${path}#L${line}`)}" title="${esc(path)}">${esc(file ?? `\u2026/${path.split("/").slice(-3).join("/")}`)}:${line}</a></p>`;
 
 // Scrolls the lines to `line` and lights it for a moment.
 function light(line) {

@@ -5,13 +5,18 @@
 //! none, and what does not read as Quint has fewer names.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 use serde::Serialize;
 
-use super::quint::{Is, Kind, Piece, Spec, Word, deeper, words};
+use tree_sitter::Node;
 
-/// How far in brackets a text is read.
-const DEEP: usize = 64;
+use super::quint::{Def, File, Kind, Piece, Spec, body};
+use super::syntax::{Syntax, Word, each, parts};
+
+/// How far in one another types and expressions are read. A call is one
+/// further in than the one it is made on, as in `a.f().g()`.
+const DEEP: usize = 256;
 
 /// A type, as far as its text is read.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,91 +35,45 @@ impl Type {
         Self::Named(name.to_owned())
     }
 
-    /// The type that `words` say.
-    fn read(words: &[Word<'_>]) -> Self {
-        let mut at = 0;
-        let read = Self::arrow(words, &mut at, 0);
-        if at == words.len() {
-            read
-        } else {
-            Self::Unknown
+    /// The type that `node` says.
+    pub fn of(node: Node<'_>, syntax: &Syntax) -> Self {
+        Self::read(node, syntax, 0)
+    }
+
+    fn read(node: Node<'_>, syntax: &Syntax, deep: usize) -> Self {
+        let read = |node| Self::read(node, syntax, deep + 1);
+        let of = |field: &str| node.child_by_field_name(field).map_or(Self::Unknown, read);
+        match node.kind() {
+            _ if deep > DEEP => Self::Unknown,
+            "primitive_type" | "type_variable" | "named_type" => Self::named(syntax.text(node)),
+            "set_type" => Self::Set(Box::new(of("element"))),
+            "list_type" => Self::List(Box::new(of("element"))),
+            "function_type" => Self::Map(Box::new(of("parameter")), Box::new(of("result"))),
+            "parenthesized_type" => of("type"),
+            "tuple_type" | "unit_type" => {
+                Self::Tuple(each(node, "element").into_iter().map(read).collect())
+            }
+            "record_type" => {
+                let fields = fields(node).into_iter();
+                let fields = fields.map(|(name, is)| (syntax.text(name).to_owned(), read(is)));
+                Self::Record(fields.collect())
+            }
+            _ => Self::Unknown,
         }
     }
 
-    fn arrow(words: &[Word<'_>], at: &mut usize, deep: usize) -> Self {
-        let left = Self::atom(words, at, deep);
-        if words.get(*at).is_some_and(|word| word.text == "->") {
-            *at += 1;
-            let right = Self::arrow(words, at, deep + 1);
-            return Self::Map(Box::new(left), Box::new(right));
-        }
-        left
-    }
-
-    fn atom(words: &[Word<'_>], at: &mut usize, deep: usize) -> Self {
-        let is = |at: usize, text: &str| words.get(at).is_some_and(|word| word.text == text);
-        let Some(word) = words.get(*at).filter(|_| deep < DEEP) else {
-            *at = words.len() + 1;
-            return Self::Unknown;
-        };
-        *at += 1;
-        match (word.is, word.text) {
-            (Is::Name, "Set" | "List") if is(*at, "[") => {
-                *at += 1;
-                let inner = Box::new(Self::arrow(words, at, deep + 1));
-                if !is(*at, "]") {
-                    *at = words.len() + 1;
-                    return Self::Unknown;
-                }
-                *at += 1;
-                if word.text == "Set" {
-                    Self::Set(inner)
-                } else {
-                    Self::List(inner)
-                }
+    /// Puts the types it names in `names`, each once.
+    fn names(&self, names: &mut Vec<String>) {
+        match self {
+            Self::Named(name) if !names.contains(name) => names.push(name.clone()),
+            Self::Set(of) | Self::List(of) => of.names(names),
+            Self::Map(key, value) => {
+                key.names(names);
+                value.names(names);
             }
-            (Is::Name, name) if !is(*at, "[") => Self::named(name),
-            (Is::Mark, "(") => {
-                let mut parts = Vec::new();
-                while !is(*at, ")") {
-                    parts.push(Self::arrow(words, at, deep + 1));
-                    if is(*at, ",") {
-                        *at += 1;
-                    } else if !is(*at, ")") {
-                        *at = words.len() + 1;
-                        return Self::Unknown;
-                    }
-                }
-                *at += 1;
-                match parts.len() {
-                    1 => parts.remove(0),
-                    _ => Self::Tuple(parts),
-                }
-            }
-            (Is::Mark, "{") => {
-                let mut fields = Vec::new();
-                while !is(*at, "}") {
-                    let name = words.get(*at).filter(|word| word.is == Is::Name);
-                    let (Some(name), true) = (name, is(*at + 1, ":")) else {
-                        *at = words.len() + 1;
-                        return Self::Unknown;
-                    };
-                    *at += 2;
-                    fields.push((name.text.to_owned(), Self::arrow(words, at, deep + 1)));
-                    if is(*at, ",") {
-                        *at += 1;
-                    } else if !is(*at, "}") {
-                        *at = words.len() + 1;
-                        return Self::Unknown;
-                    }
-                }
-                *at += 1;
-                Self::Record(fields)
-            }
-            _ => {
-                *at = words.len() + 1;
-                Self::Unknown
-            }
+            Self::Tuple(parts) => parts.iter().for_each(|part| part.names(names)),
+            Self::Record(fields) => fields.iter().for_each(|(_, is)| is.names(names)),
+            Self::Named(_) | Self::Unknown => {}
         }
     }
 
@@ -234,17 +193,8 @@ fn method(name: &str) -> Option<(Binds, Gives, Does)> {
     found.map(|&(_, binds, gives, does)| (binds, gives, does))
 }
 
-/// The words between two expressions that make one of them.
-const BETWEEN: [&str; 17] = [
-    "+", "-", "*", "/", "%", "^", "==", "!=", "<", ">", "<=", ">=", "and", "or", "implies", "iff",
-    "=>",
-];
-/// Those of them that give a number.
+/// The marks between two expressions that make a number of them.
 const COUNTS: [&str; 6] = ["+", "-", "*", "/", "%", "^"];
-/// The words that are no name of the specification's.
-const KEYWORDS: [&str; 12] = [
-    "if", "else", "and", "or", "implies", "iff", "all", "any", "match", "pure", "val", "nondet",
-];
 
 /// A type that the specification declares.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -260,7 +210,6 @@ enum Shape {
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Head {
     kind: Kind,
-    params: Vec<(String, Type)>,
     gives: Type,
 }
 
@@ -301,136 +250,75 @@ impl Made {
 }
 
 /// A definition, word by word.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Reading<'s> {
+    pub syntax: &'s Syntax,
+    pub node: Node<'s>,
     pub words: Vec<Word<'s>>,
-    /// What each word is, by its place among them.
+    /// What each word is, by its place among them: nothing of a
+    /// definition that is read with no types.
     pub notes: Vec<Option<Note>>,
     pub made: Vec<Made>,
     /// Where its body begins among the words.
     pub body: usize,
-    /// The line of its first word, from 1.
-    pub line: usize,
 }
 
 impl<'s> Reading<'s> {
+    pub fn of(file: &'s File, def: &Def) -> Self {
+        Self::read(&file.syntax, file.node(def), &def.body)
+    }
+
+    /// The definition `node`, whose body is at `body`.
+    fn read(syntax: &'s Syntax, node: Node<'s>, body: &Range<usize>) -> Self {
+        let words = syntax.words(node.start_byte().min(body.start)..body.end);
+        Self {
+            syntax,
+            node,
+            body: words.partition_point(|word| word.at < body.start),
+            words,
+            notes: Vec::new(),
+            made: Vec::new(),
+        }
+    }
+
     pub fn text_is(&self, at: usize, text: &str) -> bool {
         self.words.get(at).is_some_and(|word| word.text == text)
     }
 
-    pub fn is_name(&self, at: usize) -> bool {
-        self.words.get(at).is_some_and(|word| word.is == Is::Name)
+    pub fn text_of(&self, node: Node<'_>) -> &'s str {
+        &self.syntax.text[node.byte_range()]
     }
 
-    /// The place of the word that closes what the word at `open` opens,
-    /// before `to`, or `to`.
-    pub fn close(&self, open: usize, to: usize) -> usize {
-        let to = to.min(self.words.len());
-        let mut depth = 0_usize;
-        for (nth, word) in self.words.iter().enumerate().take(to).skip(open) {
-            deeper(&mut depth, word);
-            if depth == 0 {
-                return nth;
+    /// Whether the word at `at` is an action of the specification.
+    pub fn is_action(&self, at: usize) -> bool {
+        let note = self.notes.get(at).and_then(Option::as_ref);
+        note.is_some_and(|note| note.kind == "action")
+    }
+
+    /// The place of the first word of `node`, and the one after its last.
+    pub fn span(&self, node: Node<'_>) -> (usize, usize) {
+        let place = |at: usize| self.words.partition_point(|word| word.at < at);
+        (place(node.start_byte()), place(node.end_byte()))
+    }
+
+    /// What it is given, in order: `a` and `b` of `def f(a: int, b)`.
+    pub fn params(&self) -> impl Iterator<Item = &'s str> {
+        let params = each(self.node, "parameter").into_iter();
+        let names = params.filter_map(|param| param.child_by_field_name("name"));
+        names.map(|name| self.text_of(name))
+    }
+
+    /// Where among the words those of `text` are first, whatever is
+    /// between them.
+    pub fn found(&self, text: &str) -> Option<(usize, usize)> {
+        (0..self.words.len()).find_map(|from| {
+            let (mut left, mut to) = (text.trim(), from);
+            while !left.is_empty() {
+                left = left.strip_prefix(self.words.get(to)?.text)?.trim_start();
+                to += 1;
             }
-        }
-        to
-    }
-
-    /// The parts of `from..to` that a `,` outside any bracket divides.
-    pub fn parts(&self, from: usize, to: usize) -> Vec<(usize, usize)> {
-        let to = to.min(self.words.len());
-        let mut parts = Vec::new();
-        let (mut depth, mut begins) = (0_usize, from);
-        for (nth, word) in self.words.iter().enumerate().take(to).skip(from) {
-            if depth == 0 && word.text == "," {
-                parts.push((begins, nth));
-                begins = nth + 1;
-            }
-            deeper(&mut depth, word);
-        }
-        parts.push((begins, to));
-        parts.retain(|(from, to)| from < to);
-        parts
-    }
-
-    /// Where the expression that begins at `at` ends, before `to`.
-    pub fn after(&self, at: usize, to: usize) -> usize {
-        self.after_deep(at, to, 0)
-    }
-
-    fn after_deep(&self, mut at: usize, to: usize, deep: usize) -> usize {
-        let to = to.min(self.words.len());
-        if deep > DEEP {
-            return to;
-        }
-        while at < to {
-            let opens = |at: usize| self.text_is(at, "{") || self.text_is(at, "(");
-            at = match self.words[at].text {
-                "if" => {
-                    let mut next = at + 1;
-                    if self.text_is(next, "(") {
-                        next = self.close(next, to) + 1;
-                    }
-                    next = self.after_deep(next, to, deep + 1);
-                    if next < to && self.text_is(next, "else") {
-                        next = self.after_deep(next + 1, to, deep + 1);
-                    }
-                    next
-                }
-                "match" => {
-                    let next = self.after_chain(at + 1, to);
-                    if next < to && self.text_is(next, "{") {
-                        self.close(next, to) + 1
-                    } else {
-                        next
-                    }
-                }
-                "and" | "or" | "all" | "any" if opens(at + 1) => self.close(at + 1, to) + 1,
-                _ => self.after_chain(at, to),
-            };
-            if at < to && BETWEEN.contains(&self.words[at].text) {
-                at += 1;
-            } else {
-                break;
-            }
-        }
-        at.min(to)
-    }
-
-    /// Where the name, text or bracket at `at` ends, with what is called
-    /// or read of it.
-    pub fn after_chain(&self, at: usize, to: usize) -> usize {
-        let Some(first) = self.words.get(at).filter(|_| at < to) else {
-            return to;
-        };
-        let opens = |at: usize| ["(", "[", "{"].iter().any(|open| self.text_is(at, open));
-        let mut next = if first.is == Is::Mark && opens(at) {
-            self.close(at, to) + 1
-        } else if first.is == Is::Name && self.text_is(at + 1, "(") {
-            self.close(at + 1, to) + 1
-        } else {
-            at + 1
-        };
-        while next < to {
-            if self.text_is(next, ".") && self.is_name(next + 1) {
-                next += 2;
-                if next < to && self.text_is(next, "(") {
-                    next = self.close(next, to) + 1;
-                }
-            } else if self.text_is(next, "[") {
-                next = self.close(next, to) + 1;
-            } else {
-                break;
-            }
-        }
-        next.min(to)
-    }
-
-    /// Whether the `{` at `open`, closed at `close`, makes a record.
-    pub fn is_record(&self, open: usize, close: usize) -> bool {
-        let spreads = (1..=3).all(|nth| self.text_is(open + nth, "."));
-        let names = self.is_name(open + 1) && self.text_is(open + 2, ":");
-        open + 1 < close && (spreads || names)
+            (from < to).then_some((from, to))
+        })
     }
 
     /// The words `from..to` on one line.
@@ -453,7 +341,8 @@ impl<'s> Reading<'s> {
     pub fn uses(&self, from: usize, to: usize) -> Vec<&'s str> {
         let mut uses = Vec::new();
         for nth in from..to.min(self.words.len()) {
-            let of_spec = self.notes[nth].as_ref().is_some_and(|note| {
+            let note = self.notes.get(nth).and_then(Option::as_ref);
+            let of_spec = note.is_some_and(|note| {
                 ["def", "action", "val", "const", "state"].contains(&note.kind)
             });
             if of_spec && !uses.contains(&self.words[nth].text) {
@@ -507,7 +396,7 @@ impl<'s> Typed<'s> {
             heads: BTreeMap::new(),
             readings: BTreeMap::new(),
         };
-        let mut bodies = Vec::new();
+        let mut defs = Vec::new();
         for (place, def) in spec.all() {
             let name = def.name.as_str();
             if spec
@@ -516,38 +405,39 @@ impl<'s> Typed<'s> {
             {
                 continue;
             }
-            let (whole, body) = spec.files[place].whole(def);
-            let words = words(whole);
-            let body = words.iter().position(|word| word.at >= body);
-            let body = body.unwrap_or(words.len());
+            let file = &spec.files[place];
+            let node = file.node(def);
             if def.kind == Kind::Type {
-                typed.shapes.insert(name, shape(&words, whole));
+                typed.shapes.insert(name, shape(node, &file.syntax));
                 continue;
             }
-            typed.heads.insert(name, head(def.kind, &words, body));
-            bodies.push((def, words, body));
+            let said = match def.kind {
+                Kind::Var | Kind::Const => body(node),
+                _ => said(node),
+            };
+            typed.heads.insert(
+                name,
+                Head {
+                    kind: def.kind,
+                    gives: said.map_or(Type::Unknown, |said| Type::of(said, &file.syntax)),
+                },
+            );
+            defs.push((name, Reading::of(file, def)));
         }
         // A `val` of no written type is of what its body gives: each is
         // read once, after those above it.
-        for (def, words, body) in bodies {
-            let name = def.name.as_str();
-            let has_body = !matches!(def.kind, Kind::Var | Kind::Const | Kind::Run);
-            let mut reader = Reader::new(&typed, words, body, def.from);
-            if has_body {
-                reader.params(name);
-                let gives = reader.walk(body, reader.read.words.len());
-                let head = typed.heads.get(name);
-                if head.is_some_and(|head| head.gives == Type::Unknown) {
-                    let read = reader.read;
-                    typed
-                        .heads
-                        .entry(name)
-                        .and_modify(|head| head.gives = gives);
-                    typed.readings.insert(name, read);
-                    continue;
-                }
-            }
+        for (name, read) in defs {
+            let mut reader = Reader::new(&typed, read);
+            let gives = match reader.typed.heads.get(name).map(|head| head.kind) {
+                Some(Kind::Def | Kind::Val | Kind::Action) => reader.definition(reader.read.node),
+                _ => Type::Unknown,
+            };
             let read = reader.read;
+            if let Some(head) = typed.heads.get_mut(name)
+                && head.gives == Type::Unknown
+            {
+                head.gives = gives;
+            }
             typed.readings.insert(name, read);
         }
         typed
@@ -587,18 +477,30 @@ impl<'s> Typed<'s> {
             .map(|(name, said, is)| (name.as_str(), said.as_str(), is))
     }
 
+    /// What the type `name` may be, when it is one of several.
+    pub fn variants(&self, name: &str) -> Option<&[String]> {
+        match self.shapes.get(name)? {
+            Shape::Enum(variants) => Some(variants),
+            _ => None,
+        }
+    }
+
     /// The types of the specification, in the order of the files.
     pub fn types(&self) -> Vec<Declared> {
         let types = self.spec.all().filter(|(_, def)| def.kind == Kind::Type);
         let told = types.filter_map(|(place, def)| {
             let shape = self.shapes.get(def.name.as_str())?;
-            let is_type = |name: &str| self.shapes.contains_key(name);
             let (kind, fields, variants) = match shape {
                 Shape::Record(fields) => {
-                    let fields = fields.iter().map(|(name, said, _)| Field {
-                        name: name.clone(),
-                        is: said.clone(),
-                        names: names(said, &is_type),
+                    let fields = fields.iter().map(|(name, said, is)| {
+                        let mut names = Vec::new();
+                        is.names(&mut names);
+                        names.retain(|name| self.shapes.contains_key(name.as_str()));
+                        Field {
+                            name: name.clone(),
+                            is: said.clone(),
+                            names,
+                        }
                     });
                     ("record", fields.collect(), Vec::new())
                 }
@@ -620,7 +522,7 @@ impl<'s> Typed<'s> {
     }
 
     /// `ty`, with the type it is another name of in its place.
-    fn plain(&self, ty: &Type) -> Type {
+    pub fn plain(&self, ty: &Type) -> Type {
         let mut ty = ty.clone();
         for _ in 0..DEEP {
             let Type::Named(name) = &ty else { break };
@@ -767,11 +669,13 @@ impl<'s> Typed<'s> {
 
     /// The expression `text`, which is of no definition, in pieces.
     pub fn expression(&self, text: &str, fields: &BTreeSet<&str>) -> Vec<Piece> {
-        let words = words(text);
-        let mut reader = Reader::new(self, words, 0, 1);
-        reader.walk(0, reader.read.words.len());
+        let text = text.trim();
+        let (syntax, at) = Syntax::part(text);
+        let all = at..at + text.len();
+        let mut reader = Reader::new(self, Reading::read(&syntax, syntax.node(all.clone()), &all));
+        reader.walk(reader.read.node);
         let read = reader.read;
-        self.pieces(&read, (0, read.words.len()), fields)
+        self.pieces(&read, (read.body, read.words.len()), fields)
     }
 }
 
@@ -786,98 +690,43 @@ fn kind(kind: Kind) -> &'static str {
     }
 }
 
-/// The names in `text` that `is_type` knows, each once.
-fn names(text: &str, is_type: &dyn Fn(&str) -> bool) -> Vec<String> {
-    let mut names: Vec<String> = Vec::new();
-    for word in words(text) {
-        if word.is == Is::Name && is_type(word.text) && !names.iter().any(|one| one == word.text) {
-            names.push(word.text.to_owned());
-        }
-    }
-    names
+/// The type that the definition `node` says it gives.
+fn said(node: Node<'_>) -> Option<Node<'_>> {
+    let said = node.child_by_field_name("type");
+    said.or_else(|| node.child_by_field_name("return_type"))
 }
 
-/// Where the first `=` outside any bracket is among `words`.
-fn equals(words: &[Word<'_>]) -> Option<usize> {
-    let mut depth = 0_usize;
-    words.iter().position(|word| {
-        deeper(&mut depth, word);
-        depth == 0 && word.text == "="
-    })
+/// The fields of the type of records `node`: the name of each, and its
+/// type.
+fn fields<'t>(node: Node<'t>) -> Vec<(Node<'t>, Node<'t>)> {
+    let all = parts(node).into_iter();
+    let field = |one: Node<'t>, field| one.child_by_field_name(field);
+    all.filter_map(|one| field(one, "name").zip(field(one, "type")))
+        .collect()
 }
 
-/// What the type that `words`, of the text `whole`, declare is.
-fn shape(words: &[Word<'_>], whole: &str) -> Shape {
-    let said = equals(words).and_then(|equals| words.get(equals + 1..));
-    let said = said.unwrap_or_default();
-    let read = Reading {
-        words: said.to_vec(),
-        ..Reading::default()
+/// What the type that `node` declares is.
+fn shape(node: Node<'_>, syntax: &Syntax) -> Shape {
+    let Some(said) = body(node) else {
+        return Shape::Other(Type::Unknown);
     };
-    let last = said.len().saturating_sub(1);
-    if read.text_is(0, "{") && read.close(0, said.len()) == last && said.len() > 1 {
-        let fields = read.parts(1, last).into_iter().filter_map(|(from, to)| {
-            let name = said.get(from).filter(|word| word.is == Is::Name)?;
-            let of = said
-                .get(from + 2..to)
-                .filter(|_| read.text_is(from + 1, ":"))?;
-            let (first, end) = (of.first()?, of.last()?);
-            let written = whole.get(first.at..end.at + end.text.len())?;
-            let written = written.split_whitespace().collect::<Vec<_>>().join(" ");
-            Some((name.text.to_owned(), written, Type::read(of)))
-        });
-        return Shape::Record(fields.collect());
-    }
-    let mut depth = 0_usize;
-    let mut variants = Vec::new();
-    let mut bars = 0;
-    for (nth, word) in said.iter().enumerate() {
-        bars += usize::from(depth == 0 && word.text == "|");
-        let begins = nth == 0 || depth == 0 && said[nth - 1].text == "|";
-        if begins && word.is == Is::Name {
-            variants.push(word.text.to_owned());
+    match said.kind() {
+        "record_type" => {
+            let fields = fields(said).into_iter().map(|(name, is)| {
+                let written: Vec<&str> = syntax.text(is).split_whitespace().collect();
+                (
+                    syntax.text(name).to_owned(),
+                    written.join(" "),
+                    Type::of(is, syntax),
+                )
+            });
+            Shape::Record(fields.collect())
         }
-        deeper(&mut depth, word);
-    }
-    if bars > 0 {
-        Shape::Enum(variants)
-    } else {
-        Shape::Other(Type::read(said))
-    }
-}
-
-/// What the definition of `words` is before its body, which begins at
-/// `body`.
-fn head(kind: Kind, words: &[Word<'_>], body: usize) -> Head {
-    let read = Reading {
-        words: words.to_vec(),
-        ..Reading::default()
-    };
-    let name = usize::from(read.text_is(0, "pure")) + 1;
-    let mut next = name + 1;
-    let mut params = Vec::new();
-    if read.text_is(next, "(") && matches!(kind, Kind::Def | Kind::Action | Kind::Val) {
-        let close = read.close(next, words.len());
-        for (from, to) in read.parts(next + 1, close) {
-            let of = words
-                .get(from + 2..to)
-                .filter(|_| read.text_is(from + 1, ":"));
-            let is = of.map_or(Type::Unknown, Type::read);
-            params.push((words[from].text.to_owned(), is));
+        "sum_type" => {
+            let variants = syntax.variants(said).into_iter();
+            Shape::Enum(variants.map(str::to_owned).collect())
         }
-        next = close + 1;
-    }
-    let ends = match kind {
-        Kind::Var | Kind::Const => words.len(),
-        _ => equals(words).unwrap_or(body).min(words.len()),
-    };
-    let said = words
-        .get(next + 1..ends)
-        .filter(|_| read.text_is(next, ":"));
-    Head {
-        kind,
-        params,
-        gives: said.map_or(Type::Unknown, Type::read),
+        _ => Shape::Other(Type::of(said, syntax)),
     }
 }
 
@@ -893,224 +742,167 @@ struct Reader<'t, 's> {
 }
 
 impl<'t, 's> Reader<'t, 's> {
-    fn new(typed: &'t Typed<'s>, words: Vec<Word<'s>>, body: usize, line: usize) -> Self {
+    fn new(typed: &'t Typed<'s>, mut read: Reading<'s>) -> Self {
+        read.notes = vec![None; read.words.len()];
         Self {
             typed,
-            read: Reading {
-                notes: vec![None; words.len()],
-                words,
-                made: Vec::new(),
-                body,
-                line,
-            },
+            read,
             scope: Vec::new(),
             adding: false,
             deep: 0,
         }
     }
 
-    /// Binds what the definition `name` is given.
-    fn params(&mut self, name: &'s str) {
-        let params = self.typed.heads.get(name).map(|head| &head.params);
-        for (param, is) in params.into_iter().flatten() {
-            let word = self.read.words[..self.read.body]
-                .iter()
-                .position(|word| word.text == param);
-            if let Some(word) = word {
-                self.scope.push((self.read.words[word].text, is.clone()));
-            }
+    /// Reads the body of the definition `node`, with what it is given
+    /// bound, and answers the type of what it comes to.
+    fn definition(&mut self, node: Node<'s>) -> Type {
+        let bound = self.scope.len();
+        for param in each(node, "parameter") {
+            let is = param.child_by_field_name("type");
+            let is = is.map_or(Type::Unknown, |is| Type::of(is, self.read.syntax));
+            let name = param.child_by_field_name("name").unwrap_or(param);
+            self.scope.push((self.read.text_of(name), is));
+        }
+        let gives = body(node).map_or(Type::Unknown, |body| self.walk(body));
+        self.scope.truncate(bound);
+        gives
+    }
+
+    fn keep(&mut self, name: Node<'s>, note: Note) {
+        let (at, to) = self.read.span(name);
+        if at < to {
+            self.read.notes[at] = Some(note);
         }
     }
 
-    fn note(&mut self, at: usize, kind: &'static str, is: &Type) {
-        let of = self.typed.holds(is).into_iter().next();
-        self.read.notes[at] = Some(Note {
+    fn note(&mut self, name: Node<'s>, kind: &'static str, is: &Type) {
+        let note = Note {
             kind,
             is: is.clone(),
-            of,
+            of: self.typed.holds(is).into_iter().next(),
             field: None,
             written: false,
-        });
+        };
+        self.keep(name, note);
     }
 
-    /// Reads `from..to`, what is bound in it and what follows, and
-    /// answers the type of what it comes to.
-    fn walk(&mut self, from: usize, to: usize) -> Type {
-        let to = to.min(self.read.words.len());
+    /// Reads the expression `node`, and answers its type.
+    fn walk(&mut self, node: Node<'s>) -> Type {
+        let is = self.part(node);
+        let is_whole = [
+            "name_reference",
+            "namespace_access_expression",
+            "call_expression",
+        ];
+        if self.adding
+            && is_whole.contains(&node.kind())
+            && let Some(of) = self.record_of(&is)
+        {
+            self.read.made.push(Made::Whole {
+                at: self.read.span(node).0,
+                of,
+                added: true,
+            });
+        }
+        is
+    }
+
+    /// [`Self::walk`] of what something else is read of, or called on: a
+    /// record there is not what is added.
+    fn part(&mut self, node: Node<'s>) -> Type {
         if self.deep > DEEP {
             return Type::Unknown;
         }
         self.deep += 1;
-        let bound = self.scope.len();
-        let mut gives: Option<Type> = None;
-        let mut at = from;
-        while at < to {
-            let word = self.read.words[at];
-            let opens = |at: usize| self.read.text_is(at, "{") || self.read.text_is(at, "(");
-            let binds = matches!(word.text, "val" | "nondet")
-                && self.read.is_name(at + 1)
-                && (self.read.text_is(at + 2, "=") || self.read.text_is(at + 2, ":"));
-            if word.is == Is::Name && binds {
-                at = self.bind(at, to);
-                gives = None;
-            } else if word.is == Is::Name && word.text == "if" {
-                at += 1;
-                if self.read.text_is(at, "(") {
-                    let close = self.read.close(at, to);
-                    self.walk(at + 1, close);
-                    at = close + 1;
-                }
-            } else if word.is == Is::Name
-                && matches!(word.text, "and" | "or" | "all" | "any")
-                && opens(at + 1)
-            {
-                let close = self.read.close(at + 1, to);
-                self.walk(at + 2, close);
-                gives.get_or_insert(Type::named("bool"));
-                at = close + 1;
-            } else if BETWEEN.contains(&word.text) && word.text != "=>" {
-                if gives.is_some() {
-                    let counts = COUNTS.contains(&word.text);
-                    gives = Some(Type::named(if counts { "int" } else { "bool" }));
-                }
-                at += 1;
-            } else if word.is == Is::Name
-                && KEYWORDS.contains(&word.text)
-                && !self.is_bound(word.text)
-                || word.is == Is::Mark && !["(", "{", "["].contains(&word.text)
-            {
-                at += 1;
-            } else {
-                let (is, next) = self.chain(at, to);
-                gives.get_or_insert(is);
-                at = next.max(at + 1);
+        let of = |field: &str| node.child_by_field_name(field);
+        let is = match node.kind() {
+            "integer_literal" => Type::named("int"),
+            "boolean_literal" => Type::named("bool"),
+            "string_literal" => Type::named("str"),
+            "name_reference" | "identifier" | "named_type" => self.named(node),
+            "namespace_access_expression" => self.known(last(node)).unwrap_or(Type::Unknown),
+            "call_expression" => self.called(node),
+            "ufcs_call_expression" => {
+                let on = of("receiver").map_or(Type::Unknown, |on| self.part(on));
+                let name = of("method").unwrap_or(node);
+                self.method(name, Some(on), each(node, "argument"))
             }
-        }
-        self.scope.truncate(bound);
+            "field_access_expression" => {
+                let on = of("object").map_or(Type::Unknown, |on| self.part(on));
+                of("field").map_or(Type::Unknown, |name| self.field(name, &on, false))
+            }
+            "index_expression" => {
+                let on = of("collection").map_or(Type::Unknown, |on| self.part(on));
+                self.all(each(node, "index"));
+                self.typed.each(&on)
+            }
+            "record_literal" | "record_type" => self.record(node),
+            "tuple_literal" | "unit_literal" => Type::Tuple(self.all(each(node, "element"))),
+            "block_expression" | "nested_definition_expression" => {
+                let bound = self.scope.len();
+                for one in [each(node, "binding"), each(node, "definition")].concat() {
+                    self.bind(one);
+                }
+                let gives = of("expression").or_else(|| of("body"));
+                let gives = gives.map_or(Type::Unknown, |gives| self.walk(gives));
+                self.scope.truncate(bound);
+                gives
+            }
+            "if_expression" => {
+                self.all(each(node, "condition"));
+                let gives = of("consequence").map_or(Type::Unknown, |then| self.walk(then));
+                self.all(each(node, "alternative"));
+                gives
+            }
+            "binary_expression" => {
+                self.all([each(node, "left"), each(node, "right")].concat());
+                let counts = of("operator").is_some_and(|mark| COUNTS.contains(&mark.kind()));
+                Type::named(if counts { "int" } else { "bool" })
+            }
+            "all_expression"
+            | "any_expression"
+            | "and_block_expression"
+            | "or_block_expression"
+            | "assignment_expression" => {
+                self.all(parts(node));
+                Type::named("bool")
+            }
+            "list_literal" => {
+                self.all(parts(node));
+                Type::Unknown
+            }
+            // What is one of what it is made of, or does not read.
+            _ => {
+                let all = self.all(parts(node));
+                all.into_iter().next().unwrap_or(Type::Unknown)
+            }
+        };
         self.deep -= 1;
-        gives.unwrap_or(Type::Unknown)
+        is
+    }
+
+    /// The type of each of `nodes`, read in turn.
+    fn all(&mut self, nodes: Vec<Node<'s>>) -> Vec<Type> {
+        nodes.into_iter().map(|node| self.walk(node)).collect()
     }
 
     fn is_bound(&self, name: &str) -> bool {
         self.scope.iter().any(|(bound, _)| *bound == name)
     }
 
-    /// Binds the name that the `val` or `nondet` at `at` gives a value,
-    /// until what it is in ends, and answers where what follows begins.
-    fn bind(&mut self, at: usize, to: usize) -> usize {
-        let name = self.read.words[at + 1].text;
-        let mut equals = at + 2;
-        while equals < to && !self.read.text_is(equals, "=") {
-            equals += 1;
-        }
-        let said = self
-            .read
-            .words
-            .get(at + 3..equals)
-            .filter(|said| !said.is_empty());
-        let said = said.map(Type::read);
-        let end = self.read.after(equals + 1, to);
+    /// Reads the `val` or `nondet` that `node` is, and binds its name
+    /// until what it is in ends.
+    fn bind(&mut self, node: Node<'s>) {
         let adding = std::mem::replace(&mut self.adding, false);
-        let given = self.walk(equals + 1, end);
+        let given = self.definition(node);
         self.adding = adding;
-        let is = said.unwrap_or(given);
-        self.note(at + 1, "var", &is);
-        self.scope.push((name, is));
-        end.max(equals + 1)
-    }
-
-    /// Reads the name, text or bracket at `at`, with what is called or
-    /// read of it, and answers its type and where what follows begins.
-    fn chain(&mut self, at: usize, to: usize) -> (Type, usize) {
-        if self.deep > DEEP {
-            return (Type::Unknown, to);
+        let name = node.child_by_field_name("name");
+        let name = name.filter(|name| name.kind() == "identifier");
+        if let Some(name) = name.filter(|_| node.child_by_field_name("parameter").is_none()) {
+            let is = said(node).map_or(given, |said| Type::of(said, self.read.syntax));
+            self.note(name, "var", &is);
+            self.scope.push((self.read.text_of(name), is));
         }
-        self.deep += 1;
-        let word = self.read.words[at];
-        let mut whole = false;
-        let (mut is, mut next) = match (word.is, word.text) {
-            (Is::Text, _) => (Type::named("str"), at + 1),
-            (Is::Mark, "(") => {
-                let close = self.read.close(at, to);
-                let parts = self.read.parts(at + 1, close);
-                let mut parts: Vec<Type> = (parts.into_iter())
-                    .map(|(from, to)| self.walk(from, to))
-                    .collect();
-                let is = match parts.len() {
-                    1 => parts.remove(0),
-                    _ => Type::Tuple(parts),
-                };
-                (is, close + 1)
-            }
-            (Is::Mark, "{") => {
-                let close = self.read.close(at, to);
-                if self.read.is_record(at, close) {
-                    (self.record(at, close), close + 1)
-                } else {
-                    (self.walk(at + 1, close), close + 1)
-                }
-            }
-            (Is::Mark, "[") => {
-                let close = self.read.close(at, to);
-                self.walk(at + 1, close);
-                (Type::Unknown, close + 1)
-            }
-            (Is::Mark, _) => (Type::Unknown, at + 1),
-            (Is::Name, name) if name.starts_with(|c: char| c.is_ascii_digit()) => {
-                (Type::named("int"), at + 1)
-            }
-            (Is::Name, "true" | "false") => (Type::named("bool"), at + 1),
-            (Is::Name, name) if self.read.text_is(at + 1, "(") && at + 1 < to => {
-                let close = self.read.close(at + 1, to);
-                whole = true;
-                (self.called(name, at, close), close + 1)
-            }
-            (Is::Name, name) => {
-                whole = true;
-                (self.named(name, at), at + 1)
-            }
-        };
-        while next < to {
-            if self.read.text_is(next, ".") && self.read.is_name(next + 1) && next + 1 < to {
-                whole = false;
-                let name = self.read.words[next + 1].text;
-                if self.read.text_is(next + 2, "(") && next + 2 < to {
-                    let close = self.read.close(next + 2, to);
-                    is = self.method(name, &is, next + 1, close, false);
-                    next = close + 1;
-                } else {
-                    let (of, field) = self.typed.field(&is, name);
-                    if let Some(of) = of {
-                        self.read.notes[next + 1] = Some(Note {
-                            kind: "field",
-                            is: field.clone(),
-                            field: Some(format!("{of}.{name}")),
-                            of: Some(of),
-                            written: false,
-                        });
-                    }
-                    is = field;
-                    next += 2;
-                }
-            } else if self.read.text_is(next, "[") {
-                whole = false;
-                let close = self.read.close(next, to);
-                self.walk(next + 1, close);
-                is = self.typed.each(&is);
-                next = close + 1;
-            } else {
-                break;
-            }
-        }
-        if let (true, true, Some(of)) = (whole, self.adding, self.record_of(&is)) {
-            self.read.made.push(Made::Whole {
-                at,
-                of,
-                added: true,
-            });
-        }
-        self.deep -= 1;
-        (is, next.min(to).max(at + 1))
     }
 
     /// The type of records that a value of `is` is one of.
@@ -1121,74 +913,100 @@ impl<'t, 's> Reader<'t, 's> {
         }
     }
 
-    /// The name at `at`, which is not called.
-    fn named(&mut self, name: &'s str, at: usize) -> Type {
+    /// The field `name` of a value of `on`, which is given a value here
+    /// if `written`.
+    fn field(&mut self, name: Node<'s>, on: &Type, written: bool) -> Type {
+        let named = self.read.text_of(name);
+        let (of, is) = self.typed.field(on, named);
+        if let Some(of) = of {
+            let note = Note {
+                kind: "field",
+                is: is.clone(),
+                field: Some(format!("{of}.{named}")),
+                of: Some(of),
+                written,
+            };
+            self.keep(name, note);
+        }
+        is
+    }
+
+    /// The name `node`, which is not called.
+    fn named(&mut self, node: Node<'s>) -> Type {
+        let name = self.read.text_of(node);
         let bound = self.scope.iter().rev().find(|(bound, _)| *bound == name);
         if let Some((_, is)) = bound {
             let is = is.clone();
-            self.note(at, "var", &is);
+            self.note(node, "var", &is);
             return is;
         }
-        if let Some(head) = self.typed.heads.get(name) {
-            let is = head.gives.clone();
-            self.note(at, kind(head.kind), &is);
-            return is;
-        }
-        if let Some(of) = self.typed.variant(name) {
-            let is = Type::named(of);
-            self.note(at, "variant", &is);
+        if let Some(is) = self.known(node) {
             return is;
         }
         if self.typed.shapes.contains_key(name) {
-            self.note(at, "type", &Type::Unknown);
+            self.note(node, "type", &Type::Unknown);
         }
         Type::Unknown
     }
 
-    /// The name at `at`, called with what is before `close`.
-    fn called(&mut self, name: &'s str, at: usize, close: usize) -> Type {
-        let is_bound = self.scope.iter().any(|(bound, _)| *bound == name);
-        let head = self.typed.heads.get(name).filter(|_| !is_bound);
-        if let Some(head) = head {
-            let is = head.gives.clone();
-            self.note(at, kind(head.kind), &is);
-            self.given(at + 2, close);
-            return is;
+    /// What `node` names of the specification's definitions and of the
+    /// kinds of its types.
+    fn known(&mut self, node: Node<'s>) -> Option<Type> {
+        let name = self.read.text_of(node);
+        let (kind, is) = match self.typed.heads.get(name) {
+            Some(head) => (kind(head.kind), head.gives.clone()),
+            None => ("variant", Type::named(self.typed.variant(name)?)),
+        };
+        self.note(node, kind, &is);
+        Some(is)
+    }
+
+    /// The call `node` of what is named before what it is given.
+    fn called(&mut self, node: Node<'s>) -> Type {
+        let args = each(node, "argument");
+        let Some(name) = node.child_by_field_name("function").map(last) else {
+            return Type::Unknown;
+        };
+        let text = self.read.text_of(name);
+        if name.kind() == "reserved_operator" {
+            self.all(args);
+            return Type::named("bool");
         }
-        if let Some(of) = self.typed.variant(name).filter(|_| !is_bound) {
-            let is = Type::named(of);
-            self.note(at, "variant", &is);
-            self.given(at + 2, close);
-            return is;
+        if !self.is_bound(text) {
+            if let Some(is) = self.known(name) {
+                self.given(args);
+                return is;
+            }
+            if method(text).is_some() {
+                return self.method(name, None, args);
+            }
         }
-        if method(name).is_some() && !is_bound {
-            return self.method(name, &Type::Unknown, at, close, true);
-        }
-        self.given(at + 2, close);
+        self.given(args);
         Type::Unknown
     }
 
     /// Reads what a definition of the specification is called with.
-    fn given(&mut self, from: usize, close: usize) {
+    fn given(&mut self, args: Vec<Node<'s>>) {
         let adding = std::mem::replace(&mut self.adding, false);
-        for (from, to) in self.read.parts(from, close) {
-            self.walk(from, to);
-        }
+        self.all(args);
         self.adding = adding;
     }
 
-    /// The method at `name`, called on a value of `on` with what is
-    /// before `close`: or, when it is `plain`, on the first of that.
-    fn method(&mut self, text: &'s str, on: &Type, name: usize, close: usize, plain: bool) -> Type {
+    /// The method `name`, called on a value of `on`, or else on the first
+    /// of `args`.
+    fn method(&mut self, name: Node<'s>, on: Option<Type>, args: Vec<Node<'s>>) -> Type {
+        let text = self.read.text_of(name);
         let Some((binds, gives, does)) = method(text) else {
-            if let Some(head) = self.typed.heads.get(text) {
-                let is = head.gives.clone();
-                self.note(name, kind(head.kind), &is);
-                self.given(name + 2, close);
-                return is;
+            let is = self
+                .typed
+                .heads
+                .get(text)
+                .map(|head| (kind(head.kind), head.gives.clone()));
+            if let Some((kind, is)) = &is {
+                self.note(name, kind, is);
             }
-            self.given(name + 2, close);
-            return Type::Unknown;
+            self.given(args);
+            return is.map_or(Type::Unknown, |(_, is)| is);
         };
         let was = self.adding;
         self.adding = match does {
@@ -1196,45 +1014,36 @@ impl<'t, 's> Reader<'t, 's> {
             Does::Holds => was,
             Does::Nothing | Does::Removes => false,
         };
-        let mut parts = self.read.parts(name + 2, close).into_iter();
-        let first = if plain { parts.next() } else { None };
-        let on = match first {
-            Some((from, to)) => self.walk(from, to),
-            None => on.clone(),
+        let mut nodes = args.into_iter();
+        let on = match on {
+            Some(on) => on,
+            None => nodes.next().map_or(Type::Unknown, |on| self.walk(on)),
         };
         if does == Does::Removes
             && let Some(of) = self.typed.holds(&on).into_iter().next()
         {
-            self.read.made.push(Made::Removes { at: name, of });
+            let (at, _) = self.read.span(name);
+            self.read.made.push(Made::Removes { at, of });
         }
         let mut args: Vec<Type> = Vec::new();
-        for (from, to) in parts {
-            let Some((params, body)) = self.operator(from, to) else {
-                args.push(self.walk(from, to));
+        for node in nodes {
+            if node.kind() != "lambda_expression" {
+                args.push(self.walk(node));
                 continue;
-            };
-            let each = self.typed.each(&on);
+            }
+            let each_of = self.typed.each(&on);
             let so_far = args.first().cloned().unwrap_or(Type::Unknown);
             let bound: Vec<Type> = match binds {
-                Binds::Each => vec![each],
-                Binds::SoFarAndEach => vec![so_far, each],
-                Binds::EachAndSoFar => vec![each, so_far],
+                Binds::Each => vec![each_of],
+                Binds::SoFarAndEach => vec![so_far, each_of],
+                Binds::EachAndSoFar => vec![each_of, so_far],
                 Binds::Value => match self.typed.plain(&on) {
                     Type::Map(_, value) => vec![*value],
                     _ => Vec::new(),
                 },
                 Binds::Nothing => Vec::new(),
             };
-            let before = self.scope.len();
-            for (nth, param) in params.into_iter().enumerate() {
-                let is = bound.get(nth).cloned().unwrap_or(Type::Unknown);
-                self.note(param, "var", &is);
-                self.scope.push((self.read.words[param].text, is));
-            }
-            let adding = std::mem::replace(&mut self.adding, false);
-            args.push(self.walk(body, to));
-            self.adding = adding;
-            self.scope.truncate(before);
+            args.push(self.operator(node, bound));
         }
         self.adding = was;
         let last = || args.last().cloned().unwrap_or(Type::Unknown);
@@ -1267,77 +1076,77 @@ impl<'t, 's> Reader<'t, 's> {
         }
     }
 
-    /// The names that the operator in `from..to` binds, by their places,
-    /// and where its body begins: `x => …`, or `(x, y) => …`.
-    fn operator(&self, from: usize, to: usize) -> Option<(Vec<usize>, usize)> {
-        if self.read.is_name(from) && self.read.text_is(from + 1, "=>") && from + 1 < to {
-            return Some((vec![from], from + 2));
+    /// Reads the operator `node`, as `x => …` or `(x, y) => …`, whose names
+    /// are bound to values of `bound`, and answers what its body gives.
+    fn operator(&mut self, node: Node<'s>, bound: Vec<Type>) -> Type {
+        let before = self.scope.len();
+        let mut bound = bound.into_iter();
+        for param in each(node, "parameter") {
+            let is = bound.next().unwrap_or(Type::Unknown);
+            if param.kind() != "tuple_pattern" {
+                self.note(param, "var", &is);
+                self.scope.push((self.read.text_of(param), is));
+            }
         }
-        if !self.read.text_is(from, "(") {
-            return None;
-        }
-        let close = self.read.close(from, to);
-        if !self.read.text_is(close + 1, "=>") || close + 1 >= to {
-            return None;
-        }
-        let names: Vec<usize> = (from + 1..close)
-            .filter(|at| !self.read.text_is(*at, ","))
-            .collect();
-        (names.iter().all(|at| self.read.is_name(*at))).then_some((names, close + 2))
+        let adding = std::mem::replace(&mut self.adding, false);
+        let gives = node.child_by_field_name("body");
+        let gives = gives.map_or(Type::Unknown, |gives| self.walk(gives));
+        self.adding = adding;
+        self.scope.truncate(before);
+        gives
     }
 
-    /// The record that the `{` at `open` makes, closed at `close`.
-    fn record(&mut self, open: usize, close: usize) -> Type {
+    /// The record that `node` makes.
+    fn record(&mut self, node: Node<'s>) -> Type {
         let adding = std::mem::replace(&mut self.adding, false);
         let mut base = None;
-        let mut fields: Vec<(usize, Type)> = Vec::new();
-        for (from, to) in self.read.parts(open + 1, close) {
-            if (0..3).all(|nth| self.read.text_is(from + nth, ".")) {
-                base = Some(self.walk(from + 3, to));
-            } else if self.read.is_name(from) && self.read.text_is(from + 1, ":") {
-                fields.push((from, self.walk(from + 2, to)));
-            } else {
-                self.walk(from, to);
+        let mut fields: Vec<(Node<'s>, Type)> = Vec::new();
+        for part in parts(node) {
+            let value = part.child_by_field_name("value");
+            let Some(value) = value.or_else(|| part.child_by_field_name("type")) else {
+                continue;
+            };
+            let is = self.walk(value);
+            match part.child_by_field_name("name") {
+                Some(name) => fields.push((name, is)),
+                None => base = Some(is),
             }
         }
         self.adding = adding;
-        let names = |read: &Reading<'s>| -> Vec<&'s str> {
-            fields.iter().map(|(at, _)| read.words[*at].text).collect()
-        };
+        let names = fields.iter().map(|(name, _)| self.read.text_of(*name));
         let of = if let Some(base) = &base {
             self.record_of(base)
         } else {
-            let names: BTreeSet<&str> = names(&self.read).into_iter().collect();
+            let names: BTreeSet<&str> = names.clone().collect();
             self.typed.of_fields(&names).map(str::to_owned)
         };
+        let names: Vec<String> = names.map(str::to_owned).collect();
         let Some(of) = of else {
-            let fields = fields.into_iter();
-            let fields = fields.map(|(at, is)| (self.read.words[at].text.to_owned(), is));
+            let fields = names.into_iter().zip(fields.into_iter().map(|(_, is)| is));
             return base.unwrap_or_else(|| Type::Record(fields.collect()));
         };
-        for (at, _) in &fields {
-            let name = self.read.words[*at].text;
-            let (_, is) = self.typed.field(&Type::named(&of), name);
-            self.read.notes[*at] = Some(Note {
-                kind: "field",
-                is,
-                of: Some(of.clone()),
-                field: Some(format!("{of}.{name}")),
-                written: true,
-            });
+        let gives = Type::Named(of.clone());
+        for (name, _) in fields {
+            self.field(name, &gives, true);
         }
+        let (at, _) = self.read.span(node);
         self.read.made.push(match base {
             Some(_) => Made::Spread {
-                at: open,
-                of: of.clone(),
-                fields: names(&self.read).into_iter().map(str::to_owned).collect(),
+                at,
+                of,
+                fields: names,
             },
             None => Made::Whole {
-                at: open,
-                of: of.clone(),
+                at,
+                of,
                 added: adding,
             },
         });
-        Type::Named(of)
+        gives
     }
+}
+
+/// The name at the end of `node`: `f` of `m::f`.
+pub(super) fn last(node: Node<'_>) -> Node<'_> {
+    each(node, "member").pop().unwrap_or(node)
 }

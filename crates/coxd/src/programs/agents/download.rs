@@ -13,12 +13,15 @@
 //!
 //! A language server's program may also be the asset of a release on
 //! GitHub, which Cox checks by the SHA-256 GitHub gives of it (see
-//! [`from_github`]), or a Go package, which `go install` installs, checking
-//! it by the Go checksum database (see [`go_installed`]).
+//! [`from_github`]), a Go package, which `go install` installs, checking
+//! it by the Go checksum database (see [`go_installed`]), or a package of
+//! npm, which `npm install` installs, checking it by the hash the registry
+//! gives of it (see [`npm_installed`]).
 
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use cox_core::storage::Kept;
 use cox_editor::lsp::servers::{Got, Server};
@@ -38,9 +41,9 @@ pub struct Download {
     pub sha256: String,
 }
 
-/// How long `go install` has to fetch and build a package, past which it
-/// is stopped.
-const GO_INSTALLS_WITHIN: std::time::Duration = std::time::Duration::from_mins(15);
+/// How long `go install` or `npm install` has to fetch and build a package,
+/// past which it is stopped.
+const INSTALLS_WITHIN: std::time::Duration = std::time::Duration::from_mins(15);
 
 /// What a folder holds once all of the archive is unpacked in it.
 const UNPACKED: &str = ".cox-unpacked";
@@ -195,35 +198,97 @@ pub fn go_installed(
     version: &str,
     told: &dyn Fn(String),
 ) -> anyhow::Result<PathBuf> {
+    let package = format!("{package}@{version}");
+    let install = |into: &Path| {
+        let mut go = Command::new("go");
+        go.args(["install", &package]).env("GOBIN", into);
+        go
+    };
+    installed_by(
+        kept,
+        id,
+        version,
+        &format!("go install {package}"),
+        install,
+        told,
+    )
+}
+
+/// The folder that `npm install` puts the package `package` of npm in at
+/// `version`, kept as `id` in `kept`, installing it first if it is not
+/// there yet, after `told` is told so. `npm` has to be on `PATH`. No
+/// script of the package, or of what it depends on, runs.
+///
+/// # Errors
+///
+/// When `npm` cannot be run, or does not install the package.
+pub fn npm_installed(
+    kept: Kept,
+    id: &str,
+    package: &str,
+    version: &str,
+    told: &dyn Fn(String),
+) -> anyhow::Result<PathBuf> {
+    let package = format!("{package}@{version}");
+    let install = |into: &Path| {
+        let mut npm = Command::new("npm");
+        npm.args(["install", "--ignore-scripts", "--no-audit", "--no-fund"])
+            .arg("--prefix")
+            .arg(into)
+            .arg(&package)
+            .current_dir(into);
+        npm
+    };
+    installed_by(
+        kept,
+        id,
+        version,
+        &format!("npm install {package}"),
+        install,
+        told,
+    )
+}
+
+/// The folder of what is kept as `id` in `kept` at `version`, made first,
+/// if it is not there yet, by the command that `install` answers for the
+/// folder to install into, after `told` is told so. `line` is that command
+/// as the human is told of it.
+fn installed_by(
+    kept: Kept,
+    id: &str,
+    version: &str,
+    line: &str,
+    install: impl FnOnce(&Path) -> Command,
+    told: &dyn Fn(String),
+) -> anyhow::Result<PathBuf> {
     let downloads = cox_core::storage::path(kept)
         .ok_or_else(|| anyhow::anyhow!("Cox has nowhere to keep what it downloads"))?;
     let folder = downloads.join(name(id)).join(name(version));
     if folder.join(UNPACKED).exists() {
         return Ok(folder);
     }
-    told(format!("Installing {package}@{version} with go install …"));
+    told(format!("Installing with {line} …"));
     one_at_a_time(&folder, || {
         let partial = beside(&folder, "partial");
         let _ = fs::remove_dir_all(&partial);
         fs::create_dir_all(&partial)?;
+        let program = line.split(' ').next().unwrap_or_default();
         let installed = crate::programs::process::run_with_deadline(
-            std::process::Command::new("go")
-                .args(["install", &format!("{package}@{version}")])
-                .env("GOBIN", &partial),
+            &mut install(&partial),
             None,
-            GO_INSTALLS_WITHIN,
+            INSTALLS_WITHIN,
             |_| {},
         )
-        .map_err(|error| anyhow::anyhow!("go could not be run: {error}"))
+        .map_err(|error| anyhow::anyhow!("{program} could not be run: {error}"))
         .and_then(|output| {
             anyhow::ensure!(
                 output.status.is_some(),
-                "go install {package}@{version} took longer than {} minutes, and was stopped",
-                GO_INSTALLS_WITHIN.as_secs() / 60
+                "{line} took longer than {} minutes, and was stopped",
+                INSTALLS_WITHIN.as_secs() / 60
             );
             anyhow::ensure!(
                 output.success(),
-                "go install {package}@{version} failed: {}",
+                "{line} failed: {}",
                 String::from_utf8_lossy(&output.stderr).trim()
             );
             File::create(partial.join(UNPACKED))?;
@@ -242,36 +307,38 @@ pub fn go_installed(
 /// `server`, to start from where Cox gets its program, in
 /// `cache/servers/<name>/<version>` where Cox keeps what lasts, when it
 /// says where Cox gets it from on this platform: got first if it is not
-/// there yet, downloaded from GitHub, or installed with `go install`.
+/// there yet, downloaded from GitHub, or installed with `go install` or
+/// `npm install`.
 ///
 /// # Errors
 ///
 /// When the program cannot be downloaded or installed.
 pub fn server_program(mut server: Server) -> anyhow::Result<Server> {
     let told = |note: String| tracing::info!(server = %server.name, "{note}");
-    let program = match server.got_on(&platform()) {
-        None => return Ok(server),
-        Some(Got::GitHub {
+    let Some(got) = server.got_on(&platform()) else {
+        return Ok(server);
+    };
+    let folder = match &got {
+        Got::GitHub {
             repository,
             version,
             asset,
-            program,
-        }) => installed_at(Kept::ServerDownloads, &server.name, version)
-            .map_or_else(
-                || {
-                    let from = from_github(repository, version, &asset)?;
-                    installed(Kept::ServerDownloads, &server.name, &from, &told)
-                },
-                Ok,
-            )?
-            .join(program),
-        Some(Got::Go {
-            package,
-            version,
-            program,
-        }) => go_installed(Kept::ServerDownloads, &server.name, package, version, &told)?
-            .join(program),
+            ..
+        } => installed_at(Kept::ServerDownloads, &server.name, version).map_or_else(
+            || {
+                let from = from_github(repository, version, asset)?;
+                installed(Kept::ServerDownloads, &server.name, &from, &told)
+            },
+            Ok,
+        )?,
+        Got::Go {
+            package, version, ..
+        } => go_installed(Kept::ServerDownloads, &server.name, package, version, &told)?,
+        Got::Npm {
+            package, version, ..
+        } => npm_installed(Kept::ServerDownloads, &server.name, package, version, &told)?,
     };
+    let program = folder.join(got.program());
     if let Some(command) = server.command.first_mut() {
         *command = program.to_string_lossy().into_owned();
     }

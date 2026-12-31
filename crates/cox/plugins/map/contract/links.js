@@ -27,7 +27,7 @@ function places(x, tokens, links) {
     done.add(key);
     const last = token.until ?? token.line;
     const rows = source.lines.filter(({ n }) => n >= token.line && n <= last);
-    return [{ at: h("small.at", { title: short(source.file) }, where(x, token)), snip: h("div.snip", rows.map(({ n, text }) => line("code", token.file, n, text, links, rows.length === 1))) }];
+    return [{ at: h("small.at", { title: short(source.file) }, where(x, token)), snip: h("div.snip", rows.map(({ n, text }) => line("code", token.file, n, text, links, { cut: rows.length === 1 }))) }];
   });
 }
 /// The lines `tokens` name in the code, each place under where it is.

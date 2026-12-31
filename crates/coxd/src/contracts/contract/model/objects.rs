@@ -222,15 +222,11 @@ impl Derived {
 
     fn object(&self, typed: &Typed<'_>, name: &str, kind: &'static str, vars: &[&str]) -> Object {
         let (place, def) = typed.spec.def(name).unzip();
-        let written = |def: &super::quint::Def| {
-            let said = def.says.split_once(':').map(|(_, is)| is.trim().to_owned());
-            said.unwrap_or_default()
-        };
         let mut held = Vec::new();
         if kind == "state" {
             held.extend(def.map(|def| Held {
                 name: name.to_owned(),
-                typed: written(def),
+                typed: def.typed().to_owned(),
             }));
         } else {
             for var in vars {
@@ -241,7 +237,7 @@ impl Derived {
                     .filter(|_| holds.iter().any(|one| one == name));
                 held.extend(def.map(|(_, def)| Held {
                     name: (*var).to_owned(),
-                    typed: written(def),
+                    typed: def.typed().to_owned(),
                 }));
             }
             for (field, _) in self.holders.iter().filter(|(_, of)| of == name) {

@@ -1203,10 +1203,12 @@ svg .mono {
   box-shadow: inset 3px 0 0 var(--k3);
 }
 .lines.asks [data-c],
+.quint-asks .cl.qn [data-c],
 .lines .jump {
   cursor: pointer;
 }
 .lines.asks [data-c]:hover,
+.quint-asks .cl.qn [data-c]:hover,
 .lines .jump:hover {
   text-decoration: underline dotted;
   text-underline-offset: 3px;
@@ -1221,6 +1223,7 @@ svg .mono {
 /* What code is, by the names the editor's grammars give: dark as the
    window's own code tab draws it, and as dark on a light ground. */
 .lines,
+.cl,
 .known {
   --code-keyword: light-dark(#0000e0, #569cd6);
   --code-function: light-dark(#795e26, #dcdcaa);

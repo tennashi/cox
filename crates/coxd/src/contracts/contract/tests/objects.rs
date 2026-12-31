@@ -24,8 +24,8 @@ module kitchen {
   pure def isOpen(o: Order): bool = o.stage == Taken
   def open: Set[Order] = orders.keys().map(k => orders.get(k)).filter(o => isOpen(o))
   pure def count(o: Order): int = o.dishes.foldl(0, (sum, d) => if (d.done) sum + 1 else sum)
-  pure def free(t: str, all: Set[Order]): bool = and {
-    CHECKED implies all.forall(o => o.table != t),
+  pure def free(t: str, those: Set[Order]): bool = and {
+    CHECKED implies those.forall(o => o.table != t),
     LOOSE implies t != "",
   }
 
@@ -383,7 +383,7 @@ fn a_switch_that_is_on_is_left_out_of_what_is_shown() {
     let free = of(&model["defs"], "name", "free");
     assert_eq!(
         text(&free["shown"]),
-        "and { all.forall(o => o.table != t), LOOSE implies t != \"\", }"
+        "and { those.forall(o => o.table != t), LOOSE implies t != \"\", }"
     );
 
     let off = SPEC.replace("CHECKED = true", "CHECKED = false");
@@ -731,6 +731,60 @@ fn what_the_objects_of_a_contract_say_wrongly_is_a_problem_of_it() {
         problems(&|model| model["pairs"][1]["links"][0]["role"] = json!("cause"))[0]
             .contains("cause")
     );
+}
+
+#[test]
+fn what_is_of_another_module_is_read_through_its_name() {
+    let mut contract = plain();
+    contract["model"] = json!({ "file": "kitchen.qnt", "main": "shop",
+        "properties": { "one-open": "all_sent", "billed": "all_sent" } });
+    let spec = "module store {
+  type Order = { id: int, sent: bool }
+  var orders: int -> Order
+  var made: int
+  action init = all { orders' = Map(), made' = 0 }
+  action sends(id: int): bool = all {
+    orders' = orders.set(id, { ...orders.get(id), sent: true }), made' = made,
+  }
+}
+module shop {
+  import store as Store
+  var tries: int
+  action init = all { Store::init, tries' = 0 }
+  action send = {
+    nondet id = Store::orders.keys().oneOf()
+    val order = Store::orders.get(id)
+    all { not(order.sent), Store::sends(id), tries' = tries + 1 }
+  }
+  action lose = all { Store::orders' = Map(), Store::made' = Store::made, tries' = tries }
+  action step = any { send, lose }
+  val all_sent = Store::orders.keys().forall(id => Store::orders.get(id).sent)
+}
+";
+    let model = model_of(&built(&contract, spec));
+    let send = of(&model["actions"], "name", "send");
+    let pre = |text: &str| ("pre", text.to_owned(), "");
+    let post = |text: &str| ("post", text.to_owned(), "");
+    assert_eq!(
+        clauses(send),
+        [
+            pre("not(order.sent)"),
+            pre("Store::sends(id)"),
+            post("tries' = tries + 1"),
+        ]
+    );
+    assert_eq!(
+        named(&send["clauses"][0]["expr"], "order"),
+        [("var", "Order")]
+    );
+    assert_eq!(named(&send["clauses"][1]["expr"], "id"), [("var", "int")]);
+    // A variable of another module is given a value, or stays, as one of
+    // its own does.
+    let lose = of(&model["actions"], "name", "lose");
+    assert_eq!(clauses(lose), [post("Store::orders' = Map()")]);
+    assert_eq!(lose["clauses"][0]["vars"], json!(["orders"]));
+    let property = &model["properties"][0]["expr"];
+    assert_eq!(named(property, "sent"), [("field", "bool")]);
 }
 
 #[test]
