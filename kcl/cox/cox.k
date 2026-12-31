@@ -96,6 +96,7 @@ schema QuintMove:
     lost: bool = False
     fault?: str
     boundary?: str
+    code?: [CodePlace]
 
 schema QuintSpot:
     within?: str

@@ -1,33 +1,64 @@
 // What a step of a run does in the code, between the parts of the boxes
-// the map has open: the functions the contract's pairs say the action is
-// in, followed as calls.js follows them. A box shut stays one lane with
-// one step; opened, its lane has those of what is inside it beside it,
-// and the step the calls that cross between them under it. A box shut
-// around some of the actors is one lane for them all.
+// the map has open: the functions the contract says the action enters, or
+// else those its pairs say it is in, followed as calls.js follows them. A
+// box shut stays one lane with one step; opened, its lane has those of
+// what is inside it beside it, and the step the calls that cross between
+// them under it. A box shut around some of the actors is one lane for
+// them all.
 
 import { callsFrom, calledOf, cardsOf } from "../calls.js";
 import { orderLanes } from "./lanes.js";
-import { same } from "./steps.js";
+import { bare, laneOf, same } from "./steps.js";
 
 /// The most steps of the code drawn under one of a run.
 const MOST = 60;
 
-/// Where the code of the step `row` is, as the pairs of `model` with the
-/// code say, each place as the map names it, `src/cart.ts:12`: of a pair
-/// that names its action or what that calls, each of its links, and of
-/// any other, the links from a line of those actions.
+/// Where the code of the step `row` is, each place as the map names it,
+/// `src/cart.ts:12`: the functions the contract says its action enters,
+/// in the order they run, which may be none. Where it does not say, the
+/// pairs of `model` with the code tell: the links written in the action
+/// itself, or where there are none, those of what it calls too.
 export function placesOf(model, row) {
   if (!row.action) return [];
+  const places = (laneOf(model, row).code ?? pairedCode(model, row)).map((token) => [model.sources?.[token.file]?.path, token.line]);
+  return [...new Set(places.filter(([path]) => path).map((at) => at.join(":")))];
+}
+
+const pairsOf = (model) => (model.pairs ?? []).filter((pair) => pair.group !== "assumption");
+const isIn = ({ file, line }, def) => def.file === file && def.from <= line && line <= def.to;
+
+function pairedCode(model, row) {
+  const own = ownCode(model, row.action);
+  return own.length ? own : calledCode(model, row);
+}
+
+// The code of the links with a line in the definition of `action`. It is
+// looked for among all the definitions, as one that only calls another is
+// none of `model.actions`. Where several modules define one of its name
+// and it says no module, none of them is known to be it.
+function ownCode(model, action) {
+  const defs = (model.files ?? []).flatMap(({ defs }, file) => {
+    const modules = defs.filter(({ kind }) => kind === "module");
+    const actions = defs.filter(({ kind, name }) => kind === "action" && name === bare(action)).map((def) => ({ ...def, file }));
+    return actions.filter((def) => same(action, `${modules.find((one) => one.from <= def.from && def.to <= one.to)?.name}::${def.name}`));
+  });
+  if (defs.length !== 1) return [];
+  const links = pairsOf(model).flatMap((pair) => pair.links);
+  return links.filter((link) => (link.quint ?? []).some((token) => isIn(token, defs[0]))).flatMap((link) => link.code);
+}
+
+// The code of a pair that names the action of `row` or what that calls,
+// each of its links, and of any other, the links from a line of those
+// actions.
+function calledCode(model, row) {
   const names = [row.action, ...row.calls];
   const actions = (model.actions ?? []).filter(({ module, name }) => names.some((one) => same(one, module ? `${module}::${name}` : name)));
-  const written = ({ file, line }) => actions.some((action) => action.file === file && action.from <= line && line <= action.to);
-  const links = (model.pairs ?? []).flatMap((pair) => {
-    if (pair.group === "assumption") return [];
+  const written = (token) => actions.some((action) => isIn(token, action));
+  const links = pairsOf(model).flatMap((pair) => {
     if ((pair.symbols ?? []).some((symbol) => names.some((name) => same(name, symbol)))) return pair.links;
     return pair.links.filter((link) => (link.quint ?? []).some(written));
   });
-  const places = links.flatMap((link) => link.code).map((token) => [model.sources?.[token.file]?.path, token.line]);
-  return [...new Set(places.filter(([path]) => path).map((at) => at.join(":")))];
+  return links.flatMap((link) => link.code);
 }
 
 /// The run `laid`, as `laidOf` of lanes.js has it, with one lane for each

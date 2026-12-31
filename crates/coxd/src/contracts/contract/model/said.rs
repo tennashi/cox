@@ -348,6 +348,17 @@ pub struct Move {
     /// The boundary it crosses, by id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boundary: Option<String>,
+    /// The functions of the code it enters, in the order they run: where
+    /// one hands over by a channel or a wire, what takes it is the next.
+    /// An empty one says that no code runs at it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) code: Option<Vec<Place>>,
+}
+
+impl Move {
+    pub(crate) fn places(&self) -> &[Place] {
+        self.code.as_deref().unwrap_or_default()
+    }
 }
 
 /// What an action is in a run.
@@ -721,7 +732,8 @@ impl Said {
         let places = links.flat_map(|link| &link.code);
         let stores = self.stores.iter().flat_map(|store| &store.code);
         let outside = self.outside.iter().flat_map(|outside| &outside.code);
-        let places = places.chain(stores).chain(outside);
+        let moves = self.actions.values().flat_map(Move::places);
+        let places = places.chain(stores).chain(outside).chain(moves);
         places.map(|place| place.parts().0).collect()
     }
 
@@ -966,6 +978,8 @@ impl Said {
             }
         }
         for (action, said) in &self.actions {
+            problems
+                .extend(wrong(said.places()).map(|why| format!("model.actions.{action}: {why}")));
             let crossed = said.boundary.as_ref();
             if let Some(id) = crossed.filter(|id| !boundaries.contains(id.as_str())) {
                 problems.push(format!(

@@ -1734,7 +1734,7 @@ runs where the container that links it runs, and its role says none. A
 library that no such container uses is on the map nowhere, which the
 Map lists with what it left out. The role is of version 0.3.0 of the
 package `cox`, so the `.cox/kcl.mod` of a map with a library names the
-tag `kcl-cox-v0.3.0`.
+tag `kcl-cox-v0.3.0` or a later one.
 
 The lines are those the specification says: one for each boundary
 `.cox/` tells, from its one end to its other, drawn both ways where the
@@ -3362,7 +3362,7 @@ write nothing and take no history in, when any of these is so:
 
 - A text of `code` is not in its file, its file does not read, or the
   text is there more than once and no lines say which. This holds for the
-  `code` of `stores` and of `outside` too, and for a text that no line
+  `code` of `actions`, of `stores` and of `outside` too, and for a text that no line
   near below it ends as its `until` says.
 - The model's file does not read or has no module `main`, a `val` of
   `properties` or a name of `symbols` is not in it, or a text of `quint`
@@ -3658,8 +3658,13 @@ An action of `actions` has its `role`: `"system"`, `"external"`, `"fault"`
 or `"bad"`, the step that breaks the property. `reply` says it is an
 answer, which is drawn with a dashed arrow, and `lost` that it does not
 arrive. `boundary` is the boundary it passes over, by id, and `fault` the
-fault it is. An action that is not named there is put in the lane of the
-actor whose module's variables it changes.
+fault it is. `code` lists the functions of the code it enters, in the
+order they run, each as a link's `code` is: where one hands over by a
+channel, a wire or another process, name what takes it as the next. An
+empty `code` says that none of the code runs at it, as at a crash. A
+`QuintMove` of the package `cox` takes `code` from version 0.4.0 on, whose
+tag is `kcl-cox-v0.4.0`. An action that is not named there is put in the
+lane of the actor whose module's variables it changes.
 
 For each of `states`, the page is told what the model makes of the
 variable. One that keeps one of several states, as a `type` of variants
@@ -3686,10 +3691,12 @@ off came to. A model that names no actor and no boundary has no lanes, and
 no such tab.
 
 A box expanded on the map splits its lane in the run. A step whose action
-is in code of that box, as the pairs of `model` say, has the calls of that
-code under it, numbered `4.1`, `4.2` and so on, between the parts the map
-shows. Collapsing the box puts them away again. See
-[What a function calls](#what-a-function-calls).
+is in code of that box has the calls of that code under it, numbered `4.1`,
+`4.2` and so on, between the parts the map shows. That code is what the
+action's `code` names, in its order. Of an action without it, it is that of
+the links written in the action itself, or where there are none, of the
+`pairs` that name it or what it calls. Collapsing the box puts them away
+again. See [What a function calls](#what-a-function-calls).
 
 A box collapsed around some of the actors is one lane for them all, so
 that with the system collapsed, a run is what passes between the system
