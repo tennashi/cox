@@ -56,17 +56,45 @@ export function observedOf(model, step) {
     .map((one) => ({ name: one.name, is: state[one.var] ?? state[bare(one.var)] }));
 }
 
-/// What a step is called by what it does to the parts: the operations
-/// of the actors it `calls`, or with none of an actor, those of the
-/// boundaries, and not the action of the module that joins them, which
-/// is `called` where it calls none. `title` has all it calls, and the
+/// What the page calls `part`: an actor by its name, and a boundary by the
+/// two actors it is between.
+export function nameOf(model, part) {
+  if (part.name) return part.name;
+  const named = (id) => (model.actors ?? []).find((one) => one.id === id)?.name ?? id;
+  return `${named(part.from)} ${part.direction === "one_way" ? "→" : "↔"} ${named(part.to)}`;
+}
+
+/// What a step does to the parts, `by` each, by the name it has on the map:
+/// the operations of the actors it `calls`, or with none of an actor, those
+/// of the boundaries, and not the action of the module that joins them,
+/// which is `called` where it calls none. What no part does is `of` none,
+/// and keeps the name of its module. `title` has all it calls, and the
 /// action.
 export function operationOf(model, { action, called, calls }) {
-  if (!calls.length || (calls.length === 1 && calls[0] === action)) return { text: called, title: null };
-  const actors = new Set((model.actors ?? []).map((one) => one.module).filter(Boolean));
-  const theirs = calls.filter((name) => actors.has(moduleOf(name)));
-  return { text: (theirs.length ? theirs : calls).join(" · "), title: [...calls, `verify: ${called}`].join("\n") };
+  const parts = [...(model.actors ?? []), ...(model.boundaries ?? [])].filter((one) => one.module);
+  const partOf = (name) => parts.find((one) => name.startsWith(`${one.module}::`));
+  const by = [];
+  const put = (name) => {
+    const part = partOf(name);
+    const of = part ? nameOf(model, part) : null;
+    const does = part ? name.slice(part.module.length + 2) : name;
+    const there = by.find((one) => one.of === of);
+    if (there) there.does.push(does);
+    else by.push({ of, does: [does] });
+  };
+  if (!calls.length || (calls.length === 1 && calls[0] === action)) {
+    put(called);
+    return { by, title: null };
+  }
+  const theirs = calls.filter((name) => (model.actors ?? []).includes(partOf(name)));
+  (theirs.length ? theirs : calls).forEach(put);
+  return { by, title: [...calls, `verify: ${called}`].join("\n") };
 }
+
+/// `op`, as `operationOf` has it, in a line.
+export const textOf = (op) => op.by.map(({ of, does }) => [of, does.join(", ")].filter(Boolean).join(" ")).join(" · ");
+/// `op` as it is drawn: each part, and what it does.
+export const doneBy = (op) => op.by.map(({ of, does }) => h("span.op-by", of ? h("small", of) : null, h("code", does.join(", "))));
 
 // The variables the contract says are a state of an actor or of a
 // boundary, or what an actor is observed by, each with the part it is
@@ -86,7 +114,7 @@ function declared(model) {
 
 /// The `changes` of a step as its row lists them: those of the variables
 /// the contract says are of its parts, `shown`, each with the part
-/// `of`, by name or else by id, and a `title` of all the contract says
+/// `of`, by name, and a `title` of all the contract says
 /// of it; and the others, `hidden`, by name. Where the contract says no
 /// variable, or the step changed none of them, all are shown as they
 /// are.
@@ -94,7 +122,7 @@ export function diffsOf(model, changes) {
   const known = declared(model);
   const told = changes.map(([name, is]) => ({ name, is, as: known.find((one) => same(one.var, name)) ?? null }));
   if (!told.some((one) => one.as)) return { shown: changes.map(([name, is]) => ({ name, is, of: null, title: name })), hidden: [] };
-  const of = (part) => part.name ?? part.id;
+  const of = (part) => nameOf(model, part);
   return {
     shown: told.filter((one) => one.as).map(({ name, is, as }) => ({ name, is, of: of(as.part), title: [`${as.var} — ${of(as.part)}`, as.seen, as.says].filter(Boolean).join("\n") })),
     hidden: told.filter((one) => !one.as).map((one) => one.name),
@@ -269,7 +297,7 @@ const ALL = ["All state", "Close"];
 export const numbered = (n) => (n ? `Step ${n}` : "Initial state");
 
 // The name a step goes by, with all it calls to point at.
-const named = (tag, one) => h(`${tag}${one.named ? "" : ".unnamed"}`, one.op.title ? { title: one.op.title } : {}, one.op.text);
+const named = (tag, one) => h(`${tag}${one.named ? "" : ".unnamed"}`, one.op.title ? { title: one.op.title } : {}, doneBy(one.op));
 
 // What a step changed, of the parts: each with the part it is of, and
 // how many more there are behind the button of all of the state.
@@ -288,7 +316,7 @@ function card(one) {
   const right = crossing && one.span[0] === one.lane;
   // The arrow is at the end the step reaches.
   const ends = crossing ? [right ? one.from.name : `◀ ${one.to.name}`, right ? `${one.to.name} ▶` : one.from.name] : [];
-  const made = h(`div.lane-card.k-${one.role}`, crossing ? h("div.lane-ends", h("b", ends[0]), top, h("b", ends[1])) : top, one.role === "first" ? null : named("code.lane-called", one));
+  const made = h(`div.lane-card.k-${one.role}`, crossing ? h("div.lane-ends", h("b", ends[0]), top, h("b", ends[1])) : top, one.role === "first" ? null : named("span.lane-called", one));
   made.style.setProperty("grid-column", `${one.span[0] + 1} / ${one.span[1] + 2}`);
   return made;
 }
@@ -382,7 +410,7 @@ function arrow(one, lanes) {
     return line;
   });
   const text = h("span.sq-lbl", one.label, moreOf(one.call));
-  const called = named("code.sq-act", one);
+  const called = named("span.sq-act", one);
   const [a, b] = [across(lanes.indexOf(one.from), lanes.length), across(lanes.indexOf(one.to), lanes.length)];
   if (one.from === one.to) {
     const wide = Math.max(28, Math.min(38, Math.floor(104 / lanes.length)));

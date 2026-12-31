@@ -149,7 +149,7 @@ export function framesOf(model, laid, whole, told, map, as) {
     const thread = (lane, gap = false) => (by ? { row: by.n, lane, gap } : null);
     const cross = (to) => {
       const start = sent ?? from(row.from);
-      by = put({ line: "wire", from: start, to, op: row.op, named: row.named, tone: row.tone, reply: row.reply, lost: row.lost, thread: at === start ? thread(start) : null });
+      by = put({ line: "wire", from: start, to, label: row.label, tone: row.tone, reply: row.reply, lost: row.lost, thread: at === start ? thread(start) : null });
       crossed = true;
       at = to;
     };

@@ -67,7 +67,7 @@ function drawn(t, laid) {
   });
   return sequence({ bands: [], ending: null, ...laid }, "run", null, HOOKS);
 }
-const STEP = { n: 1, label: "Order", role: "system", tone: "normal", named: true, op: { text: "take" }, seen: [], diffs: { shown: [] }, state: null, needs: [], within: [], inside: 0 };
+const STEP = { n: 1, label: "Order", role: "system", tone: "normal", named: true, op: { by: [{ of: "Web", does: ["ask"] }, { of: "Service", does: ["read", "keep"] }], title: "Web::ask\nService::read\nService::keep\nverify: order" }, seen: [], diffs: { shown: [] }, state: null, needs: [], within: [], inside: 0 };
 
 test("a step with its boxes open is a frame over its lanes alone, which its button and that of its box shut again", (t) => {
   const [web, route, bank] = [{ id: "web", map: "web", name: "Web" }, { id: "api|Route", card: "Route", box: "api", name: "Route" }, { id: "bank", map: "bank", name: "Bank" }];
@@ -80,6 +80,35 @@ test("a step with its boxes open is a frame over its lanes alone, which its butt
   assert.deepEqual(buttons, [["box api", "Collapse Service", "true"], ["box web", "Expand Web", "false"], ["box Route", "Expand Route", "false"], ["step 1", "Collapse step 1 into one arrow", "true"]]);
   assert.equal(classed(frame, "rs-inside")[0].textContent, "+2 inside");
   assert.equal(classed(frame, "l-wire").filter((one) => one.className.includes("rs-line")).length, 1);
+});
+
+test("the arrow over a boundary says the message, and what each end does is told apart, by the names of the map", (t) => {
+  const [web, api] = [{ id: "web", map: "web", name: "Web" }, { id: "api|Route", card: "Route", box: "api", name: "Route" }];
+  const head = { ...STEP, frame: true, parts: [web, api], from: web, to: api };
+  const wire = { ...STEP, op: undefined, n: "1.1", under: head, line: "wire", from: web, to: api, thread: null, more: null };
+  const heading = (rows) => classed(drawn(t, { lanes: [web, api], rows }), "rs-title")[0];
+  const texts = (root, name) => classed(root, name).map((one) => one.textContent);
+
+  const made = drawn(t, { lanes: [web, api], rows: [head, wire] });
+  assert.deepEqual(texts(made, "rs-text"), ["Order"]);
+  assert.deepEqual(texts(heading([head, wire]), "op-by"), ["Webask", "Serviceread, keep"]);
+  assert.deepEqual(texts(heading([head, wire]), "rs-label"), [], "the heading does not say the message again");
+  const hits = classed(made, "rs-hit").map((one) => one.attrs["aria-label"]);
+  assert.deepEqual(hits, ["Step 1: Order", "Contract step 1.1: Order, Web to Route"]);
+
+  const inside = { ...wire, line: "call", label: "Route::read()", from: api };
+  assert.deepEqual(texts(heading([{ ...head, from: api }, inside]), "rs-label"), ["Order"], "with no arrow for it, the heading says what the step is");
+  const unsaid = { ...head, label: null };
+  assert.deepEqual(texts(heading([unsaid, { ...wire, under: unsaid, label: null }]), "rs-label"), ["Operation by Web"], "nor has the arrow a word where the contract has none");
+  const [, unnamed] = classed(drawn(t, { lanes: [web, api], rows: [unsaid, { ...wire, under: unsaid, label: null }] }), "rs-hit");
+  assert.equal(unnamed.attrs["aria-label"], "Contract step 1.1: Web ask · Service read, keep, Web to Route", "but it is read out as the operation");
+});
+
+test("a step of one arrow says the message over it, and under it what each end does", (t) => {
+  const [web, api] = [{ id: "web", map: "web", name: "Web" }, { id: "api", map: "api", name: "Service" }];
+  const made = drawn(t, { lanes: [web, api], rows: [{ ...STEP, from: web, to: api }] });
+  assert.deepEqual(classed(made, "rs-text").map((one) => one.textContent), ["Order", "WebaskServiceread, keep"]);
+  assert.equal(classed(made, "rs-op")[0].attrs.title, STEP.op.title);
 });
 
 test("a run of its first state alone, with no lanes, has the room of one", (t) => {

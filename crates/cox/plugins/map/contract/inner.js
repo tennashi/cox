@@ -110,7 +110,7 @@ export function callRow(step, laneAt) {
     call: step,
     role: step.writes ? "writes" : "calls",
     label: calledOf(step),
-    op: { text: `${step.file.split("/").at(-1)}:${step.line}`, title: `${step.by}\n${step.file}:${step.line}` },
+    op: { by: [{ of: null, does: [`${step.file.split("/").at(-1)}:${step.line}`] }], title: `${step.by}\n${step.file}:${step.line}` },
     named: true,
     reply: false,
     lost: false,

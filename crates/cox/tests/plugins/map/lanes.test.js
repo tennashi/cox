@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { diffsOf, laidOf, laned, moveOf, observedOf, operationOf, orderLanes, pillOf, seenOf } from "../../../plugins/map/contract/lanes.js";
+import { diffsOf, laidOf, laned, moveOf, observedOf, operationOf, orderLanes, pillOf, seenOf, textOf } from "../../../plugins/map/contract/lanes.js";
 import { DOUBLE, MODEL as SLIP, STUTTER } from "./slip.fixture.js";
 
 const MODEL = {
@@ -173,17 +173,20 @@ test("a step is called by the operations of the actors it calls, and the action 
   const step = (action, picks = {}) => laidOf(LAYERS, run("violation", [STEPS[0], { action, picks, changes: {} }])).rows[1];
   const opened = step("oesOpenVisit", { r: "1" });
   assert.equal(opened.called, "oesOpenVisit(r = 1)", "as it was");
-  assert.deepEqual(opened.op, { text: "OesImpl::openVisit", title: "OesImpl::openVisit\nHandyOesBoundary::answer\nverify: oesOpenVisit(r = 1)" });
-  assert.equal(step("printerDeliverRequest").op.text, "PrinterDevice::accept · OesImpl::slipFetched", "of two actors, in the order they are called");
-  assert.equal(step("handyDropInbound").op.text, "HandyOesBoundary::dropInbound", "of a boundary alone");
-  assert.deepEqual(step("tick").op, { text: "tick", title: null }, "one that calls none goes by its own name");
-  assert.deepEqual(operationOf(LAYERS, { action: "OesImpl::tick", called: "OesImpl::tick(n = 1)", calls: ["OesImpl::tick"] }), { text: "OesImpl::tick(n = 1)", title: null }, "an operation of a part is itself");
+  assert.deepEqual(opened.op, { by: [{ of: "OES v2", does: ["openVisit"] }], title: "OesImpl::openVisit\nHandyOesBoundary::answer\nverify: oesOpenVisit(r = 1)" });
+  assert.equal(textOf(step("printerDeliverRequest").op), "Printer accept · OES v2 slipFetched", "of two actors, in the order they are called");
+  assert.equal(textOf(step("handyDropInbound").op), "Store Staff ↔ OES v2 dropInbound", "of a boundary alone, by the two it is between");
+  assert.deepEqual(step("tick").op, { by: [{ of: null, does: ["tick"] }], title: null }, "one that calls none goes by its own name");
+  assert.deepEqual(operationOf(LAYERS, { action: "OesImpl::tick", called: "OesImpl::tick(n = 1)", calls: ["OesImpl::tick"] }), { by: [{ of: "OES v2", does: ["tick(n = 1)"] }], title: null }, "an operation of a part is that part's");
+  const calls = ["OesImpl::openVisit", "PrinterDevice::accept", "OesImpl::slipFetched"];
+  assert.equal(textOf(operationOf(LAYERS, { action: "both", called: "both", calls })), "OES v2 openVisit, slipFetched · Printer accept", "each part once, with all it does");
+  assert.equal(textOf(operationOf(LAYERS, { action: "guard", called: "guard", calls: ["Guards::mayGo"] })), "Guards::mayGo", "what is of no part keeps its module");
 });
 
 test("a row lists the changes of the variables the contract says are of its parts, and counts the others", () => {
   const changes = [["intents", "Map(1 -> AddOrder)"], ["OesImpl::slips", "Map(1 -> Queued)"], ["OesImpl::visits", "1"], ["OesImpl::listedOrders", "1"], ["HandyOesBoundary::handyInbound", "Set()"], ["HandyDevice::handyCalls", "2"]];
   const { shown, hidden } = diffsOf(LAYERS, changes);
-  assert.deepEqual(shown.map((one) => [one.name, one.is, one.of]), [["OesImpl::slips", "Map(1 -> Queued)", "OES v2"], ["OesImpl::visits", "1", "OES v2"], ["OesImpl::listedOrders", "1", "Store Staff"], ["HandyOesBoundary::handyInbound", "Set()", "handy-oes"]]);
+  assert.deepEqual(shown.map((one) => [one.name, one.is, one.of]), [["OesImpl::slips", "Map(1 -> Queued)", "OES v2"], ["OesImpl::visits", "1", "OES v2"], ["OesImpl::listedOrders", "1", "Store Staff"], ["HandyOesBoundary::handyInbound", "Set()", "Store Staff ↔ OES v2"]]);
   assert.equal(shown[0].title, "OesImpl::slips — OES v2\nThe run of each slip");
   assert.equal(shown[2].title, "OesImpl::listedOrders — Store Staff\nOrders in the list\nHow many orders the order list shows", "what an actor is observed by is told by its name");
   assert.deepEqual(hidden, ["intents", "HandyDevice::handyCalls"]);

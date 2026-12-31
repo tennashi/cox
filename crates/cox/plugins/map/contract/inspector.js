@@ -22,6 +22,7 @@ import { called, settings } from "./chips.js";
 import { code as codeOf, face, places } from "./face.js";
 import { coded } from "./figure.js";
 import { drawn as figure, laidOf } from "./fsm.js";
+import { nameOf } from "./lanes.js";
 import { card as linkCard, gap, lines, mark, tally } from "./links.js";
 import { propertyOf, rowsOf as operationsOf, sceneOf, standOf, typeOf } from "./model.js";
 import { sources } from "./pairs.js";
@@ -33,7 +34,7 @@ import { rowsOf, standIn } from "./verdicts.js";
 import { CLAUSE, counted, statusOf } from "./words.js";
 
 const ROLES = { system: ["accent", "Our system"], outside: ["none", "The outside world, devices"], person: ["ok", "People, outside observers"] };
-const DIRECTION = { both: ["↔", "Two-way"], one_way: ["→", "One-way"] };
+const DIRECTION = { both: "Two-way", one_way: "One-way" };
 const SYNC = { sync: "Sync", async: "Async" };
 const FAULT = { active: ["ok", "Injected"], partial: ["part", "Partly"], off: ["none", "Not injected"] };
 const MUTATION = { add: "+ Add", remove: "− Remove", clear: "∅ Clear", change: "↺ Change", inc: "+1", dec: "−1", on: "● On", off: "○ Off", toggle: "⇄ Toggle", set: "= Set" };
@@ -294,7 +295,7 @@ function evidence({ basis, refs = [] } = {}) {
 
 function profile(boundary) {
   const axes = [
-    ["Direction", (DIRECTION[boundary.direction] ?? [null, boundary.direction])[1], boundary.evidence?.direction, false],
+    ["Direction", DIRECTION[boundary.direction] ?? boundary.direction, boundary.evidence?.direction, false],
     ["Sync / async", SYNC[boundary.sync] ?? boundary.sync, boundary.evidence?.sync, false],
     ["Side effect", boundary.irreversible ? "Irreversible" : "Reversible", boundary.evidence?.irreversible, Boolean(boundary.irreversible)],
   ];
@@ -586,10 +587,9 @@ function ofPerson(x, part) {
 const ofActor = (x, part) => [states(x, part, "State") ?? section("State", none("No state told")), extras(x, part), faults("Faults injected at this box", part.actor.faults)];
 
 function head(x, part, close) {
-  const named = (id) => (x.model.actors ?? []).find((one) => one.id === id)?.name ?? id;
   const [tone, role, name, module] =
     part.kind === "boundary"
-      ? ["accent", "Boundary", `${named(part.boundary.from)} ${(DIRECTION[part.boundary.direction] ?? DIRECTION.both)[0]} ${named(part.boundary.to)}`, part.boundary.module]
+      ? ["accent", "Boundary", nameOf(x.model, part.boundary), part.boundary.module]
       : [...(ROLES[part.actor.role] ?? ["none", part.actor.role]), part.actor.name, part.actor.module];
   const note = part.kind === "actor" ? part.actor.note : null;
   return h(

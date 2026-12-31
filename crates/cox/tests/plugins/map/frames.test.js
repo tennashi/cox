@@ -58,7 +58,7 @@ function framed(actions, opened, how = as(), { model = MODEL, told = TOLD } = {}
 const drawn = ({ rows }) =>
   rows.slice(1).map((row) => {
     const way = row.frame ? "frame" : `${row.from?.name}>${row.to?.name}`;
-    return [row.n, row.line ?? (row.shuts ? "shut" : null), way, row.under ? (row.takes?.join() ?? (row.line === "wire" ? null : row.label)) : null, row.more && `+${row.more.count}`].filter((one) => one !== null && one !== undefined).join(" ");
+    return [row.n, row.line ?? (row.shuts ? "shut" : null), way, row.under ? (row.takes?.join() ?? row.label) : null, row.more && `+${row.more.count}`].filter((one) => one !== null && one !== undefined).join(" ");
   });
 const names = ({ lanes }) => lanes.map((lane) => lane.name);
 
@@ -71,7 +71,7 @@ test("with the boxes shut each step is one arrow, that says what opening it take
 
 test("a step is a frame of its functions in order: the contract's arrow, calls, and what no call joins handed over", () => {
   const run = framed(["take"], ["all", "web", "api"]);
-  assert.deepEqual(drawn(run), ["1 frame", "1.1 call Cart>Cart Cart::send() +2", "1.2 wire Cart>Route", "1.3 call Route>Route Route::take()", "1.4 call Route>Route Route::queue() +1", "1.5 handoff Route>Worker Job.Ship", "1.6 call Worker>Worker Worker::run() +2"]);
+  assert.deepEqual(drawn(run), ["1 frame", "1.1 call Cart>Cart Cart::send() +2", "1.2 wire Cart>Route Order", "1.3 call Route>Route Route::take()", "1.4 call Route>Route Route::queue() +1", "1.5 handoff Route>Worker Job.Ship", "1.6 call Worker>Worker Worker::run() +2"]);
   assert.deepEqual(run.rows[1].parts.map((lane) => lane.name), ["Cart", "Route", "Worker"]);
   assert.ok(run.rows.slice(2).every((row) => row.under.n === 1));
 });
@@ -88,7 +88,7 @@ test("the lane of a box open gives way to those of its parts, which its band is 
 
 test("with one of its boxes open, a step has the parts of that alone, and the other stays one lane", () => {
   const run = framed(["take"], ["all", "web"]);
-  assert.deepEqual(drawn(run), ["1 frame", "1.1 call Cart>Cart Cart::send() +2", "1.2 wire Cart>Service"]);
+  assert.deepEqual(drawn(run), ["1 frame", "1.1 call Cart>Cart Cart::send() +2", "1.2 wire Cart>Service Order"]);
   assert.deepEqual(names(run), ["Cart", "Service"]);
   assert.deepEqual(run.rows[1].needs, ["api"]);
 });
