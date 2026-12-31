@@ -1,10 +1,10 @@
 // What the language server of a file says of the names in the lines of it
 // that the page shows, on the stage: what one is, in a card by it as it is
 // rested on, and where it is defined, as it is pressed. The lines are of a
-// function (see code.js), or of the Quint of a contract (see
-// contract/quint.js). A name is drawn with the column it starts at, as
-// `data-c` (see `nameHTML`). Wherever no server answers, the lines and
-// their own links are all there is.
+// function or a type (see code.js), which may be of several files, or of the
+// Quint of a contract (see contract/quint.js). A name is drawn with the
+// column it starts at, as `data-c` (see `nameHTML`). Wherever no server
+// answers, the lines and their own links are all there is.
 
 import { esc } from "./dom.js";
 import { answers, asksAgain, wordsOf } from "./lines.js";

@@ -10,9 +10,9 @@
 // an area at its top. A function's name, wherever it is, goes to it: to its
 // row of its card, or to its own card. In a map with drivers, the head names
 // the drivers that reach what is chosen, whichever one's slice is drawn.
-// Under it all is the code of the function in focus (see code.js), or,
-// while a sequence is stepped through, of the function that takes the
-// step, with nothing chosen too. On a
+// Under it all is the code of what is in focus (see code.js), the function
+// opened or else what is chosen, or, while a sequence is stepped through, of
+// the function that takes the step, with nothing chosen too. On a
 // narrow screen, all of it is in a drawer from below.
 //
 // The map comes without the details of its types and functions, megabytes
@@ -205,8 +205,8 @@ function comes(id) {
   says.hidden = !id;
 }
 
-// Where the code of the step of a sequence is, in place of the function
-// in focus: the function, by its key, and the name of it, `nth`.
+// Where the code of the step of a sequence is, in place of what is in
+// focus: the function, by its key, and the name of it, `nth`.
 let followed = null;
 /// Shows the code at `at`, as `codeOf` of calls.js has it, with its line
 /// marked, until it is let go of with none.
@@ -223,8 +223,8 @@ function tell(markup) {
   says.innerHTML = markup;
 }
 
-// Shows the code of the function in focus: a member's in its row, where the
-// page is narrow, and a card's under its signature.
+// Shows the code of what is in focus: a member's in its row, where the page
+// is narrow, a function's under its signature, and a type's under its head.
 function showCode() {
   const row = actFn && [...dt.querySelectorAll(".m.fn")].find((one) => one.dataset.fn === actFn);
   // What the card said last is still there, out of sight, with none told.
@@ -370,7 +370,7 @@ async function keyAt(place, name, moved) {
   const read = await Promise.all(cardsIn(cards, place.file).map((one) => want(one.id)));
   return memberAt(read.filter(Boolean).map((detail) => detail.card), place, name, moved);
 }
-code.join({ leads, go, keyAt, place: (file, line) => tells.place(file, line), sequence: (key) => (location.hash = hashOf("flow", key)) });
+code.join({ leads, go, keyAt, place: (file, line) => tells.place(file, line), runs: (key) => !(key in (map.types ?? {})), sequence: (key) => (location.hash = hashOf("flow", key)) });
 
 function onClick(e) {
   const j = e.target.closest("[data-jump]");

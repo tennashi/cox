@@ -24,7 +24,8 @@
 //!   and how each is got.
 //! - [`index`] makes one index, of one commit.
 //! - [`cache`] keeps the indexes.
-//! - `code` reads the code of a function of the map, as it is on disk now.
+//! - `code` reads the code of a function or a type of the map, as it is on
+//!   disk now.
 
 pub(super) mod ael;
 pub mod cache;
@@ -199,7 +200,7 @@ pub const PAGE: &[(&str, &[u8])] = of_the_page![
 /// What a page asks of a map: megabytes of a large project's map are the
 /// details of its types, which a page shows of one type at a time, so
 /// that it is told the map without them, and each as the human chooses
-/// its type, as it is the code of a function.
+/// its type, as it is the code of a type or a function.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Part {
@@ -213,8 +214,9 @@ pub enum Part {
     /// (see [`cox_map::generated::Detail`]).
     Type(String),
     /// The code of the function of this key, of no type or a member of a
-    /// card, as it is on disk now, with the names in it that lead to a
-    /// card or a member of the map.
+    /// card, or of the type of this id, its definition and its functions,
+    /// as it is on disk now, with the names in it that lead to a card or a
+    /// member of the map.
     Code(String),
     /// What follows from the functions of these keys, and from the code
     /// at these places, as `src/cart.ts:12`: what each calls and writes in
@@ -234,10 +236,10 @@ impl Default for Part {
 
 impl Part {
     /// The part `query` asks for, that of the address the page reads a map
-    /// at: `detail=<id>` a type or a function of no type, `code=<key>` a
-    /// function's code, each `flow=<key>` and `at=<file>:<line>` what
-    /// follows from it, and else the map, with `seen=<tag>` the tag of the
-    /// one the page has.
+    /// at: `detail=<id>` a type or a function of no type, `code=<key>` the
+    /// code of a function or a type, each `flow=<key>` and
+    /// `at=<file>:<line>` what follows from it, and else the map, with
+    /// `seen=<tag>` the tag of the one the page has.
     #[must_use]
     pub fn asked(query: &str) -> Self {
         let mut of: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -1236,8 +1238,9 @@ impl Told {
     /// unless the page has the map so tagged; or the detail of a type or
     /// a function, as `"type"` or `"function"`, and `"to"`, after the tag
     /// of the map it is of, with none of them for what the map has not; or
-    /// the code of a function, as `"code"`, after that tag, null with why,
-    /// as `"why"`, where it cannot be shown, and without for what has none;
+    /// the code of a function or a type, as `"code"`, after that tag, each
+    /// excerpt of it apart: none, with why, as `"why"`, where it cannot be
+    /// shown, and without for what has none;
     /// or what follows from some functions, as `"roots"` and
     /// `"functions"`, after that tag.
     #[must_use]

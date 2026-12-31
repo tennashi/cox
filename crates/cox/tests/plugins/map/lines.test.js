@@ -1,17 +1,42 @@
-// The code of a function: which one is shown, how its lines are cut, and
-// where on the map what a language server says of a name leads.
+// The code of a function or a type: whose is shown, which excerpt a line is
+// in, how its lines are cut, and where on the map what a language server says
+// of a name leads.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { answers, asksAgain, cardAt, cardsIn, inFocus, indentOf, memberAt, piecesOf, wordsOf } from "../../../plugins/map/lines.js";
+import { answers, asksAgain, cardAt, cardsIn, cutOf, excerptAt, inFocus, indentOf, lastOf, memberAt, piecesOf, wordsOf } from "../../../plugins/map/lines.js";
 
 const map = { types: { "a/Store": {} }, functions: { "a::open": {} } };
 
-test("the member open is in focus, or else the card, when it is a function", () => {
+test("the member open is in focus, or else the card, a function or a type", () => {
   assert.equal(inFocus(map, "a/Store", "a/Store::add"), "a/Store::add");
   assert.equal(inFocus(map, "a::open", "a::open::close"), "a::open::close");
   assert.equal(inFocus(map, "a::open", null), "a::open");
-  assert.equal(inFocus(map, "a/Store", null), null);
+  assert.equal(inFocus(map, "a/Store", null), "a/Store");
+  assert.equal(inFocus(map, "a", null), null);
   assert.equal(inFocus(map, null, null), null);
+});
+
+const excerpt = (path, line, shown, of = shown) => ({ path, file: path.slice(1), line, lines: Array(shown).fill(""), of });
+
+test("a line is in the excerpt of its file that has it, whatever another file has there", () => {
+  const code = [excerpt("/b.rs", 40, 5), excerpt("/b.rs", 10, 5), excerpt("/a.rs", 40, 5, 20)];
+  const at = (path, line, whole) => excerptAt(code, { path, line }, whole);
+  assert.deepEqual([at("/b.rs", 40), at("/b.rs", 44), at("/b.rs", 14), at("/a.rs", 40)], [0, 0, 1, 2]);
+  assert.deepEqual([at("/b.rs", 45), at("/b.rs", 9), at("/a.rs", 10), at("/c.rs", 40)], [-1, -1, -1, -1]);
+  // A line left out is in the whole of it alone.
+  assert.deepEqual([at("/a.rs", 45), at("/a.rs", 45, true), at("/a.rs", 60, true)], [-1, 2, -1]);
+  assert.equal(excerptAt([], { path: "/a.rs", line: 1 }), -1);
+});
+
+test("what is left out is counted of all the excerpts, from the first line that is", () => {
+  assert.equal(cutOf([excerpt("/a.rs", 1, 5), excerpt("/b.rs", 7, 3)]), null);
+  assert.deepEqual(cutOf([excerpt("/a.rs", 1, 5), excerpt("/b.rs", 7, 3, 10), excerpt("/c.rs", 1, 0, 4)]), { shown: 8, of: 19, file: "b.rs", line: 10 });
+  assert.deepEqual(cutOf([excerpt("/a.rs", 1, 5), excerpt("/c.rs", 21, 0, 4)]), { shown: 5, of: 9, file: "c.rs", line: 21 });
+});
+
+test("the numbers have room for the greatest one shown, of whichever excerpt", () => {
+  assert.equal(lastOf([excerpt("/a.rs", 996, 5), excerpt("/b.rs", 7, 3)]), 1000);
+  assert.equal(lastOf([excerpt("/a.rs", 1, 5), excerpt("/b.rs", 2000, 0, 4)]), 5);
 });
 
 test("lines lose the indentation all of them share, whatever a blank one has", () => {

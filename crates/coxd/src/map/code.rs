@@ -1,14 +1,16 @@
-//! The code of a function of the map, as it is on disk now, for a page to
-//! show it beside the map.
+//! The code of a function or a type of the map, as it is on disk now, for a
+//! page to show it beside the map: of a function its lines, and of a type
+//! several excerpts, as where it is defined and where its functions are.
 //!
-//! The map has the lines of each function, and what the names in them
-//! lead to, as the commit its file was indexed at has them (see
+//! The map has the lines of each excerpt, and what the names in them lead
+//! to, as the commit its file was indexed at has them (see
 //! [`cox_map::generated::Written`]), and the file may have changed since,
 //! as an agent works on it. Git tells which of its lines did, and the
-//! function's are followed through that: those before it that came or went
+//! excerpt's are followed through that: those before it that came or went
 //! move it, and those of its own that changed are shown as they are now,
 //! with no name in them leading anywhere.
 
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -19,23 +21,25 @@ use serde::Serialize;
 use super::Told;
 use crate::reading::colors;
 
-/// The most lines of a function a page is told, and the most bytes of
-/// them.
+/// The most lines a page is told at once, of all the excerpts, and the most
+/// bytes of them.
 const LINES_MOST: usize = 1500;
 const BYTES_MOST: usize = 256 * 1024;
 
-/// What a page is told of the code of a function.
+/// What a page is told of the code of a function or a type.
 #[derive(Serialize)]
 pub(super) struct Answer<'m> {
-    /// The tag of the map the function is of.
+    /// The tag of the map it is of.
     tag: Option<&'m str>,
-    code: Option<Shown<'m>>,
-    /// Why there is no code to show, of a function that has some.
+    /// The excerpts there are to show, in the map's order: one of a
+    /// function. The first has lines; one there was no room for has none.
+    code: Vec<Shown<'m>>,
+    /// Why there is no code to show, of what has some.
     #[serde(skip_serializing_if = "Option::is_none")]
     why: Option<String>,
 }
 
-/// The code of a function, on disk now.
+/// An excerpt of the code, on disk now.
 #[derive(Debug, PartialEq, Eq, Serialize)]
 struct Shown<'m> {
     path: PathBuf,
@@ -43,7 +47,7 @@ struct Shown<'m> {
     file: &'m str,
     /// The number of its first line, from 1.
     line: usize,
-    /// Its lines, without what ends them: the first of them, where it has
+    /// Its lines, without what ends them: the first of them, where there is
     /// more than a page is told.
     lines: Vec<String>,
     /// The colors of `lines`, by the syntax of all of the file.
@@ -66,81 +70,194 @@ struct Named<'m> {
     from: u32,
     to: u32,
     key: &'m str,
-    /// Its place among the names of the function's code as the index has
-    /// it, by which a step of the function's flow tells it (see
-    /// [`super::flow`]).
+    /// Its place among the names of the excerpt as the index has it, by
+    /// which a step of a function's flow tells it (see [`super::flow`]).
     nth: usize,
 }
 
-/// The code of the function `key` of the map `told` has.
+/// The code of the function or the type `key` of the map `told` has.
 pub(super) fn of<'m>(told: &'m Told, key: &str) -> Answer<'m> {
-    let function = told.map.as_ref().and_then(|map| map.function(key));
-    let written = function.and_then(|function| Some((function, function.code.as_ref()?)));
-    let shown = written.map(|(function, written)| {
-        let commit = told.commits.get(&function.file);
-        let commit = commit.ok_or("The map does not know the commit its file was read at.")?;
-        shown(&told.root, &function.file, commit, written)
-    });
-    let (code, why) = match shown {
-        Some(Ok(shown)) => (Some(shown), None),
-        Some(Err(why)) => (None, Some(why)),
-        None => (None, None),
+    let mut files: BTreeMap<&str, Result<OnDisk, String>> = BTreeMap::new();
+    let mut room = Room {
+        lines: LINES_MOST,
+        bytes: BYTES_MOST,
     };
+    let mut code: Vec<Shown<'m>> = Vec::new();
+    let mut why = None;
+    for (file, written) in excerpts(told, key) {
+        let on_disk = files
+            .entry(file)
+            .or_insert_with(|| OnDisk::read(told, file));
+        let shown = on_disk.as_ref().map_err(String::clone);
+        match shown.and_then(|on_disk| on_disk.shown(file, written, &code, &mut room)) {
+            Ok(shown) => code.extend(shown),
+            Err(error) => _ = why.get_or_insert(error),
+        }
+    }
+    if code.first().is_some_and(|first| first.lines.is_empty()) {
+        why.get_or_insert_with(|| "Its first line is too long to show.".to_owned());
+        code.clear();
+    }
+    color(&mut code, &files);
     Answer {
         tag: told.tag.as_deref(),
+        why: why.filter(|_| code.is_empty()),
         code,
-        why,
     }
 }
 
-/// The code that `file`, of the project in `root`, had at `written` as of
-/// `commit`, as it is there now.
-///
-/// # Errors
-///
-/// Why there is none to show.
-fn shown<'m>(
-    root: &Path,
-    file: &'m str,
-    commit: &str,
-    written: &'m Written,
-) -> Result<Shown<'m>, String> {
-    let path = root.join(file);
-    let text = std::fs::read(&path).map_err(|error| match error.kind() {
-        std::io::ErrorKind::NotFound => format!("{file} is gone."),
-        _ => format!("{file} cannot be read: {error}"),
-    })?;
-    let text = String::from_utf8(text).map_err(|_| format!("{file} is not text."))?;
-    let hunks = hunks_since(&path, commit)
-        .map_err(|error| format!("Git cannot tell what changed in {file}: {error}"))?;
-    let gone = || format!("Its lines are gone from {file} since the map was drawn.");
-    let followed = follow(written, &hunks).ok_or_else(gone)?;
-    let of: Vec<&str> = text.lines().collect();
-    let last = followed.lines.end.min(of.len() + 1);
-    let of = (of.get(followed.lines.start - 1..last - 1)).filter(|lines| !lines.is_empty());
-    let of = of.ok_or_else(gone)?;
-    let mut bytes = 0;
-    let told = of.iter().take(LINES_MOST).take_while(|line| {
-        bytes += line.len();
-        bytes <= BYTES_MOST
-    });
-    let lines: Vec<String> = told.map(|line| (*line).to_owned()).collect();
-    if lines.is_empty() {
-        return Err("Its first line is too long to show.".to_owned());
+/// The excerpts the map `told` has of the code of the function or the type
+/// `key`, each with its file: one of a function, and none of what has no
+/// code.
+fn excerpts<'m>(told: &'m Told, key: &str) -> Vec<(&'m str, &'m Written)> {
+    let Some(map) = &told.map else {
+        return Vec::new();
+    };
+    if let Some(ty) = map.types.get(key) {
+        let excerpts = ty.code.iter();
+        return excerpts
+            .map(|excerpt| (excerpt.file.as_str(), &excerpt.written))
+            .collect();
     }
-    let after = followed.lines.start + lines.len();
-    let names = followed.names.into_iter();
-    let told = followed.lines.start - 1..after - 1;
-    Ok(Shown {
-        colors: colors::of_lines(Language::of_path(&path), &text, told),
-        path,
-        file,
-        line: followed.lines.start,
-        of: of.len(),
-        names: names.take_while(|name| name.line < after).collect(),
-        lines,
-        changed: followed.changed,
-    })
+    let function = map.function(key);
+    let written = function.and_then(|one| Some((one.file.as_str(), one.code.as_ref()?)));
+    written.into_iter().collect()
+}
+
+/// A file some of the code is in, as it is now.
+struct OnDisk {
+    path: PathBuf,
+    text: String,
+    /// What changed in it since its index.
+    hunks: Vec<Hunk>,
+}
+
+impl OnDisk {
+    /// Reads `file` of the project whose map `told` is.
+    ///
+    /// # Errors
+    ///
+    /// Why nothing of it can be shown.
+    fn read(told: &Told, file: &str) -> Result<Self, String> {
+        let commit = told.commits.get(file);
+        let commit = commit.ok_or("The map does not know the commit its file was read at.")?;
+        let path = told.root.join(file);
+        let text = std::fs::read(&path).map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => format!("{file} is gone."),
+            _ => format!("{file} cannot be read: {error}"),
+        })?;
+        let text = String::from_utf8(text).map_err(|_| format!("{file} is not text."))?;
+        let hunks = hunks_since(&path, commit)
+            .map_err(|error| format!("Git cannot tell what changed in {file}: {error}"))?;
+        Ok(Self { path, text, hunks })
+    }
+
+    /// The excerpt that `file`, this one, had at `written` when it was
+    /// indexed, with as many of its lines as there is `room` for: nothing
+    /// where all of it is among those `before` it.
+    ///
+    /// # Errors
+    ///
+    /// That nothing is left of it.
+    fn shown<'m>(
+        &self,
+        file: &'m str,
+        written: &'m Written,
+        before: &[Shown<'m>],
+        room: &mut Room,
+    ) -> Result<Option<Shown<'m>>, String> {
+        let gone = || format!("Its lines are gone from {file} since the map was drawn.");
+        let followed = follow(written, &self.hunks).ok_or_else(gone)?;
+        let taken = before.iter().filter(|shown| shown.file == file);
+        let taken = taken.map(|shown| shown.line..shown.line + shown.of);
+        let Some(at) = apart(followed.lines, taken) else {
+            return Ok(None);
+        };
+        let lines = self.text.lines().skip(at.start - 1);
+        let lines: Vec<&str> = lines.take(at.len()).collect();
+        if lines.is_empty() {
+            return Err(gone());
+        }
+        let told = room.take(&lines);
+        let names = followed.names.into_iter();
+        Ok(Some(Shown {
+            path: self.path.clone(),
+            file,
+            line: at.start,
+            colors: None,
+            of: lines.len(),
+            names: names
+                .take_while(|name| name.line < at.start + told.len())
+                .collect(),
+            lines: told,
+            changed: followed.changed,
+        }))
+    }
+}
+
+/// How many more lines a page is told, and how many more bytes of them.
+struct Room {
+    lines: usize,
+    bytes: usize,
+}
+
+impl Room {
+    /// Those of `lines` there is room for, from the first on. Once one is
+    /// left out there is no room for any after it, in another excerpt
+    /// either.
+    fn take(&mut self, lines: &[&str]) -> Vec<String> {
+        let fits = |line: &&str| {
+            self.bytes = self.bytes.checked_sub(line.len())?;
+            Some((*line).to_owned())
+        };
+        let told: Vec<String> = lines.iter().take(self.lines).map_while(fits).collect();
+        self.lines = if told.len() < lines.len() {
+            0
+        } else {
+            self.lines - told.len()
+        };
+        told
+    }
+}
+
+/// `lines` without those of `taken`, the excerpts of its file before it: a
+/// change over all that was between two is in both, and is told once. None
+/// where nothing is left.
+fn apart(lines: Range<usize>, taken: impl Iterator<Item = Range<usize>>) -> Option<Range<usize>> {
+    let left = taken.fold(lines, |lines, taken| {
+        if lines.end <= taken.start || taken.end <= lines.start {
+            lines
+        } else if lines.start < taken.start {
+            lines.start..taken.start
+        } else {
+            taken.end..lines.end
+        }
+    });
+    (!left.is_empty()).then_some(left)
+}
+
+/// Colors the lines of `code`, those of each file by the syntax of all of
+/// it, which is parsed once.
+fn color(code: &mut [Shown<'_>], files: &BTreeMap<&str, Result<OnDisk, String>>) {
+    for (file, on_disk) in files {
+        let shown = code.iter_mut();
+        let mut shown: Vec<_> = shown
+            .filter(|shown| shown.file == *file && !shown.lines.is_empty())
+            .collect();
+        let Some(on_disk) = on_disk.as_ref().ok().filter(|_| !shown.is_empty()) else {
+            continue;
+        };
+        let lines = shown
+            .iter()
+            .map(|shown| (shown.line - 1, shown.lines.len()));
+        let lines: Vec<usize> = lines.flat_map(|(from, count)| from..from + count).collect();
+        let language = Language::of_path(&on_disk.path);
+        let mut colors = colors::of_lines(language, &on_disk.text, lines).map(Vec::into_iter);
+        for shown in &mut shown {
+            let count = shown.lines.len();
+            shown.colors = (colors.as_mut()).map(|colors| colors.take(count).collect());
+        }
+    }
 }
 
 /// What changed in the file at `path` since `commit`, committed or not.
@@ -208,7 +325,7 @@ fn range(told: &str) -> Option<Range<usize>> {
     Some(start..start + count)
 }
 
-/// Where the lines of a function are now.
+/// Where the lines of an excerpt are now.
 #[derive(Debug, PartialEq, Eq)]
 struct Followed<'m> {
     /// Its lines, from 1, at least one.
