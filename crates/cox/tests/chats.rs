@@ -42,8 +42,8 @@ use fake_agent::{
     BACKGROUND_FINISHED, BACKGROUND_STARTED, Event, FakeAgent, LogsIn, Resumes, TITLE,
 };
 use fake_daemon::{
-    Agents, Asks, FIRST_AGENT, FakeStages, Fakes, Kept, Made, SECOND_AGENT, open_again, settle,
-    settle_on, settle_until, settled,
+    Agents, Asks, FIRST_AGENT, FakeStages, Fakes, Kept, Made, SECOND_AGENT, drawn_at, open_again,
+    reads_to_the_end, settle, settle_on, settle_until, settled, wheel,
 };
 use git::git;
 use gpui::{
@@ -4050,6 +4050,40 @@ async fn a_chat_tells_the_human_what_they_do_not_see(cx: &mut TestAppContext) {
     });
     settle_on(cx, &workspace).await;
     assert_eq!(shown(cx, &workspace), first);
+}
+
+#[gpui::test]
+async fn a_tall_request_in_the_bells_list_is_read_to_its_end_and_answered(cx: &mut TestAppContext) {
+    for (line, pieces) in [("tall permission", 1), ("several permission", 3)] {
+        let (agents, workspace, cx) = open_window(cx, scratch::folder("tall"));
+        // A window too low for the card.
+        cx.simulate_resize(gpui::size(gpui::px(1200.), gpui::px(380.)));
+        cx.simulate_keystrokes("secondary-n");
+        let asking = shown(cx, &workspace);
+        cx.simulate_input(line);
+        cx.simulate_keystrokes("enter");
+        cx.simulate_keystrokes("secondary-n");
+        wait_until(cx, &asking, |conversation| {
+            conversation.state() == State::Asking
+        })
+        .await;
+        click(cx, "waits-button");
+        let asked = asking.read_with(cx, |view, _| view.conversation().asked_at().unwrap());
+        settled(cx, &workspace);
+
+        reads_to_the_end(cx, asked, pieces, fake_agent::TALL_LINES);
+
+        // At its end, the wheel goes on to the list, down to the buttons.
+        wheel(cx, format!("content-{asked}").leak(), 100_000.);
+        let list = drawn_at(cx, "waits");
+        let allow = drawn_at(cx, "option-1");
+        assert!(
+            list.contains(&allow.bottom_right()),
+            "{allow:?} in {list:?}"
+        );
+        click(cx, "option-1");
+        settle_until(cx, |_| agents.borrow()[0].answers().len() == 1).await;
+    }
 }
 
 #[gpui::test]

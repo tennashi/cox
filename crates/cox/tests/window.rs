@@ -25,7 +25,10 @@ use cox_core::diff::Line;
 use coxd::agent::setup::{Policy, Setup};
 use coxd::chats::chat::conversation::{Content, Entry, State, ToolCallResult};
 use fake_agent::{Event, FakeAgent, LogsIn};
-use fake_daemon::{FakeStages, Fakes, Kept, Opened, open_window, settle, settle_until, shown_view};
+use fake_daemon::{
+    FakeStages, Fakes, Kept, Opened, drawn_at, open_window, reads_to_the_end, settle, settle_until,
+    shown_view, wheel,
+};
 use gpui::{
     Bounds, ClipboardItem, Entity, EntityInputHandler, Focusable, Modifiers, MouseButton,
     MouseDownEvent, MouseUpEvent, Pixels, TestAppContext, VisualTestContext, point, px,
@@ -1372,6 +1375,81 @@ async fn shows_the_change_a_permission_request_asks_for(cx: &mut TestAppContext)
         );
         assert!(matches!(&entries[2], Entry::Permission { content, .. } if *content == [change]));
     });
+}
+
+/// Sends `line`, whose request shows more than its card has room for, and
+/// waits for the card: the entry of the request.
+async fn ask_tall(cx: &mut VisualTestContext, view: &Entity<ChatView>, line: &str) -> usize {
+    cx.simulate_input(line);
+    cx.simulate_keystrokes("enter");
+    wait_for(cx, view, State::Asking).await;
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| view.conversation().asked_at().unwrap())
+}
+
+#[gpui::test]
+async fn a_tall_request_is_read_to_its_end_with_the_wheel(cx: &mut TestAppContext) {
+    for (line, pieces) in [
+        ("tall permission", 1),
+        ("several permission", 3),
+        ("wordy permission", 1),
+    ] {
+        let (_agent, view, cx) = open(cx);
+        // Lines before it, for the conversation to scroll too.
+        for _ in 0..12 {
+            cx.simulate_input("hello");
+            cx.simulate_keystrokes("enter");
+            wait_for(cx, &view, State::Idle).await;
+        }
+        let asked = ask_tall(cx, &view, line).await;
+        view.update(cx, |view, cx| {
+            view.scroll().scroll_by(px(-60.));
+            cx.notify();
+        });
+        reads_to_the_end(cx, asked, pieces, fake_agent::TALL_LINES);
+
+        // At its end, the wheel goes on to the conversation.
+        let content: &'static str = format!("content-{asked}").leak();
+        let before = drawn_at(cx, content).top();
+        wheel(cx, content, 30.);
+        assert_eq!(drawn_at(cx, content).top(), before - px(30.));
+    }
+}
+
+#[gpui::test]
+async fn what_an_answered_request_showed_is_read_to_its_end_with_the_wheel(
+    cx: &mut TestAppContext,
+) {
+    let (_agent, view, cx) = open(cx);
+    let asked = ask_tall(cx, &view, "several permission").await;
+    cx.simulate_keystrokes("1");
+    wait_for(cx, &view, State::Idle).await;
+    click(cx, format!("line-{asked}").leak());
+
+    reads_to_the_end(cx, asked, 3, fake_agent::TALL_LINES);
+}
+
+#[gpui::test]
+async fn a_tall_command_that_ran_scrolls_before_the_conversation(cx: &mut TestAppContext) {
+    let (_agent, view, cx) = open(cx);
+    let asked = ask_tall(cx, &view, "runs tall").await;
+    cx.simulate_keystrokes("1");
+    wait_for(cx, &view, State::Idle).await;
+    click(cx, format!("line-{asked}").leak());
+    view.update(cx, |view, cx| {
+        view.scroll().scroll_by(px(-10.));
+        cx.notify();
+    });
+    let command: &'static str = format!("command-{asked}").leak();
+    let rows: &'static str = format!("command-rows-{asked}").leak();
+    let (around, start) = (drawn_at(cx, command), drawn_at(cx, rows).top());
+    assert!(drawn_at(cx, rows).bottom() > around.bottom());
+
+    wheel(cx, command, 100.);
+    wheel(cx, command, -40.);
+
+    assert_eq!(drawn_at(cx, rows).top(), start - px(60.));
+    assert_eq!(drawn_at(cx, command), around);
 }
 
 #[gpui::test]

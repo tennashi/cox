@@ -15,6 +15,7 @@ use cox_core::theme::{
 use coxd::chats::commands::{Command, Folded, LaidPiece, LaidRow, Stretch, What, Why};
 use gpui::{ClipboardItem, Context, FontWeight, Stateful, div, prelude::*, px, rgb};
 
+use super::content::Scrolled;
 use super::folds::{Fold, line_with};
 use crate::chat::view::ChatView;
 use crate::stage::files::code::syntax_style;
@@ -114,6 +115,21 @@ impl ChatView {
                     cx.write_to_clipboard(ClipboardItem::new_string(line.clone()));
                 }),
             );
+        let rows = div()
+            .debug_selector(move || format!("command-rows-{index}"))
+            .flex()
+            .flex_col()
+            .children(shown);
+        let rows = if asks {
+            rows.into_any_element()
+        } else {
+            Scrolled {
+                id: ("command-rows", index).into(),
+                tallest: px(HEIGHT),
+                shown: rows,
+            }
+            .into_any_element()
+        };
         let ground = if asks { GROUND } else { writer.code_ground() };
         div()
             .id(("command", index))
@@ -129,14 +145,7 @@ impl ChatView {
             .font_family(CODE_FONT)
             .text_size(px(12.))
             .text_color(rgb(FOREGROUND))
-            .child(
-                div()
-                    .id(("command-rows", index))
-                    .when(!asks, |rows| rows.max_h(px(HEIGHT)).overflow_y_scroll())
-                    .flex()
-                    .flex_col()
-                    .children(shown),
-            )
+            .child(rows)
             .child(does)
     }
 

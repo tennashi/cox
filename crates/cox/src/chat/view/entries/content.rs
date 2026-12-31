@@ -7,7 +7,10 @@ use cox_core::theme::{
     REMOVED_GROUND,
 };
 use coxd::chats::chat::conversation::Content;
-use gpui::{div, prelude::*, px, rgb};
+use gpui::{
+    App, DispatchPhase, ElementId, HitboxBehavior, Pixels, ScrollHandle, ScrollWheelEvent, Window,
+    canvas, div, point, prelude::*, px, rgb,
+};
 
 use crate::ui::text::Writer;
 
@@ -28,25 +31,87 @@ pub(in crate::chat::view) fn render_content(
     }
     let shown: Vec<_> = content
         .iter()
-        .map(|content| match content {
-            Content::Text(text) => writer.markdown(text),
-            Content::Diff { path, lines } => render_diff(path, lines, writer),
+        .enumerate()
+        .map(|(at, content)| {
+            match content {
+                Content::Text(text) => writer.markdown(text),
+                Content::Diff { path, lines } => render_diff(path, lines, writer),
+            }
+            .debug_selector(move || format!("content-{index}-{at}"))
         })
         .collect();
     let content = div()
-        .id(("content", index))
         .debug_selector(move || format!("content-{index}"))
-        .max_h(px(CONTENT_HEIGHT))
-        .overflow_y_scroll()
-        .flex()
-        .flex_col()
-        .gap_1()
         .pl_2()
         .border_l_1()
         .border_color(rgb(BORDER))
         .text_size(px(12.))
-        .children(shown);
+        .child(Scrolled {
+            id: ("content", index).into(),
+            tallest: px(CONTENT_HEIGHT),
+            shown: div().flex().flex_col().gap_1().children(shown),
+        });
     Some(content.into_any_element())
+}
+
+/// What an entry shows, `shown`, which scrolls on its own once it is
+/// taller than `tallest`. The wheel moves it first, and what it is in,
+/// as the conversation or a sheet, only once it is at its end: GPUI has
+/// the wheel move both at once.
+#[derive(IntoElement)]
+pub(super) struct Scrolled {
+    pub(super) id: ElementId,
+    pub(super) tallest: Pixels,
+    pub(super) shown: gpui::Div,
+}
+
+impl RenderOnce for Scrolled {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scroll = window
+            .use_keyed_state(self.id.clone(), cx, |_, _| ScrollHandle::new())
+            .read(cx)
+            .clone();
+        div()
+            .relative()
+            .child(
+                div()
+                    .id(self.id)
+                    .max_h(self.tallest)
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll)
+                    .child(self.shown),
+            )
+            .child(wheel_first(scroll))
+    }
+}
+
+/// Takes the wheel over the element it is laid over for `scroll`, before
+/// what is around that element hears it, while there is more to scroll to.
+fn wheel_first(scroll: ScrollHandle) -> impl IntoElement {
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |_, hitbox, window, _| {
+            let view = window.current_view();
+            let line = window.line_height();
+            // In the capture phase: in the bubble phase, a list hears the
+            // wheel before what is in it does.
+            window.on_mouse_event(move |event: &ScrollWheelEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture || !hitbox.should_handle_scroll(window) {
+                    return;
+                }
+                let at = scroll.offset();
+                let to = (at.y + event.delta.pixel_delta(line).y)
+                    .clamp(-scroll.max_offset().height, px(0.));
+                if to != at.y {
+                    scroll.set_offset(point(at.x, to));
+                    cx.notify(view);
+                    cx.stop_propagation();
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 /// A change to the file at `path`, as the Changes tab draws one: a card
