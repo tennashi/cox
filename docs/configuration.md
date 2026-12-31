@@ -3698,7 +3698,10 @@ no such tab.
 A box expanded on the map has lanes for the parts in it that take part,
 under a band with its name. Several boxes can be expanded at once, and a
 box is expanded and collapsed on the sequence too: `+` on its lane, and
-`−` on its band. A step with code in a box expanded is a frame, as wide as
+`−` on its band. The lanes stand from left to right as the map draws their
+boxes, and those of one column from the top down. The lanes of a box
+expanded take the place its own lane had, and the others stay in order. A
+step with code in a box expanded is a frame, as wide as
 the lanes it goes between. At its top is what each actor does, as the
 operations of its module by the actor's name on the map, and what that
 changed. In it, in order and numbered `4.1`, `4.2` and so on, are:

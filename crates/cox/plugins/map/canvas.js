@@ -65,6 +65,7 @@ import { EVERYTHING, contractBadge, driverLines, sameLine } from "./pick.js";
 import { counting, TWICE } from "./presses.js";
 import { sitting } from "./sits.js";
 import { spread as grownIn } from "./spread.js";
+import { keep, keepAway, placeOf as stoodAt } from "./stood.js";
 import { narrow } from "./wide.js";
 import { wasCut, wrap, wrapRoute } from "./wrap.js";
 
@@ -469,6 +470,26 @@ export function standingNow() {
   const g = view.pull && !view.pull.stays ? withAll(level).g : level;
   return (id) => standsFor(id, g) ?? chain(id).find((at) => !isOpen(at)) ?? id;
 }
+// How the cards of the contract open stand in its area (see stood.js), and
+// which contract that is.
+let stood = { of: null, kept: new Map() };
+/// What tells where a card, or a box that is open, stands among what is
+/// beside it in the box `box`, or in none, once all of the level is where it
+/// goes: numbers, the first that differs saying which is further left, or of
+/// one column higher up. Null of what stands elsewhere.
+export function seatsNow() {
+  const to = arrangement(geo(view.stack.at(-1)));
+  if (to.stands) return (id, box) => stoodAt(stood.kept, box, id);
+  return (id, box) => {
+    const [q, around] = [to.r[id] ?? to.frames[id], box && (to.frames[box] ?? to.r[box])];
+    if (!q || (around && (q.x < around.x || q.x + q.w > around.x + around.w))) return null;
+    const { x, y } = middle(q);
+    return [Math.round(x), Math.round(y)];
+  };
+}
+/// Has what stands in the order `ids` in `box` beside the map stand so in a
+/// contract's area too, once it is drawn there and no more in another box.
+export const standIn = (box, ids) => keepAway(stood.kept, box, ids);
 /// Whether the box `id` is open.
 export const isOpened = (id) => isOpen(id);
 /// Whether `target` has a card or a line of its own in the level shown,
@@ -1446,7 +1467,12 @@ function pulledIn(level, still) {
     }
   const writes = [...written.values()];
   const of = { own, name: view.pull.name, ids, keeps, added, lines: new Set(seats.filter((seat) => seat.ends.length).flatMap((seat) => [...seat.lines.keys()])), inside, around: (id) => edgesAround(id, g), wide, rows, writes };
-  return { ...(view.pull.stays ? faintBeside(g, still, of) : pulled(g, of)), writes };
+  if (view.pull.stays) return { ...faintBeside(g, still, of), writes };
+  const key = JSON.stringify([view.pull.own, view.pull.name]);
+  if (stood.of !== key) stood = { of: key, kept: new Map() };
+  const to = pulled(g, { ...of, kept: stood.kept });
+  for (const [box, columns] of to.stands) keep(stood.kept, box, columns);
+  return { ...to, writes };
 }
 
 // The ground of a box in a contract's area, under the cards taken there that

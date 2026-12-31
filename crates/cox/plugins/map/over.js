@@ -553,6 +553,8 @@ function rezoomed() {
     if (calls.rezoom()) traced();
   } else if (x && parts.structured(x) && now.tab === "verify" && verify.rezoom(x)) {
     pull();
+    // The cards of its lanes may have come into the area, or gone.
+    verify.rezoom(x);
     traced();
   }
 }

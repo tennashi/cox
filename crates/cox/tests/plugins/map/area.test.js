@@ -363,3 +363,41 @@ test("a line to what a box opened has out of the area goes to the box's edge the
   );
   assert.ok(p.own.has("agent|window"));
 });
+
+test("a box opened stays among the cards of its column where its own card was", () => {
+  const places = { caller: [0, 100], top: [300, 0], mid: [300, 100], low: [300, 200], own: [600, 100] };
+  const wires = (mid) => [...["top", mid, "low"].flatMap((id) => [["caller", id], [id, "own"]])];
+  const inside = { caller: [], top: [], low: [], own: [] };
+  const shut = contract("own", { ...inside, mid: [] });
+  const p = pulled(levelAt(places, wires("mid")), shut);
+  assert.deepEqual(columnsOf(p, shut), ["caller", "low mid top", "own"]);
+  assert.ok(p.r.top.y < p.r.mid.y && p.r.mid.y < p.r.low.y);
+  const { mid, ...rest } = places;
+  const open = contract("own", { ...inside, part: ["mid"] });
+  const q = pulled(levelAt({ ...rest, part: mid }, wires("part")), open);
+  sound(q, open);
+  assert.deepEqual(columnsOf(q, open), ["caller", "top", "part", "low", "own"]);
+});
+
+test("what stood left of another stays so, and a column its order, whatever the lines come to say", () => {
+  const places = { a: [0, 0], b: [300, 0], c: [300, 100], d: [600, 0] };
+  const of = contract("a", { a: ["box"], b: ["box"], c: ["box"], d: ["box"] });
+  const first = pulled(levelAt(places, [["a", "b"], ["a", "c"], ["b", "d"], ["c", "d"]]), of);
+  assert.deepEqual(first.stands.get("box"), [["a"], ["b", "c"], ["d"]]);
+  const turned = levelAt({ ...places, c: [300, -100] }, [["d", "b"], ["b", "a"]]);
+  const free = pulled(turned, of);
+  assert.ok(leftOf(free.r.d, free.r.a), "with nothing kept, the lines say");
+  const p = pulled(turned, { ...of, kept: first.stands });
+  sound(p, of);
+  assert.deepEqual(columnsOf(p, of), ["a", "b c", "d"]);
+  assert.ok(p.r.b.y < p.r.c.y);
+});
+
+test("what is new to the area goes where its lines say, between what stood there", () => {
+  const cards = { a: [0, 0], b: [300, 0] };
+  const first = pulled(levelAt(cards, [["a", "b"]]), contract("a", { a: [], b: [] }));
+  const of = contract("a", { a: [], b: [], n: [] }, { kept: first.stands });
+  const p = pulled(levelAt({ ...cards, n: [900, 0] }, [["b", "n"], ["n", "a"]]), of);
+  sound(p, of);
+  assert.ok(p.r.a.x < p.r.b.x);
+});
