@@ -124,3 +124,20 @@ export function heldIn(value) {
   if (value.kind === "set" || value.kind === "list") return value.items.map(shown);
   return null;
 }
+
+/// What changed from the value `was` to `is`, as deep as both are made
+/// alike: each with the `path` to it, as `.state` or `[1].waits`, and what it
+/// `was` and `is`, null for what was not there or is no more.
+export function changedIn(was, is, path = "") {
+  const [a, b] = [was && shown(was), is && shown(is)];
+  if (a === b) return [];
+  const alike = was && is && was.kind === is.kind;
+  const each = (before, after, step) => {
+    const names = [...new Set([...before.keys(), ...after.keys()])];
+    return names.flatMap((name) => changedIn(before.get(name) ?? null, after.get(name) ?? null, `${path}${step(name)}`));
+  };
+  if (alike && was.kind === "record") return each(new Map(was.fields), new Map(is.fields), (name) => `.${name}`);
+  const keyed = (map) => new Map(map.entries.map(([key, of]) => [shown(key), of]));
+  if (alike && was.kind === "map") return each(keyed(was), keyed(is), (key) => `[${key}]`);
+  return [{ path, was: a, is: b }];
+}

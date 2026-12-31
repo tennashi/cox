@@ -8,7 +8,7 @@ import { graph, want } from "../calling.js";
 import { callsFrom, cardsOf, codeOf } from "../calls.js";
 import { center, moving, node, standingNow } from "../canvas.js";
 import { callRow, sameStep } from "../contract/inner.js";
-import { inSight, mark, sequence, stepNav } from "../contract/lanes.js";
+import { calls, inSight, mark, stepNav } from "../contract/lanes.js";
 import { isOpen, keep, live, open, pin, placed, point, stepBy, stepOf } from "../contract/live.js";
 import { h, keepFocus } from "../dom.js";
 import { bar } from "./detail.js";
@@ -49,7 +49,7 @@ function lay() {
   const entry = { key: called, node: start.node, name: start.name, in: called, by: start.name, file: start.file, line: start.line, nth: null, of: start.node, from: at, to: at };
   const lanes = new Map(cardsOf(at, found.steps).map((card) => [card, { id: card, name: node(card).name }]));
   const rows = [entry, ...found.steps].map((step, n) => callRow({ ...step, n }, (card) => lanes.get(card)));
-  return { lanes: [...lanes.values()], rows, ending: null, left: found.left };
+  return { lanes: [...lanes.values()], rows, left: found.left };
 }
 const numbers = () => laid.rows.map((row) => row.n);
 
@@ -86,7 +86,7 @@ function draw() {
       stepNav((by) => stepBy(by, numbers())),
       h("span.calls-hint", "Expand a card on the map to split its lane"),
     ),
-    sequence(laid, `calls-${called}`, null, { point, pin, bare: true }),
+    calls(laid, { point, pin }),
     ...[laid.left ? h("p.sq-left", `${laid.left} more steps are not drawn`) : null, inner ? null : h("p.sq-left", "All it calls is inside this one card of the map")].filter(Boolean),
   );
   marked();

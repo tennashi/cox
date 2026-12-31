@@ -1718,6 +1718,9 @@ opens, placed as the lines between them flow. The level inside the
 system has all that is around the system beside it, and a level further
 down keeps around it all that the level above shows, moved aside to
 make room: the Map draws faint what the open box's lines do not reach.
+A component expanded beside one that is already expanded leaves it so, and
+each has its own `−` to collapse it. A library that several of them hold is
+drawn once, in the one expanded first.
 A card is one size, however long its name: a long name takes two lines,
 and what fits on neither is cut short. Under its name a card says what
 the component's `runtime` is, in a few words, or else the folder of the
@@ -3690,18 +3693,38 @@ no scenario takes, which no run takes at all, and what turning each switch
 off came to. A model that names no actor and no boundary has no lanes, and
 no such tab.
 
-A box expanded on the map splits its lane in the run. A step whose action
-is in code of that box has the calls of that code under it, numbered `4.1`,
-`4.2` and so on, between the parts the map shows. That code is what the
-action's `code` names, in its order. Of an action without it, it is that of
-the links written in the action itself, or where there are none, of the
-`pairs` that name it or what it calls. Collapsing the box puts them away
-again. See [What a function calls](#what-a-function-calls).
+A box expanded on the map has lanes for the parts in it that take part,
+under a band with its name. Several boxes can be expanded at once, and a
+box is expanded and collapsed on the sequence too: `+` on its lane, and
+`−` on its band. A step with code in a box expanded is a frame, as wide as
+the lanes it goes between, with what it changed at its top, and in it, in
+order and numbered `4.1`, `4.2` and so on:
+
+- **The step of the contract**, a thick arrow, from the part that sends it
+  to the part it comes to first.
+- **A call**, a thin arrow from the function that calls to the one called,
+  or a box on the lane of one that no function before it calls.
+- **Handed over**, a dotted arrow, where a function does not call the next
+  one itself, as by a channel, a wire or another process. `Types`, or `T`, says
+  the types that the one takes and the other names, and nothing where the
+  code of both names none.
+- **`+3`**, the other calls of a function, which are drawn once it is
+  pressed.
+
+`−` at the top of a frame collapses that step alone into one arrow, and `+`
+on the arrow expands it again, with the boxes that takes.
+
+The functions of a step are what its action's `code` names, in its order.
+Of an action without it, they are those of the links written in the action
+itself, or where there are none, of the `pairs` that name it or what it
+calls. Those have no order, so nothing is said to be handed over. A function
+that a step ends with and the next step enters too is told once. See [What
+a function calls](#what-a-function-calls).
 
 A box collapsed around some of the actors is one lane for them all, so
 that with the system collapsed, a run is what passes between the system
 and what is outside of it. A step inside the box is not drawn, and the
-step before it says how many follow, as `+ 2 inside`. A fault is drawn,
+step before it says how many follow, as `+2 inside`. A fault is drawn,
 and so is the step the run ends with.
 
 It is a problem of the contract when two actors, or two boundaries, have

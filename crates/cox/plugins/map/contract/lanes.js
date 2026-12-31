@@ -1,16 +1,11 @@
-// A run the model found, drawn with a lane for each actor that takes
-// part in it. Under the map, of a model that names its parts, it is a
-// sequence: each step an arrow from the lane it starts in to the one it
-// reaches, whole for what is asked and dashed for what is answered, cut
-// short where it never arrives, or a box on the one lane it stays in;
-// beside it what is seen from outside after it, and all of the state
-// behind a button; what each part holds after it is on the map. The lanes
-// stand as the run flows, who asks left of who is asked. What a step does
-// in the code of a box open on the map is under it, each call a row too
-// (see inner.js); and what a function calls, with no run, is drawn as one
-// (see plain/calls.js). Elsewhere each step is a card across its lanes,
-// with what it changed. Then how the run ends, at a state that breaks the
-// property, with nothing more to happen, or going round for ever.
+// A run the model found, laid out with a lane for each actor that takes
+// part in it, the lanes standing as the run flows, who asks left of who is
+// asked. Under the map, of a model that names its parts, it is drawn as a
+// sequence (see sequence.js). Elsewhere each step is a card across its
+// lanes, with what it changed. Then how the run ends, at a state that
+// breaks the property, with nothing more to happen, or going round for
+// ever. What a function calls, with no run, is drawn here too, each call an
+// arrow or a box on its lanes (see plain/calls.js).
 
 import { h } from "../dom.js";
 import { bare, callsOf, faultOf, laneOf, moduleOf, same, toneOf } from "./steps.js";
@@ -187,7 +182,7 @@ export function orderLanes(model, actors, moves) {
 /// what it is called by them, `op`, the changes its row lists, `diffs`,
 /// the way of breaking it is, how it is lit, the variables it `changed`,
 /// those seen from outside that are no variable too, the `values` of
-/// all of the state after it, where each step tells what it changed alone
+/// all of the state after it, and what they `had` before it, where each step tells what it changed alone
 /// as those say together, and whether it goes round for ever; and its
 /// `ending`.
 export function laidOf(model, found, module = null) {
@@ -235,6 +230,7 @@ export function laidOf(model, found, module = null) {
       seen,
       state,
       values: values[n],
+      had: values[n - 1] ?? null,
       looped: ending?.kind === "loop" && n > ending.to,
     };
   });
@@ -264,11 +260,13 @@ export function laidFor(model, found, module = null) {
   return laids.get(steps);
 }
 
-// The states opened, which stay open as the run is drawn anew.
-const opened = new Set();
+/// The states opened, which stay open as the run is drawn anew.
+export const opened = new Set();
+// What the button of all of the state says, shut and open.
 const ALL = ["All state", "Close"];
 
-const numbered = (n) => (n ? `Step ${n}` : "Initial state");
+/// What the step `n` is called.
+export const numbered = (n) => (n ? `Step ${n}` : "Initial state");
 
 // The name a step goes by, with all it calls to point at.
 const named = (tag, one) => h(`${tag}${one.named ? "" : ".unnamed"}`, one.op.title ? { title: one.op.title } : {}, one.op.text);
@@ -341,97 +339,74 @@ function head(lanes) {
 export function draw(model, found, key, about = null) {
   const { lanes, rows, ending } = laidOf(model, found);
   const drawn = (all) => all.map((one) => row(key, lanes, one));
-  const said = about?.says ? [": ", about.says] : null;
   const round = rows.filter((one) => one.looped);
   return h(
     "div.lanes",
     { "data-ending": ending?.kind },
     head(lanes),
     drawn(rows.filter((one) => !one.looped)),
-    ending?.kind === "loop"
-      ? h(
-          "div.lane-loop",
-          h("div.lane-loop-head", h("span", "∞ Loops from here forever (what follows repeats)"), h("code", `Loop: Step ${round[0].n} .. Step ${round.at(-1).n}`)),
-          drawn(round),
-          h("div.lane-return", `↩ Back to ${ending.to ? `the state of Step ${ending.to}` : "the initial state"}`, about?.says ? [h("span", " (with this property never met)"), said] : null),
-        )
-      : null,
-    ending?.kind === "violation" ? h("div.lane-end.e-violation", `✗ ${about?.liveness ? "Liveness broken" : "Safety broken"}`, said) : null,
-    ending?.kind === "stuttering" ? h("div.lane-end.e-stuttering", "⏸ Stops here forever (stuttering)", about?.says ? [h("span", " — nothing more happens, and this property is never met"), said] : null) : null,
+    ending?.kind === "loop" ? h("div.lane-loop", roundOf(round), drawn(round), returnOf(ending, about)) : null,
+    endOf(ending, about),
   );
 }
 
-const SEEN = { init: "quiet", quiet: "quiet", changed: "changed", violation: "violation" };
+const saysOf = (about) => (about?.says ? [": ", about.says] : null);
+/// What stands over the steps `round` that a run goes round for ever, and
+/// under them, where they lead back to.
+export const roundOf = (round) => h("div.lane-loop-head", h("span", "∞ Loops from here forever (what follows repeats)"), h("code", `Loop: Step ${round[0].n} .. Step ${round.at(-1).n}`));
+export const returnOf = (ending, about) => h("div.lane-return", `↩ Back to ${ending.to ? `the state of Step ${ending.to}` : "the initial state"}`, about?.says ? [h("span", " (with this property never met)"), saysOf(about)] : null);
+/// How a run ends that breaks what `about` says, but for one that goes
+/// round: nothing of one that breaks nothing.
+export function endOf(ending, about) {
+  if (ending?.kind === "violation") return h("div.lane-end.e-violation", `✗ ${about?.liveness ? "Liveness broken" : "Safety broken"}`, saysOf(about));
+  if (ending?.kind === "stuttering") return h("div.lane-end.e-stuttering", "⏸ Stops here forever (stuttering)", about?.says ? [h("span", " — nothing more happens, and this property is never met"), saysOf(about)] : null);
+  return null;
+}
 
 // Where the lane `n` of `many` stands across a row, in hundredths.
 const across = (n, many) => ((n * 2 + 1) / (many * 2)) * 100;
 
-// What a step leaves out: the steps after it inside a box that is shut
-// on the map; and of a call what it does, told where it was come to
-// before, or in such a box.
-function moreOf({ call, inside }) {
-  if (inside) return h("small.sq-more", { title: "What goes on inside the closed box is not drawn: expand its card on the map to see it" }, `+ ${inside} inside`);
-  if (call?.again) return h("small.sq-more", { title: "What it does is told above, where it is first called" }, "\u21ba above");
-  return call?.deeper ? h("small.sq-more", { title: "It does more inside: expand its card on the map to see it" }, "+ inside") : null;
+// What a call leaves out: what it does, told where it was come to before,
+// or in a box shut.
+function moreOf(call) {
+  if (call.again) return h("small.sq-more", { title: "What it does is told above, where it is first called" }, "\u21ba above");
+  return call.deeper ? h("small.sq-more", { title: "It does more inside: expand its card on the map to see it" }, "+ inside") : null;
 }
 
-// A step in the sequence: a note of the first state and of a step of no
-// lane, a box of a step that stays in one, an arrow of one that crosses.
+// A call in the sequence: a box where it stays in one lane, and an arrow
+// where it crosses.
 function arrow(one, lanes) {
   const lines = lanes.map((_, n) => {
     const line = h("i.sq-life");
     line.style.left = `${across(n, lanes.length)}%`;
     return line;
   });
-  if (one.role === "first") return h("div.sq", lines, h("div.sq-note", "Initial state", moreOf(one)));
-  const kind = one.tone === "normal" ? one.role : one.tone;
-  const text = h("span.sq-lbl", one.label ?? pillOf(one), moreOf(one));
+  const text = h("span.sq-lbl", one.label, moreOf(one.call));
   const called = named("code.sq-act", one);
-  if (!one.from || !one.to) return h("div.sq", lines, h(`div.sq-note.k-${kind}`, text, called));
   const [a, b] = [across(lanes.indexOf(one.from), lanes.length), across(lanes.indexOf(one.to), lanes.length)];
   if (one.from === one.to) {
     const wide = Math.max(28, Math.min(38, Math.floor(104 / lanes.length)));
-    const box = h(`div.sq-self.k-${kind}`, text, called);
+    const box = h(`div.sq-self.k-${one.role}`, text, called);
     box.style.width = `${wide}%`;
     box.style.marginLeft = `${Math.max(1, Math.min(99 - wide, a - wide / 2))}%`;
     return h("div.sq", lines, box);
   }
-  const made = h(`div.sq-msg.k-${kind}.${b > a ? "dir-r" : "dir-l"}${one.lost ? ".is-lost" : ""}${one.reply ? ".is-reply" : ""}`, text, h("span.sq-line"), called);
+  const made = h(`div.sq-msg.k-${one.role}.${b > a ? "dir-r" : "dir-l"}`, text, h("span.sq-line"), called);
   made.style.marginLeft = `${Math.min(a, b)}%`;
   made.style.width = `${Math.abs(b - a)}%`;
   return h("div.sq", lines, made);
 }
 
-function step(key, lanes, one, { point, pin, bare = false }) {
-  const id = `${key}-state-${one.n}`;
-  const state = one.state ? h("pre.lane-state", { id, hidden: !opened.has(id) }, one.state.map(([name, is]) => `${name}: ${is}`).join("\n")) : null;
-  const toggle = (event) => {
-    // The row it is in is pressed for another thing.
-    event.stopPropagation();
-    const open = state.hidden;
-    state.hidden = !open;
-    if (open) opened.add(id);
-    else opened.delete(id);
-    event.currentTarget.setAttribute("aria-expanded", String(open));
-    event.currentTarget.textContent = ALL[Number(open)];
-  };
+function call(lanes, one, { point, pin }) {
   const pressed = (event) => {
     if (event.target !== event.currentTarget || (event.key !== "Enter" && event.key !== " ")) return;
     event.preventDefault();
     pin(one.n);
   };
   return h(
-    `div.lane-row${one.under ? ".is-under" : ""}`,
+    "div.lane-row",
     { "data-step": one.n, tabindex: 0, onmouseenter: () => point(one.n), onmouseleave: () => point(null), onclick: () => pin(one.n), onkeydown: pressed },
-    h(
-      "div.lane-grid",
-      h("span.lane-n", one.under ? one.n : one.n || one.call ? `Step ${one.n}` : "Initial"),
-      arrow(one, lanes),
-      bare ? null : h("div.lane-seen", one.seen.length ? one.seen.map(({ name, is, how }) => h(`span.obs-chip.${SEEN[how]}`, `${name}: `, h("code", is))) : h("span.dim", "—")),
-      bare ? null : state ? h("button.lane-all", { "aria-expanded": String(!state.hidden), "aria-controls": id, onclick: toggle }, ALL[Number(!state.hidden)]) : h("span"),
-    ),
-    one.left ? h("p.sq-left", `${one.left} more calls are not drawn`) : null,
-    state,
+    h("div.lane-grid", h("span.lane-n", `Step ${one.n}`), arrow(one, lanes)),
   );
 }
 
@@ -439,33 +414,12 @@ function step(key, lanes, one, { point, pin, bare = false }) {
 // what its names need, and the pane scrolls across them.
 const FIT = 6;
 
-/// The run `laid` as a sequence; `key` names it among what is opened,
-/// `about` is the property it breaks, as `draw` takes it, `point` hears
-/// the step the pointer is on, or none, and `pin` the step pressed. With
-/// `bare`, it has its lanes alone, as what has no state has.
-export function sequence(laid, key, about, hooks) {
-  const { lanes, rows, ending } = laid;
-  const drawn = (all) => all.map((one) => step(key, lanes, one, hooks));
-  const said = about?.says ? [": ", about.says] : null;
-  const round = rows.filter((one) => one.looped);
-  const names = h("div.lane-names", lanes.map((one) => h(`span${one.of ? ".is-inner" : ""}`, one.of ? { title: `${one.name}, in ${one.of}` } : {}, one.name)));
+/// The calls `rows` between the cards `lanes` as a sequence: `point` hears
+/// the call the pointer is on, or none, and `pin` the one pressed.
+export function calls({ lanes, rows }, hooks) {
+  const names = h("div.lane-names", lanes.map((one) => h("span", one.name)));
   names.style.setProperty("--lanes", String(Math.max(lanes.length, 1)));
-  const made = h(
-    `div.lanes.seq${hooks.bare ? ".is-bare" : ""}${lanes.length > FIT ? ".is-many" : ""}`,
-    { "data-ending": ending?.kind },
-    h("div.lane-head", h("span", "Step"), names, hooks.bare ? null : [h("span", "Seen from outside"), h("span", "Details (all)")]),
-    drawn(rows.filter((one) => !one.looped)),
-    ending?.kind === "loop"
-      ? h(
-          "div.lane-loop",
-          h("div.lane-loop-head", h("span", "∞ Loops from here forever (what follows repeats)"), h("code", `Loop: Step ${round[0].n} .. Step ${round.at(-1).n}`)),
-          drawn(round),
-          h("div.lane-return", `↩ Back to ${ending.to ? `the state of Step ${ending.to}` : "the initial state"}`, about?.says ? [h("span", " (with this property never met)"), said] : null),
-        )
-      : null,
-    ending?.kind === "violation" ? h("div.lane-end.e-violation", `✗ ${about?.liveness ? "Liveness broken" : "Safety broken"}`, said) : null,
-    ending?.kind === "stuttering" ? h("div.lane-end.e-stuttering", "⏸ Stops here forever (stuttering)", about?.says ? [h("span", " — nothing more happens, and this property is never met"), said] : null) : null,
-  );
+  const made = h(`div.lanes.seq${lanes.length > FIT ? ".is-many" : ""}`, h("div.lane-head", h("span", "Step"), names), rows.map((one) => call(lanes, one, hooks)));
   made.style.setProperty("--all", String(lanes.length));
   return made;
 }
@@ -483,7 +437,7 @@ export const stepNav = (by) =>
 /// Marks, on the sequence in `pane` and on what steps through it, the step
 /// `lit` and the one `pinned`, by what `all` its steps are numbered.
 export function mark(pane, lit, pinned, all) {
-  for (const one of pane.querySelectorAll(".lane-row")) {
+  for (const one of pane.querySelectorAll("[data-step]")) {
     one.classList.toggle("is-active", one.dataset.step === String(lit));
     one.classList.toggle("is-pinned", one.dataset.step === String(pinned));
   }
@@ -497,7 +451,7 @@ export function mark(pane, lit, pinned, all) {
 /// Brings the step `n` of the sequence in `pane` into sight, and what it
 /// goes between where the lanes are wider than the pane.
 export function inSight(pane, n) {
-  const row = pane.querySelector(`.lane-row[data-step="${n}"]`);
+  const row = pane.querySelector(`[data-step="${n}"]`);
   row?.scrollIntoView({ block: "nearest" });
-  row?.querySelector(":is(.sq-self, .sq-msg)")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  row?.querySelector(":is(.sq-self, .sq-msg, .rs-title, .rs-line, .rs-self, .rs-note)")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }

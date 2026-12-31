@@ -59,10 +59,12 @@ import { esc } from "./dom.js";
 import { allOf, flowOf, hiding, laidOut, openIn, treeOf } from "./flow.js";
 import { between, filesOf, named } from "./folders.js";
 import { asides, downward, EACH, inward, roomOf } from "./marks.js";
+import { closing, closingIn, leading, met, oneOf, opening, openIn as openOn } from "./opened.js";
 import { hint, isHolder, isRoute, ofCode, shownIn } from "./owned.js";
 import { EVERYTHING, contractBadge, driverLines, sameLine } from "./pick.js";
 import { counting, TWICE } from "./presses.js";
 import { sitting } from "./sits.js";
+import { spread as grownIn } from "./spread.js";
 import { narrow } from "./wide.js";
 import { wasCut, wrap, wrapRoute } from "./wrap.js";
 
@@ -112,8 +114,19 @@ const FIRST = ["call", "caller", "field", "target"];
 // What is drawn, and how: the map's nodes, its top and levels as the
 // engine reads them, and where the page is in it.
 export const view = {
-  /// The levels opened, from the top: "root", then the node each opens.
-  stack: ["root"],
+  /// The boxes open: the ways down to them, and which of those the page is
+  /// at (see opened.js).
+  paths: [["root"]],
+  lead: 0,
+  /// The levels opened on the way the page is at, from the top: "root",
+  /// then the node each opens. Set, no other box stays open.
+  get stack() {
+    return this.paths[this.lead];
+  },
+  set stack(path) {
+    this.paths = [path];
+    this.lead = 0;
+  },
   /// The node chosen, whose lines light up.
   sel: null,
   /// The nodes pointed at from a list, which light up as the chosen one.
@@ -248,9 +261,24 @@ function engine(level, id) {
     });
   return read.get(level);
 }
+// The boxes open as one path, which says the holder a box several boxes
+// hold is under.
+const openPath = () => oneOf(view.paths);
 // The level inside the box `f` as it is open with `stack`: a box several
-// boxes hold has one for each holder (see sits.js).
-const levelOf = (f, stack = view.stack) => engine(sit.level(f, stack), f);
+// boxes hold has one for each holder (see sits.js). What `f` holds with
+// another box that is open, and drawn in that one, is left out of it.
+const levelOf = (f, stack = openPath()) => without(engine(sit.level(f, stack), f), f);
+const lessened = new WeakMap();
+function without(level, f) {
+  if (!level || view.paths.length < 2) return level;
+  const elsewhere = level.parts.filter((id) => sit.holders(id)?.includes(f) && isOpen(f) && ![f, null].includes(sit.holderOn(id, openPath())));
+  if (!elsewhere.length) return level;
+  if (!lessened.has(level)) lessened.set(level, new Map());
+  const by = lessened.get(level);
+  const key = elsewhere.join("\n");
+  if (!by.has(key)) by.set(key, { ...level, parts: level.parts.filter((id) => !elsewhere.includes(id)) });
+  return by.get(key);
+}
 
 // What flow.js asks of the parts of a level.
 const HINGES = { starts: (id) => isRoute(nodes[id] ?? {}), around: (id) => around(kindOf(id)), code: (id) => ofCode(kindOf(id)), file: (id) => files.get(id) };
@@ -289,7 +317,7 @@ export const center = () => top.center;
 export const canOpen = (id) => sit.canOpen(id);
 /// The node that opens the level `id` is in, or "root" at the top: of a
 /// box several boxes hold, the holder open.
-export const parentOf = (id) => sit.parent(id, view.stack);
+export const parentOf = (id) => sit.parent(id, openPath());
 /// Whether what is drawn of the map places the node `id`, under the
 /// holder `by` where one is named: a slice leaves out what its driver
 /// does not set working.
@@ -297,8 +325,16 @@ export const placed = (id, by = null) => sit.placed(id) && sit.shownUnder(id, by
 /// The holder of the node `id` that `path` names, of those all of the
 /// map has it under; null where it names none.
 export const holderOn = (id, path) => whole.holderOn(id, path);
-/// As much of `stack` as what is drawn still opens.
-export const stillOpen = (stack) => sit.kept(stack);
+/// Leaves open as much of what is open as what is drawn still opens.
+export function stayOpen() {
+  let kept = { paths: [["root"]], lead: 0 };
+  // The one the page is at is opened again last, which leaves it where it
+  // stands among them.
+  for (const path of [...view.paths, view.stack]) kept = opening(kept, sit.kept(path));
+  Object.assign(view, kept);
+}
+/// The boxes open, those around another before it.
+export const opened = () => openOn(view.paths);
 /// The drivers of the map, who start it working, whatever of it is drawn.
 export const drivers = () => starters;
 let chooseDriver = () => false;
@@ -315,21 +351,24 @@ let elsewhere = () => {};
 export const whenElsewhere = (hook) => (elsewhere = hook);
 /// The nodes to open, from the top down, to come to the level inside
 /// `f`, `f` last, with `stack` open.
-export const chain = (f, stack = view.stack) => sit.chain(f, stack);
+export const chain = (f, stack = openPath()) => sit.chain(f, stack);
 /// Whether `id` is the node `box` or inside it: a box several boxes hold
 /// is inside each of them where none of them is open.
-export const inBox = (id, box) => heldBy(id, box) ?? sit.within(id, box, view.stack);
+export const inBox = (id, box) => heldBy(id, box) ?? sit.within(id, box, openPath());
 // Whether the folder or the file `by` holds `id`; nothing of any other node.
 function heldBy(id, by) {
   const one = holderAt(by);
   return one && (id === by || one.all.includes(id));
 }
+/// Whether the box `box` holds the node `id`, of those that do whichever is
+/// open.
+export const heldBelow = (id, box) => sit.within(id, box, ["root"]);
 /// Whether the node `id` is the box `box` or inside it in all of the
 /// map, whatever of it is drawn: what is found of a node is found of the
 /// boxes around it, though the slice drawn shows none of it.
-export const inAll = (id, box) => heldBy(id, box) ?? whole.within(id, box, view.stack);
+export const inAll = (id, box) => heldBy(id, box) ?? whole.within(id, box, openPath());
 /// The node `id` and every box it is inside of.
-export const insideOf = (id) => [...new Set(sit.chains(id, view.stack).flat())];
+export const insideOf = (id) => [...new Set(sit.chains(id, openPath()).flat())];
 
 /// The nodes inside `id`, if it opens, and the states of the map, each
 /// with where it is kept and what writes it.
@@ -355,14 +394,14 @@ export const placesDrawn = () => order.map((id, n) => ({ id, name: places[id].na
 /// the holder open; none where the map says none.
 export function placeOf(id) {
   if (!order.length) return null;
-  const key = `${sit.holder(id, view.stack) ?? ""}>${id}`;
-  if (!placeAt.has(key)) placeAt.set(key, sit.place(id, view.stack));
+  const key = `${sit.holder(id, openPath()) ?? ""}>${id}`;
+  if (!placeAt.has(key)) placeAt.set(key, sit.place(id, openPath()));
   return placeAt.get(key);
 }
 /// Whether the node `id` runs in `place` however it is come to: what
 /// several boxes hold does not where its holders run in different places
 /// and none of them is open.
-const runsIn = (id, place) => sit.runsIn(id, place, view.stack);
+const runsIn = (id, place) => sit.runsIn(id, place, openPath());
 // The class that gives what is drawn of the node `id` the hue of its place.
 const hueOf = (id) => (placeOf(id) ? ` p${order.indexOf(placeOf(id)) % PLACES}` : "");
 // The color of the node `id`: as a `card` or the `edge` of one, as that of
@@ -396,7 +435,7 @@ const standsFor = (id, g) => firstOf(chain(id), g);
 // Every card that stands for it there: of a box several boxes hold, and
 // of what is inside one, where none of the holders is open, the card of
 // each.
-const allFor = (id, g) => [...new Set(sit.chains(id, view.stack).map((way) => firstOf(way, g)))].filter(Boolean);
+const allFor = (id, g) => [...new Set(sit.chains(id, openPath()).map((way) => firstOf(way, g)))].filter(Boolean);
 // The cards lit as the chosen one is: those of the nodes pointed at.
 const marked = (g) => new Set([...view.mark].flatMap((id) => allFor(id, g)));
 
@@ -428,9 +467,9 @@ function seatIn(target, g) {
 export function standingNow() {
   const level = geo(view.stack.at(-1));
   const g = view.pull && !view.pull.stays ? withAll(level).g : level;
-  return (id) => standsFor(id, g) ?? chain(id).find((at) => !view.stack.includes(at)) ?? id;
+  return (id) => standsFor(id, g) ?? chain(id).find((at) => !isOpen(at)) ?? id;
 }
-/// Whether the box `id` is open: the one shown, or one around it.
+/// Whether the box `id` is open.
 export const isOpened = (id) => isOpen(id);
 /// Whether `target` has a card or a line of its own in the level shown,
 /// with the cards an open contract adds to it.
@@ -480,8 +519,9 @@ function needed() {
 // it; the other lines stay. A level a person placed shows, of the levels
 // above, only what it places around its box, so of their lines only those
 // between what `shown` there, by id. A line of those that one is drawn for
-// with others there is drawn by itself.
-function wiresOf(path, shown, around = false) {
+// with others there is drawn by itself. Each of the boxes open `beside` the
+// path has its lines in place of those to it, too.
+function wiresOf(path, shown, around = false, beside = []) {
   let wires = top.wires;
   path.slice(1).forEach((g, n) => {
     const d = levelOf(g, path);
@@ -489,7 +529,15 @@ function wiresOf(path, shown, around = false) {
     const own = d ? flowIn(d, around || !last).wires : [];
     wires = wires.filter(([x, y]) => x !== g && y !== g).concat(last ? own : own.map((wire) => (wire[4] === "fan" ? wire.with(4, false) : wire)));
   });
-  return wires.filter(([x, y]) => x in shown && y in shown);
+  // What an open box has with one open beside it leads to its edge.
+  const open = [...path.slice(1), ...beside];
+  const ofOpen = (id, box) => chain(id).some((at) => at !== box && open.includes(at) && !inBox(box, at));
+  for (const box of beside) {
+    const far = ([x, y]) => (x === box ? y : y === box ? x : null);
+    wires = wires.filter((wire) => far(wire) === null || (far(wire) !== null && !open.includes(far(wire)) && ofOpen(far(wire), box))).concat(flowIn(levelOf(box), false).wires);
+  }
+  const drawn = wires.filter(([x, y]) => x in shown && y in shown);
+  return beside.length ? met(drawn, open, inBox) : drawn;
 }
 // Where the lines of the level `g` may go (see detour.js).
 function detoursIn({ id, r, box, frames, holds, decor }) {
@@ -577,21 +625,69 @@ export function geo(f, path = ["root", ...chain(f)], around = false) {
     for (const [k, v] of Object.entries(d.frames)) frames[k] = grown(R(...v));
     edge = d.outer.map((o) => o[0]);
   }
-  const set = (one) => ({ ...one, x: box.x + one.x, y: box.y + one.y });
-  for (const id of flow.shown) {
-    const [x, y, w, h] = flow.at.get(id);
-    r[id] = R(box.x + x, box.y + y, w, h);
-  }
+  const { cards, ...inner } = filled(flow, box);
+  Object.assign(r, cards);
   r[f] = box;
-  const holds = flow.holds.map(set);
-  const rects = { ...r, ...rectsOf(holds) };
-  const wires = wiresOf(path, { ...rects, ...frames }, around);
-  const asides = flow.asides.map(([x, y]) => ({ x: box.x + x, y: box.y + y }));
-  const decor = { nests: flow.nests.map(set), rings: flow.rings.map(set), asides, fans: flow.fans };
-  const must = needed();
-  const pinned = new Set([...flow.opens].filter(([, { own }]) => own.some((id) => must.has(id))).map(([id]) => id));
-  const g = { id: f, path, r, box, frames, holds, wires, parts: flow.shown, edge, folds: flow.folds, away: flow.away, opens: flow.opens, decor, pinned, counts };
+  let g = { id: f, path, r, box, frames, ...inner, parts: flow.shown, edge, counts, beside: [], others: [] };
+  if (!around) for (const id of besides(path)) g = openedIn(g, id);
+  const wires = wiresOf(path, { ...g.r, ...rectsOf(g.holds), ...g.frames }, around, g.others);
+  g = { ...g, wires };
   return { ...(around ? g : sided(g)), mark: marked(g) };
+}
+
+// What `flow`, the level inside a box, has at that box's edge `box`: its
+// `cards`, and all it has on the ground, with what of it opens.
+function filled(flow, box) {
+  const set = (one) => ({ ...one, x: box.x + one.x, y: box.y + one.y });
+  const must = needed();
+  return {
+    cards: Object.fromEntries(
+      flow.shown.map((id) => {
+        const [x, y, w, h] = flow.at.get(id);
+        return [id, R(box.x + x, box.y + y, w, h)];
+      }),
+    ),
+    holds: flow.holds.map(set),
+    decor: { nests: flow.nests.map(set), rings: flow.rings.map(set), asides: flow.asides.map(([x, y]) => ({ x: box.x + x, y: box.y + y })), fans: flow.fans },
+    folds: flow.folds,
+    away: flow.away,
+    opens: flow.opens,
+    pinned: new Set([...flow.opens].filter(([, { own }]) => own.some((id) => must.has(id))).map(([id]) => id)),
+  };
+}
+
+// The boxes open beside the way `path`, those around another before it: of
+// a level that others are open inside of, not those.
+const besides = (path) => opened().filter((id) => !path.includes(id) && path.at(-1) !== "root" && !inBox(id, path.at(-1)));
+
+// The level `g` with the box `id` open in it too, where it has its card.
+function openedIn(g, id) {
+  const d = levelOf(id);
+  const flow = d && flowIn(d, false);
+  const room = flow && grownIn(g, id, flow.size);
+  if (!room) return g;
+  const { at, ...rest } = room;
+  const { cards, ...inner } = filled(flow, at);
+  const both = (key) => new Map([...g[key], ...inner[key]]);
+  return {
+    ...g,
+    ...rest,
+    r: { ...rest.r, ...cards },
+    holds: [...rest.holds, ...inner.holds],
+    decor: {
+      nests: [...rest.decor.nests, ...inner.decor.nests],
+      rings: [...rest.decor.rings, ...inner.decor.rings.map((ring) => ({ ...ring, within: ring.within ?? id }))],
+      asides: [...rest.decor.asides, ...inner.decor.asides],
+      fans: [...rest.decor.fans, ...inner.decor.fans],
+    },
+    folds: both("folds"),
+    away: both("away"),
+    opens: both("opens"),
+    counts: new Map([...g.counts, ...flow.counts]),
+    pinned: new Set([...g.pinned, ...inner.pinned]),
+    beside: [...g.beside, ...flow.shown],
+    others: [...g.others, id],
+  };
 }
 
 // The edges `holds` of containers opened, by their ids.
@@ -604,10 +700,12 @@ const outline = (rects) => ({
   y1: Math.max(...rects.map((r) => r.y + r.h)) + 30,
 });
 
+// The parts of a level laid out, and of the boxes open beside its own.
+const partsIn = (g) => [...g.parts, ...(g.beside ?? [])];
 // The parts of a level laid out, the box opened, whose edge the lines
 // it had closed that reach none of its parts go to, and the boxes open
 // around it: a line one of those kept reaches all that is inside it.
-const within = (g) => new Set(g.box ? [...g.parts, ...g.holds.map((q) => q.id), g.id, ...Object.keys(g.frames)] : g.parts);
+const within = (g) => new Set(g.box ? [...partsIn(g), ...g.holds.map((q) => q.id), g.id, ...Object.keys(g.frames)] : g.parts);
 
 // All of it, when it fits readably; when it does not, the open box and
 // what its lines reach, no farther from the box than a card's width or
@@ -636,10 +734,15 @@ function bounds(g) {
   if (g.edge.includes(marks.driver)) near.add(marks.driver);
   // Of a box so wide that even that leaves its words small, the box, and
   // that driver.
-  const alone = outline([g.box, ...(near.has(marks.driver) && g.r[marks.driver] ? [g.r[marks.driver]] : [])]);
-  if (w / (g.box.w + 4 * OUT + 2 * IW) < 0.55) return { ...alone, x0: alone.x0 - 40, x1: alone.x1 + 40 };
-  const reached = outline([g.box, ...[...near].filter((id) => g.r[id]).map((id) => g.r[id])]);
-  const grown = R(g.box.x - IW, g.box.y - IW, g.box.w + 2 * IW, g.box.h + 2 * IW);
+  // Of several boxes open, all of them, but not what is around them all.
+  const others = g.others ?? [];
+  const split = Object.keys(g.frames).filter((id) => others.some((other) => !inBox(other, id)));
+  const open = outline([g.box, ...[...others, ...(others.length ? split : [])].map((id) => g.frames[id])]);
+  const whole = R(open.x0 + 30, open.y0 + 40, open.x1 - open.x0 - 60, open.y1 - open.y0 - 70);
+  const alone = outline([whole, ...(near.has(marks.driver) && g.r[marks.driver] ? [g.r[marks.driver]] : [])]);
+  if (w / (whole.w + 4 * OUT + 2 * IW) < 0.55) return { ...alone, x0: alone.x0 - 40, x1: alone.x1 + 40 };
+  const reached = outline([whole, ...[...near].filter((id) => g.r[id]).map((id) => g.r[id])]);
+  const grown = R(whole.x - IW, whole.y - IW, whole.w + 2 * IW, whole.h + 2 * IW);
   const close = outline([grown, ...g.edge.map((id) => g.r[id])]);
   return {
     x0: Math.max(reached.x0, close.x0),
@@ -772,7 +875,10 @@ function clear(box, taken) {
 function tracedIn({ nodes, line, tone }, g) {
   const seat = line ? seatIn({ kind: "line", ...line }, g) : null;
   const lit = nodes.flatMap((id) => (isOpen(id) ? [id] : allFor(id, g)));
-  return { cards: new Set(lit), lines: seat?.lines ?? new Map(), tone };
+  const ends = line ? [line.from, line.to].map((id) => standsFor(id, g)) : [];
+  // A step that goes where the level has no line has one of its own.
+  const way = ends[0] && ends[1] && ends[0] !== ends[1] && !g.wires.some(([x, y]) => seat.lines.has(pairKey(x, y))) ? ends : null;
+  return { cards: new Set(lit), lines: seat?.lines ?? new Map(), tone, way };
 }
 // What a line that comes to its end at `b` says it does there, its `effect`,
 // if it does something, as faint as the line is.
@@ -912,8 +1018,8 @@ function foldOf(id) {
   // What a contract or a function shows the parts of stays open for it.
   return !of || (!of.shut && shown.pinned.has(id)) ? null : of;
 }
-// Whether `id` is a box opened, the one shown or one around it.
-const isOpen = (id) => view.stack.indexOf(id) > 0;
+// Whether `id` is a box opened.
+const isOpen = (id) => view.paths.some((path) => path.indexOf(id) > 0);
 // How the card `id` expands: whether it is `expanded`, and what is in it, in
 // words; null of one that does not.
 function expansionOf(id) {
@@ -1213,7 +1319,7 @@ function arrangement(g) {
   const down = Math.max(0, edge.y + tall + AREA.out - Math.min(...g.parts.map((id) => g.r[id].y)));
   const under = g.box.y + g.box.h;
   const lower = (q) => R(q.x, q.y + down, q.w, q.h);
-  const around = (q) => (q.y >= under ? lower(q) : q.y <= g.box.y && q.y + q.h >= under ? R(q.x, q.y, q.w, q.h + down) : q);
+  const around = (q) => (q.y >= under ? lower(q) : q.y <= g.box.y && q.y + q.h >= under && q.x <= g.box.x && q.x + q.w >= g.box.x + g.box.w ? R(q.x, q.y, q.w, q.h + down) : q);
   const r = {};
   for (const [id, q] of Object.entries(g.r)) if (!column.has(id)) r[id] = parts.has(id) ? lower(q) : around(q);
   const frames = {};
@@ -1277,11 +1383,10 @@ function arrangement(g) {
 // the level places nowhere, as who calls it from outside the project, and
 // the lines to it; `added`, which those are.
 function withAll(g, targets = view.pull.targets) {
-  const way = chain(g.id);
   const added = new Set();
   for (const target of targets)
     for (const id of target.kind === "line" ? [target.from, target.to] : [nodeOf(target)]) {
-      const card = id && placed(id) && !standsFor(id, g) && chain(id).find((at) => !way.includes(at));
+      const card = id && placed(id) && !standsFor(id, g) && chain(id).find((at) => at !== g.id && !(at in g.frames));
       if (card) added.add(card);
     }
   if (!added.size) return { g, added };
@@ -1289,7 +1394,7 @@ function withAll(g, targets = view.pull.targets) {
   const r = { ...g.r };
   for (const id of added) r[id] = R(x, y, ...size(id));
   const path = g.path ?? ["root"];
-  return { g: { ...g, r, wires: wiresOf(path, { ...r, ...g.frames, ...rectsOf(g.holds) }) }, added };
+  return { g: { ...g, r, wires: wiresOf(path, { ...r, ...g.frames, ...rectsOf(g.holds) }, false, g.others) }, added };
 }
 
 // The states the open contract touches that the map has, by id.
@@ -1299,19 +1404,18 @@ const kept = () => [...new Set(view.pull?.targets.filter((target) => target.kind
 // them: those around the one shown keep all they have.
 function wayTo(g) {
   const path = g.path ?? ["root"];
-  return path.slice(1).map((id, n) => {
-    if (id !== g.id) {
-      const { parts, wires } = geo(id, path.slice(0, n + 2), true);
-      return { id, cards: parts, wires };
-    }
-    const led = [...g.opens].filter(([one, { shut }]) => !shut && !g.pinned.has(one)).map(([one, { own }]) => [one, own.filter((at) => g.r[at])]);
-    return { id, cards: g.parts, wires: g.wires, led: new Map(led) };
+  const led = new Map([...(g.opens ?? [])].filter(([one, { shut }]) => !shut && !g.pinned.has(one)).map(([one, { own }]) => [one, own.filter((at) => g.r[at])]));
+  const way = path.slice(1).map((id, n) => {
+    if (id === g.id) return { id, cards: g.parts, wires: g.wires, led };
+    const { parts, wires } = geo(id, path.slice(0, n + 2), true);
+    return { id, cards: parts, wires };
   });
+  return [...way, ...(g.others ?? []).map((id) => ({ id, cards: flowIn(levelOf(id), false).shown, wires: g.wires, led }))];
 }
 // The boxes the card `id` of the level `g` is inside of, of those whose
 // edges the level draws, from the outermost.
 function edgesAround(id, g) {
-  const open = chain(g.id);
+  const open = [g.id, ...Object.keys(g.frames)];
   const holds = g.holds.filter((q) => q.ids.includes(id)).sort((a, b) => b.ids.length - a.ids.length);
   return [...chain(id).slice(0, -1).filter((at) => open.includes(at)), ...holds.map((q) => q.id)];
 }
@@ -1388,7 +1492,7 @@ function arranged(g) {
   const mix = (a, b) =>
     Object.fromEntries(
       Object.entries(b).map(([id, q]) => {
-        const was = a[id] ?? a[from.folds?.get(id)] ?? edgeOf(from, id) ?? (to.taken?.has(id) ? from.out : undefined);
+        const was = a[id] ?? a[from.folds?.get(id)] ?? edgeOf(from, id) ?? (!to.taken || to.taken.has(id) ? from.out : undefined);
         return [id, was && e < 1 ? lerpR(was, q, e) : q];
       }),
     );
@@ -1480,24 +1584,30 @@ function rearrange(change, whole = false) {
 // Whether the boxes open and close in a contract's area, which stays drawn
 // meanwhile, and not in the level.
 const opensInArea = () => Boolean(view.pull && !view.pull.stays && !view.focus);
-// Has the boxes of `stack` open, with a contract's area over the level: what
-// it has goes from where it was, a box opened from its card to its edge, and
-// one closed back.
-function openInArea(stack) {
-  const was = arranged(geo(view.stack.at(-1))).now;
-  const opened = stack.find((id) => !view.stack.includes(id));
-  const r = { ...was.r, ...rectsOf(was.boxes ?? []) };
-  const out = r[opened];
-  for (const id of stack) delete r[id];
+// Has the boxes open as `next` says, in the level or in a contract's area
+// over it: what is shown goes from where it was, a box opened from its card
+// to its edge, and one closed back.
+function reopen(next) {
+  const area = opensInArea();
+  const { now: was, g } = arranged(geo(view.stack.at(-1)));
+  const were = new Set(opened());
+  const edges = { ...was.frames, ...(g.box ? { [g.id]: g.box } : {}) };
   view.sel = null;
-  view.stack = stack;
+  Object.assign(view, next);
   shift = null;
   byHand = false;
   refit = fitAll;
-  const level = stack.at(-1);
-  travel(level, { from: { ...was, id: level, r, out }, t: 0, cam0: { ...cam }, cam1: fitted(boundsOf(level)) });
+  const level = view.stack.at(-1);
+  const come = opened().find((id) => !were.has(id));
+  const r = area ? { ...was.r, ...rectsOf(was.boxes ?? []) } : { ...edges, ...was.r };
+  const out = r[come];
+  if (area) for (const id of opened()) delete r[id];
+  const frames = area ? was.frames : { ...edges, ...(out ? { [come]: out } : {}) };
+  travel(level, { from: { ...was, id: level, r, frames, out }, t: 0, cam0: { ...cam }, cam1: fitted(boundsOf(level)) });
   render();
 }
+// Whether what is open changes as `reopen` has it, and not between two levels.
+const reopens = () => opensInArea() || view.paths.length > 1;
 
 /// Opens the part or the container `id` of the level shown, where it
 /// stands, on what it has to itself or holds, or puts that away: the mark
@@ -1641,7 +1751,7 @@ export function draw() {
   if (view.sel) view.at = null;
   // A part put away that is chosen, or whose inside is opened, as a link
   // does, is shown from then on.
-  view.stack.slice(1).forEach((f, n) => reveal(f, view.stack[n + 2] ?? view.sel));
+  for (const path of view.paths) path.slice(1).forEach((f, n) => reveal(f, path[n + 2] ?? view.sel));
   const between = going();
   const [A, B] = between ?? [parentOf(view.stack.at(-1)), view.stack.at(-1)];
   const resting = !between;
@@ -1694,25 +1804,31 @@ export function draw() {
   const eyes = new Set(eye === null ? [] : [eye, ...(edgeOf(here, eye)?.ids ?? [])]);
   eyed = eye !== null;
   told = new Set([...eyes, ...here.mark]);
-  const opened = new Set(here.holds.map((q) => q.id));
+  const openHolds = new Set(here.holds.map((q) => q.id));
   // A line to the edge of a container stands for those of its cards.
-  const ofEye = (x, y) => eyes.has(x) !== eyes.has(y) && !opened.has(x) && !opened.has(y);
+  const ofEye = (x, y) => eyes.has(x) !== eyes.has(y) && !openHolds.has(x) && !openHolds.has(y);
   const isLit = (x, y) => ofEye(x, y) || hotLines.has(pairKey(x, y)) || (view.focus ? Boolean(flow?.has(pairKey(x, y))) : view.sel && !pointed && eye === null && tied(x, y));
   // Quiet lines are drawn for what is looked at, and for a contract.
   const isDrawn = (wire) =>
     isCalm(wire) || isLit(wire[0], wire[1]) || here.mark.has(wire[0]) || here.mark.has(wire[1]) || traced?.lines.has(pairKey(wire[0], wire[1])) || Boolean(act?.to.own?.has(pairKey(wire[0], wire[1])));
   // What does not run in the place lit is faint.
   const placeDim = (id) => (view.place && !runsIn(id, view.place) ? ELSEWHERE : 1);
-  const edgesOf = (gg, f) => (gg ? { ...gg.frames, ...(gg.box ? { [f]: gg.box } : {}) } : {});
+  // Those around others first, for none to be drawn over what it is around.
+  const edgesOf = (gg, f) => {
+    const deep = Object.entries(gg?.frames ?? {}).sort(([p], [q]) => chain(p).length - chain(q).length);
+    return { ...Object.fromEntries(deep), ...(gg?.box ? { [f]: gg.box } : {}) };
+  };
   const bA = edgesOf(gA, a);
   const bB = edgesOf(gB, b);
   // A line to a box opened above, which it kept as it opened, goes to its
   // edge, as that edge moves.
   for (const id of new Set([...Object.keys(bA), ...Object.keys(bB)]))
-    if (id !== b) g[id] = bA[id] && bB[id] ? lerpR(bA[id], bB[id], t1) : (g[id] ?? bA[id] ?? bB[id]);
+    if (id !== b) g[id] = bA[id] && bB[id] ? lerpR(bA[id], bB[id], t1) : (bB[id] ?? g[id] ?? bA[id]);
   for (const id in bA)
     if (id !== b) o.push(boundary(id, bB[id] ? lerpR(bA[id], bB[id], t1) : bA[id], (bB[id] || !gB ? 1 : 1 - t1) * placeDim(id)));
   o.push(ground(gA, (1 - t1) * placeDim(gA.id)));
+  // The boxes open beside this one.
+  for (const id of gB?.others ?? []) if (!bA[id]) o.push(boundary(id, bB[id], placeDim(id)));
   // What the open box's lines do not reach is faint.
   const near = (gg) => {
     if (!gg || !gg.parts.length) return null;
@@ -1753,7 +1869,7 @@ export function draw() {
     o.push(ground(gB, t2 * placeDim(gB.id) * (act ? act.rest(null) : 1)));
   }
   if (act) o.push(act.under);
-  const own = new Set([...here.parts, ...opened]);
+  const own = new Set([...partsIn(here), ...openHolds]);
   const ways = new Set(here.wires.map(([x, y]) => `${x}>${y}`));
   const twice = new Set(here.wires.filter(([x, y]) => ways.has(`${y}>${x}`)).map(([x, y]) => pairKey(x, y)));
   // The marks of the lines, over all of the lines: once the drawing
@@ -1873,6 +1989,10 @@ export function draw() {
       said.push(`<path class="lackhit" d="${d}" data-found="${esc(from)}" data-lack="${esc(to)}" tabindex="0" role="button" aria-label="${esc(`Undeclared dependency from ${node(from).name} to ${node(to).name}`)}"><title>${esc(says)}</title></path>`);
     });
   }
+  if (traced?.way && !anim)
+    anchors([traced.way], rect).forEach((P) => {
+      o.push(`<path class="traced is-way t-${traced.tone}" d="${path(P.a, P.b)}" marker-end="url(#ht)"/>`);
+    });
   o.splice(floor, 0, ...behind);
   o.push(...said);
   for (const id in gA.r) {
@@ -2040,50 +2160,65 @@ function play(from, to, done) {
   requestAnimationFrame(step);
 }
 
-/// Opens the box `id`: one inside the level shown, or beside a box open
-/// around it, which closes.
+/// Opens the box `id`, and leaves open what is.
 export function open(id) {
-  if (anim || !canOpen(id)) return;
-  if (opensInArea()) return openInArea(["root", ...chain(id)]);
+  if (anim || !canOpen(id) || isOpen(id)) return;
+  const path = ["root", ...chain(id)];
+  if (reopens() || (view.stack.length > 1 && path.at(-2) !== view.stack.at(-1))) return reopen(opening(view, path));
   view.sel = null;
   pair = [view.stack.at(-1), id];
   play(0, 2, () => {
-    if (canOpen(id)) view.stack = ["root", ...chain(id)];
+    if (canOpen(id)) Object.assign(view, opening(view, ["root", ...chain(id)]));
   });
 }
 
-/// Goes up to the `n`th level opened, the top being 0.
+/// Opens the boxes `ids`, and leaves open what is, all at once.
+export function openAll(ids) {
+  const shut = ids.filter((id) => canOpen(id) && !isOpen(id));
+  if (shut.length < 2) return shut.forEach(open);
+  if (anim) return;
+  let next = { paths: view.paths, lead: view.lead };
+  for (const id of shut) next = opening(next, ["root", ...sit.chain(id, oneOf(next.paths))]);
+  reopen(next);
+}
+
+/// Goes up to the `n`th level opened of those the page is at, the top being
+/// 0, and closes all that is open inside it.
 export function up(n) {
   if (anim || view.stack.length - 1 <= n) return;
-  if (opensInArea()) return openInArea(view.stack.slice(0, n + 1));
+  if (reopens()) return reopen(closingIn(view, view.stack[n]));
   view.sel = null;
   const f = view.stack.at(-1);
-  view.stack.pop();
+  view.stack = view.stack.slice(0, -1);
   pair = [view.stack.at(-1), f];
   play(2, 0, () => {
     if (view.stack.length - 1 > n) up(n);
   });
 }
 
-/// Closes the box `id`, the one open or one open around it, as `up` goes
-/// there: to the level that draws it closed, with nothing chosen, so that
-/// what is told of a box does not come over what is read there.
+/// Closes the box `id`, with what is open inside it, and leaves open every
+/// other: with nothing chosen, so that what is told of a box does not come
+/// over what is read there.
 export function close(id) {
-  const n = view.stack.indexOf(id);
-  if (n > 0) up(n - 1);
+  if (anim || !isOpen(id)) return;
+  if (reopens()) reopen(closing(view, id));
+  else up(view.stack.indexOf(id) - 1);
 }
+// Closes the box the page is at.
+const closeLast = () => close(view.stack.at(-1));
 
 /// Whether the card or the container `id` is in the level shown, out of
 /// sight in what is shut.
 export function hidden(id) {
-  const f = view.stack.at(-1);
-  return f !== "root" && parentOf(id) === f && !rectIn(geo(f), id);
+  return isOpen(parentOf(id)) && !rectIn(geo(view.stack.at(-1)), id);
 }
 
 /// Shows the level inside `f` at once, as a link to it does, with
 /// `chosen` chosen there. A box several boxes hold, or what is inside
 /// one, is shown under the holder `named`, a path of boxes, says; else
-/// under the one open; else under its first.
+/// under the one open; else under its first. The other boxes open stay
+/// so where the level is one of them, or a contract is read over the map,
+/// which may be on what is in each.
 export function goTo(f, chosen = null, named = []) {
   if (anim) {
     whenStill(() => goTo(f, chosen, named));
@@ -2092,7 +2227,10 @@ export function goTo(f, chosen = null, named = []) {
   const asked = chosen ?? f;
   const by = holderOn(asked, named);
   if (asked !== "root" && !placed(asked, by)) elsewhere(asked, by);
-  view.stack = ["root", ...chain(f, [...view.stack, ...named])];
+  const path = ["root", ...chain(f, [...openPath(), ...named])];
+  if (view.paths.some((one) => one.length === path.length && one.every((id, n) => id === path[n]))) Object.assign(view, leading(view, f));
+  else if (view.pull) Object.assign(view, opening(closingIn(view, f), path));
+  else view.stack = path;
   view.sel = chosen;
   view.at = null;
   pair = null;
@@ -2146,7 +2284,7 @@ export function fitAgain() {
 export function fitAbove(id) {
   // An open contract's area is what is looked at.
   if (view.pull) return;
-  if (reveal(view.stack.at(-1), id)) draw();
+  if (reveal(parentOf(id), id)) draw();
   const g = geo(view.stack.at(-1));
   const ids = new Set([id]);
   g.wires.forEach(([x, y]) => {
@@ -2178,7 +2316,7 @@ const COMES = 180;
 /// sight, as large as it is: not at all where it is in sight already.
 export function inSight(id) {
   const level = view.stack.at(-1);
-  if (reveal(level, id)) draw();
+  if (reveal(parentOf(id), id)) draw();
   const q = rectIn(arrangement(geo(level)), id);
   if (!q || !cv.clientWidth) return;
   const { w, h } = room();
@@ -2307,7 +2445,7 @@ function carryOut(e) {
 function again({ on, region }) {
   const id = on ?? region;
   if (!id) {
-    if (view.stack.length > 1) up(view.stack.length - 2);
+    if (view.stack.length > 1) closeLast();
   } else if (!toggle(id) && on && before === on) {
     view.sel = on;
     render();
@@ -2490,7 +2628,7 @@ addEventListener("keydown", (e) => {
     if (view.sel || view.at) {
       view.sel = view.at = null;
       render();
-    } else if (view.stack.length > 1) up(view.stack.length - 2);
+    } else if (view.stack.length > 1) closeLast();
   });
 });
 document.addEventListener("click", (e) => {

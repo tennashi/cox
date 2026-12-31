@@ -50,6 +50,11 @@ test("what is not told yet is asked for, and what is past the most is counted", 
   assert.deepEqual([few.steps.length, few.left], [3, 5]);
 });
 
+test("a call to a function told on its own is left out, with what follows it, and a write is not", () => {
+  assert.deepEqual(said(callsFrom(SHOP, "route", own, 60, new Set(["Cart::add", "Cart.items"]))), ["route>Store flush()", "Store>Pool take()"]);
+  assert.deepEqual(said(callsFrom(SHOP, "Cart::add", own, 60, new Set(["Store::save"]))), ["Cart>Cart count()", "Cart>Cart items"]);
+});
+
 test("a step lights who calls and who is called, and what it writes at its type; its code is the name in the caller", () => {
   const [add, , items] = callsFrom(SHOP, "route", own).steps;
   assert.deepEqual(lightOf({ ...add, n: 1 }), { nodes: ["route", "Cart"], line: { from: "route", to: "Cart" }, tone: "normal", says: "Step 1 \u00b7 add()", states: null });

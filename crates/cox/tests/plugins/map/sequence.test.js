@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { foldedOf } from "../../../plugins/map/contract/inner.js";
+import { laidOf } from "../../../plugins/map/contract/lanes.js";
+import { assignedOf, sequence } from "../../../plugins/map/contract/sequence.js";
+
+// A shop that says one of its two variables is its state, and is seen from
+// outside by a third.
+const MODEL = {
+  actors: [{ id: "shop", name: "Shop", role: "system", module: "Shop", states: [{ var: "cart", says: "what is in the cart" }], observes: [{ name: "Printed", var: "Shop::printed" }] }],
+  lanes: { order: { from: "shop" } },
+};
+const START = { "Shop::cart": '{ state: "Empty", items: 0 }', "Shop::printed": "0", "Shop::inside": "1" };
+const told = (changes) => {
+  const run = laidOf(MODEL, { steps: [{ action: "init", state: START, changes: START }, { action: "order", state: { ...START, ...changes }, changes }] });
+  return assignedOf(run.rows[1]).map(({ name, was, is, broken }) => `${name} ${was} > ${is}${broken ? " broken" : ""}`);
+};
+
+test("a step tells what it changed of the parts, as deep as it did, and of what is seen from outside", () => {
+  assert.deepEqual(told({ "Shop::cart": '{ state: "Full", items: 0 }', "Shop::printed": "1", "Shop::inside": "2" }), ['cart.state "Empty" > "Full"', "printed 0 > 1"]);
+});
+
+test("a step that changed nothing tells nothing", () => {
+  assert.deepEqual(told({}), []);
+});
+
+test("after a step that a box shut hides, a step still tells what it changed itself", () => {
+  const model = { actors: [{ id: "shop", name: "Shop", role: "system", map: "shop", module: "Shop", states: ["count"] }, { id: "bank", name: "Bank", role: "outside", map: "bank" }], lanes: { note: { from: "shop" }, pay: { from: "shop", to: "bank" } } };
+  const at = (action, count) => ({ action, state: { "Shop::count": count }, changes: { "Shop::count": count } });
+  const map = { inside: (id, box) => id === box || (id === "shop" && box === "all"), standing: (id) => (id === "shop" ? "all" : id), name: () => "All" };
+  const { rows } = foldedOf(laidOf(model, { steps: [at("init", "1"), at("note", "2"), at("pay", "1")] }), map);
+  assert.deepEqual(rows.map((row) => [row.n, row.inside, row.within]), [[0, 1, ["all"]], [2, 0, []]]);
+  assert.deepEqual(assignedOf(rows[1]).map(({ was, is }) => [was, is]), [["2", "1"]]);
+});
+
+// As much of a document as the elements are made with.
+class Made {
+  kids = [];
+  attrs = {};
+  className = "";
+  names = {};
+  style = { setProperty: (name, value) => (this.names[name] = value) };
+  setAttribute(name, value) {
+    this.attrs[name] = String(value);
+  }
+  addEventListener() {}
+  append(...all) {
+    this.kids.push(...all);
+  }
+  getContext() {
+    return { measureText: (text) => ({ width: text.length * 7 }) };
+  }
+  get textContent() {
+    return this.kids.map((kid) => (kid instanceof Made ? kid.textContent : kid)).join("");
+  }
+}
+const all = (root) => (root instanceof Made ? [root, ...root.kids.flatMap(all)] : []);
+const classed = (root, name) => all(root).filter((one) => one.className.split(" ").includes(name));
+const HOOKS = { point() {}, pin() {}, box() {}, reveal() {}, step() {}, more() {}, isOpen: (id) => id === "api", opens: (id) => id === "api" || id === "web" || id === "Route", tint: () => "red", types: true };
+function drawn(t, laid) {
+  Object.assign(globalThis, { document: new Made(), getComputedStyle: () => ({ getPropertyValue: () => "", fontFamily: "sans" }) });
+  document.createElement = () => new Made();
+  t.after(() => {
+    delete globalThis.document;
+    delete globalThis.getComputedStyle;
+  });
+  return sequence({ bands: [], ending: null, ...laid }, "run", null, HOOKS);
+}
+const STEP = { n: 1, label: "Order", role: "system", tone: "normal", named: true, op: { text: "take" }, seen: [], diffs: { shown: [] }, state: null, needs: [], within: [], inside: 0 };
+
+test("a step with its boxes open is a frame over its lanes alone, which its button and that of its box shut again", (t) => {
+  const [web, route, bank] = [{ id: "web", map: "web", name: "Web" }, { id: "api|Route", card: "Route", box: "api", name: "Route" }, { id: "bank", map: "bank", name: "Bank" }];
+  const head = { ...STEP, frame: true, parts: [web, route], from: web, to: route, inside: 2, within: ["web"] };
+  const wire = { ...STEP, n: "1.1", under: head, line: "wire", from: web, to: route, thread: null, more: null };
+  const made = drawn(t, { lanes: [web, route, bank], rows: [head, wire], bands: [{ id: "api", name: "Service", from: 1, to: 1, deep: 0 }] });
+  const [frame] = classed(made, "is-frame");
+  assert.deepEqual([frame.names["--a"], frame.names["--b"]], ["0", "1"]);
+  const buttons = classed(made, "rs-pm").map((one) => [one.attrs["data-key"], one.attrs["aria-label"], one.attrs["aria-expanded"]]);
+  assert.deepEqual(buttons, [["box api", "Collapse Service", "true"], ["box web", "Expand Web", "false"], ["box Route", "Expand Route", "false"], ["step 1", "Collapse step 1 into one arrow", "true"]]);
+  assert.equal(classed(frame, "rs-inside")[0].textContent, "+2 inside");
+  assert.equal(classed(frame, "l-wire").filter((one) => one.className.includes("rs-line")).length, 1);
+});
+
+test("a run of its first state alone, with no lanes, has the room of one", (t) => {
+  const made = drawn(t, { lanes: [], rows: [{ ...STEP, n: 0, role: "first", from: null, to: null }] });
+  assert.equal(made.names["--n"], "1");
+  assert.match(made.textContent, /Initial state/);
+});

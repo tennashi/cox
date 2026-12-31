@@ -1486,6 +1486,12 @@ svg .mono {
   stroke-dasharray: none;
   animation: none;
 }
+#w .traced.is-way {
+  fill: none;
+  stroke-dasharray: 1 6;
+  stroke-linecap: round;
+  pointer-events: none;
+}
 #w .traced.t-fault {
   stroke-dasharray: 7 5;
 }
