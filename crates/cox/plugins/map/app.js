@@ -36,7 +36,7 @@
 // The map comes without the details of its types and functions, most of
 // those megabytes: the detail of one is read as it is chosen, from the
 // same address, asked with `detail=<id>` (see detail.js), and so are the
-// lines of a function, with `code=<key>` (see code.js).
+// lines of a function or a type, with `code=<key>` (see code.js).
 //
 // What stands over the map, the contracts and the traces, has a hash of
 // its own, which starts with `#/` (see place.js and over.js): the map
@@ -275,8 +275,8 @@ async function detail(id) {
   }
 }
 
-// Reads the code of the function `key` of the map drawn, as its file is
-// now, or nothing when it does not read.
+// Reads the code of the function or the type `key` of the map drawn, as its
+// files are now, or nothing when it does not read.
 async function codeOf(key) {
   try {
     const response = await fetch(address(told?.name, { code: key }));
@@ -566,7 +566,7 @@ function shown(json) {
   const map = told.map;
   // Another map's drivers are not this one's.
   drawFor(over.keepsWhole() ? EVERYTHING : was === told.name ? driver : null);
-  // What the lines of a function are read again as it changes.
+  // What the lines of the code shown are read again as it changes.
   const stamp = JSON.stringify([told.name, tag, told.changed, (told.indexes ?? []).map((index) => index.drawn ?? index.commit)]);
   code.freshen(stamp);
   calling.freshen(stamp);

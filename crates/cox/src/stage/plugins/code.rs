@@ -1,5 +1,5 @@
 //! What the window adds to the code that the Map page shows, which coxd
-//! reads from its files: that of a function (see
+//! reads from its files: that of a function or a type (see
 //! [`coxd::map::Part::Code`]), and the specification of a contract, whose
 //! files the page asks of by the paths [`located`] adds. It is, at
 //! `cox://api/code/<ask>`, what the language servers of the code tabs say

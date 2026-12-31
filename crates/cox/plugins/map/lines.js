@@ -1,13 +1,31 @@
-// The code of a function, told apart from how it is drawn (see code.js):
-// which function it is of, its lines cut into what is drawn alike and
-// goes to the same place, and where on the map what the language server
-// says a name is defined at stands.
+// The code of a function or a type, told apart from how it is drawn (see
+// code.js): whose it is, which of its excerpts a line is in and what is left
+// out of them, its lines cut into what is drawn alike and goes to the same
+// place, and where on the map what the language server says a name is
+// defined at stands.
 
-/// The function whose code is shown with the card `sel` of `map` chosen:
-/// the one of its members that is open, `member`, or else the card itself,
-/// when it is of what the map has as a function; none of a type with no
-/// function open.
-export const inFocus = (map, sel, member) => (sel && member) || (sel && map.functions?.[sel] ? sel : null);
+/// What the code shown is of with the card `sel` of `map` chosen: the one of
+/// its functions that is open, `member`, or else the card itself, a function
+/// or a type.
+export const inFocus = (map, sel, member) => (sel && member) || (sel && (map.functions?.[sel] || map.types?.[sel]) ? sel : null);
+
+/// The place among the excerpts `code` of the one the line `line` of the file
+/// at `path` is in, of those of its lines that are shown, or, with `whole`,
+/// of all of them; -1 for none. Lines of two files may share a number.
+export const excerptAt = (code, { path, line }, whole = false) =>
+  code.findIndex((one) => one.path === path && line >= one.line && line < one.line + (whole ? one.of : one.lines.length));
+
+/// How many lines of the excerpts `code` are `shown` `of` how many, and the
+/// `file` and the `line` the rest starts at; null where all are.
+export function cutOf(code) {
+  const cut = code.find((one) => one.lines.length < one.of);
+  if (!cut) return null;
+  const sum = (count) => code.reduce((all, one) => all + count(one), 0);
+  return { shown: sum((one) => one.lines.length), of: sum((one) => one.of), file: cut.file, line: cut.line + cut.lines.length };
+}
+
+/// The greatest number a line shown of the excerpts `code` has.
+export const lastOf = (code) => Math.max(...code.filter((one) => one.lines.length).map((one) => one.line + one.lines.length - 1));
 
 /// How many characters each of `lines` starts with that all of them do,
 /// of spaces and tabs: a line of nothing else is not asked.

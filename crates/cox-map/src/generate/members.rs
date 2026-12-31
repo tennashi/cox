@@ -80,6 +80,7 @@ impl<'c> Map<'c, '_> {
                 fields: Vec::new(),
                 functions: Vec::new(),
                 names: BTreeSet::new(),
+                code: Vec::new(),
             });
         }
     }
@@ -298,6 +299,7 @@ impl<'c> Map<'c, '_> {
                 fields,
                 functions: std::iter::once(function).chain(functions).collect(),
                 names: BTreeSet::new(),
+                code: Vec::new(),
             });
         }
         for index in 0..self.cards.len() {

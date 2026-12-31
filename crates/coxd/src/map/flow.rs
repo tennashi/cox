@@ -372,6 +372,7 @@ mod tests {
             fields: fields.iter().map(field).collect(),
             functions,
             uses: Vec::new(),
+            code: Vec::new(),
         };
         (id.to_owned(), ty)
     }

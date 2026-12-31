@@ -653,7 +653,7 @@ fn the_code_of_a_function_is_told_as_it_is_on_disk_now() {
     let lib = repo.join("src/lib.rs");
     let mut as_indexed = code_of(&fake.settled(root), ADD);
     // A method is colored as what it is within its type.
-    let colors = as_indexed["code"]["colors"].take();
+    let colors = as_indexed["code"][0]["colors"].take();
     assert_eq!(colors.as_array().map(Vec::len), Some(5));
     assert_eq!(colors[0], serde_json::json!([[4, 33, "comment"]]));
     assert_eq!(colors[1][0], serde_json::json!([4, 7, "keyword"]));
@@ -662,7 +662,7 @@ fn the_code_of_a_function_is_told_as_it_is_on_disk_now() {
     let name = |line: u32, nth: usize, key: &str| serde_json::json!({ "line": line, "from": 13, "to": 18, "key": key, "nth": nth });
     assert_eq!(
         as_indexed,
-        serde_json::json!({ "code": {
+        serde_json::json!({ "code": [{
             "path": path,
             "file": "directories/shop/src/lib.rs",
             "line": 8,
@@ -671,11 +671,11 @@ fn the_code_of_a_function_is_told_as_it_is_on_disk_now() {
             "of": 5,
             "names": [name(10, 0, "shop/Cart.items"), name(11, 1, "shop/Cart.count")],
             "changed": false,
-        } })
+        }] })
     );
-    // A type has none, nor has what the map has not.
-    let none = serde_json::json!({ "code": null });
-    for key in ["shop/Cart", "shop/Cart.items", "shop/Cart::none"] {
+    // A field has none, nor has what the map has not.
+    let none = serde_json::json!({ "code": [] });
+    for key in ["shop/Cart.items", "shop/Cart::none", "shop/None"] {
         assert_eq!(code_of(&fake.settled(root), key), none, "{key}");
     }
 
@@ -689,7 +689,7 @@ fn the_code_of_a_function_is_told_as_it_is_on_disk_now() {
     std::fs::write(&lib, grown.replace("+= 1;", "+= 2;")).unwrap();
     let told = fake.maps.told(root, Some(MAP), false);
     assert_eq!(told.state, State::Indexing);
-    let code = &code_of(&told, ADD)["code"];
+    let code = &code_of(&told, ADD)["code"][0];
     assert_eq!(
         (code["line"].as_u64(), code["of"].as_u64()),
         (Some(10), Some(6))
@@ -705,19 +705,19 @@ fn the_code_of_a_function_is_told_as_it_is_on_disk_now() {
     // One too long is cut, and says how long it is.
     let long = before.replace("+= 1;", &"+= 1;\n".repeat(2000));
     std::fs::write(&lib, long).unwrap();
-    let code = &code_of(&told, ADD)["code"];
+    let code = &code_of(&told, ADD)["code"][0];
     assert_eq!(code["lines"].as_array().unwrap().len(), 1500);
     assert_eq!(code["colors"].as_array().unwrap().len(), 1500);
     assert_eq!(code["of"], 2005);
     let long = before.replace("+= 1;", &format!("+= 1; // {}\n", "-".repeat(300_000)));
     std::fs::write(&lib, long).unwrap();
-    let code = &code_of(&told, ADD)["code"];
+    let code = &code_of(&told, ADD)["code"][0];
     assert_eq!(code["lines"].as_array().unwrap().len(), 3);
     assert_eq!(code["of"], 6);
 
     let why = |told: &Told| {
         let told = code_of(told, ADD);
-        assert_eq!(told["code"], serde_json::Value::Null);
+        assert_eq!(told["code"], serde_json::json!([]));
         told["why"].as_str().unwrap().to_owned()
     };
     let file = "directories/shop/src/lib.rs";
@@ -740,6 +740,150 @@ fn the_code_of_a_function_is_told_as_it_is_on_disk_now() {
         "{git}"
     );
     std::fs::remove_file(&fake.gate).unwrap();
+}
+
+#[test]
+fn the_code_of_a_type_is_told_with_its_functions() {
+    let fake = Fake::new();
+    let (shop, _) = shop();
+    let told = fake.settled(shop.root());
+    let mut code = code_of(&told, "shop/Cart");
+    // Its `impl` is right after it.
+    let colors = code["code"][0]["colors"].take();
+    let lines: Vec<&str> = LIB.lines().collect();
+    assert_eq!(colors.as_array().unwrap().len(), lines.len());
+    let name = |line: u32, nth: usize, key: &str| serde_json::json!({ "line": line, "from": 13, "to": 18, "key": key, "nth": nth });
+    assert_eq!(
+        code,
+        serde_json::json!({ "code": [{
+            "path": shop.repository().join("src/lib.rs"),
+            "file": "directories/shop/src/lib.rs",
+            "line": 1,
+            "lines": lines,
+            "colors": null,
+            "of": lines.len(),
+            "names": [name(10, 0, "shop/Cart.items"), name(11, 1, "shop/Cart.count")],
+            "changed": false,
+        }] })
+    );
+}
+
+#[test]
+fn each_excerpt_of_a_type_is_told_as_it_is_on_disk_now() {
+    const TILL: &str = "impl Cart {\n    fn pay(self) {}\n}\n";
+    let fake = Fake::new();
+    let (shop, _) = shop();
+    let (root, repo) = (shop.root(), shop.repository());
+    let write = |file: &str, text: &str| std::fs::write(repo.join(file), text).unwrap();
+    write("src/till.rs", TILL);
+    let at = commit(&repo, "a till");
+    // The cart in three excerpts: itself, what it does, and what a till does
+    // with it.
+    let mut told = fake.settled(root);
+    let of = |file: &str| format!("directories/shop/src/{file}.rs");
+    let excerpt = |file: &str, from: u32, to: u32| cox_map::generated::Excerpt {
+        file: of(file),
+        written: cox_map::generated::Written {
+            from,
+            to,
+            names: Vec::new(),
+        },
+    };
+    let mut map = Generated::clone(told.map.as_ref().unwrap());
+    map.types.get_mut("shop/Cart").unwrap().code = vec![
+        excerpt("lib", 1, 5),
+        excerpt("lib", 7, 13),
+        excerpt("till", 1, 3),
+    ];
+    told.map = Some(Arc::new(map));
+    let mut commits = BTreeMap::clone(&told.commits);
+    commits.insert(of("till"), Arc::from(at.as_str()));
+    told.commits = Arc::new(commits);
+    // Of each excerpt, its file, its first line, how many lines are told of
+    // how many, and whether it changed.
+    let code = || -> Vec<(String, u64, usize, u64, bool)> {
+        let told = code_of(&told, "shop/Cart");
+        assert_eq!(told["why"], serde_json::Value::Null);
+        let shown = |shown: &serde_json::Value| {
+            let lines = shown["lines"].as_array().unwrap().len();
+            // Those told are colored, each.
+            let colors = shown["colors"].as_array().map_or(0, Vec::len);
+            assert_eq!(colors, lines);
+            (
+                shown["file"].as_str().unwrap().to_owned(),
+                shown["line"].as_u64().unwrap(),
+                lines,
+                shown["of"].as_u64().unwrap(),
+                shown["changed"].as_bool().unwrap(),
+            )
+        };
+        told["code"].as_array().unwrap().iter().map(shown).collect()
+    };
+    let (lib, till) = (of("lib"), of("till"));
+    let same = (till.clone(), 1, 3, 3, false);
+    assert_eq!(
+        code(),
+        [
+            (lib.clone(), 1, 5, 5, false),
+            (lib.clone(), 7, 7, 7, false),
+            same.clone()
+        ]
+    );
+
+    // What came before moves them, and what changed in one is of it alone.
+    let moved = format!("//! A shop.\n\n{LIB}");
+    write("src/lib.rs", &moved.replace("+= 1;", "+= 1;\n\n"));
+    assert_eq!(
+        code(),
+        [
+            (lib.clone(), 3, 5, 5, false),
+            (lib.clone(), 9, 9, 9, true),
+            same.clone()
+        ]
+    );
+
+    // A change over what is between two of them is told once.
+    let over = LIB.replace(
+        "    count: usize,\n}\n\nimpl Cart {\n",
+        "// Gone.\n// Too.\n",
+    );
+    assert_ne!(over, LIB);
+    write("src/lib.rs", &over);
+    assert_eq!(
+        code(),
+        [
+            (lib.clone(), 1, 5, 5, true),
+            (lib.clone(), 6, 6, 6, true),
+            same.clone()
+        ]
+    );
+
+    // The lines a page is told are of all of them, in their order: one there
+    // is no room for says how many it has.
+    let long = |lines: usize| LIB.replace("+= 1;", &"+= 1;\n".repeat(lines));
+    write("src/lib.rs", &long(1487));
+    let told_of = |second: u64, third: usize| {
+        [
+            (lib.clone(), 1, 5, 5, false),
+            (lib.clone(), 7, 1495 - third, second, true),
+            (till.clone(), 1, third, 3, false),
+        ]
+    };
+    assert_eq!(code(), told_of(1494, 1));
+    write("src/lib.rs", &long(3000));
+    assert_eq!(code(), told_of(3007, 0));
+
+    // One that is gone, or whose file is, leaves the others.
+    let (cart, _) = LIB.split_once("\nimpl Cart").unwrap();
+    write("src/lib.rs", cart);
+    assert_eq!(code(), [(lib.clone(), 1, 5, 5, false), same.clone()]);
+    std::fs::remove_file(repo.join("src/lib.rs")).unwrap();
+    assert_eq!(code(), [same]);
+    std::fs::remove_file(repo.join("src/till.rs")).unwrap();
+    assert_eq!(
+        code_of(&told, "shop/Cart"),
+        serde_json::json!({ "code": [], "why": format!("{lib} is gone.") })
+    );
 }
 
 #[test]

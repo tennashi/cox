@@ -1,4 +1,5 @@
-//! Where the code of each function is, and where the names in it lead.
+//! Where the code of each function and each type is, and where the names in
+//! it lead.
 
 use super::functions::{shop, shop_boxes};
 use super::routes::{SETUP, setup, setup_to, unresolved};
@@ -183,4 +184,211 @@ fn a_field_named_where_it_is_written_is_told_apart_from_one_that_is_read() {
         writes,
         [("app/Cart.count", true), ("app/Cart.count", false)]
     );
+}
+
+/// The excerpts of the code of the type `id` of `map`: the file and the lines
+/// of each.
+fn excerpts<'m>(map: &'m Generated, id: &str) -> Vec<(&'m str, (u32, u32))> {
+    let code = map.types[id].code.iter();
+    code.map(|excerpt| (&*excerpt.file, told(&excerpt.written).0))
+        .collect()
+}
+
+/// Boxes with one that owns all of `src`.
+fn all() -> Boxes {
+    one_level("app", [0, 0, 400, 300], &[("all", &["src"], [0, 0])])
+}
+
+/// A cart, and what is of it apart from it, past an item and a function.
+fn cart() -> File {
+    let mut file = File::new(
+        "src/lib.rs",
+        "\
+/// Holds the items.
+#[derive(Debug)]
+pub struct Cart {
+    items: Vec<Item>,
+}
+
+/// One of them.
+pub struct Item {
+    price: u32,
+}
+
+/// All that a cart does.
+impl Cart {
+    const MOST: usize = 9;
+
+    /// Puts one in.
+    pub fn add(&mut self, item: Item) {
+        self.items.push(item);
+    }
+}
+
+fn price(item: &Item) -> u32 {
+    let one = item.price;
+    one
+}
+/// As it is sold.
+#[expect(clippy::all)]
+impl<T> Show<T> for Cart
+where
+    T: Into<Item>,
+{
+    fn show(&self) -> u32 {
+        price(&self.items[0])
+    }
+}
+static ONE: u32 = 1;",
+    );
+    file.define(&rust("Cart#"), kind::STRUCT, 2, "Cart", (0, 4));
+    file.define(&rust("Cart#items."), kind::FIELD, 3, "items", (3, 3));
+    file.refer(&rust("Item#"), 3, "Item");
+    file.define(&rust("Item#"), kind::STRUCT, 7, "Item", (6, 9));
+    file.define(&rust("Item#price."), kind::FIELD, 8, "price", (8, 8));
+    file.refer(&rust("Cart#"), 12, "Cart");
+    let add = rust("impl#[Cart]add().");
+    file.define(&add, kind::METHOD, 16, "add", (15, 18));
+    file.refer(&rust("Item#"), 16, "Item");
+    file.refer(&rust("Cart#items."), 17, "items");
+    file.define(&rust("price()."), kind::FUNCTION, 21, "price", (21, 24));
+    file.refer(&rust("Cart#"), 27, "Cart");
+    let show = rust("impl#[Cart][`Show<T>`]show().");
+    file.define(&show, kind::METHOD, 31, "show", (31, 33));
+    file.refer(&rust("price()."), 32, "price");
+    file
+}
+
+#[test]
+fn the_code_of_a_type_is_its_definition_and_its_functions_with_what_each_is_under() {
+    let mut index = index(&[cart()]);
+    let map = generated(&all(), &index);
+    let code = map.types["app/Cart"].code.iter();
+    let code: Vec<_> = code.map(|excerpt| told(&excerpt.written)).collect();
+    let (item, items) = ("app/Item", "app/Cart.items");
+    // None of the names is the cart's own.
+    assert_eq!(
+        code,
+        [
+            ((1, 5), vec![(4, (15, 19), item)]),
+            ((12, 20), vec![(17, (32, 36), item), (18, (13, 18), items)]),
+            ((26, 35), vec![(33, (8, 13), "app::price")]),
+        ]
+    );
+    // The code of a function stays its own lines.
+    assert_eq!(
+        told(super::written::code(&map, "app/Cart::add")).0,
+        (16, 19)
+    );
+    assert_eq!(excerpts(&map, "app/Item"), [("src/lib.rs", (7, 10))]);
+
+    // Without the text there is no telling what a function is under.
+    index.documents[0].text.clear();
+    let map = generated(&all(), &index);
+    let lines = [(1, 5), (16, 19), (32, 34)].map(|lines| ("src/lib.rs", lines));
+    assert_eq!(excerpts(&map, "app/Cart"), lines);
+}
+
+#[test]
+fn the_excerpt_a_type_is_defined_in_is_first_then_those_of_its_file() {
+    let method = |name: &str| format!("impl Cart {{\n    fn {name}(&self) {{}}\n}}\n");
+    let far = "\n".repeat(5);
+    let define = |file: &mut File, line: usize, name: &str| {
+        let symbol = rust(&format!("cart/impl#[Cart]{name}()."));
+        file.define(&symbol, kind::METHOD, line, name, (line, line));
+    };
+    let text = format!(
+        "{}{far}struct Cart;\n{far}{}",
+        method("early"),
+        method("late")
+    );
+    let mut cart = File::new("src/cart.rs", &text);
+    cart.define(&rust("cart/Cart#"), kind::STRUCT, 8, "Cart", (8, 8));
+    define(&mut cart, 1, "early");
+    define(&mut cart, 15, "late");
+    let [mut before, mut after] =
+        ["src/a.rs", "src/z.rs"].map(|path| File::new(path, &method("other")));
+    define(&mut before, 1, "other");
+    define(&mut after, 1, "other");
+    after.occurrences[0].symbol = rust("cart/impl#[Cart]another().");
+    after.symbols[0].symbol = rust("cart/impl#[Cart]another().");
+    let map = generated(&all(), &index(&[after, cart, before]));
+    assert_eq!(
+        excerpts(&map, "app/cart/Cart"),
+        [
+            ("src/cart.rs", (9, 9)),
+            ("src/cart.rs", (1, 3)),
+            ("src/cart.rs", (15, 17)),
+            ("src/a.rs", (1, 3)),
+            ("src/z.rs", (1, 3)),
+        ]
+    );
+}
+
+/// A symbol of the module `shop.py` of a Python package.
+fn python(path: &str) -> String {
+    format!("scip-python python shop 0.1.0 `shop`/{path}")
+}
+
+#[test]
+fn a_class_that_holds_its_functions_is_one_excerpt() {
+    let text = "\
+import till
+
+@till.counted
+class Shop:
+    def open(self):
+        self.till = till.new()
+
+    def close(self):
+        del self.till
+SHOP = Shop()
+SHOP.open()";
+    let mapped = |class: (usize, usize)| {
+        let mut file = File::new("src/shop.py", text);
+        file.define(&python("Shop#"), kind::CLASS, 3, "Shop", class);
+        file.define(&python("Shop#open()."), kind::METHOD, 4, "open", (4, 5));
+        file.define(&python("Shop#close()."), kind::METHOD, 7, "close", (7, 8));
+        generated(&all(), &index(&[file]))
+    };
+    let whole = [("src/shop.py", (4, 9))];
+    assert_eq!(excerpts(&mapped((3, 8)), "shop/Shop"), whole);
+    // Of an index that has of a class its first line alone, what follows it
+    // is no more of it, and what is right before it is.
+    let whole = [("src/shop.py", (3, 9))];
+    assert_eq!(excerpts(&mapped((3, 3)), "shop/Shop"), whole);
+}
+
+#[test]
+fn a_type_defined_in_several_places_has_an_excerpt_of_each_but_in_tests() {
+    let part = |path: &str, field: &str| {
+        let text = format!("partial class Shop {{\n  int {field};\n}}");
+        let mut file = File::new(path, &text);
+        file.define(&rust("Shop#"), kind::CLASS, 0, "Shop", (0, 2));
+        file
+    };
+    let map = generated(
+        &all(),
+        &index(&[
+            part("src/b.cs", "b"),
+            part("src/a.cs", "a"),
+            part("src/tests/a.cs", "t"),
+        ]),
+    );
+    let both = [("src/a.cs", (1, 3)), ("src/b.cs", (1, 3))];
+    assert_eq!(excerpts(&map, "app/Shop"), both);
+}
+
+#[test]
+fn the_functions_of_a_type_that_are_tests_are_not_of_its_code() {
+    let mut file = cart();
+    let full = file.lines.len() + 7;
+    let tests =
+        "\n\n\n\n#[cfg(test)]\nmod tests {\n    impl Cart {\n        fn full() {}\n    }\n}";
+    file.lines.extend(tests.split('\n').map(str::to_owned));
+    let symbol = rust("tests/impl#[Cart]full().");
+    file.define(&symbol, kind::METHOD, full, "full", (full, full));
+    let map = generated(&all(), &index(&[file]));
+    let lines = [(1, 5), (12, 20), (26, 35)].map(|lines| ("src/lib.rs", lines));
+    assert_eq!(excerpts(&map, "app/Cart"), lines);
 }

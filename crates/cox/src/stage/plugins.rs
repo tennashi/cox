@@ -22,7 +22,8 @@
 //!   `?detail=<id>`, it tells the detail of the one of that id alone. Asked with `?seen=<tag>`,
 //!   the tag of the map the page has, it leaves the map out while it is
 //!   the same (see [`coxd::map::Part`]). Asked with `?code=<key>`, it tells
-//!   the code of the function of that key, as it is on disk now, with its
+//!   the code of the function of that key, or of the type of that id, as it
+//!   is on disk now, each excerpt of it with its
 //!   colors (see [`coxd::reading::colors`]). Asked with
 //!   `?flow=<key>`, and `&at=<file>:<line>`, each as often as there is one
 //!   to ask for, it tells what follows from those functions and from the
