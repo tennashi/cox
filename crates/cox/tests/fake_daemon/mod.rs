@@ -26,8 +26,9 @@ use coxd::programs::agents::{Agents as Choices, Known, Program};
 use coxd::programs::mcp::Allows;
 use coxd::settings::Subagents;
 use gpui::{
-    App, AppContext as _, Context, Entity, Focusable, IntoElement, ParentElement as _, Render,
-    Styled as _, TestAppContext, VisualTestContext, Window, div,
+    App, AppContext as _, Bounds, Context, Entity, Focusable, IntoElement, Modifiers,
+    ParentElement as _, Pixels, Render, ScrollDelta, ScrollWheelEvent, Styled as _, TestAppContext,
+    TouchPhase, VisualTestContext, Window, div, point, px,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -591,4 +592,59 @@ pub async fn shown_view(
         let chat = workspace.shown().expect("a chat is shown");
         chat.view().expect("the chat shown has a view").clone()
     })
+}
+
+/// Turns the wheel over the middle of what `selector` names, moving what
+/// is under the pointer up by `by`.
+pub fn wheel(cx: &mut VisualTestContext, selector: &'static str, by: f32) {
+    let position = drawn_at(cx, selector).center();
+    cx.simulate_event(ScrollWheelEvent {
+        position,
+        delta: ScrollDelta::Pixels(point(px(0.), px(-by))),
+        modifiers: Modifiers::none(),
+        touch_phase: TouchPhase::Moved,
+    });
+    cx.run_until_parked();
+}
+
+/// Where the last frame drew what `selector` names.
+pub fn drawn_at(cx: &mut VisualTestContext, selector: &'static str) -> Bounds<Pixels> {
+    cx.run_until_parked();
+    cx.debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"))
+}
+
+/// Reads what the entry at `index` shows from its first line to its last
+/// with the wheel: `pieces` texts or changes, each of `lines` lines at
+/// least. Each is as tall as its lines, and the wheel moves them and
+/// nothing around them, until the last line is in sight.
+pub fn reads_to_the_end(cx: &mut VisualTestContext, index: usize, pieces: usize, lines: usize) {
+    /// Less than a line of what an entry shows is tall.
+    const LINE: f32 = 12.;
+    let content: &'static str = format!("content-{index}").leak();
+    let named: Vec<&'static str> = (0..pieces)
+        .map(|at| &*format!("content-{index}-{at}").leak())
+        .collect();
+    let (first, last) = (named[0], named[pieces - 1]);
+    #[expect(clippy::cast_precision_loss, reason = "a test has few lines")]
+    let whole = px(LINE * lines as f32);
+    for piece in &named {
+        let tall = drawn_at(cx, piece).size.height;
+        assert!(tall >= whole, "{piece} is cut to {tall:?}");
+    }
+    let sight = drawn_at(cx, content);
+    let start = drawn_at(cx, first).top();
+    assert!(drawn_at(cx, last).bottom() > sight.bottom());
+
+    wheel(cx, content, 100.);
+    assert_eq!(drawn_at(cx, first).top(), start - px(100.));
+    assert_eq!(drawn_at(cx, content), sight, "what is around it moved");
+    wheel(cx, content, -40.);
+    assert_eq!(drawn_at(cx, first).top(), start - px(60.));
+    assert_eq!(drawn_at(cx, content), sight, "what is around it moved");
+
+    wheel(cx, content, 100_000.);
+    let left = drawn_at(cx, last).bottom() - sight.bottom();
+    assert!(left.abs() < px(1.), "{left:?} is left out of sight");
+    assert_eq!(drawn_at(cx, content), sight, "what is around it moved");
 }

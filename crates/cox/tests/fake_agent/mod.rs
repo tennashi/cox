@@ -4,7 +4,10 @@
 //! "permission", it first announces a tool call to edit `x.txt`, showing the
 //! change, asks permission to make it with the change shown again, the way
 //! `claude-agent-acp` does, and then reports it done; when it mentions
-//! "runs", it asks to run [`ASKED_COMMAND`] so, saying what it is for with the
+//! "tall", "several" or "wordy" too, the request shows more than a card
+//! has room for (see [`asked_for`]); when it mentions
+//! "runs", it asks to run [`ASKED_COMMAND`], or a taller one (see
+//! [`command_for`]), so, saying what it is for with the
 //! call alone. When the prompt
 //! mentions "antigravity", it first asks permission to call a tool of
 //! Cox's own the way Antigravity CLI does, and reports it done; when it
@@ -855,7 +858,7 @@ async fn take_turn(
         finish(turn, session, "call-mcp")?;
     }
     if mentions(text, "runs") {
-        let answer = ask_to_run(turn, session).await?;
+        let answer = ask_to_run(turn, session, command_for(text)).await?;
         answers.lock().unwrap().push(answer.clone());
         if answer == RequestPermissionOutcome::Cancelled {
             return Ok(Ended::Turn(StopReason::Cancelled));
@@ -863,7 +866,7 @@ async fn take_turn(
         finish(turn, session, "call-run")?;
     }
     if mentions(text, "permission") {
-        let answer = ask_permission(turn, session, turns).await?;
+        let answer = ask_permission(turn, session, asked_for(text), turns).await?;
         answers.lock().unwrap().push(answer.clone());
         if answer == RequestPermissionOutcome::Cancelled {
             return Ok(Ended::Turn(StopReason::Cancelled));
@@ -954,7 +957,7 @@ async fn go_on(
         return compact(cx, session, turns).await;
     }
     if mentions(text, "ask") {
-        let answer = ask_permission(cx, session, turns).await?;
+        let answer = ask_permission(cx, session, asked_for(text), turns).await?;
         answers.lock().unwrap().push(answer.clone());
         if answer == RequestPermissionOutcome::Cancelled {
             turns.note(Event::WentOn);
@@ -1081,27 +1084,51 @@ pub const NEW_TEXT: &str = "one\n2\nthree\n";
 /// What `ls` prints.
 pub const LS_OUTPUT: &str = "x.txt\ny.txt";
 
+/// How many lines each change of a request with a tall change has.
+pub const TALL_LINES: usize = 80;
+
+/// What the request that `text` has the agent make shows: the change of
+/// [`OLD_TEXT`] to [`NEW_TEXT`], or, when `text` mentions "tall", a file
+/// of [`TALL_LINES`] lines, "several", three of them, and "wordy", as
+/// many paragraphs over a block of code as long.
+fn asked_for(text: &str) -> Vec<ToolCallContent> {
+    let lines = |end: &str| -> String {
+        let lines: Vec<String> = (1..=TALL_LINES)
+            .map(|line| format!("line {line}{end}"))
+            .collect();
+        lines.concat()
+    };
+    let file = |name: &str| ToolCallContent::Diff(Diff::new(format!("/work/{name}"), lines("\n")));
+    if mentions(text, "tall") {
+        vec![file("x.txt")]
+    } else if mentions(text, "several") {
+        ["x.txt", "y.txt", "z.txt"].map(file).to_vec()
+    } else if mentions(text, "wordy") {
+        vec![format!("{}```\n{}```\n", lines("\n\n"), lines("\n")).into()]
+    } else {
+        vec![ToolCallContent::Diff(
+            Diff::new("/work/x.txt", NEW_TEXT).old_text(OLD_TEXT),
+        )]
+    }
+}
+
 /// Announces a tool call to edit `x.txt`, of ACP's kind `edit`, showing
-/// the change, and asks permission to make it, offering to allow or
+/// `change`, and asks permission to make it, offering to allow or
 /// reject it once. The request leaves the kind and the file out, as
 /// `claude-agent-acp`'s do: they were told with the call.
 async fn ask_permission(
     cx: &ConnectionTo<Client>,
     session: &SessionId,
+    change: Vec<ToolCallContent>,
     turns: &Turns,
 ) -> Result<RequestPermissionOutcome> {
-    let change = || {
-        vec![ToolCallContent::Diff(
-            Diff::new("/work/x.txt", NEW_TEXT).old_text(OLD_TEXT),
-        )]
-    };
     cx.send_notification(SessionNotification::new(
         session.clone(),
         SessionUpdate::ToolCall(
             ToolCall::new("call-1", "Edit x.txt")
                 .kind(ToolKind::Edit)
                 .locations(vec![ToolCallLocation::new("/work/x.txt")])
-                .content(change()),
+                .content(change.clone()),
         ),
     ))?;
     let request = RequestPermissionRequest::new(
@@ -1110,7 +1137,7 @@ async fn ask_permission(
             "call-1",
             ToolCallUpdateFields::new()
                 .title("Edit x.txt")
-                .content(change()),
+                .content(change),
         ),
         vec![
             PermissionOption::new("allow", "Allow once", PermissionOptionKind::AllowOnce),
@@ -1127,24 +1154,35 @@ async fn ask_permission(
 pub const ASKED_COMMAND: &str = "cd /work && CARGO_TERM_COLOR=never cargo test | tail -5; python3 - <<'EOF'\nprint(1)\nprint(2)\nEOF";
 pub const ASKED_ABOUT: &str = "Run the tests and count";
 
-/// Asks permission to run [`ASKED_COMMAND`] the way `claude-agent-acp` asks for
+/// The command the agent asks to run for `text`: [`ASKED_COMMAND`], or
+/// one of [`TALL_LINES`] rows when `text` mentions "tall".
+fn command_for(text: &str) -> String {
+    if mentions(text, "tall") {
+        vec!["echo line"; TALL_LINES].join(" && ")
+    } else {
+        ASKED_COMMAND.to_owned()
+    }
+}
+
+/// Asks permission to run `command` the way `claude-agent-acp` asks for
 /// a Bash call: the call shows what it is for, and the request carries
 /// the title alone.
 async fn ask_to_run(
     cx: &ConnectionTo<Client>,
     session: &SessionId,
+    command: String,
 ) -> Result<RequestPermissionOutcome> {
     cx.send_notification(SessionNotification::new(
         session.clone(),
         SessionUpdate::ToolCall(
-            ToolCall::new("call-run", ASKED_COMMAND)
+            ToolCall::new("call-run", command.clone())
                 .kind(ToolKind::Execute)
                 .content(vec![ASKED_ABOUT.into()]),
         ),
     ))?;
     let request = RequestPermissionRequest::new(
         session.clone(),
-        ToolCallUpdate::new("call-run", ToolCallUpdateFields::new().title(ASKED_COMMAND)),
+        ToolCallUpdate::new("call-run", ToolCallUpdateFields::new().title(command)),
         vec![
             PermissionOption::new("allow", "Allow once", PermissionOptionKind::AllowOnce),
             PermissionOption::new("reject", "Reject once", PermissionOptionKind::RejectOnce),

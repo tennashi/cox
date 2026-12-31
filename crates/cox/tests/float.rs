@@ -27,8 +27,8 @@ use coxd::chats::chat::conversation::{Entry, Report, Reports, Stands, State, Wak
 use coxd::daemon::wire::{HabitEdit, Pill};
 use fake_agent::Event;
 use fake_daemon::{
-    Agents, Asks, FIRST_AGENT, FakeStages, Fakes, Kept, Made, OpenedOn, SECOND_AGENT, settle,
-    settle_until, settled,
+    Agents, Asks, FIRST_AGENT, FakeStages, Fakes, Kept, Made, OpenedOn, SECOND_AGENT,
+    reads_to_the_end, settle, settle_until, settled, wheel,
 };
 use gpui::{
     Entity, Focusable, Modifiers, MouseButton, Pixels, Point, ScrollDelta, ScrollWheelEvent,
@@ -3090,6 +3090,53 @@ async fn an_answer_in_words_leaves_the_keyboard_in_the_queue_which_goes_once_it_
         "the words went to the chat's agent: {told:?}"
     );
     assert_eq!(agents.borrow()[1].answers().len(), 0);
+}
+
+#[gpui::test]
+async fn a_tall_request_of_the_thread_is_read_to_its_end_with_the_wheel(cx: &mut TestAppContext) {
+    for (line, pieces) in [
+        ("tall permission", 1),
+        ("several permission", 3),
+        ("wordy permission", 1),
+    ] {
+        let (_agents, workspace, thread, cx) = open_thread(cx).await;
+        cx.simulate_input(line);
+        cx.simulate_keystrokes("enter");
+        wait_for_ask(cx, &workspace, &thread, 0).await;
+        settled(cx, &workspace);
+        let asked = thread.read_with(cx, |view, _| view.conversation().asked_at().unwrap());
+
+        reads_to_the_end(cx, asked, pieces, fake_agent::TALL_LINES);
+    }
+}
+
+#[gpui::test]
+async fn a_tall_request_in_the_queue_is_read_to_its_end_and_answered(cx: &mut TestAppContext) {
+    for (line, pieces) in [("tall permission", 1), ("several permission", 3)] {
+        let (_agents, workspace, _thread, cx) = open_thread(cx).await;
+        let (asks, _) = open_unseen(cx, &workspace, "Login", line).await;
+        wait_for_ask(cx, &workspace, &asks, 1).await;
+        cx.simulate_keystrokes("secondary-j");
+        click(cx, &workspace, "float-queue");
+        let asked = asks.read_with(cx, |view, _| view.conversation().asked_at().unwrap());
+        settled(cx, &workspace);
+
+        reads_to_the_end(cx, asked, pieces, fake_agent::TALL_LINES);
+
+        // At its end, the wheel goes on to the sheet, down to the buttons.
+        wheel(cx, format!("content-{asked}").leak(), 100_000.);
+        let body = at(cx, &workspace, "queue-body");
+        let allow = at(cx, &workspace, "option-1");
+        assert!(
+            body.contains(&allow.bottom_right()),
+            "{allow:?} in {body:?}"
+        );
+        click(cx, &workspace, "option-1");
+        settle_until(cx, |cx| {
+            asks.read_with(cx, |view, _| view.conversation().asked_at().is_none())
+        })
+        .await;
+    }
 }
 
 #[gpui::test]
