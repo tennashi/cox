@@ -1,0 +1,16 @@
+/* The code's colors, as the code tabs of the window draw them. */
+.hl-keyword, .hl-variable-builtin, .hl-tag, .hl-heading, .hl-punctuation-special { color: #569cd6; }
+.hl-function { color: #dcdcaa; }
+.hl-type, .hl-type-builtin, .hl-constructor { color: #4ec9b0; }
+.hl-string, .hl-literal { color: #ce9178; }
+.hl-string-special, .hl-escape { color: #d7ba7d; }
+.hl-number, .hl-constant-builtin { color: #b5cea8; }
+.hl-comment { color: #6a9955; }
+.hl-constant, .hl-uri { color: #4fc1ff; }
+.hl-property, .hl-variable, .hl-link { color: #9cdcfe; }
+.hl-attribute, .hl-label { color: #c586c0; }
+.hl-heading, .hl-strong { font-weight: 700; }
+.hl-emphasis { font-style: italic; }
+/* The words a change replaced, as the window's "Changes" tab marks them. */
+.added .changed { background: var(--added-word); }
+.removed .changed { background: var(--removed-word); }

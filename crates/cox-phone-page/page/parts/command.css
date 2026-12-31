@@ -26,16 +26,5 @@
 .said-before { font-size: 13px; color: var(--dim); overflow-wrap: anywhere; }
 .card-asks .card-head .what { color: var(--foreground); font-weight: 600; }
 
-/* The code's colors, as the code tabs of the window draw them. */
-.hl-keyword, .hl-variable-builtin, .hl-tag, .hl-punctuation-special { color: #569cd6; }
-.hl-function { color: #dcdcaa; }
-.hl-type, .hl-type-builtin, .hl-constructor { color: #4ec9b0; }
-.hl-string, .hl-literal { color: #ce9178; }
-.hl-string-special, .hl-escape { color: #d7ba7d; }
-.hl-number, .hl-constant-builtin { color: #b5cea8; }
-.hl-comment { color: #6a9955; }
-.hl-constant, .hl-uri { color: #4fc1ff; }
-.hl-property, .hl-variable { color: #9cdcfe; }
-.hl-attribute, .hl-label { color: #c586c0; }
 /* What sets up the environment, which the eye can pass over. */
 .hl-quiet { color: var(--faint); }

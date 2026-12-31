@@ -4,6 +4,7 @@
 import { el, shut } from "../kit/dom.js";
 import { opensWith } from "../kit/open.js";
 import { chat } from "../kit/state.js";
+import { codeLine, colored } from "../parts/code.js";
 import { markdown } from "../parts/markdown.js";
 import { PAGES_SHOWN, mapAddress, mapShownName } from "../parts/shown.js";
 
@@ -13,7 +14,7 @@ import { PAGES_SHOWN, mapAddress, mapShownName } from "../parts/shown.js";
 function openShown(shown) {
   openReading(shown.path, () => fetch(`/media/${encodeURIComponent(shown.file)}`)
     .then((answer) => (answer.ok ? answer.text() : Promise.reject(new Error(answer.statusText))))
-    .then((text) => readNodes({ markdown: shown.markdown, text, lines: shown.lines }))
+    .then((text) => readNodes({ markdown: shown.markdown, text, lines: shown.lines, named: { path: shown.path } }))
     .catch((error) => Promise.reject(new Error(`Cannot read it: ${error.message}`))));
 }
 
@@ -44,18 +45,23 @@ function openReading(title, read, back = null) {
 
 // What a file says, `text`, as the viewer draws it: as Markdown, or as
 // code with the numbers of its lines, from `from`, the first it holds,
-// the `lines` it was shown at marked; with a note when it is `cut`, part
-// of a longer file.
-function readNodes({ markdown: drawn, text, lines, from = 1, cut = false }) {
+// the `lines` it was shown at marked, in the `colors` of its lines, or in
+// those coxd tells, once it does, of what is `named` (see `colored`); with
+// a note when it is `cut`, part of a longer file.
+function readNodes({ markdown: drawn, text, lines, colors, named, from = 1, cut = false }) {
   const note = cut ? el("p", { class: "note" }, "Shown in part") : null;
   if (drawn) return [el("div", { class: "document" }, markdown(text)), note].filter(Boolean);
   const [first, last] = lines || [0, -1];
-  const rows = text.replace(/\n$/, "").split("\n").map((line, index) => {
+  const held = text.replace(/\n$/, "").split("\n");
+  const texts = held.map((line, index) => el("span", { class: "text" }, codeLine(line, colors?.[index])));
+  // In place, where the human has scrolled to.
+  if (named) colored(named, text, (told) => texts.forEach((node, index) => node.replaceChildren(...codeLine(held[index], told[index]))));
+  const rows = texts.map((node, index) => {
     const number = from + index;
     const marked = number >= first && number <= last;
     return el("div", { class: marked ? "marked" : null },
       el("span", { class: "number" }, String(number)),
-      el("span", { class: "text" }, line));
+      node);
   });
   return [el("div", { class: "code" }, rows), note].filter(Boolean);
 }
