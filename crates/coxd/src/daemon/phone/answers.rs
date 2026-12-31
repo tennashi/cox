@@ -51,6 +51,18 @@ pub(super) async fn blocking<T: Send + 'static>(
     .await
 }
 
+/// What `read` tells, read off the server's thread, as the JSON a page
+/// asked for.
+pub(super) async fn told_as_json(
+    read: impl FnOnce() -> serde_json::Result<String> + Send + 'static,
+) -> Response<Body> {
+    match blocking(read).await {
+        Ok(Ok(told)) => answer(StatusCode::OK, "application/json", told),
+        Ok(Err(error)) => answer(StatusCode::INTERNAL_SERVER_ERROR, TEXT, error.to_string()),
+        Err(error) => answer(StatusCode::INTERNAL_SERVER_ERROR, TEXT, error.to_string()),
+    }
+}
+
 /// The type of the answers in words.
 pub(super) const TEXT: &str = "text/plain; charset=utf-8";
 

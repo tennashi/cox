@@ -36,7 +36,7 @@
 //! page is not made to wait for: it is told the freshness as it asks
 //! again.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use bytes::Bytes;
 use cox_core::theme;
@@ -44,12 +44,13 @@ use hyper::body::Incoming;
 use hyper::header::{self, HeaderValue};
 use hyper::{Request, Response, StatusCode};
 
-use super::answers::{Body, TEXT, answer, blocking, frameable, kind_of};
-use super::events::{TAIL, told_entry};
+use super::answers::{Body, TEXT, answer, blocking, frameable, kind_of, told_as_json};
+use super::events::{TAIL, told_content, told_entry};
 use super::{Page, Refused, number_asked, place_asked, text_asked};
 use crate::chats::activity;
 use crate::chats::commands::Why;
 use crate::daemon::{Internal, Shows, WhoseFolder};
+use crate::reading::colors;
 
 impl Page {
     /// What the tool call, or the permission request, `request` names
@@ -82,11 +83,7 @@ impl Page {
         let Ok(Some(shows)) = self.telemetry.waited("content", content).await else {
             return answer(StatusCode::NOT_FOUND, TEXT, "Nothing there");
         };
-        answer(
-            StatusCode::OK,
-            "application/json",
-            told_shows(&shows).to_string(),
-        )
+        told_as_json(move || told_shows(&shows).map(|told| told.to_string())).await
     }
 
     /// The entries before `before=<n>` of the conversation of the chat
@@ -206,17 +203,8 @@ impl Page {
         let Ok(Some(folder)) = self.telemetry.waited("folder", folder).await else {
             return answer(StatusCode::NOT_FOUND, TEXT, "No such chat");
         };
-        match tokio::task::spawn_blocking(move || cox_git::changes::read(&folder)).await {
-            Ok(Ok(diff)) => answer(
-                StatusCode::OK,
-                "application/json",
-                told_changes(&diff).to_string(),
-            ),
-            Ok(Err(error)) => answer(
-                StatusCode::OK,
-                "application/json",
-                serde_json::json!({ "error": error }).to_string(),
-            ),
+        match tokio::task::spawn_blocking(move || changed_in(&folder)).await {
+            Ok(told) => answer(StatusCode::OK, "application/json", told.to_string()),
             Err(error) => answer(StatusCode::INTERNAL_SERVER_ERROR, TEXT, error.to_string()),
         }
     }
@@ -420,10 +408,20 @@ pub(super) async fn drawn(source: String) -> Response<Body> {
 /// tab would scroll to them.
 pub(super) const MOST_LINES: usize = 4000;
 
+/// What changed in `folder` as the page is told it (see [`told_changes`]),
+/// or an `error`, why it cannot be told. Slow, as it runs Git.
+pub(super) fn changed_in(folder: &Path) -> serde_json::Value {
+    match cox_git::changes::read(folder) {
+        Ok(diff) => told_changes(&diff),
+        Err(error) => serde_json::json!({ "error": error }),
+    }
+}
+
 /// What changed, as `diff` says it, as the page is told it: what the
 /// files changed since, and each file, with how it changed, the lines it
-/// gained and lost, and its lines, but past [`MOST_LINES`], where a file
-/// is `cut` instead.
+/// gained and lost, and its lines, with the `colors` of each and the
+/// `words` that changed within it (see [`colors::of_change`]), but past
+/// [`MOST_LINES`], where a file is `cut` instead.
 pub(super) fn told_changes(diff: &cox_git::changes::Diff) -> serde_json::Value {
     use cox_git::changes::Kind;
     let mut left = MOST_LINES;
@@ -432,28 +430,30 @@ pub(super) fn told_changes(diff: &cox_git::changes::Diff) -> serde_json::Value {
         .iter()
         .map(|file| {
             let cut = file.lines.len() > left;
-            let lines: Vec<_> = if cut {
-                Vec::new()
-            } else {
-                left -= file.lines.len();
-                file.lines
-                    .iter()
-                    .map(|line| {
-                        let kind = match line.kind {
-                            Kind::Stretch => "stretch",
-                            Kind::Same => "same",
-                            Kind::Added => "added",
-                            Kind::Removed => "removed",
-                        };
-                        serde_json::json!({
-                            "kind": kind,
-                            "old": line.old,
-                            "new": line.new,
-                            "text": line.text,
-                        })
+            let shown = if cut { &[] } else { &file.lines[..] };
+            left -= shown.len();
+            let lines: Vec<_> = shown
+                .iter()
+                .map(|line| {
+                    let kind = match line.kind {
+                        Kind::Stretch => "stretch",
+                        Kind::Same => "same",
+                        Kind::Added => "added",
+                        Kind::Removed => "removed",
+                    };
+                    serde_json::json!({
+                        "kind": kind,
+                        "old": line.old,
+                        "new": line.new,
+                        "text": line.text,
                     })
-                    .collect()
-            };
+                })
+                .collect();
+            let texts: Vec<_> = shown
+                .iter()
+                .map(|line| (line.kind, line.text.as_str()))
+                .collect();
+            let change = colors::of_change(&file.path, &texts);
             serde_json::json!({
                 "path": file.path,
                 "was": file.was,
@@ -463,6 +463,8 @@ pub(super) fn told_changes(diff: &cox_git::changes::Diff) -> serde_json::Value {
                 "removed": file.removed,
                 "cut": cut,
                 "lines": lines,
+                "colors": change.colors,
+                "words": change.words,
             })
         })
         .collect();
@@ -535,23 +537,12 @@ pub(super) fn named_asked(path: &str, api: &str) -> Option<Asked> {
     })
 }
 
-/// What `read` tells, read off the server's thread, as the JSON a page
-/// asked for.
-async fn told_as_json(
-    read: impl FnOnce() -> serde_json::Result<String> + Send + 'static,
-) -> Response<Body> {
-    match blocking(read).await {
-        Ok(Ok(told)) => answer(StatusCode::OK, "application/json", told),
-        Ok(Err(error)) => answer(StatusCode::INTERNAL_SERVER_ERROR, TEXT, error.to_string()),
-        Err(error) => answer(StatusCode::INTERNAL_SERVER_ERROR, TEXT, error.to_string()),
-    }
-}
-
 /// What a tool call, or a permission request, `shows`, as the page reads
-/// it: its `content`, and the `command` it is of, or null: its `line`, as
-/// the agent gave it, to copy, it laid out, as `shown`, and why it runs,
-/// as what the agent said it is `about`, or else `said` before it asked.
-fn told_shows(shows: &Shows) -> serde_json::Value {
+/// it: its `content` (see [`told_content`]), and the `command` it is of,
+/// or null: its `line`, as the agent gave it, to copy, it laid out, as
+/// `shown`, and why it runs, as what the agent said it is `about`, or
+/// else `said` before it asked.
+fn told_shows(shows: &Shows) -> serde_json::Result<serde_json::Value> {
     let command = shows.command.as_ref().map(|(command, folder)| {
         let (about, said) = match &command.why {
             Some(Why::About(about)) => (Some(about), None),
@@ -565,7 +556,7 @@ fn told_shows(shows: &Shows) -> serde_json::Value {
             "shown": command.laid_out(folder),
         })
     });
-    serde_json::json!({ "content": shows.content, "command": command })
+    Ok(serde_json::json!({ "content": told_content(&shows.content)?, "command": command }))
 }
 
 /// The file `file` of the page whose files are `page`, as the window's

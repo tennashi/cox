@@ -6,6 +6,7 @@ use std::io::Read as _;
 use std::path::Path;
 use std::time::Duration;
 
+use cox_core::diff::Line;
 use cox_core::entry::Attachment;
 use cox_core::store::ChatId;
 use cox_phone_page::page_tag;
@@ -13,7 +14,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use super::answers::{FRAMED_POLICY, PACKED_FROM, kind_of, ranged};
 use super::events::{TAIL, for_the_phone};
-use super::posts::{Done, MOST, MOST_REPORT, done_on_the_page};
+use super::posts::{Done, MOST, MOST_CODE, MOST_REPORT, done_on_the_page};
 use super::push::Subscription;
 use super::reads::{Asked, MOST_LINES, told_changes};
 use super::settings::{how, said_in};
@@ -1057,6 +1058,47 @@ async fn takes_what_the_page_measured_from_a_paired_phone_while_it_sends_its_own
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn tells_the_colors_of_code_the_page_has_the_text_of_to_a_paired_phone_alone() {
+    let local = tokio::task::LocalSet::new();
+    let test = local.run_until(async {
+        let (port, _heard) = served(Telemetry::off()).await;
+        let posted = |headers: &str, body: &str| {
+            format!(
+                "POST /colors HTTP/1.1\r\nHost: x\r\n{headers}Content-Length: {}\r\n\
+                 Connection: close\r\n\r\n{body}",
+                body.len()
+            )
+        };
+        let code = |named: &str, text: &str| format!(r#"{{{named}, "text": {text:?}}}"#);
+        let keyword = serde_json::json!([[[0, 3, "keyword"], [4, 5, "variable"]], []]);
+        for named in [r#""path": "/no/such/a.ts""#, r#""language": "ts""#] {
+            let told = ask(port, &posted(FROM_THE_PAGE, &code(named, "let a\n")), "").await;
+            assert!(told.starts_with("HTTP/1.1 200"), "{told}");
+            assert_eq!(json_of(&told), serde_json::json!({ "colors": keyword }));
+        }
+        let unknown = code(r#""language": "cobol""#, "let a");
+        let unknown = ask(port, &posted(FROM_THE_PAGE, &unknown), "").await;
+        assert_eq!(json_of(&unknown), serde_json::json!({ "colors": null }));
+
+        let code = |text: &str| code(r#""language": "ts""#, text);
+        let long = "x".repeat(MOST_CODE);
+        for (headers, body, status) in [
+            ("X-Cox: phone\r\n", code("let a"), 401),
+            ("Cookie: cox_phone=secret\r\n", code("let a"), 403),
+            (FROM_THE_PAGE, r#"{"text": "let a"}"#.to_owned(), 400),
+            (FROM_THE_PAGE, r#"{"language": "ts"}"#.to_owned(), 400),
+            (FROM_THE_PAGE, code(&long), 413),
+        ] {
+            let told = ask(port, &posted(headers, &body), "").await;
+            assert!(told.starts_with(&format!("HTTP/1.1 {status}")), "{told}");
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(30), test)
+        .await
+        .expect("the page answers in time");
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn takes_how_the_page_started_came_back_and_fit_the_screen() {
     use crate::host::telemetry::testing::Collector;
     let collector = Collector::start();
@@ -1316,7 +1358,13 @@ fn tells_the_phone_how_many_things_a_call_shows_but_not_them() {
     let asked = |chosen| Entry::Permission {
         id: "2".into(),
         title: "Edit a.rs".into(),
-        content: vec![Content::Text("fn b() {}".into())],
+        content: vec![
+            Content::Text("fn b() {}".into()),
+            Content::Diff {
+                path: "/work/a.rs".into(),
+                lines: vec![Line::Skipped(9), Line::Added("fn b() {}".into())],
+            },
+        ],
         options: vec!["Allow".into()],
         chosen,
         by_setup: false,
@@ -1352,12 +1400,18 @@ fn tells_the_phone_how_many_things_a_call_shows_but_not_them() {
     );
     // An answered request is a line, which opens to what it showed;
     // the one the human is asked shows it all.
-    assert_eq!(entries[2][1]["permission"]["shows"], 1);
+    assert_eq!(entries[2][1]["permission"]["shows"], 2);
     assert!(entries[2][1]["permission"].get("content").is_none());
+    let content = &entries[3][1]["permission"]["content"];
+    assert_eq!(content[0], serde_json::json!({"text": "fn b() {}"}));
+    let diff = &content[1]["diff"];
     assert_eq!(
-        entries[3][1]["permission"]["content"],
-        serde_json::json!([{"text": "fn b() {}"}])
+        diff["lines"],
+        serde_json::json!([{"skipped": 9}, {"added": "fn b() {}"}])
     );
+    assert_eq!(diff["colors"][0], serde_json::json!([]));
+    assert_eq!(diff["colors"][1][0], serde_json::json!([0, 2, "keyword"]));
+    assert_eq!(diff["words"], serde_json::json!([[], []]));
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -1400,7 +1454,16 @@ async fn tells_a_paired_phone_what_a_call_shows_as_it_asks() {
         };
         answer
             .send(Some(Shows {
-                content: vec![Content::Text("printed".into())],
+                content: vec![
+                    Content::Text("printed".into()),
+                    Content::Diff {
+                        path: "notes.txt".into(),
+                        lines: vec![
+                            Line::Removed("one \u{1f600} old thing".into()),
+                            Line::Added("one \u{1f600} new thing".into()),
+                        ],
+                    },
+                ],
                 command: Some((
                     Command {
                         line: "cd /work && ls".into(),
@@ -1416,7 +1479,18 @@ async fn tells_a_paired_phone_what_a_call_shows_as_it_asks() {
         assert!(told.starts_with("HTTP/1.1 200"), "{told}");
         let (_, told) = told.split_once("\r\n\r\n").unwrap();
         let told: serde_json::Value = serde_json::from_str(told).unwrap();
-        assert_eq!(told["content"], serde_json::json!([{"text": "printed"}]));
+        assert_eq!(
+            told["content"],
+            serde_json::json!([{"text": "printed"}, {"diff": {
+                "path": "notes.txt",
+                "lines": [
+                    {"removed": "one \u{1f600} old thing"},
+                    {"added": "one \u{1f600} new thing"},
+                ],
+                "colors": null,
+                "words": [[[7, 10]], [[7, 10]]],
+            }}])
+        );
         // The command comes as the agent gave it, and laid out.
         let command = &told["command"];
         assert_eq!(command["line"], "cd /work && ls");
@@ -3593,6 +3667,10 @@ fn tells_what_changed_up_to_as_many_lines_as_it_shows() {
         binary: false,
     };
     let many = (0..MOST_LINES).map(|_| line(Kind::Same, "x")).collect();
+    let replaced = [
+        (Kind::Removed, "one old thing"),
+        (Kind::Added, "one new thing"),
+    ];
     let diff = Diff {
         top: "/work".into(),
         since: Since::Head("abc1234".to_owned()),
@@ -3602,6 +3680,10 @@ fn tells_what_changed_up_to_as_many_lines_as_it_shows() {
                 vec![line(Kind::Stretch, "@@"), line(Kind::Added, "fn a() {}")],
             ),
             file("b.rs", many),
+            file(
+                "c.txt",
+                replaced.map(|(kind, text)| line(kind, text)).into(),
+            ),
         ],
     };
     let told = told_changes(&diff);
@@ -3612,8 +3694,17 @@ fn tells_what_changed_up_to_as_many_lines_as_it_shows() {
     assert_eq!(told["files"][0]["cut"], false);
     assert_eq!(told["files"][0]["lines"][1]["kind"], "added");
     assert_eq!(told["files"][0]["lines"][1]["text"], "fn a() {}");
+    let colors = &told["files"][0]["colors"];
+    assert_eq!(colors[0], serde_json::json!([]));
+    assert_eq!(colors[1][0], serde_json::json!([0, 2, "keyword"]));
+    assert_eq!(told["files"][0]["words"], serde_json::json!([[], []]));
     assert_eq!(told["files"][1]["cut"], true);
     assert_eq!(told["files"][1]["lines"].as_array().map(Vec::len), Some(0));
+    assert_eq!(told["files"][2]["colors"], serde_json::Value::Null);
+    assert_eq!(
+        told["files"][2]["words"],
+        serde_json::json!([[[4, 7]], [[4, 7]]])
+    );
 }
 
 #[test]
