@@ -17,7 +17,7 @@ import { called, settings } from "./chips.js";
 /// it in.
 export function sources(x, pair) {
   const files = [...new Set(pair.links.flatMap((link) => link.code.map((token) => token.file)))];
-  return files.map((file) => excerpt(x.model.sources[file], (n, text) => line("code", file, n, text, pair.links)));
+  return files.map((file) => excerpt(x.model.sources[file], (n, text, { colors }) => line("code", file, n, text, pair.links, { colors })));
 }
 function around(x, pair) {
   const all = sources(x, pair);
