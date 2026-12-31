@@ -18,7 +18,8 @@ export const STEPS_MOST = 300;
 /// A function is followed the first time it is come to alone, so one that
 /// calls itself, however far around, ends: a later step to it is told
 /// `again`. A step into what is shut, which has more to it, is `deeper`.
-export function callsFrom(functions, root, standing, most = STEPS_MOST) {
+/// One to a function `told` on its own is left out, with what follows.
+export function callsFrom(functions, root, standing, most = STEPS_MOST, told = new Set()) {
   if (!functions[root]) return null;
   const steps = [];
   const followed = new Set();
@@ -34,6 +35,7 @@ export function callsFrom(functions, root, standing, most = STEPS_MOST) {
     followed.add(key);
     const from = standing(caller.node);
     for (const step of caller.steps) {
+      if (!step.writes && told.has(step.key)) continue;
       const to = standing(step.node);
       const apart = from === caller.node && to === step.node;
       const inside = from === to && !apart;

@@ -17,6 +17,7 @@ import * as chips from "./contract/chips.js";
 import * as component from "./contract/component.js";
 import * as doc from "./contract/doc.js";
 import { writtenAt } from "./contract/face.js";
+import { partsLit } from "./contract/frames.js";
 import * as hover from "./contract/hover.js";
 import * as inspector from "./contract/inspector.js";
 import * as list from "./contract/list.js";
@@ -537,7 +538,10 @@ function traced() {
     const light = lightOf(row.call);
     const left = row.under ? parts.statesOf(x.model, row.under) : null;
     next = { ...light, states: left ? { nodes: [...left.nodes, ...(light.states?.nodes ?? [])], lines: left.lines } : light.states };
-  } else if (row) next = { ...parts.traceOf(x.model, row), states: parts.statesOf(x.model, row) };
+  } else if (row) {
+    const step = row.under ?? row;
+    next = { ...parts.traceOf(x.model, step), ...partsLit(row), states: parts.statesOf(x.model, step) };
+  }
   if (!next && !canvas.view.trace) return;
   canvas.view.trace = next;
   canvas.draw();

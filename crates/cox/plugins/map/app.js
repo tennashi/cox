@@ -58,7 +58,7 @@ import {
   holderAt,
   holderOn,
   holdersIn,
-  stillOpen,
+  stayOpen,
   node,
   onDriver,
   placed,
@@ -78,6 +78,7 @@ import { chosenFunction, jump, ownerOf, setCards } from "./detail.js";
 import * as findings from "./findings.js";
 import { setPlaces } from "./legend.js";
 import { cardsIn } from "./lines.js";
+import { oneOf } from "./opened.js";
 import * as over from "./over.js";
 import { keepsDrawn, sliceAt, startsSlice } from "./pick.js";
 import { parsed as parsedOver } from "./place.js";
@@ -160,7 +161,7 @@ function choose(who, chosen = null) {
 // Keeps the page where it is, as far as what is drawn still has it: a
 // driver's card stays chosen only in that driver's slice.
 function stay() {
-  view.stack = stillOpen(view.stack);
+  stayOpen();
   if (view.sel && (!placed(view.sel) || startsSlice(view.sel, drawnFor()))) view.sel = null;
 }
 
@@ -415,7 +416,7 @@ function goWhereNow(at) {
   if (!id) goTo("root");
   else if (canOpen(id)) goTo(id, null, at);
   else {
-    const way = chain(id, [...view.stack, ...at]);
+    const way = chain(id, [...oneOf(view.paths), ...at]);
     goTo(way.length > 1 ? way.at(-2) : "root", id, at);
     fitAbove(id);
   }

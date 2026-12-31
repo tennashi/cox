@@ -6,7 +6,7 @@
 // it; pressed, it stays lit, and the button names it, until it is pressed
 // again.
 
-import { afterRender, draw, geo, moving, placeOf, view } from "./canvas.js";
+import { afterRender, draw, geo, moving, opened, placeOf, view } from "./canvas.js";
 import { h } from "./dom.js";
 
 const at = document.getElementById("places");
@@ -41,7 +41,7 @@ let listed = "";
 function list() {
   if (!open || moving()) return;
   const level = view.stack.at(-1);
-  const here = new Set([...Object.keys(geo(level).r), ...view.stack.slice(1)].map(placeOf));
+  const here = new Set([...Object.keys(geo(level).r), ...opened()].map(placeOf));
   const shown = places.filter(({ id }) => here.has(id) || id === kept);
   const now = JSON.stringify(shown);
   if (now === listed) return;

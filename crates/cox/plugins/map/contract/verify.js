@@ -9,14 +9,16 @@
 // that changes; nothing here is drawn anew for it.
 
 import { graph, want } from "../calling.js";
-import { inBox, isOpened, moving, node, standingNow } from "../canvas.js";
+import { canOpen, chain, close as closeBox, heldBelow, inBox, isOpened, moving, node, open as openBox, openAll, opened as boxesOpen, placeOf, placesDrawn, render, standingNow, whenStill } from "../canvas.js";
 import { h, keepFocus } from "../dom.js";
 import { row as fold, set as setFold } from "../plain/folds.js";
 import { coded } from "./figure.js";
-import { foldedOf, openedOf, placesOf, sameStep } from "./inner.js";
-import { inSight, laidFor, mark as marks, sequence, stepNav } from "./lanes.js";
+import { framesOf } from "./frames.js";
+import { foldedOf, placesOf, sameStep } from "./inner.js";
+import { inSight, laidFor, mark as marks, stepNav } from "./lanes.js";
 import { isOpen, keep, live, onLive, open, pin, placed, point, sameRun, shut, stepBy, stepOf } from "./live.js";
 import { operationsOf, plays, runsOf, shownFirst } from "./runs.js";
+import { sequence } from "./sequence.js";
 import { change } from "./state.js";
 import { entriesOf as switchesOf } from "./switches.js";
 import { OVERVIEW, formulaOf } from "./terms.js";
@@ -54,19 +56,42 @@ const redraw = () => change({});
 // The run open of `x`, nothing with none open.
 const opened = (x) => (live.prop ? (runsOf(x).find((one) => plays(one) && isOpen(one.prop, one.module, one.run)) ?? null) : null);
 
-// The run laid out last, and as it is with the boxes the map has open.
-let zoomed = { of: null, laid: null };
+// How the sequence of a run is: its steps shut, by number, what is opened
+// of what its functions call, and whether what is handed over is said.
+const as = { of: null, shut: new Set(), more: new Set(), types: true };
+// The run laid out last, and as it is with the boxes `open` the map has
+// open.
+let zoomed = { of: null, laid: null, open: [] };
 function zoom(x, told) {
-  const map = { standing: standingNow(), open: isOpened, inside: inBox, name: (id) => node(id).name };
-  const laid = foldedOf(told, map);
-  const boxes = laid.lanes.some((lane) => lane.map && isOpened(lane.map));
-  if (!boxes) return laid;
-  want([], laid.rows.flatMap((row) => placesOf(x.model, row)));
-  const next = openedOf(x.model, laid, { roots: [...graph.roots.values()], functions: graph.functions }, map);
-  if (next.wanted?.length) want(next.wanted);
+  if (as.of !== told) Object.assign(as, { of: told, shut: new Set(), more: new Set() });
+  const map = { standing: standingNow(), open: isOpened, opened: boxesOpen(), opens: canOpen, inside: inBox, held: heldBelow, name: (id) => node(id).name };
+  want([], told.rows.flatMap((row) => placesOf(x.model, row)));
+  const next = framesOf(x.model, foldedOf(told, map), told, graph, map, as);
+  if (next.wanted.length) want(next.wanted);
   return next;
 }
-const drawnAs = (laid) => JSON.stringify([laid.lanes.map((lane) => lane.id), laid.rows.map((row) => [row.n, row.label, row.from?.id, row.to?.id, row.call?.again, row.call?.deeper, row.call?.line])]);
+const drawnAs = (laid) =>
+  JSON.stringify([as.types, laid.bands, laid.lanes.map((lane) => [lane.id, canOpen(lane.card ?? lane.map) && isOpened(lane.card ?? lane.map)]), laid.rows.map((row) => [row.n, row.label, row.line, row.from?.id, row.to?.id, row.frame, row.shuts, row.needs?.length, row.takes, row.more, row.inside, row.call?.again, row.call?.deeper, row.call?.line])]);
+
+// Has the run, and what of it is on the map, drawn again as `next` has it.
+function redone(next) {
+  next();
+  render();
+}
+const flip = (all, one) => (all.has(one) ? all.delete(one) : all.add(one));
+// Has the step `row` a frame of what it does, and opens the boxes that is
+// in, or has it one arrow again. A step that was one arrow for its box being
+// shut stays so.
+function stepped(row, on) {
+  if (!on) return redone(() => as.shut.add(row.n));
+  const { needs } = row;
+  for (const one of zoomed.laid.rows) if (needs.length && !one.under && one.n && !one.frame) as.shut.add(one.n);
+  as.shut.delete(row.n);
+  if (!needs.length) return redone(() => {});
+  zoomed.open = [...new Set([...zoomed.open, ...needs.flatMap((id) => chain(id))])];
+  whenStill(() => openAll(needs));
+}
+const toBox = (id) => whenStill(() => (isOpened(id) ? closeBox(id) : openBox(id)));
 
 /// The run open, `one` of those of the contract `x`, and that run laid
 /// out; nothing with none open.
@@ -74,7 +99,7 @@ export function runOf(x) {
   const one = opened(x);
   if (!one) return null;
   const laid = laidFor(x.model, one.found, one.module);
-  if (zoomed.of !== laid) zoomed = { of: laid, laid: zoom(x, laid) };
+  if (zoomed.of !== laid) zoomed = { of: laid, laid: zoom(x, laid), open: boxesOpen() };
   return { one, laid: zoomed.laid };
 }
 
@@ -91,6 +116,15 @@ const numbers = (laid) => laid.rows.map((row) => row.n);
 /// otherwise than it is drawn: whether it did.
 export function rezoom(x) {
   if (moving() || !zoomed.of || !detail?.isConnected) return false;
+  // A box opened on the map, or on its lane, has the steps in it drawn, those
+  // shut before too.
+  const come = boxesOpen().filter((id) => !zoomed.open.includes(id));
+  zoomed.open = boxesOpen();
+  if (come.length) {
+    const lay = zoom(x, zoomed.of);
+    const met = (row) => row.shuts && come.some((id) => [row.from, row.to].some((lane) => lane.box === id || (lane.card && inBox(lane.card, id))));
+    for (const row of lay.rows) if (met(row)) as.shut.delete(row.n);
+  }
   const next = zoom(x, zoomed.of);
   if (drawnAs(next) === drawnAs(zoomed.laid)) return false;
   const was = zoomed.laid.rows.find((row) => row.n === live.pin);
@@ -98,7 +132,7 @@ export function rezoom(x) {
   if (!runOf(x)) return false;
   const { scrollTop, scrollLeft } = detail;
   const refocus = keepFocus(detail);
-  detail.replaceChildren(...run(x));
+  fill(x);
   detail.scrollTo(scrollLeft, scrollTop);
   refocus();
   if (live.pin !== null) keep(sameStep(next.rows, was)?.n ?? placed(live.pin, numbers(next)));
@@ -263,6 +297,20 @@ function empty(x) {
   return h(`div.empty-detail${holds ? ".is-ok" : ""}`, holds ? "✓ No counterexamples" : "No run to step through is kept");
 }
 
+// How wide the pane is, and how tall what stands at its top over the
+// sequence, for the lanes to stick under it.
+const measured = new ResizeObserver(() => {
+  detail.style.setProperty("--pane", `${detail.clientWidth}px`);
+  detail.style.setProperty("--bar", `${detail.querySelector(".run-head")?.offsetHeight ?? 0}px`);
+});
+function fill(x) {
+  detail.replaceChildren(...run(x));
+  measured.disconnect();
+  measured.observe(detail);
+  const bar = detail.querySelector(".run-head");
+  if (bar) measured.observe(bar);
+}
+
 function run(x) {
   const at = runOf(x);
   if (!at) return [empty(x)];
@@ -274,13 +322,27 @@ function run(x) {
     h(
       "div.run-head",
       h("div.rh-title", h(`span.badge.b-${tone}`, badge), h("span", ...(row ? coded(row.says) : [h("code", one.name)]))),
-      h("span.sq-legend", h("span", h("i"), "Request"), h("span", h("i.dash"), "Answer"), h("span", h("i.lost"), "✕ Not delivered")),
+      h(
+        "span.sq-legend",
+        h("span", h("i.wire"), "Contract step"),
+        h("span", h("i.wire.dash"), "Answer"),
+        h("span", h("i.wire.lost"), "✕ Not delivered"),
+        laid.rows.some((row) => row.frame) ? [h("span", h("i"), "Call"), h("span", h("i.dots"), "Handed over, with no direct call"), h("span", h("b", "+N"), "Other calls")] : null,
+      ),
+      laid.rows.some((row) => row.takes?.length) ? h("button.rs-types", { "aria-pressed": String(as.types), title: "Say the types handed over, where the code of both ends names them (T)", onclick: typed }, "Types", h("kbd", "T")) : null,
       stepNav((by) => stepBy(by, numbers(laid))),
       h("button.rh-back", { onclick: shut }, row ? "Close the counterexample" : "Close the run"),
     ),
-    sequence(laid, `run-${one.key}`, about, { point, pin }),
+    sequence(laid, `run-${one.key}`, about, { point, pin, isOpen: isOpened, opens: canOpen, tint, box: toBox, reveal: (ids) => whenStill(() => openAll(ids)), step: stepped, more: (id) => redone(() => flip(as.more, id)), types: as.types }),
   ];
 }
+
+// The colour a box open has on the map, that of the place it runs in.
+function tint(id) {
+  const place = placesDrawn().find((one) => one.id === placeOf(id));
+  return place ? `var(--place-${place.colour})` : "var(--foreground)";
+}
+const typed = () => redone(() => (as.types = !as.types));
 
 // Marks the step lit, and the one pinned, on the rows of the run.
 function mark() {
@@ -313,7 +375,8 @@ export function draw(x) {
     "div.pt-wrap",
     h("table.pt", h("thead", h("tr", h("th", "Kind"), h("th", "Property"), h("th", "Result"))), h("tbody", listed.length ? listed.map(line) : h("tr", h("td.pt-empty", { colspan: 3 }, "No property matches")))),
   );
-  detail = h("div.verify-detail", run(x));
+  detail = h("div.verify-detail", { onkeydown: (event) => event.key.toLowerCase() === "t" && !event.metaKey && !event.ctrlKey && !event.altKey && typed() });
+  fill(x);
   return [x.model.problems?.length ? h("ul.problems", x.model.problems.map((text) => h("li", text))) : null, choices(x), detail, properties(rows), sound(x)];
 }
 

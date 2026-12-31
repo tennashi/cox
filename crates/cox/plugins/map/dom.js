@@ -25,9 +25,10 @@ export const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 const FOCUSED = "button, summary, a, input, [tabindex]";
-const named = (one) => [one.tagName, one.className.replace(/ ?\b(lit|lk|via|on|k\d)\b/g, ""), one.textContent].join("|");
+const named = (one) => one.dataset.key ?? [one.tagName, one.className.replace(/ ?\b(lit|lk|via|on|k\d)\b/g, ""), one.textContent].join("|");
 /// Takes where the keyboard is in `root`, and gives what puts it back
-/// there once `root` is drawn anew: on what reads as that did, or with
+/// there once `root` is drawn anew: on what has its `data-key`, or, of what
+/// has none, on what reads as that did, or with
 /// nothing that does, on what `otherwise` finds.
 export function keepFocus(root, otherwise = null) {
   const one = document.activeElement;

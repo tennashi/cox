@@ -1,0 +1,579 @@
+/* A run as a sequence of steps, one arrow each or a frame of what the step
+   does in the boxes open. Every part of it stands by its lane: `--n` is how
+   many lanes there are, `--w` how wide one is, and `--x` the lane the middle
+   of a part is at, from 0. */
+@scope (#doc) to (#contract) {
+  .rs-room {
+    container: sequence / inline-size;
+    /* As wide as its lanes need, for the pane to scroll across them. */
+    min-width: calc(44px + var(--n) * 84px);
+    margin-top: 4px;
+    font-size: 12.5px;
+    /* What the page sets, of all of it and of each part. */
+    --n: 1;
+    --deep: 0;
+    --x: 0;
+    --a: 0;
+    --b: 0;
+    --from: 0;
+    --over: 0;
+    --half: 0px;
+    --need: 0px;
+    --tint: var(--foreground);
+  }
+  .rs {
+    /* What is left of the lanes, for the numbers of the steps, and right. */
+    --l: 38px;
+    --r: 6px;
+    --w: calc((100cqw - var(--l) - var(--r)) / var(--n));
+    --all: calc(var(--l) + var(--r) + var(--n) * var(--w));
+    --line: color-mix(in srgb, var(--foreground) 70%, var(--ground));
+    position: relative;
+    width: var(--all);
+  }
+  .rs-head {
+    position: sticky;
+    top: var(--bar);
+    z-index: 4;
+    height: calc(var(--deep) * 22px + 38px);
+    border-bottom: 1px solid var(--border-strong);
+    background: var(--ground);
+  }
+  .rs-band {
+    position: absolute;
+    top: calc(var(--deep) * 22px);
+    left: calc(var(--l) + var(--a) * var(--w) + 2px);
+    width: calc((var(--b) - var(--a) + 1) * var(--w) - 4px);
+    height: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    border-radius: 4px 4px 0 0;
+    background: color-mix(in srgb, var(--tint) 20%, var(--ground));
+    color: color-mix(in srgb, var(--tint) 40%, var(--foreground));
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+  :is(.rs-band, .rs-lane) > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .rs-lane {
+    position: absolute;
+    bottom: 2px;
+    left: calc(var(--l) + var(--x) * var(--w));
+    width: var(--w);
+    height: 32px;
+    padding: 0 3px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    font-size: 11.5px;
+    line-height: 1.2;
+    text-align: center;
+  }
+  .rs-lane > span {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow-wrap: anywhere;
+  }
+  .rs-lane.is-lit {
+    color: var(--accent);
+  }
+  .rs-pm {
+    position: relative;
+    flex: none;
+    width: 17px;
+    height: 17px;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    background: var(--button);
+    color: var(--foreground);
+    font: 600 12px/14px var(--sans);
+    text-align: center;
+    pointer-events: auto;
+  }
+  /* What is pressed of it is larger than what is seen. */
+  .rs-pm::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+  }
+  .rs-pm:hover {
+    background: var(--button-hover);
+  }
+  .rs-body {
+    position: relative;
+    padding: 10px 0 14px;
+  }
+  .rs-life,
+  .rs-tint {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    pointer-events: none;
+  }
+  .rs-life {
+    left: calc(var(--l) + (var(--x) + 0.5) * var(--w));
+    width: 1px;
+    background: var(--border-strong);
+  }
+  .rs-tint {
+    left: calc(var(--l) + var(--a) * var(--w) + 2px);
+    width: calc((var(--b) - var(--a) + 1) * var(--w) - 4px);
+    background: color-mix(in srgb, var(--tint) 6%, transparent);
+  }
+
+  .rs-step {
+    /* What of the sequence a text of the step stays in: all of the lanes,
+       and of a frame, the frame. */
+    --fl: var(--l);
+    --fw: calc(var(--n) * var(--w));
+    position: relative;
+  }
+  .rs-step + .rs-step {
+    margin-top: 12px;
+  }
+  .rs-step.is-frame {
+    --mid: calc((var(--a) + var(--b) + 1) / 2 * var(--w) + var(--l));
+    --fw: min(var(--n) * var(--w), max(calc((var(--b) - var(--a) + 1) * var(--w) - 8px), var(--need)));
+    --fl: clamp(var(--l), calc(var(--mid) - var(--fw) / 2), calc(var(--all) - var(--r) - var(--fw)));
+    padding-bottom: 6px;
+  }
+  .rs-frame {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: var(--fl);
+    width: var(--fw);
+    border: 1px solid var(--border-strong);
+    border-radius: 7px;
+    background: color-mix(in srgb, var(--foreground) 2%, transparent);
+    pointer-events: none;
+  }
+  .rs-no {
+    position: sticky;
+    left: 8px;
+    z-index: 3;
+    float: left;
+    width: 22px;
+    height: 22px;
+    margin: 6px -30px 0 0;
+    border-radius: 50%;
+    background: var(--raised);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    line-height: 22px;
+    text-align: center;
+    pointer-events: none;
+  }
+  .rs-step:has(.is-active, .is-pinned) > .rs-no {
+    background: var(--accent);
+    color: var(--ground);
+    font-weight: 700;
+  }
+
+  .rs-row {
+    position: relative;
+    height: var(--tall);
+    pointer-events: none;
+  }
+  .rs-row > .rs-hit {
+    position: absolute;
+    inset: 0 auto 0 calc(var(--fl) + 1px);
+    width: calc(var(--fw) - 2px);
+    border-radius: 4px;
+    cursor: pointer;
+    pointer-events: auto;
+  }
+  .rs-row:hover > .rs-hit {
+    background: color-mix(in srgb, var(--foreground) 4%, transparent);
+  }
+  .rs-row:is(.is-active, .is-pinned) {
+    --line: var(--accent);
+  }
+  .rs-row.is-active > .rs-hit {
+    background: color-mix(in srgb, var(--accent) 9%, transparent);
+  }
+  .rs-row.is-pinned > .rs-hit {
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+  }
+  .rs-heading {
+    height: auto;
+    margin-bottom: 4px;
+  }
+  .rs-title {
+    position: relative;
+    box-sizing: border-box;
+    width: var(--fw);
+    margin-left: var(--fl);
+    padding: 7px 38px 6px 8px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 2px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: 7px 7px 0 0;
+    background: var(--raised);
+    line-height: 18px;
+  }
+  .rs-row:is(.is-active, .is-pinned) > .rs-title {
+    border-color: var(--accent);
+    background: var(--accent-ground);
+  }
+  .rs-label {
+    flex: 1 1 0;
+    min-width: min(120px, 100%);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+  .rs-states {
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 14px;
+    color: var(--dim);
+    font: 11px/18px var(--mono);
+    pointer-events: auto;
+  }
+  .rs-states > span {
+    overflow-wrap: anywhere;
+  }
+  .rs-states b {
+    color: var(--foreground);
+    font-weight: 600;
+  }
+  .rs-states > .is-broken,
+  .rs-states > .is-broken b {
+    color: var(--failed);
+  }
+  .rs-title > .rs-all {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+  }
+  .rs-all {
+    padding: 0 4px;
+    border-radius: 4px;
+    color: var(--faint);
+    font: 600 11px/18px var(--mono);
+    white-space: nowrap;
+    pointer-events: auto;
+  }
+  .rs-all:is(:hover, [aria-expanded="true"]) {
+    background: var(--button);
+    color: var(--foreground);
+  }
+  .rs-step > .lane-state {
+    position: relative;
+    box-sizing: border-box;
+    width: min(var(--all) - 44px, var(--pane) - 50px);
+    margin: 6px 0 4px 38px;
+    clear: both;
+  }
+
+  /* What is on a row: where its line is, `--at`, from its top. */
+  .rs-row.l-wire {
+    --tall: 42px;
+    --at: 27px;
+  }
+  .rs-row.l-wire.is-bare {
+    --tall: 28px;
+    --at: 14px;
+  }
+  .rs-row.l-call {
+    --tall: 38px;
+    --at: 24px;
+  }
+  .rs-row.l-call:has(> .rs-self) {
+    --at: 19px;
+  }
+  .rs-row.l-handoff {
+    --tall: 38px;
+    --at: 25px;
+  }
+  .rs-row.l-handoff.is-bare {
+    --tall: 26px;
+    --at: 14px;
+  }
+  .rs-row.l-aux {
+    --tall: 30px;
+    --at: 21px;
+  }
+  .rs-row.is-one {
+    height: auto;
+    min-height: 44px;
+    padding: 4px 0;
+  }
+  .rs-row.is-one > .rs-hit {
+    left: var(--l);
+  }
+
+  .rs-line {
+    position: absolute;
+    top: var(--at);
+    left: calc(var(--l) + (var(--from) + 0.5) * var(--w));
+    width: calc(var(--over) * var(--w));
+    border-top: 1.5px solid var(--line);
+  }
+  .rs-line::after {
+    content: "";
+    position: absolute;
+    top: -5.5px;
+    border: 5px solid transparent;
+  }
+  .rs-line.dir-r::after {
+    right: 0;
+    border-left: 7px solid var(--line);
+    border-right-width: 0;
+  }
+  .rs-line.dir-l::after {
+    left: 0;
+    border-right: 7px solid var(--line);
+    border-left-width: 0;
+  }
+  .rs-line.l-wire {
+    border-top-width: 3px;
+  }
+  .rs-line.l-wire::after {
+    top: -7px;
+    border-width: 5.5px;
+  }
+  .rs-line.l-wire.dir-r::after {
+    border-left-width: 8px;
+    border-right-width: 0;
+  }
+  .rs-line.l-wire.dir-l::after {
+    border-right-width: 8px;
+    border-left-width: 0;
+  }
+  .rs-line.is-reply {
+    border-top-style: dashed;
+  }
+  .rs-line.l-handoff {
+    border-top: 2.5px dotted var(--line);
+  }
+  .rs-line.l-aux {
+    opacity: 0.55;
+  }
+  .rs-line.k-fault {
+    --line: var(--unknown);
+    border-top-style: dashed;
+  }
+  .rs-line.k-bad {
+    --line: var(--failed);
+  }
+  .rs-line.k-writes {
+    border-top-style: dashed;
+  }
+  /* What does not arrive stops short of the lane it goes to. */
+  .rs-line.is-lost {
+    width: calc(var(--over) * var(--w) * 0.72);
+    border-top-style: dashed;
+  }
+  .rs-line.is-lost.dir-l {
+    left: calc(var(--l) + (var(--from) + 0.5 + var(--over) * 0.28) * var(--w));
+  }
+  .rs-line.is-lost::after {
+    content: "✕";
+    top: -10px;
+    border: 0;
+    color: var(--failed);
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1;
+  }
+  .rs-line.is-lost.dir-r::after {
+    right: -13px;
+    border: 0;
+  }
+  .rs-line.is-lost.dir-l::after {
+    left: -13px;
+    border: 0;
+  }
+  .rs-thread {
+    position: absolute;
+    left: calc(var(--l) + (var(--x) + 0.5) * var(--w) - 2px);
+    width: 5px;
+    background: var(--faint);
+  }
+  .rs-thread.is-start {
+    top: var(--at);
+    bottom: 0;
+  }
+  .rs-thread.is-through {
+    top: 0;
+    bottom: 0;
+  }
+  .rs-thread.is-end {
+    top: 0;
+    height: var(--at);
+  }
+  .rs-thread.is-gap {
+    background: radial-gradient(circle, var(--dim) 1.4px, transparent 1.8px) center / 5px 6px;
+  }
+
+  .rs-text,
+  .rs-self,
+  .rs-note,
+  .rs-under {
+    position: absolute;
+    left: clamp(calc(var(--fl) + min(var(--half), var(--fw) / 2)), calc(var(--l) + (var(--x) + 0.5) * var(--w)), calc(var(--fl) + var(--fw) - min(var(--half), var(--fw) / 2)));
+    width: max-content;
+    max-width: var(--fw);
+    transform: translateX(-50%);
+    white-space: nowrap;
+  }
+  .rs-text {
+    z-index: 1;
+    bottom: calc(100% - var(--at) + 3px);
+    padding: 0 4px;
+    border-radius: 3px;
+    background: var(--ground);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .rs-text.is-step {
+    overflow: visible;
+  }
+  .rs-row:is(.is-active, .is-pinned) :is(.rs-text, .rs-self) {
+    color: var(--link);
+  }
+  .rs-row code {
+    font: 11px/16px var(--mono);
+  }
+  :is(.rs-text.l-wire, .rs-text.is-op, .rs-self.is-step, .rs-note) code {
+    color: var(--faint);
+  }
+  .rs-text.l-aux {
+    color: var(--faint);
+  }
+  .rs-self {
+    z-index: 1;
+    top: calc(var(--at) - 13px);
+    padding: 3px 9px;
+    border: 1px solid var(--border-strong);
+    border-radius: 5px;
+    background: var(--raised);
+    text-align: center;
+  }
+  .rs-self.l-aux {
+    top: 4px;
+    padding-block: 1px;
+    border-style: dashed;
+  }
+  .rs-row:is(.is-active, .is-pinned) > .rs-self {
+    border-color: var(--accent);
+  }
+  /* A step of one arrow is as tall as what is said on it. */
+  .rs-row.is-one > :is(.rs-text, .rs-self, .rs-note, .rs-under) {
+    position: relative;
+    inset-block: auto;
+  }
+  .rs-row.is-one > .rs-line {
+    position: relative;
+    top: auto;
+    margin: 5px 0 4px;
+  }
+  .rs-note {
+    padding: 2px 10px;
+    border: 1px dashed var(--border-strong);
+    border-radius: 6px;
+    background: var(--ground);
+    text-align: center;
+  }
+  :is(.rs-self, .rs-note).k-fault {
+    border: 1.5px dashed var(--unknown);
+  }
+  :is(.rs-self, .rs-note).k-bad {
+    border: 1.5px solid var(--failed);
+  }
+  .rs-says {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-weight: 600;
+    white-space: normal;
+  }
+  .rs-under {
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 0 12px;
+    padding: 0 4px;
+    background: var(--ground);
+    white-space: normal;
+  }
+  .rs-more,
+  .rs-inside {
+    position: relative;
+    margin-left: 6px;
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--button);
+    color: var(--dim);
+    font: 10.5px/15px var(--mono);
+    pointer-events: auto;
+  }
+  :is(.rs-more, .rs-inside)::after {
+    content: "";
+    position: absolute;
+    inset: -5px;
+  }
+  :is(.rs-more, .rs-inside):hover {
+    background: var(--button-hover);
+    color: var(--foreground);
+  }
+  .rs-row small {
+    margin-left: 5px;
+    color: var(--dim);
+    pointer-events: auto;
+  }
+  .rs-left {
+    position: absolute;
+    top: 100%;
+    left: calc(var(--fl) + 10px);
+    color: var(--dim);
+    font-size: 11px;
+  }
+  .rs-row:has(> .rs-left) {
+    margin-bottom: 18px;
+  }
+  .rs-loop {
+    margin: 12px 0 4px;
+    outline: 2px solid var(--k3);
+    outline-offset: -2px;
+    border-radius: 9px;
+    --loop: var(--k3);
+  }
+  .rs-loop .lane-loop-head {
+    margin-bottom: 8px;
+    border-radius: 9px 9px 0 0;
+  }
+  .rs-loop .lane-return {
+    margin-top: 8px;
+    border-radius: 0 0 9px 9px;
+  }
+  .rs-types {
+    padding: 2px 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    color: var(--dim);
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+  .rs-types[aria-pressed="true"] {
+    background: var(--selected);
+    color: var(--foreground);
+  }
+  .rs-types > kbd {
+    margin-left: 5px;
+    color: var(--faint);
+    font: 10.5px var(--mono);
+  }
+}

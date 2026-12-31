@@ -368,11 +368,16 @@
   .empty-detail.is-ok {
     color: var(--ok);
   }
+  .verify-detail {
+    /* Set as the pane is measured. */
+    --bar: 0px;
+    --pane: 100%;
+  }
   .run-head {
     position: sticky;
     top: 0;
     left: 0;
-    z-index: 2;
+    z-index: 5;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
@@ -391,7 +396,8 @@
   }
   .sq-legend {
     display: flex;
-    gap: 12px;
+    flex-wrap: wrap;
+    gap: 2px 12px;
     color: var(--dim);
     font-size: 11px;
     white-space: nowrap;
@@ -403,8 +409,21 @@
     border-top: 2px solid var(--dim);
     vertical-align: middle;
   }
+  .sq-legend i.wire {
+    border-top-width: 3px;
+  }
   .sq-legend i.dash {
     border-top-style: dashed;
+  }
+  .sq-legend i.dots {
+    border-top: 2.5px dotted var(--dim);
+  }
+  .sq-legend b {
+    margin-right: 5px;
+    padding: 0 4px;
+    border-radius: 4px;
+    background: var(--button);
+    font: 10px/14px var(--mono);
   }
   .sq-legend i.lost {
     border-top-style: dashed;
@@ -437,7 +456,7 @@
     text-align: center;
   }
   .step-pos.is-live {
-    color: var(--k3);
+    color: var(--accent);
   }
   .rh-back,
   .sec-mini-btn {

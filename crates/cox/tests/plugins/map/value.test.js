@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { fieldOf, heldIn, parse, shown } from "../../../plugins/map/contract/value.js";
+import { changedIn, fieldOf, heldIn, parse, shown } from "../../../plugins/map/contract/value.js";
 
 test("a map reads as its entries, a record as its fields, a variant by its name", () => {
   const value = parse("Map(1 -> { state: Queued, retriesLeft: 0, corrId: 1 })");
@@ -46,4 +46,18 @@ test("what a value holds is each thing in it, as it is written", () => {
   assert.deepEqual(heldIn(parse("Set({ id: 1, payload: 1 })")), ["{ id: 1, payload: 1 }"]);
   assert.deepEqual(heldIn(parse("Set()")), []);
   assert.equal(heldIn(parse("3")), null);
+});
+
+const changed = (was, is) => changedIn(was === null ? null : parse(was), parse(is)).map((one) => `${one.path}: ${one.was} > ${one.is}`);
+
+test("what changed is told as deep as the two values are made alike", () => {
+  assert.deepEqual(changed('{ state: "Idle", asks: 0 }', '{ state: "Asking", asks: 0 }'), ['.state: "Idle" > "Asking"']);
+  assert.deepEqual(changed("Map(1 -> { waits: false }, 2 -> { waits: false })", "Map(1 -> { waits: true }, 2 -> { waits: false })"), ["[1].waits: false > true"]);
+  assert.deepEqual(changed("Set(1)", "Set(1, 2)"), [": Set(1) > Set(1, 2)"]);
+  assert.deepEqual(changed("3", "3"), []);
+});
+
+test("what was not there before, or is no more, changed from nothing or to it", () => {
+  assert.deepEqual(changed(null, "1"), [": null > 1"]);
+  assert.deepEqual(changed("Map(1 -> 5)", "Map(2 -> 6)"), ["[1]: 5 > null", "[2]: null > 6"]);
 });
