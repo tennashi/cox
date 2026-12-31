@@ -454,7 +454,8 @@
   }
 
   /* In one column, the page scrolls: the table keeps a height of its
-     own, and the run is as long as it is. */
+     own, and the run is as long as it is, and scrolls across its lanes
+     alone, under its head. */
   @container below (max-width: 759px) {
     :scope.doc.wide > .colb:has(> .tabbody.verify) {
       display: block;
@@ -471,10 +472,10 @@
       max-height: 260px;
     }
     :scope.doc .tabbody.verify > .verify-detail {
-      overflow: visible;
+      overflow: auto hidden;
     }
     .run-head {
-      position: static;
+      top: auto;
     }
     .pt-kind {
       width: auto;
