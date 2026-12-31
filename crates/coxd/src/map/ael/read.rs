@@ -107,6 +107,10 @@ pub(crate) struct Bundle {
     /// has none of, what is said twice, and a library that is not drawn
     /// as one, or nowhere.
     pub problems: Vec<String>,
+    /// Whether it says what Cox inserts in a package of its own, `.cox/`:
+    /// its contracts then call the modules of their specifications as the
+    /// Map calls what they are.
+    pub packaged: bool,
 }
 
 #[derive(Deserialize)]

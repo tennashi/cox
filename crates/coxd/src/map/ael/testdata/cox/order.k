@@ -7,7 +7,6 @@ cox.C4Role(cox.component("handy")) {
     icon = "phone"
     place = "floor"
     place_name = "Shop floor"
-    quint_module = "HandyDevice"
     observes = [cox.QuintObserves { name = "handyWishes", var = "wished", says = "How many orders staff tried to send." }]
 }
 
@@ -22,7 +21,6 @@ cox.C4Role(cox.component("shop")) {
     role = "system"
     place = "device"
     place_name = "Store device"
-    quint_module = "VerifyOrder"
     states = [cox.QuintState { var = "accepted", kind = "persist", says = "Orders the shop took." }]
 }
 

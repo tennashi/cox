@@ -32,6 +32,27 @@ pub(super) fn bundle() -> Bundle {
     bundle
 }
 
+/// What `kcl` answered of the shop's `.cox/`, which says no module of its
+/// parts, with what it collects changed by `change`.
+fn packaged_with(change: impl FnOnce(&mut Value)) -> String {
+    let mut collected: Value = serde_json::from_str(COLLECTED).unwrap();
+    let inserted = &mut collected["cox_bundle"];
+    for role in inserted["c4_roles"].as_array_mut().unwrap() {
+        role.as_object_mut().unwrap().remove("quint_module");
+    }
+    change(inserted);
+    collected.to_string()
+}
+
+/// The shop as [`Shop::packaged`] reads.
+fn packaged_bundle() -> Bundle {
+    let collected = packaged_with(|_| ());
+    let mut bundle = Bundle::of(INSPECTED, CHECKED, Some(&collected)).unwrap();
+    bundle.ignore = read::run::ignored(MODULE);
+    bundle.packaged = true;
+    bundle
+}
+
 /// The bundle of the shop with what it collects changed by `change`.
 fn bundle_with(change: impl FnOnce(&mut Value)) -> Bundle {
     let mut collected: Value = serde_json::from_str(COLLECTED).unwrap();
@@ -196,6 +217,7 @@ impl Shop {
         let shop = Self::new();
         let testdata = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/map/ael/testdata");
         copy(&testdata.join("cox"), &shop.repository().join(".cox"));
+        shop.answers("collected.json", &packaged_with(|_| ()));
         run_git(&shop.repository(), &["add", "-A"]).unwrap();
         run_git(&shop.repository(), &["commit", "-qm", "the package"]).unwrap();
         shop
@@ -275,6 +297,7 @@ impl Shop {
 
 mod apart;
 pub(crate) mod library;
+mod words;
 
 #[test]
 fn the_entities_and_what_cox_inserts_are_read_together() {
@@ -1670,7 +1693,7 @@ fn what_cox_inserts_is_read_from_the_cox_folder_whatever_the_ael_folder_holds() 
     // The schemas of `.ael/ext/` are still there, and not read.
     assert!(repository.join(".ael/ext/cox.k").is_file());
     let first = shop.ael().read();
-    assert_eq!(first.bundle.as_ref().unwrap(), &bundle());
+    assert_eq!(first.bundle.as_ref().unwrap(), &packaged_bundle());
     let runs = shop.runs();
     assert_eq!(runs.len(), 4, "{runs:#?}");
     let home = shop.root().join("kcl-home/packages");
@@ -1710,7 +1733,7 @@ fn the_cox_folder_is_read_again_once_it_changed_and_its_package_is_fetched_once(
     shop.write(".cox/more/held.k", "import cox\n# Nothing more.\n");
     let second = shop.ael().read();
     assert_ne!(second.stamp, first.stamp);
-    assert_eq!(second.bundle.as_ref().unwrap(), &bundle());
+    assert_eq!(second.bundle.as_ref().unwrap(), &packaged_bundle());
     let runs = shop.runs();
     assert_eq!(runs.len(), 7, "{runs:#?}");
     assert!(runs[6].starts_with("kcl run more/held.k order.k _cox_collect.k -E cox="));
@@ -1877,14 +1900,20 @@ fn the_real_programs_read_the_package_from_a_tag_of_a_git_repository() {
         kcl: Some(named("COX_KCL_BIN")),
         kcl_home: Some(shop.root().join("kcl-home")),
     };
-    assert_eq!(read::run::read_with(&shop.ael(), &tools).unwrap(), bundle());
+    assert_eq!(
+        read::run::read_with(&shop.ael(), &tools).unwrap(),
+        packaged_bundle()
+    );
     assert_eq!(
         run_git(&repository, &["status", "--porcelain"]).unwrap(),
         ""
     );
     // Once fetched, the package is read with nothing to fetch it from.
     std::fs::remove_dir_all(&upstream).unwrap();
-    assert_eq!(read::run::read_with(&shop.ael(), &tools).unwrap(), bundle());
+    assert_eq!(
+        read::run::read_with(&shop.ael(), &tools).unwrap(),
+        packaged_bundle()
+    );
     let check = std::process::Command::new(&tools.ael)
         .args(["--no-daemon", "check", "--json"])
         .current_dir(&repository)
