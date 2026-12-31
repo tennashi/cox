@@ -523,6 +523,11 @@ pub struct Type {
     pub functions: Vec<Function>,
     /// Where it is named, outside its own members.
     pub uses: Vec<Use>,
+    /// Its code, the excerpt it is defined in first: its definition, or
+    /// several, as of a class in parts, and its functions, wherever each
+    /// is. As a function's is, it is not in the JSON.
+    #[serde(skip)]
+    pub code: Vec<Excerpt>,
 }
 
 /// A field of a type, or a variant of an enum; or what is no function of
@@ -591,15 +596,24 @@ pub struct Function {
     pub code: Option<Written>,
 }
 
-/// Where the code of a function is in its file, as the index has it.
+/// Lines of a file that are of a type.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Excerpt {
+    /// The file, from the project's folder.
+    pub file: String,
+    pub written: Written,
+}
+
+/// Where the code of a function, or an excerpt of a type's, is in its
+/// file, as the index has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Written {
     /// Its first line and its last, both in, from 1.
     pub from: u32,
     pub to: u32,
     /// The names in it that lead to a card or a member of the map, in
-    /// their order, none over another and none of the function's own: none
-    /// where the index does not hold the file's text.
+    /// their order, none over another and none of the function's or the
+    /// type's own: none where the index does not hold the file's text.
     pub names: Vec<Name>,
 }
 

@@ -138,6 +138,7 @@ impl Code {
                 fields: Vec::new(),
                 functions,
                 uses: self.uses(all),
+                code: Vec::new(),
             };
             map.types.insert(id, ty);
             return;

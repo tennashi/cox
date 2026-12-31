@@ -9,8 +9,8 @@
 //!   functions that are of no type, among them the routes a program
 //!   registers (see `routes.rs`) and what a module binds to what holds
 //!   functions (see `syntax/bindings.rs`), with the members of what each holds
-//!   or hands out (see `syntax/values.rs`), where each is used, and what each
-//!   function calls, and where its code is;
+//!   or hands out (see `syntax/values.rs`), where each is used, what each
+//!   function calls, and where its code and that of each type is;
 //! - inside each box that owns types or such functions and sits in a
 //!   level, a level of those: a line between two of them where a field of
 //!   a type, or the function of no type, names the other, and one to each
@@ -51,8 +51,8 @@ pub use self::structure::{File, Reference, Structure};
 use self::code::{Code, SymbolId, under};
 use super::boxes::{self, Boxes, Opened, Sits};
 use super::generated::{
-    By, Call, Field, FreeFunction, Function, Level, Line, Node, NodeKind, Slice, Top, Type, Use,
-    Written,
+    By, Call, Excerpt, Field, FreeFunction, Function, Level, Line, Node, NodeKind, Slice, Top,
+    Type, Use, Written,
 };
 use crate::scip::Index;
 use crate::scip::symbol::Suffix;
@@ -119,6 +119,8 @@ struct CardRec<'c> {
     functions: Vec<FunctionRec>,
     /// Of a function of no type, the symbols all its code names.
     names: BTreeSet<SymbolId>,
+    /// Of a type, its code.
+    code: Vec<Excerpt>,
 }
 
 /// What a card is of.
@@ -624,6 +626,7 @@ impl<'c, 'a> Map<'c, 'a> {
                     doc: card.doc,
                     fields,
                     functions,
+                    code: card.code,
                 };
                 found.types.insert(ty.id.clone(), ty);
             }

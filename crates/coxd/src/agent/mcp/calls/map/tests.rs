@@ -1382,6 +1382,7 @@ fn kitted(parts: bool) -> Told {
             fields: Vec::new(),
             functions: Vec::new(),
             uses: Vec::new(),
+            code: Vec::new(),
         };
         map.types.insert("kit/Code".to_owned(), ty);
     }
