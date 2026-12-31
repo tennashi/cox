@@ -3373,6 +3373,8 @@ write nothing and take no history in, when any of these is so:
   [the objects](#a-model-by-its-objects) name: an `object`, the action of
   `like`, a text of `contrasts`, a `property`, a `store` and a `gap_id`.
 - A name of `scenarios` or `switches` is none of the contract's.
+- In a repository with `.cox/kcl.mod`, a module of the model is an actor
+  or a boundary under [a name the Map has not](#modules-by-the-names-of-the-map).
 - The Map has no node, state, place or line that `see` names.
 
 The reason names each, with its pair, and then the runs that cannot be
@@ -3385,10 +3387,10 @@ cox: `model` in contracts/place-order/contract.json names what is not there, or 
 - the Map has no state `orders`, for orders
 ```
 
-`--model` refuses for the model's side alone, the second and the third
-of these, before Quint runs: it shows nothing of the code or the Map. A
-check of one run, as `<contract>/<run>`, and of a trace of `traces/` does
-not look at `model`. A contract with no `model` of its own is never
+`--model` refuses for the model's side alone, all but the first and the
+last of these, before Quint runs: it shows nothing of the code or of what
+`see` names. A check of one run, as `<contract>/<run>`, and of a trace of
+`traces/` does not look at `model`. A contract with no `model` of its own is never
 refused for this, nor is one for what its pattern's model names.
 
 How each pair is watched follows from the files that it names:
@@ -3696,12 +3698,16 @@ no such tab.
 A box expanded on the map has lanes for the parts in it that take part,
 under a band with its name. Several boxes can be expanded at once, and a
 box is expanded and collapsed on the sequence too: `+` on its lane, and
-`−` on its band. A step with code in a box expanded is a frame, as wide as
-the lanes it goes between, with what it changed at its top, and in it, in
-order and numbered `4.1`, `4.2` and so on:
+`−` on its band. The lanes stand from left to right as the map draws their
+boxes, and those of one column from the top down. The lanes of a box
+expanded take the place its own lane had, and the others stay in order. A
+step with code in a box expanded is a frame, as wide as
+the lanes it goes between. At its top is what each actor does, as the
+operations of its module by the actor's name on the map, and what that
+changed. In it, in order and numbered `4.1`, `4.2` and so on, are:
 
-- **The step of the contract**, a thick arrow, from the part that sends it
-  to the part it comes to first.
+- **The step of the contract**, a thick arrow with the action's `label`,
+  from the part that sends it to the part it comes to first.
 - **A call**, a thin arrow from the function that calls to the one called,
   or a box on the lane of one that no function before it calls.
 - **Handed over**, a dotted arrow, where a function does not call the next
@@ -3733,6 +3739,31 @@ an actor's `module` is no module of the model, nor a name the main
 module imports one by; when one of `states` is no
 variable of the model; when an action's `boundary` is no boundary; and
 when `handled_by` or `actions` names what is no action of the model.
+
+##### Modules by the names of the Map
+
+A contract that a repository declares in `.cox/`, with a `.cox/kcl.mod`,
+brings no name of its own to the Map: the module that is an actor or a
+boundary is called by the id the Map has for it, in Quint's case.
+
+| Module | Its name | For example |
+| --- | --- | --- |
+| Of an actor | The id of its component, or of a component inside it | `coding_agents` is `CodingAgents` |
+| Of a boundary | The id of its interface | `daemon_wire` is `DaemonWire` |
+
+A module that is called so needs no `module` of its `ContractActor`, and
+no `quint_module` of its `C4Role` or its `BoundaryProfile`: Cox finds it
+by its name. Say one only for a component inside the actor.
+
+Each module with a `var` that a run has goes by the name of one of these
+parts, or of a component inside an actor. A copy goes by the name it is
+imported by: `import Wire(NAME = "window") as DaemonWire`. The main module itself, and a module with no `var`, as one
+of types, guards or promises, go by any name.
+
+The page draws a contract that breaks this, with each such module under
+what [needs attention](#what-the-contracts-page-says), and a check refuses
+it. A `contract.json`, and a repository that says its contracts by
+`.ael/ext/cox.k`, call their modules by any name.
 
 ##### A structure in common
 

@@ -220,6 +220,7 @@ pub(crate) fn read_with(of: &Workspace, tools: &Tools) -> Result<Bundle, Vec<Str
     let mut bundle = Bundle::of(&inspected, &checked, collected.as_deref())?;
     let module = std::fs::read_to_string(repository.join(AEL).join(MODULE));
     bundle.ignore = module.map_or_else(|_| Vec::new(), |module| ignored(&module));
+    bundle.packaged = inserts(repository) == Some(Inserts::Package);
     Ok(bundle)
 }
 

@@ -20,7 +20,7 @@ use super::map::literal;
 use super::read::{Bundle, C4Kind, QuintContract, QuintLink, QuintUnverified};
 use crate::contracts::contract::model::{
     Actor, Boundary, Evidence, In, LinkSaid, Move, Named, PairSaid, ReachIn, ReachSaid, Said,
-    SpotSaid, Stands, StateDecl, UnverifiedSaid,
+    SpotSaid, Stands, StateDecl, UnverifiedSaid, Words,
 };
 use crate::contracts::refs::Ref;
 
@@ -39,6 +39,11 @@ pub(crate) struct Written {
     /// What is wrong with what `.ael/` says of it, which leaves it read:
     /// what was left out of it, and what `ael check` found.
     pub notes: Vec<String>,
+    /// What the Map calls its parts, which its specification is to call
+    /// their modules by: none of a repository that says its contracts by
+    /// the schemas of its own `.ael/`, as before there was a package,
+    /// whose modules go by any name.
+    pub words: Option<Words>,
 }
 
 #[derive(Serialize)]
@@ -474,12 +479,26 @@ impl<'b> Writing<'b> {
         let text = serde_json::to_string_pretty(&whole)
             .map_err(|error| (contract.id.clone(), vec![error.to_string()]))?;
         let found = self.found(&invariants);
+        let words = bundle.packaged.then(|| self.words());
         Ok(Written {
             id: contract.id.clone(),
             folder: folder.to_owned(),
             text,
             notes: [bundle.problems.clone(), self.notes, found].concat(),
+            words,
         })
+    }
+
+    /// What is inside each of its actors, by the nearest actor.
+    fn words(&self) -> Words {
+        let inside = self.actors.iter().map(|actor| {
+            let all = self.bundle.components.keys();
+            let ours = all.filter(|id| id != actor && self.actor_of(id) == Some(actor));
+            ((*actor).to_owned(), ours.cloned().collect())
+        });
+        Words {
+            inside: inside.collect(),
+        }
     }
 
     /// What `ael check` found wrong with what the contract is of: its

@@ -175,10 +175,15 @@ pub(crate) fn of_model(project: &Project, name: &str, repository: Option<&str>) 
     // What its files in common say is the model's own to a check: what
     // is wrong with them is told with the model.
     let (said, _) = said.joined(&file.home.folder(), &project.root);
+    let files = model::Files::read(&file.home.folder(), &project.root, &said.file);
+    let said = match (super::words_of(file), &files) {
+        (Some(_), Ok(files)) => model::settled(&said, &files.all),
+        _ => said,
+    };
     Some(OfModel {
         name: file.name.clone(),
         home: file.home.clone(),
-        files: model::Files::read(&file.home.folder(), &project.root, &said.file),
+        files,
         said,
     })
 }

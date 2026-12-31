@@ -83,13 +83,15 @@ function shared(step, next) {
 /// `standing` for a node, whether a box is `open`, the boxes `opened`, those
 /// around others first, whether a node is `inside` a box as it is drawn, and
 /// `held` in it whichever box draws it, whether a box `opens`, and a node's
-/// `name`. `as` is how the sequence is: the steps `shut`, by number, and
+/// `name`; and where it draws a card or a box open among those of a box or
+/// of none, `at`, as numbers, or null. `as` is how the sequence is: the steps `shut`, by number, and
 /// what is opened of what its functions call, `more`.
 ///
 /// Its rows are the steps, each a `frame` or not, each with the boxes that
 /// opening it takes, `needs`, and the rows `under` it; its `lanes` say the
 /// box each is in, and `bands` which lanes each box open is over; `wanted`
-/// are the functions it lacks.
+/// are the functions it lacks, and `stand` how the lanes stand in each box
+/// open, by their cards.
 export function framesOf(model, laid, whole, told, map, as) {
   const wanted = new Set();
   const inner = new Map();
@@ -149,7 +151,7 @@ export function framesOf(model, laid, whole, told, map, as) {
     const thread = (lane, gap = false) => (by ? { row: by.n, lane, gap } : null);
     const cross = (to) => {
       const start = sent ?? from(row.from);
-      by = put({ line: "wire", from: start, to, op: row.op, named: row.named, tone: row.tone, reply: row.reply, lost: row.lost, thread: at === start ? thread(start) : null });
+      by = put({ line: "wire", from: start, to, label: row.label, tone: row.tone, reply: row.reply, lost: row.lost, thread: at === start ? thread(start) : null });
       crossed = true;
       at = to;
     };
@@ -200,8 +202,8 @@ export function framesOf(model, laid, whole, told, map, as) {
 
   // A frame is told by the rows under it.
   const used = new Set(rows.filter((row) => !row.frame).flatMap((row) => [row.from, row.to]));
-  const lanes = ordered(laid.lanes, [...inner.values(), ...outside.values()], used, rows, map);
-  return { ...laid, rows, lanes, bands: bandsOf(lanes, map), wanted: [...wanted] };
+  const { lanes, stand } = asOnMap(ordered(laid.lanes, [...inner.values(), ...outside.values()], used, rows, map), whole.lanes, map);
+  return { ...laid, rows, lanes, bands: bandsOf(lanes, map), stand, wanted: [...wanted] };
 }
 
 /// What the step `row` is on, on the map, where the boxes open tell more of
@@ -271,7 +273,7 @@ function ordered(actors, inner, used, rows, map) {
           else [own[a], own[b]] = [own[b], own[a]];
         }
   }
-  return together([...all(), ...inner.filter((lane) => !lane.box && used.has(lane))], map);
+  return [...all(), ...inner.filter((lane) => !lane.box && used.has(lane))];
 }
 
 // Whether the lane is in the box `id`, as the sequence tells it: of a card
@@ -279,19 +281,33 @@ function ordered(actors, inner, used, rows, map) {
 const isIn = (lane, id, map) =>
   lane.box ? id === lane.box || map.inside(lane.box, id) || (map.inside(id, lane.box) && map.inside(lane.card, id)) : Boolean(lane.map ?? lane.card) && map.inside(lane.map ?? lane.card, id);
 
-// `lanes` with those of each box open side by side: what stands between two
-// of them goes to the side of the box it is nearer.
-function together(lanes, map) {
-  let out = lanes;
-  for (const id of map.opened) {
-    const own = out.filter((lane) => isIn(lane, id, map));
-    if (own.length < 2) continue;
-    const at = own.map((lane) => out.indexOf(lane));
-    const middle = at.reduce((sum, n) => sum + n, 0) / at.length;
-    const before = (lane, n) => !own.includes(lane) && (n < at[0] || (n < at.at(-1) && n < middle));
-    out = [...out.filter(before), ...own, ...out.filter((lane, n) => !own.includes(lane) && !before(lane, n))];
-  }
-  return out;
+// `lanes` as the map has their cards from side to side, and those of one
+// column from the top down. A box open stands as one among what is beside it,
+// so that its lanes are together, and where its own was while it was shut.
+// What the map does not draw comes after what it follows in `whole`, the run
+// with no box shut, which is the same whatever is open.
+function asOnMap(lanes, whole, map) {
+  const idOf = (lane) => lane.card ?? lane.map ?? lane.id;
+  const rank = (id, n) => {
+    const at = whole.findIndex((lane) => lane.id === id || (lane.map && map.held(lane.map, id)));
+    return at < 0 ? whole.length + n : at;
+  };
+  const stand = [];
+  const stood = (group, deep) => {
+    const box = deep ? group[0].way[deep - 1] : null;
+    const own = group.filter(({ way }) => way.length === deep);
+    const beside = [...Map.groupBy(group.filter(({ way }) => way.length > deep), ({ way }) => way[deep])];
+    const all = beside.map(([id, held]) => ({ id, held, at: map.at(id, box), rank: rank(id, held[0].n) })).sort((a, b) => a.rank - b.rank);
+    const out = all.filter((one) => one.at).sort((a, b) => a.at.map((n, i) => n - (b.at[i] ?? 0)).find(Boolean) ?? 0);
+    for (const one of all.filter(({ at }) => !at)) {
+      const before = all[all.indexOf(one) - 1];
+      out.splice(before ? out.indexOf(before) + 1 : 0, 0, one);
+    }
+    stand.push([box, out.map(({ id }) => id)]);
+    return [...own, ...out.flatMap(({ held }) => stood(held, deep + 1))];
+  };
+  const ways = lanes.map((lane, n) => ({ lane, n, way: [...new Set([...map.opened.filter((id) => isIn(lane, id, map)), idOf(lane)])] }));
+  return { lanes: stood(ways, 0).map(({ lane }) => lane), stand };
 }
 
 // The boxes open over the lanes: each from its first lane to its last, how

@@ -9,7 +9,7 @@
 // that changes; nothing here is drawn anew for it.
 
 import { graph, want } from "../calling.js";
-import { canOpen, chain, close as closeBox, heldBelow, inBox, isOpened, moving, node, open as openBox, openAll, opened as boxesOpen, placeOf, placesDrawn, render, standingNow, whenStill } from "../canvas.js";
+import { canOpen, chain, close as closeBox, heldBelow, inBox, isOpened, moving, node, open as openBox, openAll, opened as boxesOpen, placeOf, placesDrawn, render, seatsNow, standIn, standingNow, whenStill } from "../canvas.js";
 import { h, keepFocus } from "../dom.js";
 import { row as fold, set as setFold } from "../plain/folds.js";
 import { coded } from "./figure.js";
@@ -64,10 +64,11 @@ const as = { of: null, shut: new Set(), more: new Set(), types: true };
 let zoomed = { of: null, laid: null, open: [] };
 function zoom(x, told) {
   if (as.of !== told) Object.assign(as, { of: told, shut: new Set(), more: new Set() });
-  const map = { standing: standingNow(), open: isOpened, opened: boxesOpen(), opens: canOpen, inside: inBox, held: heldBelow, name: (id) => node(id).name };
+  const map = { standing: standingNow(), open: isOpened, opened: boxesOpen(), opens: canOpen, inside: inBox, held: heldBelow, name: (id) => node(id).name, at: seatsNow() };
   want([], told.rows.flatMap((row) => placesOf(x.model, row)));
   const next = framesOf(x.model, foldedOf(told, map), told, graph, map, as);
   if (next.wanted.length) want(next.wanted);
+  for (const [box, ids] of next.stand) standIn(box, ids);
   return next;
 }
 const drawnAs = (laid) =>
@@ -107,7 +108,8 @@ export function runOf(x) {
 /// for, which the contract touches while it is so.
 export function cardsIn(x) {
   const lanes = runOf(x)?.laid.lanes ?? [];
-  return lanes.filter((lane) => lane.card).map((lane) => lane.card);
+  // In an order of their own: the lanes stand as the map lays these out.
+  return lanes.flatMap((lane) => lane.card ?? []).sort();
 }
 
 const numbers = (laid) => laid.rows.map((row) => row.n);

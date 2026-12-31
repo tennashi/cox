@@ -231,6 +231,27 @@
     font-weight: 600;
     overflow-wrap: anywhere;
   }
+  .rs-op {
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0 14px;
+    color: var(--dim);
+  }
+  /* What each end does is all the heading says where the arrow says the rest. */
+  .rs-title > .rs-op {
+    justify-content: flex-start;
+    align-self: center;
+  }
+  .rs-title > .rs-op:not(.rs-label + .rs-op) {
+    flex: 1 1 0;
+    min-width: min(120px, 100%);
+    color: var(--foreground);
+  }
+  .rs-row .op-by > small {
+    margin: 0;
+    pointer-events: none;
+  }
   .rs-states {
     min-width: 0;
     display: flex;
@@ -446,8 +467,8 @@
   .rs-row code {
     font: 11px/16px var(--mono);
   }
-  :is(.rs-text.l-wire, .rs-text.is-op, .rs-self.is-step, .rs-note) code {
-    color: var(--faint);
+  .rs-text.l-wire {
+    font-weight: 600;
   }
   .rs-text.l-aux {
     color: var(--faint);

@@ -39,8 +39,10 @@ const FUNCTIONS = Object.fromEntries([
 const TOLD = { roots: new Map(Object.entries(LINES).map(([key, line]) => [`src/all.ts:${line}`, { key, node: key.split("::")[0] }])), functions: FUNCTIONS };
 const HOLDS = { Cart: ["web", "all"], Log: ["web", "all"], Route: ["api", "all"], Worker: ["api", "all"], Store: ["api", "all"], Mail: ["api", "all"], web: ["all"], api: ["all"] };
 const isIn = (id, box) => id === box || Boolean(HOLDS[id]?.includes(box));
-const mapWith = (...opened) => ({
+// `seats` says where a card, or a box open, is drawn, none where it does not.
+const mapWith = (opened, seats = {}) => ({
   opened,
+  at: (id) => (seats[id] ? [seats[id][0], seats[id][1] ?? 0] : null),
   open: (id) => opened.includes(id),
   opens: (id) => ["web", "api", "all"].includes(id),
   inside: isIn,
@@ -50,15 +52,15 @@ const mapWith = (...opened) => ({
 });
 const took = (...actions) => ({ steps: ["init", ...actions].map((action) => ({ action, changes: {} })) });
 const as = (shut = [], more = []) => ({ shut: new Set(shut), more: new Set(more) });
-function framed(actions, opened, how = as(), { model = MODEL, told = TOLD } = {}) {
+function framed(actions, opened, how = as(), { model = MODEL, told = TOLD, seats } = {}) {
   const laid = laidOf(model, took(...actions));
-  const map = mapWith(...opened);
+  const map = mapWith(opened, seats);
   return framesOf(model, foldedOf(laid, map), laid, told, map, how);
 }
 const drawn = ({ rows }) =>
   rows.slice(1).map((row) => {
     const way = row.frame ? "frame" : `${row.from?.name}>${row.to?.name}`;
-    return [row.n, row.line ?? (row.shuts ? "shut" : null), way, row.under ? (row.takes?.join() ?? (row.line === "wire" ? null : row.label)) : null, row.more && `+${row.more.count}`].filter((one) => one !== null && one !== undefined).join(" ");
+    return [row.n, row.line ?? (row.shuts ? "shut" : null), way, row.under ? (row.takes?.join() ?? row.label) : null, row.more && `+${row.more.count}`].filter((one) => one !== null && one !== undefined).join(" ");
   });
 const names = ({ lanes }) => lanes.map((lane) => lane.name);
 
@@ -71,7 +73,7 @@ test("with the boxes shut each step is one arrow, that says what opening it take
 
 test("a step is a frame of its functions in order: the contract's arrow, calls, and what no call joins handed over", () => {
   const run = framed(["take"], ["all", "web", "api"]);
-  assert.deepEqual(drawn(run), ["1 frame", "1.1 call Cart>Cart Cart::send() +2", "1.2 wire Cart>Route", "1.3 call Route>Route Route::take()", "1.4 call Route>Route Route::queue() +1", "1.5 handoff Route>Worker Job.Ship", "1.6 call Worker>Worker Worker::run() +2"]);
+  assert.deepEqual(drawn(run), ["1 frame", "1.1 call Cart>Cart Cart::send() +2", "1.2 wire Cart>Route Order", "1.3 call Route>Route Route::take()", "1.4 call Route>Route Route::queue() +1", "1.5 handoff Route>Worker Job.Ship", "1.6 call Worker>Worker Worker::run() +2"]);
   assert.deepEqual(run.rows[1].parts.map((lane) => lane.name), ["Cart", "Route", "Worker"]);
   assert.ok(run.rows.slice(2).every((row) => row.under.n === 1));
 });
@@ -88,7 +90,7 @@ test("the lane of a box open gives way to those of its parts, which its band is 
 
 test("with one of its boxes open, a step has the parts of that alone, and the other stays one lane", () => {
   const run = framed(["take"], ["all", "web"]);
-  assert.deepEqual(drawn(run), ["1 frame", "1.1 call Cart>Cart Cart::send() +2", "1.2 wire Cart>Service"]);
+  assert.deepEqual(drawn(run), ["1 frame", "1.1 call Cart>Cart Cart::send() +2", "1.2 wire Cart>Service Order"]);
   assert.deepEqual(names(run), ["Cart", "Service"]);
   assert.deepEqual(run.rows[1].needs, ["api"]);
 });
@@ -170,4 +172,45 @@ test("the parts of a box that two actors are stand once", () => {
   const model = { ...MODEL, actors: [...MODEL.actors, { id: "twin", name: "Twin", role: "system", map: "api" }], lanes: { ...MODEL.lanes, twin: { from: "twin", to: "post", code: [] } } };
   const run = framed(["take", "twin"], ["all", "web", "api"], as(), { model });
   assert.equal(new Set(run.lanes).size, run.lanes.length);
+});
+
+// The post calls the system first, and its card stands right of it on the
+// map: the parts of the service stand from the store to the route.
+const CALLED = {
+  ...MODEL,
+  boundaries: [{ id: "wire", from: "web", to: "api" }],
+  lanes: { ...MODEL.lanes, call: { from: "post", to: "api", label: "calls", code: code("Route::take", "Worker::run") } },
+};
+const SEATS = { buyer: [0], all: [500], web: [300], Cart: [300], api: [600], Worker: [500], Route: [700], Mail: [650, 90], post: [900] };
+const STEPS = ["call", "order", "take", "ship"];
+
+test("the lanes stand as the map has their cards from side to side", () => {
+  const order = (opened, seats) => names(framed(STEPS, opened, as(), { model: CALLED, seats }));
+  assert.deepEqual(order([], SEATS), ["Buyer", "all", "Post"]);
+  assert.deepEqual(order(["all"], SEATS), ["Buyer", "Web shop", "Service", "Post"]);
+  assert.deepEqual(order(["all", "web", "api"], SEATS), ["Buyer", "Cart", "Worker", "Mail", "Route", "Post"]);
+  assert.deepEqual(order(["all"], { ...SEATS, post: [-200] }), ["Post", "Buyer", "Web shop", "Service"]);
+});
+
+test("cards of one column have their lanes from the top down", () => {
+  const order = (web, api) => names(framed(STEPS, ["all"], as(), { model: CALLED, seats: { ...SEATS, web: [400, web], api: [400, api] } }));
+  assert.deepEqual(order(0, 90), ["Buyer", "Web shop", "Service", "Post"]);
+  assert.deepEqual(order(90, 0), ["Buyer", "Service", "Web shop", "Post"]);
+});
+
+test("a box opened or shut moves no other lane, with a map or with nothing drawn of it", () => {
+  const WAYS = [[], ["all"], ["all", "web"], ["all", "api"], ["all", "web", "api"], ["all", "api", "web"]];
+  // The lanes of `run` with each that is in one of `boxes` as that box.
+  const boxed = (run, ...boxes) => [...new Set(run.lanes.map((lane) => lane.card ?? lane.map).map((id) => boxes.find((box) => isIn(id, box)) ?? id))];
+  for (const seats of [SEATS, {}]) {
+    const runs = WAYS.map((opened) => framed(STEPS, opened, as(), { model: CALLED, seats }));
+    for (const run of runs) assert.deepEqual(boxed(run, "all"), boxed(runs[0], "all"));
+    for (const run of runs.slice(1)) assert.deepEqual(boxed(run, "web", "api"), boxed(runs[1], "web", "api"));
+  }
+});
+
+test("what the map does not draw stands after what it follows in the run", () => {
+  const { buyer: _, web: __, ...some } = SEATS;
+  const run = framed(["order", "take", "ship"], ["all"], as(), { seats: some });
+  assert.deepEqual(names(run), ["Buyer", "Web shop", "Service", "Post"]);
 });

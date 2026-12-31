@@ -318,9 +318,43 @@ impl<'s> Scope<'s> {
         &self.modules[module].imports
     }
 
+    /// Whether `name`, a module or what `main` calls one, has a variable.
+    pub fn keeps_state_in(&self, main: &str, name: &str) -> bool {
+        let of = self.module_run(self.module(main), name);
+        of.is_some_and(|(module, _)| self.keeps_state(module))
+    }
+
     /// Whether the module at `module` has a variable.
     pub fn keeps_state(&self, module: usize) -> bool {
         (self.modules[module].defs.iter()).any(|def| def.kind == Kind::Var)
+    }
+
+    /// The modules that keep a state in a run of one of `runs`, each once
+    /// as the module that imports it calls it, with its own name: not
+    /// those that are run themselves.
+    pub fn keepers(&self, runs: &[&str]) -> BTreeSet<(&str, &str)> {
+        let mut keepers = BTreeSet::new();
+        let mut left: Vec<usize> = runs.iter().filter_map(|run| self.module(run)).collect();
+        let mut seen: BTreeSet<usize> = left.iter().copied().collect();
+        while let Some(module) = left.pop() {
+            for import in self.imports(module) {
+                let Some(of) = self.module(&import.module) else {
+                    continue;
+                };
+                if self.keeps_state(of) && !runs.contains(&import.module.as_str()) {
+                    let own = import.module.as_str();
+                    let called = match &import.named {
+                        Named::Of(name) => name.as_str(),
+                        Named::Own => own,
+                    };
+                    keepers.insert((called, own));
+                }
+                if seen.insert(of) {
+                    left.push(of);
+                }
+            }
+        }
+        keepers
     }
 
     /// [`Self::found`] in a module read as `within`: what is its own is

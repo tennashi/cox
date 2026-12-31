@@ -173,6 +173,7 @@ impl Declared {
             },
             library,
             told: Vec::new(),
+            words: None,
         }
     }
 

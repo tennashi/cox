@@ -21,6 +21,7 @@ mod syntax;
 mod takes;
 mod typed;
 mod vals;
+mod words;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -56,6 +57,7 @@ pub(crate) use self::vals::{
     FILE as VALS, RUN as VAL_RUN, Ran, Seeks, file_of as vals_of, is_run as is_val_run,
     runs_of as val_runs_of, written as vals_written,
 };
+pub(crate) use self::words::Words;
 use super::fresh::{Measured, Watch};
 use super::grounds::{self, Places, Watched};
 use crate::contracts::pattern::{Standing, Status, Step};
@@ -87,6 +89,9 @@ pub(crate) struct Declared {
     /// wrong with the specification: of one an AEL repository declares,
     /// what `.ael/` says of it that does not hold.
     pub told: Vec<String>,
+    /// What the Map calls its parts, of one whose specification is to call
+    /// their modules so.
+    pub words: Option<Words>,
 }
 
 /// The model as the page is told it.
@@ -198,6 +203,11 @@ pub(crate) fn computed_of(said: &Said, files: &[(String, String)]) -> Vec<String
     let scope = cards::Scope::of(&spec).keeping(said.part_modules());
     let seen = said.actors.iter().flat_map(|actor| &actor.observes);
     scope.computed(&said.main, seen.filter_map(|seen| seen.variable.as_deref()))
+}
+
+/// [`words::settled`], of the specification of `files`.
+pub(crate) fn settled(said: &Said, files: &[(String, String)]) -> Said {
+    words::settled(said, &Spec::read(files, Some(&said.main)))
 }
 
 /// The `val`s of the properties of `said` that are a `temporal` of the
@@ -681,6 +691,7 @@ impl Declared {
             said,
             library: self.library.clone(),
             told: Vec::new(),
+            words: self.words.clone(),
         };
         joined.told_with(given, [self.told.clone(), problems].concat())
     }
@@ -694,11 +705,13 @@ impl Declared {
         });
         let spec = Spec::read(&files, Some(&self.said.main));
         let library = !self.library.is_empty();
+        let settled = (self.words.is_some()).then(|| words::settled(&self.said, &spec));
+        let said = settled.as_ref().unwrap_or(&self.said);
         let fields = self.fields();
         let typed = Typed::of(&spec);
         let mut derived = Derived::of(&typed, &fields);
         let mut telling = Telling {
-            said: &self.said,
+            said,
             given,
             fields,
             spec: &spec,
@@ -718,28 +731,21 @@ impl Declared {
             telling.scenes();
             telling.reaches();
             telling.structure();
+            if let Some(words) = &self.words {
+                telling.problems.extend(words.problems(said, &spec));
+            }
         }
         let mut properties = telling.properties();
         let switches = telling.switches(&mut properties);
-        let exprs: Vec<OfVal<'_>> = (properties.iter())
-            .map(|one| {
-                let symbols = one.expr.iter().filter_map(|piece| piece.symbol.as_deref());
-                let symbols: BTreeSet<&str> = symbols.collect();
-                let behind = |symbol| spec.behind(defined(symbol));
-                (
-                    one.id.as_str(),
-                    symbols.into_iter().map(|one| (one, behind(one))).collect(),
-                )
-            })
-            .collect();
+        let exprs = vals_behind(&properties, &spec);
         let mut pairs = |all: &[PairSaid], group: Option<Group>| -> Vec<Pair> {
             all.iter()
                 .map(|one| telling.pair(one, group, &exprs))
                 .collect()
         };
-        let own = pairs(&self.said.pairs, None);
-        let assumptions = pairs(&self.said.assumptions, Some(Group::Assumption));
-        let observed = (self.said.observed.iter())
+        let own = pairs(&said.pairs, None);
+        let assumptions = pairs(&said.assumptions, Some(Group::Assumption));
+        let observed = (said.observed.iter())
             .map(|one| telling.seen(one))
             .collect();
         let stores = telling.stores();
@@ -751,17 +757,17 @@ impl Declared {
         let Telling {
             sources, problems, ..
         } = telling;
-        name(&self.said, &mut derived);
-        placed(&self.said, &spec, &mut derived.actions);
-        let (said, cards) = parts(&self.said, library, &typed, &mut properties);
+        name(said, &mut derived);
+        placed(said, &spec, &mut derived.actions);
+        let (parted, cards) = parts(said, library, &typed, &mut properties);
         Model {
             kind: if library {
                 Whose::Library
             } else {
                 Whose::Domain
             },
-            name: self.said.file.clone(),
-            main: self.said.main.clone(),
+            name: said.file.clone(),
+            main: said.main.clone(),
             pattern: given.pattern,
             folder: (!library).then(|| given.home.to_owned()),
             properties,
@@ -769,26 +775,37 @@ impl Declared {
             assumptions,
             observed,
             sources: sources.told(given),
-            problems: [problems, cards.problems(&self.said.file)].concat(),
+            problems: [problems, cards.problems(&said.file)].concat(),
             types: derived.types,
             objects: derived.objects,
             actions: derived.actions,
             defs: derived.defs,
             stores,
             outside,
-            unverified: self.said.unverified.clone(),
+            unverified: said.unverified.clone(),
             contrasts,
             switches,
-            checker: (!library && checker_of(&self.said, &files) == Checker::Tlc)
-                .then_some(Checker::Tlc),
+            checker: (!library && checker_of(said, &files) == Checker::Tlc).then_some(Checker::Tlc),
             takes,
-            actors: said.actors,
-            boundaries: said.boundaries,
+            actors: parted.actors,
+            boundaries: parted.boundaries,
             lanes,
             cards,
             files: shown(spec.files, given),
         }
     }
+}
+
+/// What each of `properties` names in its `val`, with what is behind each.
+fn vals_behind<'p>(properties: &'p [Property], spec: &'p Spec) -> Vec<OfVal<'p>> {
+    let of = |one: &'p Property| {
+        let symbols = one.expr.iter().filter_map(|piece| piece.symbol.as_deref());
+        let symbols: BTreeSet<&str> = symbols.collect();
+        let behind = |symbol| spec.behind(defined(symbol));
+        let all = symbols.into_iter().map(|one| (one, behind(one)));
+        (one.id.as_str(), all.collect())
+    };
+    properties.iter().map(of).collect()
 }
 
 /// `files` of the specification as a page is told them: with their colors,

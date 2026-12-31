@@ -125,12 +125,25 @@
     font: 700 10.5px var(--mono);
     white-space: nowrap;
   }
-  .lane-called {
+  .lane-called,
+  .sq-act {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0 10px;
     color: var(--dim);
     font-size: 10.5px;
   }
-  .lane-called.unnamed {
+  .lane-called.unnamed code {
     font-family: inherit;
+  }
+  .op-by {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 5px;
+  }
+  .op-by > small {
+    font-size: 10.5px;
   }
   .lane-diffs,
   .lane-seen {
@@ -366,8 +379,6 @@
   .sq-act {
     padding: 0 4px;
     background: var(--ground);
-    color: var(--dim);
-    font-size: 10.5px;
   }
   .sq-line {
     position: relative;

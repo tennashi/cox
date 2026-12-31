@@ -84,8 +84,8 @@ pub(crate) use self::model::{
     Observed as ModelSeen, PairSaid as ModelPair, Place as ModelPlace, Ran as ValRan,
     STEP as TAKES_STEP, Said as ModelSaid, Seeks as ValSeeks, Spec as ModelSpec,
     SpotSaid as ModelSpot, SwitchCell, TAKEN, Taken as ModelTaken, Takes as ModelTakes, Unpaired,
-    VAL_RUN, plain_flags_of, switch_judged, switches_of, takes_of, val_runs_of, vals_of,
-    vals_written,
+    VAL_RUN, Words as ModelWords, plain_flags_of, switch_judged, switches_of, takes_of,
+    val_runs_of, vals_of, vals_written,
 };
 pub(crate) use self::model::{
     Is as ValIs, ModelSwitch, Module as ModelModule, SwitchOff, Switched,
@@ -1120,8 +1120,18 @@ fn model_of(
         said,
         library: Vec::new(),
         told: notes.to_vec(),
+        words: words_of(named).cloned(),
     });
     own.or_else(|| pattern.map(Pattern::modelled))
+}
+
+/// What the Map calls the parts of the contract `named`, of one whose
+/// specification is to call their modules so.
+fn words_of(named: &File) -> Option<&ModelWords> {
+    match &named.declared {
+        Some(Ok(written)) => written.words.as_ref(),
+        _ => None,
+    }
 }
 
 /// The text of `named`: what `.ael/` declares, written, or else what is

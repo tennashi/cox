@@ -5,7 +5,6 @@
 // frames.js.
 
 import { calledOf } from "../calls.js";
-import { orderLanes } from "./lanes.js";
 import { bare, laneOf, same } from "./steps.js";
 
 /// Where the code of the step `row` is, each place as the map names it,
@@ -57,7 +56,7 @@ function calledCode(model, row) {
 }
 
 /// The run `laid`, as `laidOf` of lanes.js has it, with one lane for each
-/// box of the map shut around its actors, in place of theirs. A step that
+/// box of the map shut around its actors, where the first of theirs stood. A step that
 /// stays in such a box is left out, and the step before it counts it as
 /// `inside`, with the boxes it is `within`; one that is a fault, that the run ends with or that its loop
 /// starts at is drawn all the same, on the lane of the box. `map` is as
@@ -86,8 +85,8 @@ export function foldedOf(laid, map) {
       last.within = [...new Set([...last.within, at(row.from).map])];
     }
   });
-  const moves = rows.map(({ from, to, reply }) => ({ from: from?.id, to: to?.id, reply }));
-  return { ...laid, rows, lanes: orderLanes({}, [...new Set(rows.flatMap((row) => [row.from, row.to]).filter(Boolean))], moves) };
+  const used = new Set(rows.flatMap((row) => [row.from, row.to]));
+  return { ...laid, rows, lanes: [...new Set(laid.lanes.map(at))].filter((lane) => used.has(lane)) };
 }
 
 /// The row of `rows` that is the same step as `was`, a row of the
@@ -110,7 +109,7 @@ export function callRow(step, laneAt) {
     call: step,
     role: step.writes ? "writes" : "calls",
     label: calledOf(step),
-    op: { text: `${step.file.split("/").at(-1)}:${step.line}`, title: `${step.by}\n${step.file}:${step.line}` },
+    op: { by: [{ of: null, does: [`${step.file.split("/").at(-1)}:${step.line}`] }], title: `${step.by}\n${step.file}:${step.line}` },
     named: true,
     reply: false,
     lost: false,
