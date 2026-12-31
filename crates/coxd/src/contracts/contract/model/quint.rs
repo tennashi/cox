@@ -5,13 +5,16 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+use std::path::Path;
 use std::sync::Arc;
 
+use cox_editor::language::Language;
 use serde::Serialize;
 use tree_sitter::Node;
 
 use super::syntax::{Is, Syntax, Word, first, parts, within};
 use super::typed::Note;
+use crate::reading::colors;
 
 /// What a definition is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -117,6 +120,10 @@ pub struct Section {
 pub struct File {
     pub name: String,
     pub lines: Vec<String>,
+    /// The colors of `lines`, once a page is told of them (see
+    /// [`Self::colored`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colors: Option<Vec<colors::Line>>,
     pub sections: Vec<Section>,
     pub defs: Vec<Def>,
     #[serde(skip)]
@@ -229,6 +236,7 @@ impl File {
         let mut file = Self {
             name: name.to_owned(),
             lines: text.lines().map(str::to_owned).collect(),
+            colors: None,
             sections: Vec::new(),
             defs: Vec::new(),
             imports: imports(&syntax),
@@ -239,6 +247,13 @@ impl File {
         }
         file.sections = file.sections();
         file
+    }
+
+    /// The same file, with the colors of its lines.
+    pub fn colored(self) -> Self {
+        let language = Language::of_path(Path::new(&self.name));
+        let colors = colors::of_lines(language, &self.lines.join("\n"), 0..self.lines.len());
+        Self { colors, ..self }
     }
 
     fn module(&mut self, module: Node<'_>) {

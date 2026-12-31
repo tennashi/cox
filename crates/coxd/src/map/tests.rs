@@ -651,7 +651,12 @@ fn the_code_of_a_function_is_told_as_it_is_on_disk_now() {
     let (shop, _) = shop();
     let (root, repo) = (shop.root(), shop.repository());
     let lib = repo.join("src/lib.rs");
-    let as_indexed = code_of(&fake.settled(root), ADD);
+    let mut as_indexed = code_of(&fake.settled(root), ADD);
+    // A method is colored as what it is within its type.
+    let colors = as_indexed["code"]["colors"].take();
+    assert_eq!(colors.as_array().map(Vec::len), Some(5));
+    assert_eq!(colors[0], serde_json::json!([[4, 33, "comment"]]));
+    assert_eq!(colors[1][0], serde_json::json!([4, 7, "keyword"]));
     let lines: Vec<&str> = LIB.lines().skip(7).take(5).collect();
     let path = root.join("directories/shop/src/lib.rs");
     let name = |line: u32, nth: usize, key: &str| serde_json::json!({ "line": line, "from": 13, "to": 18, "key": key, "nth": nth });
@@ -662,6 +667,7 @@ fn the_code_of_a_function_is_told_as_it_is_on_disk_now() {
             "file": "directories/shop/src/lib.rs",
             "line": 8,
             "lines": lines,
+            "colors": null,
             "of": 5,
             "names": [name(10, 0, "shop/Cart.items"), name(11, 1, "shop/Cart.count")],
             "changed": false,
@@ -701,6 +707,7 @@ fn the_code_of_a_function_is_told_as_it_is_on_disk_now() {
     std::fs::write(&lib, long).unwrap();
     let code = &code_of(&told, ADD)["code"];
     assert_eq!(code["lines"].as_array().unwrap().len(), 1500);
+    assert_eq!(code["colors"].as_array().unwrap().len(), 1500);
     assert_eq!(code["of"], 2005);
     let long = before.replace("+= 1;", &format!("+= 1; // {}\n", "-".repeat(300_000)));
     std::fs::write(&lib, long).unwrap();

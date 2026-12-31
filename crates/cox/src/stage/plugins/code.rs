@@ -1,7 +1,7 @@
 //! What the window adds to the code that the Map page shows, which coxd
 //! reads from its files: that of a function (see
-//! [`coxd::map::Part::Code`]), and the specification of a contract. It is
-//! the colors of its syntax (see [`colored`] and [`specified`]), and, at
+//! [`coxd::map::Part::Code`]), and the specification of a contract, whose
+//! files the page asks of by the paths [`located`] adds. It is, at
 //! `cox://api/code/<ask>`, what the language servers of the code tabs say
 //! of the names in it (see [`Servers`]): how the file's server is, what a
 //! name is, and where it is defined.
@@ -33,44 +33,10 @@ use crate::stage::files::servers::{LanguageServer, Servers};
 /// How long a page waits for what a server says.
 const PATIENCE: Duration = Duration::from_secs(10);
 
-/// What coxd `told` of the code of a function, as JSON, with the colors of
-/// its lines, as `colors` beside them: of each line, the stretches that are
-/// something, each as the columns it starts and ends at, in UTF-16 units,
-/// and what it is (see [`cox_editor::language::Highlight::name`]). It is as
-/// coxd told it where the editor does not know the file's language, or the
-/// file does not say those lines any longer.
-#[must_use]
-pub fn colored(told: String) -> String {
-    let Ok(mut answer) = serde_json::from_str::<Value>(&told) else {
-        return told;
-    };
-    let Some(colors) = answer.get("code").and_then(colors) else {
-        return told;
-    };
-    answer["code"]["colors"] = colors;
-    answer.to_string()
-}
-
-/// The colors of the lines of `code`, by the syntax of all of its file, in
-/// which a method is in its type.
-fn colors(code: &Value) -> Option<Value> {
-    let path = Path::new(code.get("path")?.as_str()?);
-    let first = usize::try_from(code.get("line")?.as_u64()?).ok()?;
-    let lines = code.get("lines")?.as_array()?;
-    let language = Language::of_path(path)?;
-    let buffer = Buffer::new(&std::fs::read_to_string(path).ok()?);
-    let numbered = || (first.saturating_sub(1)..).zip(lines);
-    if numbered().any(|(at, line)| line.as_str() != Some(&*buffer.line(at))) {
-        return None;
-    }
-    highlighted(language, &buffer, numbered().map(|(at, _)| at))
-}
-
 /// Adds to each file of `model`, the specification of a contract as coxd
-/// tells it, the `colors` of its lines, as [`colored`] does, and, for the
-/// page to ask of the names in it, its absolute `path`, where it is a file
-/// of the project in `project`.
-pub fn specified(project: &Path, model: &mut Value) {
+/// tells it, for the page to ask of the names in it, its absolute `path`,
+/// where it is a file of the project in `project`.
+pub fn located(project: &Path, model: &mut Value) {
     let folder = model.get("folder").and_then(Value::as_str);
     let folder = folder.map(PathBuf::from);
     let files = model.get_mut("files").and_then(Value::as_array_mut);
@@ -79,59 +45,7 @@ pub fn specified(project: &Path, model: &mut Value) {
             continue;
         };
         let path = (folder.as_ref()).and_then(|folder| within(project, &folder.join(name)));
-        let lines = file.get("lines").and_then(Value::as_array);
-        let colors = Language::of_path(Path::new(name))
-            .zip(lines)
-            .and_then(|(language, lines)| {
-                let lines: Vec<&str> = lines.iter().filter_map(Value::as_str).collect();
-                let buffer = Buffer::new(&lines.join("\n"));
-                highlighted(language, &buffer, 0..lines.len())
-            });
         file["path"] = json!(path);
-        file["colors"] = json!(colors);
-    }
-}
-
-/// The colors of `lines` of `buffer`, from 0, written in `language`.
-fn highlighted(
-    language: &'static Language,
-    buffer: &Buffer,
-    lines: impl Iterator<Item = usize>,
-) -> Option<Value> {
-    let syntax = Syntax::parse(language, buffer, None)?;
-    let of = |at| {
-        let line = buffer.line(at);
-        let spans = syntax.highlights(buffer, at, LINE_LENGTH).into_iter();
-        let mut columns = Columns::of(&line);
-        let spans = spans
-            .map(|(span, what)| json!([columns.at(span.start), columns.at(span.end), what.name()]));
-        spans.collect::<Value>()
-    };
-    Some(lines.map(of).collect())
-}
-
-/// The columns of a line in UTF-16 units, as a page counts them, by its
-/// bytes, asked in their order.
-struct Columns<'l> {
-    line: &'l str,
-    byte: usize,
-    column: usize,
-}
-
-impl<'l> Columns<'l> {
-    fn of(line: &'l str) -> Self {
-        Self {
-            line,
-            byte: 0,
-            column: 0,
-        }
-    }
-
-    /// The column of `byte`, where a character starts, or the line ends.
-    fn at(&mut self, byte: usize) -> usize {
-        self.column += self.line[self.byte..byte].encode_utf16().count();
-        self.byte = byte;
-        self.column
     }
 }
 
@@ -517,84 +431,26 @@ mod tests {
 
     use super::*;
 
-    /// What coxd tells of the lines of `path` from `line`, which are `lines`.
-    fn told(path: &Path, line: usize, lines: &[&str]) -> String {
-        json!({ "tag": "t", "code": { "path": path, "line": line, "lines": lines } }).to_string()
-    }
-
-    fn colors_of(told: String) -> Option<Value> {
-        let answer: Value = serde_json::from_str(&colored(told)).unwrap();
-        answer["code"].get("colors").cloned()
-    }
-
     #[test]
-    fn code_is_colored_in_its_place_by_columns_a_page_counts() {
-        let folder = scratch::made("map-colored");
-        let path = folder.join("cart.ts");
-        // The line alone is no code of the language.
-        let method = "  /* \u{3042}\u{1f600} */ get size(): number {";
-        std::fs::write(
-            &path,
-            format!("class Cart {{\n{method}\n    return 1;\n  }}\n}}\n"),
-        )
-        .unwrap();
-
-        let colors = colors_of(told(&path, 2, &[method, "    return 1;"])).unwrap();
-        let first = colors[0].as_array().unwrap();
-        assert_eq!(first[0], json!([2, 11, "comment"]));
-        assert!(first.contains(&json!([12, 15, "keyword"])), "{colors}");
-        assert!(
-            colors[1]
-                .as_array()
-                .unwrap()
-                .contains(&json!([4, 10, "keyword"]))
-        );
-    }
-
-    #[test]
-    fn code_the_file_no_longer_says_or_of_no_known_language_has_no_colors() {
-        let folder = scratch::made("map-uncolored");
-        let path = folder.join("cart.ts");
-        std::fs::write(&path, "let a = 1;\n").unwrap();
-        assert_eq!(colors_of(told(&path, 1, &["let b = 1;"])), None);
-        assert_eq!(colors_of(told(&path, 9, &["let a = 1;"])), None);
-        assert_eq!(
-            colors_of(told(&folder.join("gone.ts"), 1, &["let a = 1;"])),
-            None
-        );
-        let plain = folder.join("cart.unknown");
-        std::fs::write(&plain, "let a = 1;\n").unwrap();
-        assert_eq!(colors_of(told(&plain, 1, &["let a = 1;"])), None);
-
-        let none = r#"{"tag":"t","code":null,"why":"cart.ts is gone."}"#;
-        assert_eq!(colored(none.to_owned()), none);
-    }
-
-    #[test]
-    fn a_specification_is_colored_and_its_files_of_the_project_have_paths() {
-        let project = scratch::made("map-specified");
+    fn the_files_of_a_specification_that_are_of_the_project_have_paths() {
+        let project = scratch::made("map-located");
         let folder = project.join("specs/orders");
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(project.join("specs/retry.qnt"), "").unwrap();
-        let file =
-            |name: &str| json!({ "name": name, "lines": ["module m {", "  // \u{3042}", "}"] });
+        let file = |name: &str| json!({ "name": name, "lines": ["module m {", "}"] });
         let mut model = json!({
             "folder": folder,
-            "files": [file("../retry.qnt"), file("gone.qnt"), file("notes.unknown")],
+            "files": [file("../retry.qnt"), file("gone.qnt")],
         });
-        specified(&project, &mut model);
-        let of = |at: usize, what: &str| model["files"][at][what].clone();
-        assert_eq!(of(0, "path"), json!(project.join("specs/retry.qnt")));
-        assert_eq!(of(1, "path"), Value::Null);
-        assert_eq!(of(0, "colors")[0][0], json!([0, 6, "keyword"]));
-        assert_eq!(of(0, "colors")[1], json!([[2, 6, "comment"]]));
-        assert_eq!(of(2, "colors"), Value::Null);
+        located(&project, &mut model);
+        let path = |at: usize| model["files"][at]["path"].clone();
+        assert_eq!(path(0), json!(project.join("specs/retry.qnt")));
+        assert_eq!(path(1), Value::Null);
 
         // A specification of a pattern's own is no file of the project's.
         let mut library = json!({ "files": [file("retry.qnt")] });
-        specified(&project, &mut library);
+        located(&project, &mut library);
         assert_eq!(library["files"][0]["path"], Value::Null);
-        assert!(library["files"][0]["colors"].is_array());
     }
 
     #[test]
