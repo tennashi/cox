@@ -5,6 +5,7 @@ import { el } from "../kit/dom.js";
 import { redraw } from "../kit/redraw.js";
 import { chat, contents, opened } from "../kit/state.js";
 import { act } from "../kit/wire.js";
+import { codeLine } from "./code.js";
 import { keepLaid, laidAt, laidOut } from "./command.js";
 import { cardHead, flip, line } from "./lines.js";
 import { firstLine, markdown, shorten } from "./markdown.js";
@@ -306,11 +307,11 @@ function content(one) {
   if (kind === "diff") {
     return el("div", { class: "diff" },
       el("div", { class: "path" }, value.path),
-      value.lines.map((line) => {
+      value.lines.map((line, n) => {
         const [how, text] = kindOf(line);
         if (how === "skipped") return el("div", { class: "skipped" }, `⋯ ${text} lines`);
         const sign = how === "added" ? "+ " : how === "removed" ? "- " : "  ";
-        return el("div", { class: how }, sign + text);
+        return el("div", { class: how }, sign, codeLine(text, value.colors?.[n], value.words?.[n]));
       }));
   }
   return null;

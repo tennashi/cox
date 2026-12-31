@@ -38,6 +38,7 @@ use std::path::{Component, Path, PathBuf};
 
 use base64::Engine as _;
 use cox_core::tabs::{KeptTab, Lines, OnBranch, Seeing, TabId};
+use cox_editor::language::Language;
 use hyper::body::Incoming;
 use hyper::header::{HeaderName, HeaderValue};
 use hyper::{Request, Response, StatusCode};
@@ -45,13 +46,14 @@ use sha2::{Digest as _, Sha256};
 
 use super::answers::{Body, TEXT, answer};
 use super::chosen::{Chosen, Tab, Unchosen};
-use super::reads::{MOST_LINES, drawn, told_changes};
+use super::reads::{MOST_LINES, changed_in, drawn};
 use super::{Page, Refused, Staged, WhoseFolder, text_asked};
 use crate::daemon::wire::{Looked, Unlooked, View};
 use crate::daemon::{Glance, Internal};
 use crate::host::logs::flow;
 use crate::project::repositories::{read_on_branch, read_on_disk};
 use crate::project::tree::{self, Choice};
+use crate::reading::colors;
 
 /// The most of a file's text the phone is told, in bytes, whatever its
 /// lines: a file of one long line is cut too.
@@ -390,7 +392,7 @@ fn told(staged: &Staged, chosen: Option<&Chosen>) -> String {
 /// - a Markdown file or a file's lines: its `text`, from the line `from`,
 ///   with the `lines` it was shown at, and whether it is `cut` (see
 ///   [`within`]), or an `error`, why it cannot be shown;
-/// - what changed: as `/changes` tells it (see [`told_changes`]), or an
+/// - what changed: as `/changes` tells it (see [`changed_in`]), or an
 ///   `error`;
 /// - the map: where it is open, `at`, as the Map page's address has it
 ///   after `#`;
@@ -413,19 +415,15 @@ async fn read(
     let seen = seeing.name();
     let told = match seeing {
         Seeing::Diagram { source } => return drawn(source.to_owned()).await,
-        Seeing::Markdown { path } => text_told(path.to_owned(), None, None).await,
+        Seeing::Markdown { path } => text_told(path.to_owned(), None, None, true).await,
         Seeing::Read {
             path,
             lines,
             branch,
-        } => text_told(path.to_owned(), lines, branch.cloned()).await,
+        } => text_told(path.to_owned(), lines, branch.cloned(), false).await,
         Seeing::Diff { folder } => {
             let folder = folder.to_owned();
-            tokio::task::spawn_blocking(move || match cox_git::changes::read(&folder) {
-                Ok(diff) => told_changes(&diff),
-                Err(error) => serde_json::json!({ "error": error }),
-            })
-            .await
+            tokio::task::spawn_blocking(move || changed_in(&folder)).await
         }
         Seeing::Map { at } => Ok(serde_json::json!({ "at": at })),
         Seeing::Files {
@@ -468,29 +466,40 @@ async fn read(
 }
 
 /// What the file at `path` says, on disk or of the branch `branch`, as
-/// the page is told it: the part of it [`within`] gives for `lines`, or
-/// why it cannot be shown.
+/// the page is told it: the part of it [`within`] gives for `lines`, with
+/// the `colors` of each of its lines (see [`colors::of_lines`]), but of a
+/// Markdown `document`, which the page draws as one; or why it cannot be
+/// shown.
 async fn text_told(
     path: PathBuf,
     lines: Option<Lines>,
     branch: Option<OnBranch>,
+    document: bool,
 ) -> Result<serde_json::Value, tokio::task::JoinError> {
-    tokio::task::spawn_blocking(move || text_of(&path, lines, branch.as_ref())).await
+    tokio::task::spawn_blocking(move || text_of(&path, lines, branch.as_ref(), document)).await
 }
 
 /// What [`text_told`] tells; slow, as it reads the disk or runs Git.
-fn text_of(path: &Path, lines: Option<Lines>, branch: Option<&OnBranch>) -> serde_json::Value {
+fn text_of(
+    path: &Path,
+    lines: Option<Lines>,
+    branch: Option<&OnBranch>,
+    document: bool,
+) -> serde_json::Value {
     let text = match branch {
         Some(on) => read_on_branch(path, on),
         None => read_on_disk(path),
     };
     match text {
         Ok(text) => {
-            let (from, text, cut) = within(&text, lines);
+            let (from, told, cut) = within(&text, lines);
+            let language = Language::of_path(path).filter(|_| !document);
+            let rows = (from - 1..).take(told.lines().count());
             serde_json::json!({
                 "from": from,
                 "lines": lines.map(|lines| [lines.first, lines.last]),
-                "text": text,
+                "text": told,
+                "colors": colors::of_lines(language, &text, rows),
                 "cut": cut,
             })
         }
@@ -613,11 +622,11 @@ fn tree_told(root: &tree::Root, said: &str) -> Result<serde_json::Value, Refused
             Err(error) => return Ok(unlisted(error)),
         }
     } else {
-        let mut told = text_of(&at, None, root.branch());
-        told["markdown"] = at
+        let markdown = at
             .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("md"))
-            .into();
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("md"));
+        let mut told = text_of(&at, None, root.branch(), markdown);
+        told["markdown"] = markdown.into();
         told
     };
     told["root"] = root.name().into();
@@ -1181,7 +1190,7 @@ mod tests {
                 markdown,
                 serde_json::json!({
                     "seen": "markdown", "label": "notes.md", "from": 1, "lines": null,
-                    "text": "# Notes\n\nA line.\n", "cut": false,
+                    "text": "# Notes\n\nA line.\n", "colors": null, "cut": false,
                 })
             );
             let file = json(port, &mut heard, &read(39), &staged).await;
@@ -1190,6 +1199,11 @@ mod tests {
                 serde_json::json!({
                     "seen": "read", "label": "src/main.rs", "from": 1, "lines": [2, 3],
                     "text": "fn main() {\n    run();\n}\n", "cut": false,
+                    "colors": [
+                        [[0, 2, "keyword"], [3, 7, "function"], [7, 9, "punctuation"], [10, 11, "punctuation"]],
+                        [[4, 7, "function"], [7, 10, "punctuation"]],
+                        [[0, 1, "punctuation"]],
+                    ],
                 })
             );
             // Out of Git, what changed says why it cannot be told, as
@@ -1333,11 +1347,17 @@ mod tests {
                         "seen": "files", "label": "Files", "root": tree::name_of(&folder),
                         "path": "src/main.rs", "markdown": false, "from": 1, "lines": null,
                         "text": "fn main() {}\n", "cut": false,
+                        "colors": [[
+                            [0, 2, "keyword"], [3, 7, "function"], [7, 9, "punctuation"], [10, 12, "punctuation"],
+                        ]],
                     })
                 );
                 let page = json(port, &mut heard, &read("README.md"), &staged).await;
                 assert_eq!(page["markdown"], true);
                 assert_eq!(page["text"], "# Read me\n");
+                assert_eq!(page["colors"], serde_json::Value::Null);
+                let plain = json(port, &mut heard, &read("b.txt"), &staged).await;
+                assert_eq!(plain["colors"], serde_json::Value::Null);
             }
         });
         tokio::time::timeout(Duration::from_secs(30), test)
@@ -1594,6 +1614,25 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(30), test)
             .await
             .expect("the page answers in time");
+    }
+
+    #[test]
+    fn a_file_told_in_part_has_the_colors_its_lines_have_in_all_of_it() {
+        let folder = TempDir::new();
+        let path = folder.join("long.rs");
+        // One comment, which starts above what is told.
+        let text = format!("/*\n{}*/\nfn a() {{}}\n", "x\n".repeat(MOST_LINES + 1000));
+        std::fs::write(&path, &text).unwrap();
+        let last = MOST_LINES + 1003;
+        let told = text_of(&path, Some(Lines { first: last, last }), None, false);
+        let (from, colors) = (&told["from"], told["colors"].as_array().unwrap());
+        assert_eq!(*from, 1004);
+        assert_eq!(colors.len(), MOST_LINES);
+        assert_eq!(colors[0], serde_json::json!([[0, 1, "comment"]]));
+        assert_eq!(
+            colors[MOST_LINES - 1][0],
+            serde_json::json!([0, 2, "keyword"])
+        );
     }
 
     #[test]

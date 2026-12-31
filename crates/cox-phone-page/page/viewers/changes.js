@@ -4,6 +4,7 @@
 import { compose, el, shut } from "../kit/dom.js";
 import { drawNow } from "../kit/redraw.js";
 import { chat, listing } from "../kit/state.js";
+import { codeLine } from "../parts/code.js";
 
 // What changed where the chat shown works, as the window's "Changes" tab
 // shows it: { key, asked, told: { since, files } or { error } }, as coxd
@@ -111,17 +112,18 @@ function drawChanges() {
 }
 
 // A file that changed, as a card: how it changed, its path and the lines
-// it gained and lost, over its lines.
+// it gained and lost, over its lines, in the colors of their syntax, with
+// the words that changed within them marked.
 function changedFile(file, open) {
   const lines = file.binary ? el("p", { class: "note" }, "A binary file.")
     : file.cut ? el("p", { class: "note" }, "Too long to show here.")
-      : el("div", { class: "lines" }, file.lines.map((line) => {
+      : el("div", { class: "lines" }, file.lines.map((line, n) => {
         if (line.kind === "stretch") return el("div", { class: "stretch" }, line.text);
         const sign = line.kind === "added" ? "+" : line.kind === "removed" ? "−" : " ";
         return el("div", { class: line.kind },
           el("span", { class: "number" }, String(line.new ?? line.old ?? "")),
           el("span", { class: "sign" }, sign),
-          el("span", { class: "text" }, line.text));
+          el("span", { class: "text" }, codeLine(line.text, file.colors?.[n], file.words?.[n])));
       }));
   return el("details", { class: "file", open },
     el("summary", {},

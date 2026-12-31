@@ -25,6 +25,7 @@ mod vals;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+use cox_editor::language::Language;
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
@@ -59,6 +60,7 @@ use super::fresh::{Measured, Watch};
 use super::grounds::{self, Places, Watched};
 use crate::contracts::pattern::{Standing, Status, Step};
 use crate::contracts::refs::{Atlas, Ref};
+use crate::reading::colors;
 
 pub(crate) use self::said::Spot as SpotSaid;
 pub(crate) use self::said::{
@@ -543,6 +545,9 @@ pub struct Source {
 pub struct Line {
     pub n: usize,
     pub text: String,
+    /// Its colors, by the syntax of all of its file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colors: Option<colors::Line>,
 }
 
 /// What a contract's own model names that is not there, or is there more
@@ -781,9 +786,18 @@ impl Declared {
             boundaries: said.boundaries,
             lanes,
             cards,
-            files: spec.files,
+            files: shown(spec.files, given),
         }
     }
+}
+
+/// `files` of the specification as a page is told them: with their colors,
+/// but for a list, which shows none of them.
+fn shown(files: Vec<File>, given: &Given<'_>) -> Vec<File> {
+    if given.alone {
+        return files;
+    }
+    files.into_iter().map(File::colored).collect()
 }
 
 /// The model `said` as a page is told its parts, and what `typed` says
@@ -1746,6 +1760,12 @@ impl Sources {
                 .flat_map(|line| line.saturating_sub(AROUND).max(1)..=line + AROUND)
                 .filter(|line| *line <= text.len())
                 .collect();
+            let language = (path.as_deref())
+                .filter(|_| !given.alone)
+                .and_then(Language::of_path);
+            let mut colors =
+                colors::of_lines(language, &text.join("\n"), shown.iter().map(|n| n - 1))
+                    .map(Vec::into_iter);
             let first = one.named.first().copied().unwrap_or(1);
             let from_root = path.as_deref().and_then(|path| {
                 let path = path.strip_prefix(given.places.root).ok()?;
@@ -1762,6 +1782,7 @@ impl Sources {
                     .map(|n| Line {
                         n,
                         text: text[n - 1].clone(),
+                        colors: colors.as_mut().and_then(Iterator::next),
                     })
                     .collect(),
                 problem: (!one.problems.is_empty()).then(|| one.problems.join("; ")),

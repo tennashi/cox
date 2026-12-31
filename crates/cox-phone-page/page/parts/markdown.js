@@ -3,6 +3,7 @@
 
 import { el } from "../kit/dom.js";
 import { spansOf } from "../readings/inline.js";
+import { codeLines, colored } from "./code.js";
 
 function firstLine(text) {
   return text.trim().split("\n")[0];
@@ -38,9 +39,10 @@ function blocks(lines) {
       const code = [];
       at++;
       while (at < lines.length && !lines[at].trim().startsWith(fence[1])) code.push(lines[at++]);
+      const closed = at < lines.length;
       at++;
-      const language = line.trim().slice(fence[1].length).trim().split(/\s+/)[0];
-      found.push(language === "mermaid" ? diagram(code.join("\n")) : codeBlock(code.join("\n")));
+      const language = line.trim().slice(fence[1].length).trim().split(/[,\s{]/)[0];
+      found.push(language === "mermaid" ? diagram(code.join("\n")) : codeBlock(code.join("\n"), closed ? language : ""));
       continue;
     }
     if (!line.trim()) { at++; continue; }
@@ -136,8 +138,12 @@ function indentOf(line) {
   return line.length - line.trimStart().length;
 }
 
-function codeBlock(code) {
-  return el("pre", {}, el("code", {}, code));
+// A block of code, in the colors of its `language`, if it names one. One
+// still arriving names none, as it changes with each word.
+function codeBlock(code, language = "") {
+  const block = el("pre", {}, el("code", {}, code));
+  if (language) colored({ language }, code, (colors) => block.replaceChildren(el("code", {}, codeLines(code, colors))));
+  return block;
 }
 
 // A Mermaid diagram, as coxd draws it, in the window's colors, or its

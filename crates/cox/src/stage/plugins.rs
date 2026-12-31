@@ -23,7 +23,7 @@
 //!   the tag of the map the page has, it leaves the map out while it is
 //!   the same (see [`coxd::map::Part`]). Asked with `?code=<key>`, it tells
 //!   the code of the function of that key, as it is on disk now, with its
-//!   colors (see [`crate::stage::plugins::code::colored`]). Asked with
+//!   colors (see [`coxd::reading::colors`]). Asked with
 //!   `?flow=<key>`, and `&at=<file>:<line>`, each as often as there is one
 //!   to ask for, it tells what follows from those functions and from the
 //!   code there.
@@ -467,7 +467,7 @@ impl Plugins {
 
     /// The map `cox://api/map/<rest>` asks for, as coxd draws it (see
     /// [`map::told`]), or the part of it `query` asks for (see
-    /// [`coxd::map::Part::asked`]), the code of a function colored.
+    /// [`coxd::map::Part::asked`]).
     fn map(&self, rest: &str, query: &str) -> Option<Resource> {
         let (again, name) = match rest.strip_prefix("again/") {
             Some(name) => (true, name),
@@ -476,18 +476,16 @@ impl Plugins {
         };
         let name = (!name.is_empty()).then(|| percent_decoded(name));
         let part = coxd::map::Part::asked(query);
-        let codes = matches!(part, coxd::map::Part::Code(_));
         let told = map::told(&self.root, name.as_deref(), again, part);
-        let json = if codes { code::colored(told) } else { told };
         Some(Resource {
             mime: "application/json".to_owned(),
-            body: json.into_bytes(),
+            body: told.into_bytes(),
             reach: Reach::Cox,
         })
     }
 
     /// The contracts of the project, or the one `rest` names, as the page
-    /// asks with `query`, its specification colored.
+    /// asks with `query`, with where the files of its specification are.
     fn contract(&self, rest: &str, query: &str) -> Option<serde_json::Value> {
         let seen = seen(query);
         if rest.is_empty() {
@@ -501,7 +499,7 @@ impl Plugins {
             coxd::contracts::contract::told(&self.root, &percent_decoded(rest), seen.as_deref());
         let mut told = serde_json::to_value(told).ok()?;
         if let Some(model) = told.pointer_mut("/contract/model") {
-            code::specified(coxd::map::project_of(&self.root), model);
+            code::located(coxd::map::project_of(&self.root), model);
         }
         Some(told)
     }

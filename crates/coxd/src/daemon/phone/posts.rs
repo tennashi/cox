@@ -9,6 +9,12 @@
 //! an [`Attachment`] as JSON, for the page to send with the line as it
 //! is: the page names no file itself (see [`handed_on_the_page`]).
 //!
+//! Code the page has the text of alone, as a block in what an agent said,
+//! it posts to `/colors`, as `{"path": "src/a.rs", "text": ...}`, or
+//! `{"language": "rust", "text": ...}`, and is answered the colors of its
+//! lines, as `{"colors": [...]}`, or null of a language the editor does
+//! not know (see [`colored`]).
+//!
 //! From its top, what goes on in every project, it posts to
 //! `/activity/resume?kept=<number>` to have a chat whose turn was cut off
 //! go on, and to `/activity/fix?kept=<number>`, with the pull request, as
@@ -17,13 +23,16 @@
 //! page has it sent, and refused where that page's is (see
 //! [`crate::chats::activity::resume`] and [`crate::chats::activity::fix`]).
 
+use std::path::PathBuf;
+
 use bytes::Bytes;
 use cox_core::entry::Attachment;
+use cox_editor::language::Language;
 use hyper::body::Incoming;
 use hyper::header;
 use hyper::{Request, Response, StatusCode};
 
-use super::answers::{Body, TEXT, answer, blocking};
+use super::answers::{Body, TEXT, answer, blocking, told_as_json};
 use super::push::{self, Subscription};
 use super::{Page, chat_asked, stage, text_asked};
 use crate::chats::activity;
@@ -31,6 +40,7 @@ use crate::daemon::Internal;
 use crate::daemon::wire::ToDaemon;
 use crate::host::telemetry::instruments;
 use crate::kept::media::Unfit;
+use crate::reading::colors;
 
 impl Page {
     /// Has the chat kept as `kept` go on from where its turn was cut off,
@@ -90,7 +100,8 @@ impl Page {
     /// `/activity/fix`, what its Activity has a chat do (see
     /// [`Self::say`]); at `/push`, where to
     /// push to the phone; at `/push/end`, where to push no more; at
-    /// `/picture`, a picture to keep for a line (see [`picture`]); and at
+    /// `/picture`, a picture to keep for a line (see [`picture`]); at
+    /// `/colors`, code to tell the colors of (see [`colored`]); and at
     /// `/telemetry`, what the page measured of itself, which coxd takes
     /// only while it sends its own (see
     /// [`crate::host::telemetry::Telemetry::report`]).
@@ -117,6 +128,7 @@ impl Page {
         let (most, too_long) = match path.as_str() {
             "/telemetry" => (MOST_REPORT, "Too long".to_owned()),
             "/picture" => (MOST_PICTURE, Unfit::TooBig.to_string()),
+            "/colors" => (MOST_CODE, "Too long".to_owned()),
             _ => (MOST, "Too long".to_owned()),
         };
         let body = http_body_util::Limited::new(request.into_body(), most);
@@ -127,6 +139,7 @@ impl Page {
         match path.as_str() {
             "/act" => self.act(kept, &body).await,
             "/picture" => picture(named, body).await,
+            "/colors" => colored(&body).await,
             "/activity/resume" => self.say(kept, None).await,
             "/activity/fix" => self.say(kept, Some(&body)).await,
             "/push" => self.subscribe(&body),
@@ -217,6 +230,10 @@ pub(super) const MOST: usize = 256 * 1024;
 /// takes.
 const MOST_PICTURE: usize = 32 * 1024 * 1024;
 
+/// How long the code the page asks the colors of may be, at most, as
+/// JSON: as much as has colors, and room for what JSON escapes in it.
+pub(super) const MOST_CODE: usize = 2 * colors::MOST;
+
 /// How long a report of what the page measured may be, at most: a page
 /// reports a few hundred measurements at most, of some thirty bytes each.
 pub(super) const MOST_REPORT: usize = 32 * 1024;
@@ -290,6 +307,37 @@ async fn picture(name: Option<String>, body: Bytes) -> Response<Body> {
         Ok(handed) => answer(StatusCode::OK, "application/json", handed),
         Err(error) => answer(StatusCode::INTERNAL_SERVER_ERROR, TEXT, error.to_string()),
     }
+}
+
+/// The colors of the lines of the code `body` holds, as JSON (see
+/// [`colors::of_text`]): of its `text`, in the `language` a block of
+/// Markdown names, or in that of a file at `path`, which is a name alone,
+/// and no file is read.
+async fn colored(body: &[u8]) -> Response<Body> {
+    #[derive(serde::Deserialize)]
+    struct Code {
+        #[serde(flatten)]
+        named: Named,
+        text: String,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum Named {
+        Path(PathBuf),
+        Language(String),
+    }
+    let Ok(Code { named, text }) = serde_json::from_slice(body) else {
+        return answer(StatusCode::BAD_REQUEST, TEXT, "Not understood");
+    };
+    told_as_json(move || {
+        let language = match &named {
+            Named::Path(path) => Language::of_path(path),
+            Named::Language(name) => Language::named(name),
+        };
+        let colors = colors::of_text(language, &text);
+        serde_json::to_string(&serde_json::json!({ "colors": colors }))
+    })
+    .await
 }
 
 /// Whether the page may hand `attachment` with a line: only a picture

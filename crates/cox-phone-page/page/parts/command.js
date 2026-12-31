@@ -4,6 +4,7 @@
 
 import { el } from "../kit/dom.js";
 import { opened } from "../kit/state.js";
+import { stretch } from "./code.js";
 
 // The commands coxd told laid out, by the chat, the place and the line
 // they are of, kept as what a call shows is asked for again when it
@@ -40,17 +41,14 @@ function turns(key, atFirst, props, draw) {
   return button;
 }
 
-// A stretch of a command, colored as the window colors it.
-const stretch = ([text, what]) => (what ? el("span", { class: `hl-${what.replace(/\./g, "-")}` }, text) : text);
-
 // The row `row`, named `key`, with what it feeds a program folded behind
 // a count of its lines, or open where `opens` says so at first.
 function rowOf(row, key, opens) {
   const bodies = [];
   const code = row.code.map((piece, at) => {
-    if (!piece.fold) return stretch(piece);
+    if (!piece.fold) return stretch(...piece);
     const { language, lines } = piece.fold;
-    const body = el("pre", { class: "piece-body" }, lines.map((line, n) => [n ? "\n" : null, line.map(stretch)]));
+    const body = el("pre", { class: "piece-body" }, lines.map((line, n) => [n ? "\n" : null, line.map((one) => stretch(...one))]));
     bodies.push(body);
     const says = [language, `${lines.length} ${lines.length === 1 ? "line" : "lines"}`].filter(Boolean).join(" · ");
     return turns(`${key}-${at}`, opens, { class: "piece-fold" }, (button, open) => {

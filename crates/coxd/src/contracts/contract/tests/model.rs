@@ -206,6 +206,27 @@ fn a_pair_is_told_with_both_texts_where_they_are_and_what_it_affects() {
 }
 
 #[test]
+fn the_specification_and_the_code_paired_with_it_are_told_with_their_colors() {
+    let project = built(&said());
+    let code = CODE.replace("id: string", "/* \u{1f600} */ id: string");
+    project.write("src/order.ts", &code);
+    let model = model_of(&project, "orders");
+    let file = &model["files"][0];
+    let (lines, colors) = (&file["lines"], file["colors"].as_array().unwrap());
+    assert_eq!(colors.len(), lines.as_array().unwrap().len());
+    assert_eq!(colors[0], json!([[0, 30, "comment"]]));
+    assert_eq!(colors[1][0], json!([0, 6, "keyword"]));
+
+    let lines = model["sources"][0]["lines"].as_array().unwrap();
+    let id = lines.iter().find(|line| line["n"] == 2).unwrap();
+    let colors = id["colors"].as_array().unwrap();
+    assert_eq!(colors[0], json!([2, 10, "comment"]));
+    // What a field of an interface is, which the line alone is not.
+    assert!(colors.contains(&json!([11, 13, "property"])), "{id}");
+    assert!(colors.contains(&json!([15, 21, "type.builtin"])), "{id}");
+}
+
+#[test]
 fn a_text_is_followed_as_its_file_changes_and_told_once_it_is_gone() {
     let project = built(&said());
     let before = project.tag("orders");

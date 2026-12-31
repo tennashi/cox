@@ -4,7 +4,8 @@
 import { compose } from "./dom.js";
 import { chat } from "./state.js";
 
-// Posts `body` to coxd at `path`, as JSON, from the page itself.
+// Posts `body` to coxd at `path`, as JSON, from the page itself, and
+// gives what it answers.
 async function post(path, body) {
   const answer = await fetch(path, {
     method: "POST",
@@ -12,6 +13,7 @@ async function post(path, body) {
     body: JSON.stringify(body),
   });
   if (!answer.ok) throw new Error(await answer.text());
+  return answer;
 }
 
 // Does `message` in coxd, as the window would: a ToDaemon, as serde

@@ -14,7 +14,10 @@ const SIDES = {
   quint: { file: (x, at) => x.model.files[at].name, line: (x, { file, line: n }, links) => quintLine(x, file, n, links, true) },
   code: {
     file: (x, at) => short(x.model.sources[at].file),
-    line: (x, { file, line: n }, links) => line("code", file, n, x.model.sources[file].lines.find((one) => one.n === n)?.text ?? "", links, { cut: true }),
+    line: (x, { file, line: n }, links) => {
+      const { text = "", colors } = x.model.sources[file].lines.find((one) => one.n === n) ?? {};
+      return line("code", file, n, text, links, { cut: true, colors });
+    },
   },
 };
 

@@ -5,7 +5,7 @@
 //! Each file that changed is a card that heads the lines that changed in
 //! it, with some around them, drawn in the colors of their syntax as a
 //! tab of code draws them, and the words that changed within a line marked
-//! (see [`cox_editor::words`]); a click on a file or a line opens the file
+//! (see [`coxd::reading::colors`]); a click on a file or a line opens the file
 //! there, as a link to it would (see [`crate::stage`]).
 //!
 //! A project's folder is not a repository itself: its repositories are
@@ -56,10 +56,6 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use cox_core::tabs::KeptTab;
-use cox_editor::buffer::Buffer;
-use cox_editor::language::{Highlight, Language};
-use cox_editor::syntax::Syntax;
-use cox_editor::words;
 use cox_git::changes::{Diff, File, How, Kind, Line};
 use cox_git::commits::{self, Base, Commit, History};
 use gpui::{
@@ -88,6 +84,7 @@ use cox_core::theme::{
     UI_FONT,
 };
 use coxd::project::repositories::{self, Checkout, Repository};
+use coxd::reading::colors::{self, Look};
 
 pub(crate) const KEY_CONTEXT: &str = "Changes";
 
@@ -114,22 +111,9 @@ const TEXT_END: f32 = 12.;
 /// How wide the column of commits is.
 const HISTORY_WIDTH: f32 = 236.;
 
-/// What the syntax says the stretches of a line are, as bytes of the line
-/// as it is drawn.
-type Spans = Vec<(Range<usize>, Highlight)>;
-
 /// What changed, as the tab shows it, and how its lines are drawn, by
 /// file, then line.
 type ShownRead<'a> = (&'a Result<Diff, String>, &'a [Vec<Look>]);
-
-/// How a line is drawn, as bytes of the line as it is drawn: what its
-/// syntax says of it, and, for a line a change replaced, or one it put in
-/// another's place, the words it changed (see [`cox_editor::words`]).
-#[derive(Clone, Default)]
-struct Look {
-    syntax: Spans,
-    changed: Vec<Range<usize>>,
-}
 
 /// The human chose a file, at a line of it if they chose one, to open it.
 pub struct Chosen {
@@ -1750,62 +1734,7 @@ fn looks(diff: &Diff) -> Vec<Vec<Look>> {
                 .zip(&texts)
                 .map(|(line, text)| (line.kind, text.as_str()))
                 .collect();
-            file_colors(file)
-                .into_iter()
-                .zip(words::within(&lines))
-                .map(|(syntax, changed)| Look { syntax, changed })
-                .collect()
-        })
-        .collect()
-}
-
-/// What the syntax says of each line of `file`, for a file in a language
-/// tree-sitter parses: the lines as they were, and those as they are,
-/// each parsed as one text, so that a line is read with those around it.
-fn file_colors(file: &File) -> Vec<Spans> {
-    let none = || vec![Vec::new(); file.lines.len()];
-    let Some(language) = Language::of_path(&file.path) else {
-        return none();
-    };
-    // Each side's text, and where each line is in it: on the side it is
-    // drawn from, as it is now for a line that is as it was.
-    let (mut old, mut new) = (String::new(), String::new());
-    let (mut old_count, mut new_count) = (0, 0);
-    let mut sides = Vec::with_capacity(file.lines.len());
-    for line in &file.lines {
-        let text = drawn(&line.text);
-        let add = |side: &mut String, count: &mut usize| {
-            side.push_str(&text);
-            side.push('\n');
-            *count += 1;
-            *count - 1
-        };
-        sides.push(match line.kind {
-            Kind::Stretch => None,
-            Kind::Removed => Some((false, add(&mut old, &mut old_count))),
-            Kind::Added => Some((true, add(&mut new, &mut new_count))),
-            Kind::Same => {
-                add(&mut old, &mut old_count);
-                Some((true, add(&mut new, &mut new_count)))
-            }
-        });
-    }
-    let parsed = |text: &str| {
-        let buffer = Buffer::new(text);
-        let syntax = Syntax::parse(language, &buffer, None);
-        (buffer, syntax)
-    };
-    let (old, new) = (parsed(&old), parsed(&new));
-    sides
-        .into_iter()
-        .map(|side| {
-            let Some((is_new, at)) = side else {
-                return Vec::new();
-            };
-            let (buffer, syntax) = if is_new { &new } else { &old };
-            syntax
-                .as_ref()
-                .map_or_default(|syntax| syntax.highlights(buffer, at, usize::MAX))
+            colors::looks(&file.path, &lines)
         })
         .collect()
 }

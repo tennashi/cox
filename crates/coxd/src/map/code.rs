@@ -12,10 +12,12 @@
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use cox_editor::language::Language;
 use cox_map::generated::{Name, Written};
 use serde::Serialize;
 
 use super::Told;
+use crate::reading::colors;
 
 /// The most lines of a function a page is told, and the most bytes of
 /// them.
@@ -44,6 +46,9 @@ struct Shown<'m> {
     /// Its lines, without what ends them: the first of them, where it has
     /// more than a page is told.
     lines: Vec<String>,
+    /// The colors of `lines`, by the syntax of all of the file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    colors: Option<Vec<colors::Line>>,
     /// How many lines it has.
     of: usize,
     /// The names in `lines` that lead to a card or a member of the map.
@@ -125,7 +130,9 @@ fn shown<'m>(
     }
     let after = followed.lines.start + lines.len();
     let names = followed.names.into_iter();
+    let told = followed.lines.start - 1..after - 1;
     Ok(Shown {
+        colors: colors::of_lines(Language::of_path(&path), &text, told),
         path,
         file,
         line: followed.lines.start,

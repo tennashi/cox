@@ -2,14 +2,17 @@
 // where the file's own numbers leap.
 
 import { h } from "../dom.js";
+import { piecesOf } from "../lines.js";
 import { goes, opens } from "../plain/detail.js";
 import { short } from "./model.js";
 
 const KINDS = { "+": "add", "-": "del" };
-const plain = (n, text, { kind, mark }) => h(`span.cl${KINDS[kind] ? `.${KINDS[kind]}` : ""}${mark ? ".mark" : ""}`, h("span.ln", n), h("span.tx", kind?.trim() ? `${kind} ` : "", text));
+const colored = ({ text, color }) => (color ? h(`span.h-${color.replaceAll(".", "-")}`, text) : text);
+const plain = (n, text, { kind, mark, colors }) =>
+  h(`span.cl${KINDS[kind] ? `.${KINDS[kind]}` : ""}${mark ? ".mark" : ""}`, h("span.ln", n), h("span.tx", kind?.trim() ? `${kind} ` : "", piecesOf(text, colors).map(colored)));
 
 /// The lines of `told`, under the name of their file; `draw` makes a line
-/// of its number and its text.
+/// of its number, its text and what else is told of it.
 export function excerpt(told, draw = plain) {
   const { file, href, lines = [], problem } = told;
   const name = h("code", short(file));

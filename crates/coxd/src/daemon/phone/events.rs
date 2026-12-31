@@ -29,11 +29,14 @@
 //! tag, with the line the human was writing.
 
 use std::collections::BTreeSet;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
+use cox_core::diff::Line;
+use cox_git::changes::Kind;
 use cox_phone_page::{page_tag, tag_of};
 use hyper::body::Incoming;
 use hyper::header::{self, HeaderValue};
@@ -46,6 +49,7 @@ use crate::chats::chat::conversation::{Content, Entry};
 use crate::daemon::Internal;
 use crate::daemon::wire::FromDaemon;
 use crate::host::telemetry::{Histogram, Telemetry, instruments};
+use crate::reading::colors;
 
 impl Page {
     /// The stream of events of a phone that follows the chats, watching
@@ -364,13 +368,11 @@ fn opened(entries: Vec<(usize, Entry)>, len: usize, holds: usize) -> (usize, Vec
 
 /// `entry` as the phone is told it (see [`for_the_phone`]).
 pub(super) fn told_entry(mut entry: Entry) -> serde_json::Result<serde_json::Value> {
+    let asks = matches!(entry, Entry::Permission { chosen: None, .. });
     let content = match &mut entry {
-        Entry::ToolCall { content, .. }
-        | Entry::Permission {
-            content,
-            chosen: Some(_),
-            ..
-        } => Some(std::mem::take(content)),
+        Entry::ToolCall { content, .. } | Entry::Permission { content, .. } => {
+            Some(std::mem::take(content))
+        }
         _ => None,
     };
     let mut value = serde_json::to_value(&entry)?;
@@ -379,11 +381,38 @@ pub(super) fn told_entry(mut entry: Entry) -> serde_json::Result<serde_json::Val
         .and_then(|value| value.values_mut().next())
         .and_then(serde_json::Value::as_object_mut);
     if let (Some(content), Some(fields)) = (content, fields) {
-        let shows = content.iter().filter(|one| shows(one)).count();
-        fields.remove("content");
-        fields.insert("shows".to_owned(), shows.into());
+        if asks {
+            fields.insert("content".to_owned(), told_content(&content)?);
+        } else {
+            let shows = content.iter().filter(|one| shows(one)).count();
+            fields.remove("content");
+            fields.insert("shows".to_owned(), shows.into());
+        }
     }
     Ok(value)
+}
+
+/// `content`, what a tool call or a permission request shows, as the page
+/// reads it: as the window is told it, but for a change to a file, which
+/// has, beside its `lines`, the `colors` of each and the `words` that
+/// changed within it (see [`colors::of_change`]).
+pub(super) fn told_content(content: &[Content]) -> serde_json::Result<serde_json::Value> {
+    let told = |one: &Content| {
+        let mut told = serde_json::to_value(one)?;
+        if let Content::Diff { path, lines } = one {
+            let lines = lines.iter().map(|line| match line {
+                Line::Same(text) => (Kind::Same, text.as_str()),
+                Line::Removed(text) => (Kind::Removed, text.as_str()),
+                Line::Added(text) => (Kind::Added, text.as_str()),
+                Line::Skipped(_) => (Kind::Stretch, ""),
+            });
+            let change = colors::of_change(Path::new(path), &lines.collect::<Vec<_>>());
+            told["diff"]["colors"] = serde_json::to_value(change.colors)?;
+            told["diff"]["words"] = serde_json::to_value(change.words)?;
+        }
+        Ok(told)
+    };
+    content.iter().map(told).collect()
 }
 
 /// Whether the page shows `content`: what is not blank.
