@@ -47,7 +47,7 @@ const BADGE = {
 const shown = { stand: "all", kind: "all", chosen: null, reveal: false };
 let table = null;
 let detail = null;
-let tops = { key: "", pane: 0, table: 0, detail: 0 };
+let tops = { key: "", pane: 0, table: 0, detail: [0, 0] };
 // The filters are of the page, not of its address.
 const redraw = () => change({});
 
@@ -307,7 +307,7 @@ export function openFirst(x) {
 export function draw(x) {
   const rows = rowsOf(x);
   const key = `${x.name}|${live.prop}|${live.module}|${live.run}`;
-  tops = { key, pane: detail?.isConnected ? detail.parentElement.scrollTop : tops.pane, table: table?.isConnected ? table.scrollTop : tops.table, detail: detail?.isConnected && tops.key === key ? detail.scrollTop : 0 };
+  tops = { key, pane: detail?.isConnected ? detail.parentElement.scrollTop : tops.pane, table: table?.isConnected ? table.scrollTop : tops.table, detail: detail?.isConnected && tops.key === key ? [detail.scrollLeft, detail.scrollTop] : [0, 0] };
   const listed = shownOf(rows, shown);
   table = h(
     "div.pt-wrap",
@@ -323,7 +323,7 @@ export function settle() {
   if (!table?.isConnected) return;
   detail.parentElement.scrollTop = tops.pane;
   table.scrollTop = tops.table;
-  detail.scrollTop = tops.detail;
+  detail.scrollTo(...tops.detail);
   mark();
   if (!shown.reveal) return;
   shown.reveal = false;
@@ -347,5 +347,5 @@ export function toProperty(x, id) {
 /// Has nothing filtered and nothing chosen, as another contract is shown.
 export function forget() {
   Object.assign(shown, { stand: "all", kind: "all", chosen: null, reveal: false });
-  tops = { key: "", pane: 0, table: 0, detail: 0 };
+  tops = { key: "", pane: 0, table: 0, detail: [0, 0] };
 }

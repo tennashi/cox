@@ -267,10 +267,13 @@
     top: 0;
     z-index: 1;
   }
-  .seq.is-many {
-    /* How many lanes there are, set as the run is drawn. */
+  .seq {
+    /* How many lanes there are, set as the run is drawn, and the least
+       they are wide together. */
     --all: 1;
     --wide: calc(var(--all) * 84px);
+  }
+  .seq.is-many {
     min-width: calc(var(--wide) + 370px);
     overflow: clip;
   }
@@ -503,5 +506,23 @@
   }
   .obs-chip.violation code {
     color: inherit;
+  }
+
+  /* In one column, few lanes keep that width too, and what the run is in
+     scrolls across them. */
+  @container below (max-width: 759px) {
+    .seq:not(.is-many) {
+      min-width: calc(var(--wide) + 90px);
+      overflow: clip;
+    }
+    .seq:not(.is-many) .lane-head {
+      position: static;
+    }
+    .seq:not(.is-many) .lane-n {
+      position: sticky;
+      left: 0;
+      z-index: 2;
+      background: var(--ground);
+    }
   }
 }
