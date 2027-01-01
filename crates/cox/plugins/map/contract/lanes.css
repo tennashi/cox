@@ -121,6 +121,13 @@
     justify-content: space-between;
     gap: 6px;
   }
+  .lane-legs {
+    display: grid;
+    gap: 1px;
+  }
+  .lane-legs b {
+    font: 700 10.5px var(--mono);
+  }
   .lane-ends > b {
     font: 700 10.5px var(--mono);
     white-space: nowrap;

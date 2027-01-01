@@ -7,7 +7,7 @@
 // ever. What a function calls, with no run, is drawn here too, each call an
 // arrow or a box on its lanes (see plain/calls.js).
 
-import { h } from "../dom.js";
+import { h, soft } from "../dom.js";
 import { bare, callsOf, faultOf, laneOf, moduleOf, same, toneOf } from "./steps.js";
 import { calledOf, endingOf, walkOf } from "./walk.js";
 
@@ -37,6 +37,32 @@ export function moveOf(model, step) {
   return { from: from ?? null, to, role: said.role ?? (outside ? "external" : "system"), label: said.label ?? null, reply: Boolean(said.reply), lost: Boolean(said.lost), boundary: over?.id ?? null };
 }
 
+// The legs `then` of a lane of `model`, each from where the one before it
+// came to, the first from `from`, or where that is none, from where it goes
+// itself. One to none of the actors is left out.
+function onward(model, from, then) {
+  const known = (then ?? []).filter((leg) => (model.actors ?? []).some((one) => one.id === leg.to));
+  return known.map((leg, n) => ({ from: n ? known[n - 1].to : (from ?? leg.to), to: leg.to, label: leg.label ?? null, reply: Boolean(leg.reply), lost: Boolean(leg.lost), boundary: leg.boundary ?? null }));
+}
+
+/// The legs `step` goes, by the ids of the actors: its own move, as `moveOf`
+/// has it, and then how the contract says the same step goes on, each leg
+/// from where the one before it came to.
+export function movesOf(model, step) {
+  const move = moveOf(model, step);
+  return [move, ...onward(model, move.to, laneOf(model, step).then)];
+}
+
+/// What a row says of the `legs` its step goes, one at least: where the first
+/// is from and the last comes to, and the rest as the first has it.
+export const along = (legs) => ({ legs, from: legs[0].from, to: legs.at(-1).to, label: legs[0].label, reply: legs[0].reply, lost: legs[0].lost, boundary: legs[0].boundary });
+/// The legs of `row`. A row of the code, which is one call, is its own one.
+export const legsOf = (row) => row.legs ?? [row];
+
+/// The `lines` of the map that are lit together: the first, with the others
+/// `beside` it, or null with none.
+export const litTogether = ([line, ...beside]) => (line ? { ...line, ...(beside.length ? { beside } : {}) } : null);
+
 // What the actors are observed by that is a variable: each variable
 // once, as the first of them names it.
 function observes(model) {
@@ -57,10 +83,9 @@ export function observedOf(model, step) {
 }
 
 /// What the page calls `part`: an actor by its name, and a boundary by the
-/// two actors it is between.
-export function nameOf(model, part) {
+/// two actors it is between, as `named` has them by id.
+export function nameOf(model, part, named = (id) => (model.actors ?? []).find((one) => one.id === id)?.name ?? id) {
   if (part.name) return part.name;
-  const named = (id) => (model.actors ?? []).find((one) => one.id === id)?.name ?? id;
   return `${named(part.from)} ${part.direction === "one_way" ? "→" : "↔"} ${named(part.to)}`;
 }
 
@@ -69,32 +94,38 @@ export function nameOf(model, part) {
 /// of the boundaries, and not the action of the module that joins them,
 /// which is `called` where it calls none. What no part does is `of` none,
 /// and keeps the name of its module. `title` has all it calls, and the
-/// action.
-export function operationOf(model, { action, called, calls }) {
+/// action. `outside` is given of a run told with a box shut: what a part is
+/// called there, and null of one nothing is told of. Then what that does is
+/// left out, of the title too, and what no part does, as the action, unless
+/// no part has operations of its own.
+export function operationOf(model, { action, called, calls }, outside = null) {
+  const tells = outside ?? ((part) => nameOf(model, part));
   const parts = [...(model.actors ?? []), ...(model.boundaries ?? [])].filter((one) => one.module);
   const partOf = (name) => parts.find((one) => name.startsWith(`${one.module}::`));
+  const isTold = (name) => (partOf(name) ? tells(partOf(name)) !== null : !outside || !parts.length);
   const by = [];
   const put = (name) => {
     const part = partOf(name);
-    const of = part ? nameOf(model, part) : null;
+    const of = part ? tells(part) : null;
     const does = part ? name.slice(part.module.length + 2) : name;
     const there = by.find((one) => one.of === of);
     if (there) there.does.push(does);
     else by.push({ of, does: [does] });
   };
   if (!calls.length || (calls.length === 1 && calls[0] === action)) {
-    put(called);
+    if (isTold(called)) put(called);
     return { by, title: null };
   }
-  const theirs = calls.filter((name) => (model.actors ?? []).includes(partOf(name)));
-  (theirs.length ? theirs : calls).forEach(put);
-  return { by, title: [...calls, `verify: ${called}`].join("\n") };
+  const told = calls.filter(isTold);
+  const theirs = told.filter((name) => (model.actors ?? []).includes(partOf(name)));
+  (theirs.length ? theirs : told).forEach(put);
+  return { by, title: (outside ? told : [...calls, `verify: ${called}`]).join("\n") || null };
 }
 
 /// `op`, as `operationOf` has it, in a line.
 export const textOf = (op) => op.by.map(({ of, does }) => [of, does.join(", ")].filter(Boolean).join(" ")).join(" · ");
 /// `op` as it is drawn: each part, and what it does.
-export const doneBy = (op) => op.by.map(({ of, does }) => h("span.op-by", of ? h("small", of) : null, h("code", does.join(", "))));
+export const doneBy = (op) => op.by.map(({ of, does }) => h("span.op-by", of ? h("small", of) : null, h("code", soft(does.join(", ")))));
 
 // The variables the contract says are a state of an actor or of a
 // boundary, or what an actor is observed by, each with the part it is
@@ -117,15 +148,24 @@ function declared(model) {
 /// `of`, by name, and a `title` of all the contract says
 /// of it; and the others, `hidden`, by name. Where the contract says no
 /// variable, or the step changed none of them, all are shown as they
-/// are.
-export function diffsOf(model, changes) {
+/// are. `outside` is given of a run told with a box shut, and is as the
+/// `outside` of `operationOf`: then what changed of a part nothing is told of
+/// is left out, and what is of no part, as of the module that joins them,
+/// unless the contract says no variable at all, and none is `hidden`.
+export function diffsOf(model, changes, outside = null) {
+  const tells = outside ?? ((part) => nameOf(model, part));
   const known = declared(model);
   const told = changes.map(([name, is]) => ({ name, is, as: known.find((one) => same(one.var, name)) ?? null }));
-  if (!told.some((one) => one.as)) return { shown: changes.map(([name, is]) => ({ name, is, of: null, title: name })), hidden: [] };
-  const of = (part) => nameOf(model, part);
+  if (!told.some((one) => one.as)) {
+    const parts = [...(model.actors ?? []), ...(model.boundaries ?? [])];
+    const partOf = (name) => parts.find((one) => one.module && name.startsWith(`${one.module}::`));
+    const ofNone = (name) => Boolean(outside) && known.length > 0 && !partOf(name);
+    const shown = changes.filter(([name]) => !ofNone(name) && (!partOf(name) || tells(partOf(name)) !== null));
+    return { shown: shown.map(([name, is]) => ({ name, is, of: null, title: name })), hidden: [] };
+  }
   return {
-    shown: told.filter((one) => one.as).map(({ name, is, as }) => ({ name, is, of: of(as.part), title: [`${as.var} — ${of(as.part)}`, as.seen, as.says].filter(Boolean).join("\n") })),
-    hidden: told.filter((one) => !one.as).map((one) => one.name),
+    shown: told.filter((one) => one.as && tells(one.as.part) !== null).map(({ name, is, as }) => ({ name, is, of: tells(as.part), title: [`${as.var} — ${tells(as.part)}`, as.seen, as.says].filter(Boolean).join("\n") })),
+    hidden: outside ? [] : told.filter((one) => !one.as).map((one) => one.name),
   };
 }
 
@@ -178,7 +218,7 @@ export function orderLanes(model, actors, moves) {
     if (a !== undefined && b !== undefined && a !== b && !asks[b].has(a)) asks[a].add(b);
   };
   (model.boundaries ?? []).forEach(put);
-  const said = [...moves, ...Object.values(model.lanes ?? {})].filter((one) => !one.reply && at.has(one.from));
+  const said = [...moves, ...Object.values(model.lanes ?? {}).flatMap((lane) => [lane, ...onward(model, lane.to, lane.then)])].filter((one) => !one.reply && at.has(one.from));
   [...said.filter((one) => person(actors[at.get(one.from)])), ...said].forEach(put);
 
   const WALKED = 2;
@@ -206,34 +246,48 @@ export function orderLanes(model, actors, moves) {
 /// The run of `found` laid out, as it was found in `module`, a scene, or
 /// in the main module: its `lanes`, the actors that take part in it, as
 /// `orderLanes` has them; a row for each step, the first state too, with its
-/// place among them, `n`, what number it goes by, `no`, the lanes
+/// place among them, `n`, what number it goes by, `no`, the `legs` it goes,
+/// its own move and then how it goes on, each between two lanes, with the
+/// boundary it goes over, its `nth` of the step and the line of the map it
+/// `lights`, and what `along` says of them, the lanes
 /// it spans, all of them where it is of none, the operations it `calls`,
 /// what it is called by them, `op`, the changes its row lists, `diffs`,
 /// the way of breaking it is, how it is lit, the variables it `changed`,
 /// those seen from outside that are no variable too, the `values` of
 /// all of the state after it, and what they `had` before it, where each step tells what it changed alone
-/// as those say together, and whether it goes round for ever; and its
-/// `ending`.
+/// as those say together, and whether it goes round for ever; its
+/// `ending`; and the `model` it is a run of.
 export function laidOf(model, found, module = null) {
   const steps = found?.steps ?? [];
   const walk = walkOf(found);
   const values = valuesOf(steps);
-  const moves = steps.map((step, n) => (n ? moveOf(model, step) : { from: null, to: null, role: "first", label: null, reply: false, lost: false, boundary: null }));
-  const taking = new Set(moves.flatMap((one) => [one.from, one.to]));
-  const lanes = orderLanes(model, (model.actors ?? []).filter((one) => taking.has(one.id)), moves);
+  const moves = steps.map((step, n) => (n ? movesOf(model, step) : [{ from: null, to: null, role: "first", label: null, reply: false, lost: false, boundary: null }]));
+  const taking = new Set(moves.flat().flatMap((one) => [one.from, one.to]));
+  const lanes = orderLanes(model, (model.actors ?? []).filter((one) => taking.has(one.id)), moves.flat());
   const at = (id) => lanes.findIndex((one) => one.id === id);
   const ending = endingOf(found);
   const joining = (a, b) => (model.boundaries ?? []).find((one) => (one.from === a && one.to === b) || (one.from === b && one.to === a)) ?? null;
   const rows = walk.map((step, n) => {
-    const { from, to, label, reply, lost } = moves[n];
-    const ends = [at(from), at(to)].filter((lane) => lane >= 0);
+    const [move] = moves[n];
+    const ends = moves[n].flatMap(({ from, to }) => [at(from), at(to)]).filter((lane) => lane >= 0);
     const span = ends.length ? [Math.min(...ends), Math.max(...ends)] : [0, Math.max(lanes.length - 1, 0)];
     const state = steps[n].state ? Object.entries(steps[n].state) : null;
     const calls = n ? callsOf(model, module, steps[n]) : [];
     const fault = n ? faultOf(model, steps[n], calls) : null;
-    const role = fault && !laneOf(model, steps[n]).role ? "fault" : moves[n].role;
+    const role = fault && !laneOf(model, steps[n]).role ? "fault" : move.role;
     const seen = seenOf(model, steps, n, ending);
-    const boundary = (model.boundaries ?? []).find((one) => one.id === (moves[n].boundary ?? (fault?.kind === "boundary" ? fault.part : null))) ?? (from && to && from !== to ? joining(from, to) : null);
+    const legs = moves[n].map(({ from, to, label, reply, lost, boundary: said }, nth) => {
+      const over = said ?? (!nth && fault?.kind === "boundary" ? fault.part : null);
+      const boundary = (model.boundaries ?? []).find((one) => one.id === over) ?? (from && to && from !== to ? joining(from, to) : null);
+      const ends = [lanes[at(from)] ?? null, lanes[at(to)] ?? null];
+      // Each leg of a step that goes on is between its two cards, though no
+      // boundary joins them, as none does a person and a part: the one the
+      // step changed may be that of another leg.
+      const goesOn = moves[n].length > 1;
+      const joins = !goesOn || [boundary?.from, boundary?.to].every((id) => id === from || id === to);
+      const way = joins && boundary?.map?.length === 2 ? boundary.map : goesOn ? ends.map((one) => one?.map) : [];
+      return { nth, from: ends[0], to: ends[1], label, reply, lost, boundary, lights: way[0] && way[1] && way[0] !== way[1] ? { from: way[0], to: way[1] } : null };
+    });
     const called = calledOf(step);
     return {
       n,
@@ -245,15 +299,10 @@ export function laidOf(model, found, module = null) {
       named: Boolean(step.action),
       changes: step.changes,
       role,
-      label,
-      reply,
-      lost,
-      from: lanes[at(from)] ?? null,
-      to: lanes[at(to)] ?? null,
+      ...along(legs),
       span,
       calls,
       fault,
-      boundary,
       tone: n ? toneOf({ role, fault, breaks: ending?.kind === "violation" && n === steps.length - 1 }) : "normal",
       changed: new Set(n ? [...Object.keys(steps[n].changes ?? {}), ...seen.filter((one) => one.how === "changed" || one.how === "violation").map((one) => one.var)] : []),
       observed: observedOf(model, steps[n]),
@@ -264,7 +313,7 @@ export function laidOf(model, found, module = null) {
       looped: ending?.kind === "loop" && n > ending.to,
     };
   });
-  return { lanes, rows, ending };
+  return { model, lanes, rows, ending };
 }
 
 // What every variable holds after each of `steps`: as the step tells its
@@ -312,13 +361,17 @@ function diffs(one) {
   );
 }
 
+// A leg of a step that goes on: who it goes between, and what it is called.
+const legOf = ({ from, to, label }) => h("span", h("b", [...new Set([from, to])].filter(Boolean).map((lane) => lane.name).join(" → ")), label ? ` ${label}` : null);
+
 function card(one) {
-  const top = h("span.lane-top", h("span.lane-pill", pillOf(one)), one.label ? h("span", one.label) : null);
-  const crossing = one.from && one.to && one.from !== one.to;
+  const goesOn = one.legs.length > 1;
+  const top = h("span.lane-top", h("span.lane-pill", pillOf(one)), one.label && !goesOn ? h("span", one.label) : null);
+  const crossing = !goesOn && one.from && one.to && one.from !== one.to;
   const right = crossing && one.span[0] === one.lane;
   // The arrow is at the end the step reaches.
   const ends = crossing ? [right ? one.from.name : `◀ ${one.to.name}`, right ? `${one.to.name} ▶` : one.from.name] : [];
-  const made = h(`div.lane-card.k-${one.role}`, crossing ? h("div.lane-ends", h("b", ends[0]), top, h("b", ends[1])) : top, one.role === "first" ? null : named("span.lane-called", one));
+  const made = h(`div.lane-card.k-${one.role}`, crossing ? h("div.lane-ends", h("b", ends[0]), top, h("b", ends[1])) : top, goesOn ? h("div.lane-legs", one.legs.map(legOf)) : null, one.role === "first" ? null : named("span.lane-called", one));
   made.style.setProperty("grid-column", `${one.span[0] + 1} / ${one.span[1] + 2}`);
   return made;
 }

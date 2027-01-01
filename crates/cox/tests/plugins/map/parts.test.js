@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { foldedOf } from "../../../plugins/map/contract/inner.js";
 import { laidOf } from "../../../plugins/map/contract/lanes.js";
 import { around, badgeOf, brokenIn, cardsOf, firstOf, heldOn, partAt, partsAlone, partsAt, partsOf, propertiesAt, readersOf, roleOf, saidOf, statesOf, structured, targetOf, traceOf } from "../../../plugins/map/contract/parts.js";
+import { goingOn } from "./goes.fixture.js";
 import { DOUBLE, MODEL, STUTTER, X } from "./slip.fixture.js";
 
 const parts = partsOf(MODEL);
@@ -62,11 +64,11 @@ test("a part's state cards are its variables in the order it lists them, each as
 });
 
 test("a card is tagged as its variable is kept, and a boundary's by which way it carries", () => {
-  const tag = (id, n) => badgeOf(MODEL, part(id), cardsOf(MODEL, part(id))[n]);
+  const tag = (id, n) => badgeOf(part(id), cardsOf(MODEL, part(id))[n], (end) => MODEL.actors.find((one) => one.id === end).name);
   assert.deepEqual([tag("oes", 0), tag("oes", 1), tag("oes", 2)], ["Persistent", "Volatile", null]);
   assert.equal(tag("printer", 1), "Observed outside");
   assert.deepEqual([tag("oes-printers", 0), tag("oes-printers", 1)], ["OES v2 → Receipt Printers", "Receipt Printers → OES v2"]);
-  assert.equal(badgeOf(MODEL, part("oes"), { badge: "Setting", role: "persist" }), "Setting");
+  assert.equal(badgeOf(part("oes"), { badge: "Setting", role: "persist" }), "Setting");
 });
 
 test("the properties that read a part are those that list it", () => {
@@ -111,7 +113,15 @@ test("a contract opens in the innermost box that holds all of its parts", () => 
   assert.deepEqual(around([both, one("cox", "window")]), ["cox", "window"], "a part several boxes hold is in the one the others are in");
 });
 
-test("what is inside a closed card is told under its own name, after what the card's own node holds", () => {
+test("what an actor holds is told at its own card alone, and nothing of one in a box shut around it", () => {
+  const held = [["cox", "normal"], ["coxd", "fault"], ["window", "normal"], ["agent", "normal"]].map(([id, tone]) => ({ id, part: id, changed: true, tone, entries: [{ name: `${id} state` }] }));
+  const told = (opened) => [...heldOn(held, (id) => (id === "agent" || opened ? id : "cox"), (id) => id)].map(([card, one]) => [card, one.tone, one.entries]);
+  const own = (id, tone = "normal") => [id, tone, [{ name: `${id} state` }]];
+  assert.deepEqual(told(false), [own("cox"), own("agent")], "what the box holds itself, and what is outside, stay, and the box is not lit as what is in it");
+  assert.deepEqual(told(true), [own("cox"), own("coxd", "fault"), own("window"), own("agent")]);
+});
+
+test("what the code wrote inside a closed card is told under its own name, after what the card's own node holds", () => {
   const entry = (name) => ({ name });
   const held = [
     { id: "coxd", changed: true, tone: "fault", entries: [entry("queue")] },
@@ -198,4 +208,26 @@ test("a person is said what they observe by its name, but for what a node says a
   assert.deepEqual([statesOf(MODEL, alerted).nodes[0].id, read(statesOf(MODEL, alerted).nodes[0])], ["staff", ["Unresolved alerts: 1"]]);
   const watching = { ...MODEL, actors: [{ ...MODEL.actors[0], observes: [{ name: "Sheets printed", var: "PrinterDevice::paper" }] }, ...MODEL.actors.slice(1)] };
   assert.deepEqual(statesOf(watching, broke).nodes.map((one) => one.id), ["oes", "printers"], "the paper is the printer's");
+});
+
+test("a step that goes on lights who it goes between and the line of each leg, the others beside the first", () => {
+  const model = { ...MODEL, lanes: { ...MODEL.lanes, sendRequest: goingOn({ from: "oes", to: "printer" }, { to: "staff", label: "shows it" }) } };
+  const [, , row] = laidOf(model, STUTTER).rows;
+  const lit = traceOf(model, row);
+  assert.deepEqual(lit.nodes, ["oes", "printers", "staff"]);
+  assert.deepEqual(lit.line, { from: "oes", to: "printers", beside: [{ from: "printers", to: "staff" }] });
+});
+
+test("with a box shut around where it started, a step lights the line to who it goes on to alone", () => {
+  const model = { ...MODEL, lanes: { ...MODEL.lanes, sendRequest: goingOn({ from: "oes", to: "printer" }, { to: "staff", label: "shows it" }) } };
+  const map = { inside: (id, box) => id === box || (box === "all" && id !== "staff"), standing: (id) => (id === "staff" ? id : "all"), name: () => "All" };
+  const row = foldedOf(laidOf(model, STUTTER), map).rows.find((one) => one.n === 2);
+  assert.deepEqual(traceOf(model, row), { nodes: ["all", "staff"], line: { from: "printers", to: "staff" }, tone: "normal", says: "Step 2 · shows it" });
+});
+
+test("of a step that goes on, the leg that starts at a person is lit too, between its own two cards", () => {
+  const lineOf = (lane) => traceOf(MODEL, laidOf({ ...MODEL, lanes: { ...MODEL.lanes, sendRequest: lane } }, STUTTER).rows[2]).line;
+  const from = { from: "staff", to: "oes", label: "asks" };
+  assert.deepEqual(lineOf(goingOn(from, { to: "printer", label: "prints" })), { from: "staff", to: "oes", beside: [{ from: "oes", to: "printers" }] });
+  assert.deepEqual(lineOf(from), { from: "oes", to: "printers" }, "a step of one leg is lit over the boundary it changed, as it was");
 });

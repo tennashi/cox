@@ -456,7 +456,7 @@ function side() {
   beside = part?.id ?? null;
   let body = null;
   if (other || who || (coding && !target)) body = null;
-  else if (part) body = inspector.draw(x, part, verify.stepOfRun(x), { close: target ? letGo : wanted ? unask : null, toProperty, press, toSpot, toQuint });
+  else if (part) body = inspector.draw(x, part, verify.stepOfRun(x), { named: verify.endsNow(x), close: target ? letGo : wanted ? unask : null, toProperty, press, toSpot, toQuint });
   else if (target && !(coded && !component.told(target, read)))
     body = component.draw(target, x, read, {
       open: openContract,

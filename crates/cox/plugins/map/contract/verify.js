@@ -14,8 +14,8 @@ import { h, keepFocus } from "../dom.js";
 import { row as fold, set as setFold } from "../plain/folds.js";
 import { coded } from "./figure.js";
 import { framesOf } from "./frames.js";
-import { foldedOf, leveled, placesOf, sameStep } from "./inner.js";
-import { inSight, laidFor, mark as marks, stepNav } from "./lanes.js";
+import { endsOutside, foldedOf, leveled, placesOf, sameStep } from "./inner.js";
+import { inSight, laidFor, legsOf, mark as marks, stepNav, textOf } from "./lanes.js";
 import { isOpen, keep, live, onLive, open, pin, placed, point, sameRun, shut, stepBy, stepOf } from "./live.js";
 import { operationsOf, plays, runsOf, shownFirst } from "./runs.js";
 import { startingAt } from "./seats.js";
@@ -69,12 +69,16 @@ function laidAt(x, one) {
   const laid = laidFor(x.model, one.found, one.module);
   return leveled(laid, foldedOf(laid, startingAt(x)));
 }
+// The boxes of the map as they are shut and open now.
+const boxesNow = () => ({ standing: standingNow(), open: isOpened, opened: boxesOpen(), opens: canOpen, inside: inBox, held: heldBelow, name: (id) => node(id).name });
+/// What the ends of each boundary of `x` are called, as the map is now.
+export const endsNow = (x) => endsOutside(x.model, boxesNow());
 const stepsOf = (x, one) => counted(laidAt(x, one).count, "step");
 function zoom(x, one) {
   const of = laidFor(x.model, one.found, one.module);
   if (as.of !== of) Object.assign(as, { of, shut: new Set(), more: new Set() });
   const told = laidAt(x, one);
-  const map = { standing: standingNow(), open: isOpened, opened: boxesOpen(), opens: canOpen, inside: inBox, held: heldBelow, name: (id) => node(id).name, at: seatsNow() };
+  const map = { ...boxesNow(), at: seatsNow() };
   want([], told.rows.flatMap((row) => placesOf(x.model, row)));
   const next = framesOf(x.model, foldedOf(told, map), told, graph, map, as);
   if (next.wanted.length) want(next.wanted);
@@ -85,7 +89,7 @@ function zoom(x, one) {
 // open now that did not then.
 let drawn = null;
 const drawnAs = (laid) =>
-  JSON.stringify([as.types, laid.bands, laid.lanes.map(({ id, card, map }) => [id, canOpen(card ?? map), isOpened(card ?? map)]), laid.rows.map((row) => [row.n, row.no, row.label, row.line, row.from?.id, row.to?.id, row.frame, row.shuts, row.needs?.length, row.takes, row.more, row.inside, row.call?.again, row.call?.deeper, row.call?.line])]);
+  JSON.stringify([as.types, laid.bands, laid.lanes.map(({ id, card, map }) => [id, canOpen(card ?? map), isOpened(card ?? map)]), laid.rows.map((row) => [row.n, row.no, row.label, row.line, legsOf(row).map(({ from, to, label }) => [from?.id, to?.id, label]), row.op && textOf(row.op), row.diffs?.shown.map(({ name }) => name), row.frame, row.shuts, row.needs?.length, row.takes, row.more, row.inside, row.call?.again, row.call?.deeper, row.call?.line])]);
 
 // Has the run, and what of it is on the map, drawn again as `next` has it.
 function redone(next) {
@@ -139,7 +143,7 @@ export function rezoom(x) {
   zoomed.open = boxesOpen();
   if (come.length) {
     const lay = zoom(x, zoomed.one);
-    const met = (row) => row.shuts && come.some((id) => [row.from, row.to].some((lane) => lane.box === id || (lane.card && inBox(lane.card, id))));
+    const met = (row) => row.shuts && come.some((id) => row.legs.flatMap((leg) => [leg.from, leg.to]).some((lane) => lane.box === id || (lane.card && inBox(lane.card, id))));
     for (const row of lay.rows) if (met(row)) as.shut.delete(row.n);
   }
   const next = zoom(x, zoomed.one);

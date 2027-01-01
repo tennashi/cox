@@ -5,16 +5,20 @@
 @scope (#doc) to (#contract) {
   .rs-room {
     container: sequence / inline-size;
-    /* As wide as its lanes need, for the pane to scroll across them. */
-    min-width: calc(44px + var(--n) * 84px);
+    /* As wide as its lanes need, for the pane to scroll across them: four of
+       them fit the narrowest phone. */
+    min-width: calc(44px + var(--n) * max(79px, var(--least)));
     margin-top: 4px;
     font-size: 12.5px;
     /* What the page sets, of all of it and of each part. */
     --n: 1;
+    --least: 0px;
     --deep: 0;
     --x: 0;
     --a: 0;
     --b: 0;
+    --lo: 0;
+    --hi: 1;
     --from: 0;
     --over: 0;
     --half: 0px;
@@ -130,7 +134,7 @@
 
   .rs-step {
     /* What of the sequence a text of the step stays in: all of the lanes,
-       and of a frame, the frame. */
+       of a frame, the frame, and of one arrow, what its lanes leave it. */
     --fl: var(--l);
     --fw: calc(var(--n) * var(--w));
     position: relative;
@@ -140,8 +144,11 @@
   }
   .rs-step.is-frame {
     --mid: calc((var(--a) + var(--b) + 1) / 2 * var(--w) + var(--l));
-    --fw: min(var(--n) * var(--w), max(calc((var(--b) - var(--a) + 1) * var(--w) - 8px), var(--need)));
-    --fl: clamp(var(--l), calc(var(--mid) - var(--fw) / 2), calc(var(--all) - var(--r) - var(--fw)));
+    /* Short of the lifelines beside it. */
+    --room: calc((var(--hi) - var(--lo)) * var(--w) - 8px);
+    --start: calc(var(--l) + var(--lo) * var(--w) + 4px);
+    --fw: min(var(--room), max(calc((var(--b) - var(--a) + 1) * var(--w) - 8px), var(--need)));
+    --fl: clamp(var(--start), calc(var(--mid) - var(--fw) / 2), calc(var(--start) + var(--room) - var(--fw)));
     padding-bottom: 6px;
   }
   .rs-frame {
@@ -248,6 +255,14 @@
     min-width: min(120px, 100%);
     color: var(--foreground);
   }
+  /* A part and what it does stand under each other before either breaks. */
+  .rs-row .op-by {
+    min-width: 0;
+    flex-wrap: wrap;
+    justify-content: inherit;
+    column-gap: 5px;
+    row-gap: 0;
+  }
   .rs-row .op-by > small {
     margin: 0;
     pointer-events: none;
@@ -297,38 +312,58 @@
     clear: both;
   }
 
-  /* What is on a row: where its line is, `--at`, from its top. */
+  /* What is on a row: where its line is, `--at`, from its top. A row is as
+     tall as what is written over its line, and `--under` is below that. */
+  .rs-row:is(.l-wire, .l-call, .l-handoff, .l-aux) {
+    box-sizing: border-box;
+    height: auto;
+    min-height: var(--tall);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-end;
+    padding: 3px 0 calc(var(--under) + 3px);
+    --at: calc(100% - var(--under));
+  }
   .rs-row.l-wire {
     --tall: 42px;
-    --at: 27px;
+    --under: 15px;
   }
   .rs-row.l-wire.is-bare {
     --tall: 28px;
-    --at: 14px;
+    --under: 14px;
   }
   .rs-row.l-call {
     --tall: 38px;
-    --at: 24px;
-  }
-  .rs-row.l-call:has(> .rs-self) {
-    --at: 19px;
+    --under: 14px;
   }
   .rs-row.l-handoff {
     --tall: 38px;
-    --at: 25px;
+    --under: 13px;
   }
   .rs-row.l-handoff.is-bare {
     --tall: 26px;
-    --at: 14px;
+    --under: 12px;
   }
   .rs-row.l-aux {
     --tall: 30px;
-    --at: 21px;
+    --under: 9px;
+  }
+  /* A box is in the middle of its row. */
+  .rs-row:is(.l-wire, .l-call, .l-aux):has(> .rs-self) {
+    justify-content: center;
+    padding-block: 4px;
+    --at: 50%;
   }
   .rs-row.is-one {
     height: auto;
     min-height: 44px;
     padding: 4px 0;
+  }
+  /* What is said over an arrow, in a frame too, has the lanes it goes between. */
+  :is(.rs-row > .rs-text, .rs-row.is-one > :is(.rs-self, .rs-note, .rs-under)) {
+    --fl: calc(var(--l) + var(--lo) * var(--w) + 4px);
+    --fw: calc((var(--hi) - var(--lo)) * var(--w) - 8px);
   }
   .rs-row.is-one > .rs-hit {
     left: var(--l);
@@ -442,24 +477,20 @@
   .rs-self,
   .rs-note,
   .rs-under {
-    position: absolute;
+    position: relative;
+    box-sizing: border-box;
     left: clamp(calc(var(--fl) + min(var(--half), var(--fw) / 2)), calc(var(--l) + (var(--x) + 0.5) * var(--w)), calc(var(--fl) + var(--fw) - min(var(--half), var(--fw) / 2)));
     width: max-content;
     max-width: var(--fw);
     transform: translateX(-50%);
-    white-space: nowrap;
+    overflow-wrap: anywhere;
   }
   .rs-text {
     z-index: 1;
-    bottom: calc(100% - var(--at) + 3px);
     padding: 0 4px;
     border-radius: 3px;
     background: var(--ground);
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .rs-text.is-step {
-    overflow: visible;
+    text-align: center;
   }
   .rs-row:is(.is-active, .is-pinned) :is(.rs-text, .rs-self) {
     color: var(--link);
@@ -475,7 +506,6 @@
   }
   .rs-self {
     z-index: 1;
-    top: calc(var(--at) - 13px);
     padding: 3px 9px;
     border: 1px solid var(--border-strong);
     border-radius: 5px;
@@ -483,18 +513,13 @@
     text-align: center;
   }
   .rs-self.l-aux {
-    top: 4px;
     padding-block: 1px;
     border-style: dashed;
   }
   .rs-row:is(.is-active, .is-pinned) > .rs-self {
     border-color: var(--accent);
   }
-  /* A step of one arrow is as tall as what is said on it. */
-  .rs-row.is-one > :is(.rs-text, .rs-self, .rs-note, .rs-under) {
-    position: relative;
-    inset-block: auto;
-  }
+  /* The arrows of a step that is no frame stand one under another. */
   .rs-row.is-one > .rs-line {
     position: relative;
     top: auto;
@@ -514,12 +539,14 @@
     border: 1.5px solid var(--failed);
   }
   .rs-says {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
     font-weight: 600;
-    white-space: normal;
+  }
+  .rs-says > .rs-pm {
+    margin-right: 6px;
+    vertical-align: 1px;
+  }
+  .rs-says > .rs-inside {
+    margin-left: 12px;
   }
   .rs-under {
     display: flex;
@@ -528,7 +555,6 @@
     gap: 0 12px;
     padding: 0 4px;
     background: var(--ground);
-    white-space: normal;
   }
   .rs-more,
   .rs-inside {
@@ -539,6 +565,7 @@
     background: var(--button);
     color: var(--dim);
     font: 10.5px/15px var(--mono);
+    white-space: nowrap;
     pointer-events: auto;
   }
   :is(.rs-more, .rs-inside)::after {
