@@ -25,8 +25,8 @@
 //!   one whose report was heard stays open only while something of it
 //!   runs, so one found open as coxd starts ran something. Cox marks
 //!   that one done as it first settles, and it is told all the same.
-//! - A wake's turn that coxd went under is not gone on with, as a
-//!   chat's is: the next start sends the wake anew, as things stand
+//! - Its turn, when coxd went under it, is not gone on with, as that of
+//!   another wake is: the next start sends the wake anew, as things stand
 //!   then, once ([`WOKEN_AGAIN`], [`Under`]), so that a turn that takes
 //!   coxd down with it is not sent over and over.
 //! - It may end quietly, as a schedule's wake does, when its agent sent
@@ -431,9 +431,8 @@ impl Daemon {
 
     /// Whether the last turn of the thread `key` is a wake on a start
     /// that no end is kept of, which coxd went under, and whether that
-    /// wake was itself sent anew, as a note of Cox's before it says. The
-    /// store tells no turn a wake started as cut off, so it is read
-    /// here, from when the wake was said and when a turn last ended.
+    /// wake was itself sent anew, as a note of Cox's before it says. It is
+    /// read from when the wake was said and when a turn last ended.
     fn went_under_wake(&mut self, key: u64) -> Option<Under> {
         let kept = self.slot(key)?.kept?;
         let ended = self

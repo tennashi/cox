@@ -476,10 +476,21 @@ fn a_chat_is_cut_off_by_its_last_turn_or_by_coxd_going_after_a_line() {
         .keep_entry(again_went, 0, &Entry::Human("Go on.".to_owned()))
         .unwrap();
 
+    // Woken, with no end after it: coxd went as the wake's turn ran.
+    let woken = chat("woken");
+    let wake = Wake {
+        at: 0,
+        by: WokenBy::Schedule {
+            name: "hourly".to_owned(),
+        },
+        line: "Look.".to_owned(),
+    };
+    store.keep_entry(woken, 0, &Entry::Wake(wake)).unwrap();
+
     let cut = store.cut_off().unwrap();
-    assert_eq!(cut.len(), 4, "{cut:?}");
+    assert_eq!(cut.len(), 5, "{cut:?}");
     assert_eq!(cut[0], (limited, hit));
-    for (at, chat) in [(1, went), (2, first), (3, again_went)] {
+    for (at, chat) in [(1, went), (2, first), (3, again_went), (4, woken)] {
         assert_eq!(cut[at].0, chat);
         assert_eq!(cut[at].1.how, Ended::Closed);
         assert_eq!(cut[at].1.why.as_deref(), Some(COXD_WENT));

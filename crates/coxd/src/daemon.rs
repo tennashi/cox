@@ -4377,7 +4377,7 @@ impl Daemon {
             // found nothing tells the human nothing.
             if mine && ended {
                 came = Some(standing::pulse::came(
-                    conversation.turn_opener(),
+                    resume::opener(conversation.entries()),
                     conversation.turn_told(),
                 ));
                 talked = standing::turn_talks(conversation.turn_opener());

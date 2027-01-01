@@ -1460,6 +1460,9 @@ requests, and the chats that wait for me.
   something, waits. It goes once the thread is free, once for however
   many times passed. The same holds across a restart of Cox.
 
+- When `coxd` stops while the wake's turn runs, the turn goes on as
+  `coxd` starts again, once, as a chat's does. When it stops under that
+  one too, the thread shows its turn as cut off.
 The thread also books wakes of its own, to look again at what it
 started or promised: once each, with what it is to look at then. A
 booked wake goes as a schedule's does, and waits the same way.

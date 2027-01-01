@@ -9444,6 +9444,47 @@ fn a_wake_that_waited_as_coxd_stopped_goes_once_coxd_starts_again() {
     });
 }
 
+#[test]
+fn a_wake_coxd_went_under_goes_on_once_as_coxd_starts_again_then_shows_as_cut_off() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let workflow = hourly_wakes(&home);
+        let store = Rc::new(Store::in_memory().unwrap());
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+        daemon.run_schedules(&workflow, &at("08:00"));
+        pump(&mut daemon, &mut heard).await;
+        thread_ends(&agents, "NOTHING TO TELL");
+        pump(&mut daemon, &mut heard).await;
+        daemon.run_schedules(&workflow, &at("09:00"));
+        pump(&mut daemon, &mut heard).await;
+        drop(daemon);
+
+        // The wake is kept as gone: its turn is gone on with, not sent anew.
+        let (mut daemon, mut heard) = resumed_again(&home, &agents, &store).await;
+        assert_eq!(prompts_of(&agents, 1), [resume::GO_ON]);
+        daemon.run_schedules(&workflow, &at("09:30"));
+        pump(&mut daemon, &mut heard).await;
+        assert_eq!(wakes(&mut daemon).len(), 2);
+        // It ends quietly, as the wake would have.
+        thread_ends(&agents, "NOTHING TO TELL");
+        pump(&mut daemon, &mut heard).await;
+        assert!(matches!(pill(&daemon), wire::Pill::Sleeps { .. }));
+
+        daemon.run_schedules(&workflow, &at("10:00"));
+        pump(&mut daemon, &mut heard).await;
+        drop(daemon);
+        let (daemon, _) = resumed_again(&home, &agents, &store).await;
+        drop(daemon);
+        let (daemon, _) = resumed_again(&home, &agents, &store).await;
+        assert_eq!(agents.0.borrow().len(), 3, "it goes on once");
+        let thread = daemon.standing.as_ref().unwrap().key();
+        let cut = daemon.slot(thread).unwrap().cut_off().expect("cut off");
+        assert!(resume::coxd_went(&cut), "{cut:?}");
+    });
+}
+
 /// A phone comes that shows no chat, and what it is told.
 fn phone_comes(daemon: &mut Daemon) -> UnboundedReceiver<FromDaemon> {
     let (phone, told) = unbounded_channel();
