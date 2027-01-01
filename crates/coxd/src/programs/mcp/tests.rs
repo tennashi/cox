@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::listing::{Kind, Listing};
 use super::*;
-use crate::testing::mcp::{Like, Provider, Registers, Renews};
+use crate::testing::mcp::{Answers, Like, Provider, Registers, Renews};
 use crate::testing::{TempDir, waits};
 
 /// A redirect that is not this Mac's, so the human pastes.
@@ -639,7 +639,7 @@ fn a_redirect_whose_port_is_held_is_finished_by_pasting() {
 #[test]
 fn a_call_answered_as_a_stream_passes_event_by_event() {
     let (_provider, _data, mcp) = connected(Like {
-        streams: true,
+        answers: Answers::AsStream,
         ..Like::default()
     });
     let mut agent = Agent::greeted(&mcp);
@@ -667,6 +667,22 @@ fn what_a_server_answers_a_notification_is_kept_from_the_agent() {
         [] as [Value; 0],
         "the agent heard an answer to nothing it asked"
     );
+}
+
+#[test]
+fn a_second_answer_to_a_call_is_kept_from_the_agent() {
+    let (_provider, _data, mcp) = connected(Like {
+        answers: Answers::Twice,
+        ..Like::default()
+    });
+    let mut agent = Agent::greeted(&mcp);
+
+    assert_eq!(agent.echoed("first"), "first");
+    assert_eq!(agent.tools(), ["echo"]);
+    assert_eq!(agent.echoed("second"), "second");
+    assert_eq!(agent.tools(), ["echo"]);
+
+    assert_eq!(agent.aside, [] as [Value; 0], "a call was answered twice");
 }
 
 #[test]
@@ -1335,6 +1351,23 @@ fn a_batch_that_cannot_pass_is_answered_request_by_request() {
         answers.iter().all(|answer| answer["error"].is_object()),
         "{answered}"
     );
+}
+
+#[test]
+fn what_a_server_leaves_of_a_batch_is_answered_an_error() {
+    let (_provider, _data, mcp) = connected(Like::default());
+    let mut agent = Agent::greeted(&mcp);
+
+    agent.say(&json!([
+        { "jsonrpc": "2.0", "id": 7, "method": "ping" },
+        { "jsonrpc": "2.0", "id": 8, "method": "ping" },
+    ]));
+    let (answered, left) = (agent.hear(), agent.hear());
+
+    assert_eq!(answered["id"], 7);
+    assert!(answered["result"].is_object(), "{answered}");
+    assert_eq!(left[0]["id"], 8, "{left}");
+    assert!(left[0]["error"].is_object(), "{left}");
 }
 
 /// A provider that registers clients as `registers` says, a data folder
