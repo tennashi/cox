@@ -4144,6 +4144,8 @@ impl Daemon {
                 self.tell_patch(key, patch);
             }
         }
+        // Once what came of them is kept with the chats.
+        self.keep_orders_done();
         self.tell_listing();
         for key in std::mem::take(&mut self.reveals) {
             self.tell(FromDaemon::Reveal { key });

@@ -2147,11 +2147,18 @@ fn a_chat_run_for_a_home_is_kept_once_with_its_first_order_taken() {
     let guest = handle("home-1/42");
 
     let chat = store
-        .add_guest(&guest, Some(project), "Fix", Some("{}"), Some("claude"))
+        .add_guest(
+            &guest,
+            Some(project),
+            "Fix",
+            Some("{}"),
+            Some("claude"),
+            "[1]",
+        )
         .unwrap();
     assert!(
         store
-            .add_guest(&guest, Some(project), "Fix again", None, None)
+            .add_guest(&guest, Some(project), "Fix again", None, None, "[]")
             .is_err(),
         "one chat for a handle"
     );
@@ -2163,6 +2170,7 @@ fn a_chat_run_for_a_home_is_kept_once_with_its_first_order_taken() {
             chat,
             taken: Seq::OPEN,
             held: "[]".to_owned(),
+            doing: "[1]".to_owned(),
         }]
     );
     let kept: Vec<_> = store.chats().unwrap();
@@ -2178,29 +2186,45 @@ fn a_chat_run_for_a_home_is_kept_once_with_its_first_order_taken() {
 fn an_order_is_taken_once_and_only_after_the_one_before_it() {
     let store = Store::in_memory().unwrap();
     let guest = handle("home-1/42");
-    store.add_guest(&guest, None, "Fix", None, None).unwrap();
+    store
+        .add_guest(&guest, None, "Fix", None, None, "[1]")
+        .unwrap();
 
-    assert!(store.take(&guest, Seq(2), "[2]").unwrap());
-    assert!(!store.take(&guest, Seq(2), "[]").unwrap(), "taken already");
-    assert!(!store.take(&guest, Seq(1), "[]").unwrap(), "taken before");
+    assert!(store.take(&guest, Seq(2), "[2]", "[]").unwrap());
     assert!(
-        !store.take(&guest, Seq(4), "[]").unwrap(),
+        !store.take(&guest, Seq(2), "[]", "[9]").unwrap(),
+        "taken already"
+    );
+    assert!(
+        !store.take(&guest, Seq(1), "[]", "[9]").unwrap(),
+        "taken before"
+    );
+    assert!(
+        !store.take(&guest, Seq(4), "[]", "[9]").unwrap(),
         "3 is not taken yet"
     );
-    assert!(!store.take(&guest, Seq(0), "[]").unwrap());
+    assert!(!store.take(&guest, Seq(0), "[]", "[9]").unwrap());
+    let kept = &store.guests().unwrap()[0];
     assert_eq!(
-        store.guests().unwrap()[0].held,
-        "[2]",
-        "what is held changes with an order taken, and only then"
+        (kept.held.as_str(), kept.doing.as_str()),
+        ("[2]", "[]"),
+        "what is held, and being done, changes with an order taken, and only then"
     );
-    assert!(store.take(&guest, Seq(3), "[2, 3]").unwrap());
+    assert!(store.take(&guest, Seq(3), "[2]", "[3]").unwrap());
     assert!(
-        !store.take(&handle("home-1/43"), Seq(1), "[]").unwrap(),
+        !store
+            .take(&handle("home-1/43"), Seq(1), "[]", "[9]")
+            .unwrap(),
         "no chat runs for it"
     );
-    store.keep_held(&guest, "[3]").unwrap();
     let kept = &store.guests().unwrap()[0];
-    assert_eq!((kept.taken, kept.held.as_str()), (Seq(3), "[3]"));
+    assert_eq!(kept.doing, "[3]", "kept in the write that took it");
+    store.keep_held(&guest, "[]", "[2]").unwrap();
+    let kept = &store.guests().unwrap()[0];
+    assert_eq!(
+        (kept.taken, kept.held.as_str(), kept.doing.as_str()),
+        (Seq(3), "[]", "[2]")
+    );
 }
 
 #[test]
@@ -2826,6 +2850,46 @@ fn a_copy_is_owed_its_closing_once_until_a_line_sets_it_to_work_again() {
     home.forget_away(away).unwrap();
     assert_eq!(home.away().unwrap(), []);
     assert_eq!(home.chats().unwrap().len(), 1, "its parent is left");
+}
+
+#[test]
+fn a_closing_taken_and_not_done_is_owed_again_with_a_place_of_its_own() {
+    let home = Store::in_memory().unwrap();
+    let away = copy_in(&home);
+    assert!(home.owe_close(away, Some("abc123")).unwrap());
+    assert!(!home.owe_close_again(away, Seq(0), None).unwrap());
+    assert_eq!(home.owed(away).unwrap().len(), 1, "not taken yet");
+
+    assert!(home.owe_close_again(away, Seq(1), Some("abc123")).unwrap());
+    let close = Order::Close {
+        have: Some("abc123".to_owned()),
+    };
+    let again = [(Seq(2), close)];
+    assert_eq!(
+        home.owed(away).unwrap(),
+        again,
+        "the place after the one taken, which is not taken again"
+    );
+    assert!(home.away().unwrap()[0].closing);
+    assert!(!home.owe_close_again(away, Seq(1), None).unwrap());
+    assert_eq!(home.owed(away).unwrap(), again, "owed already");
+}
+
+#[test]
+fn a_chat_open_where_its_home_gave_up_on_it_is_owed_its_closing_as_the_next_order_taken() {
+    let home = Store::in_memory().unwrap();
+    let away = copy_in(&home);
+    for _ in 0..3 {
+        home.owe(away, &Order::Stop).unwrap();
+    }
+    home.owe_nothing(away).unwrap();
+
+    assert!(home.owe_close_again(away, Seq(1), None).unwrap());
+    assert_eq!(
+        home.owed(away).unwrap(),
+        [(Seq(2), Order::Close { have: None })],
+        "the Cox there took only the first, and takes no order before the second"
+    );
 }
 
 #[test]

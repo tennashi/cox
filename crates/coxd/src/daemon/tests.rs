@@ -3061,6 +3061,48 @@ fn a_guest_at_work_takes_a_line_of_its_opener_s_into_its_turn_as_a_chat_here_doe
 }
 
 #[test]
+fn a_line_a_guest_holds_for_its_background_work_is_being_done_until_it_goes() {
+    on_daemon(async {
+        use cox_core::peer::Speaker;
+        let mut opener = Opener::new(&["Look"]).await;
+        let look = opener.subagents[0];
+        opener.lines_of(0);
+        let task = |running| {
+            AgentEvent::Task(cox_acp::Task {
+                id: "sleep".to_owned(),
+                running,
+                started: running,
+                name: Some("sleep 120".to_owned()),
+                description: None,
+                kind: Some("shell".to_owned()),
+            })
+        };
+        tells(&opener.agent(Some(0)), [task(true)]);
+        opener.ends(0, "Started it.");
+        opener.pump().await;
+
+        opener
+            .daemon
+            .guest_holds(look, &[("And the tests.", Speaker::Parent)]);
+        opener.pump().await;
+        assert_eq!(opener.lines_of(0), [], "not while the command runs");
+        assert_eq!(opener.daemon.guest_held(look), Vec::<String>::new());
+        assert_eq!(
+            opener.daemon.guest_doing(look),
+            1,
+            "a coxd that stops now leaves it to be told of"
+        );
+
+        tells(&opener.agent(Some(0)), [task(false)]);
+        opener.pump().await;
+        opener.daemon.hear(Internal::Settled { key: look });
+        opener.pump().await;
+        assert_eq!(opener.lines_of(0), [next("And the tests.")]);
+        assert_eq!(opener.daemon.guest_doing(look), 0);
+    });
+}
+
+#[test]
 fn a_line_for_a_copy_at_work_is_owed_its_machine_and_not_refused() {
     on_daemon(async {
         use cox_core::peer::{Order, Phase, Speaker};

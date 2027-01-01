@@ -10,7 +10,7 @@ use rusqlite::Connection;
 use super::Store;
 
 /// The version of the tables below, as `SQLite`'s `user_version` holds it.
-pub(super) const VERSION: i64 = 41;
+pub(super) const VERSION: i64 = 42;
 
 const TABLES: &str = "
 CREATE TABLE projects (
@@ -256,7 +256,8 @@ CREATE TABLE away (
     repository TEXT,
     -- The place of the last order owed it, from 1, its opening.
     owed INTEGER NOT NULL DEFAULT 0,
-    -- Whether its closing was owed it, once done: it is owed once.
+    -- Whether its closing was owed it, once done: it is owed once, and
+    -- again only while the chat is open still where it runs.
     closing INTEGER NOT NULL DEFAULT 0,
     -- How it stood as this Cox last looked, as the word of its state, and
     -- how many of its turns had ended there then: at work, with none
@@ -289,7 +290,11 @@ CREATE TABLE guests (
     -- The orders taken that wait to be done, as JSON, as the lines its
     -- home sent while it was at work: kept with what was taken, so that
     -- one taken is never lost to Cox stopping before it went.
-    held TEXT NOT NULL DEFAULT '[]'
+    held TEXT NOT NULL DEFAULT '[]',
+    -- The orders being done, as JSON, until the chat's record holds what
+    -- came of them: those a Cox that starts finds here may not have been
+    -- done, which it says in the chat, as it does none of them again.
+    doing TEXT NOT NULL DEFAULT '[]'
 );
 -- The human's standing thread: the one conversation of no project that
 -- does not end. At most one row, which `one` holds to. It names the chat
@@ -528,6 +533,7 @@ pub(super) const UPGRADES: &[&str] = &[
          OR entry LIKE '{"cox":%' OR entry LIKE '{"wake":%'
          OR entry LIKE '{"reports":%';"#,
     "ALTER TABLE chats ADD COLUMN shows INTEGER NOT NULL DEFAULT 0;",
+    "ALTER TABLE guests ADD COLUMN doing TEXT NOT NULL DEFAULT '[]';",
 ];
 
 /// How long a write waits for another Cox writing the same database.

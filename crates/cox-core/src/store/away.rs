@@ -82,6 +82,9 @@ pub struct KeptGuest {
     /// What waits to be done of the orders taken, as JSON, as it was kept
     /// with [`Store::take`].
     pub held: String,
+    /// What was being done of them as the store was last written, as JSON:
+    /// what is there as a Cox starts may not have been done.
+    pub doing: String,
 }
 
 /// What [`Store::keep_synced`] did with a [`Batch`].
@@ -180,11 +183,7 @@ impl Store {
     ///
     /// When the database cannot be written.
     pub fn took(&self, away: Away, taken: Seq) -> anyhow::Result<()> {
-        self.connection.execute(
-            "DELETE FROM outbox WHERE chat = ?1 AND seq <= ?2",
-            params![away.0.0, i64::try_from(taken.0).unwrap_or(i64::MAX)],
-        )?;
-        Ok(())
+        forget_taken(&self.connection, away.0, taken)
     }
 
     /// Keeps where the repository of the copy `away`'s worktree is, on
@@ -238,7 +237,8 @@ impl Store {
 
     /// Owes the copy `away` its closing, with the commit `have` its home
     /// holds, unless it was owed it already: answers whether it is owed
-    /// now.
+    /// now. One owed it that was taken and not done is owed it again with
+    /// [`Self::owe_close_again`].
     ///
     /// # Errors
     ///
@@ -252,12 +252,45 @@ impl Store {
         if closing == 0 {
             return Ok(false);
         }
-        let close = Order::Close {
-            have: have.map(str::to_owned),
-        };
-        owe_in(&transaction, away.0, &close)?;
+        owe_in(&transaction, away.0, &close(have))?;
         transaction.commit()?;
         Ok(true)
+    }
+
+    /// Owes the copy `away` its closing, with the commit `have` its home
+    /// holds, whether it was owed it before or not, and answers whether it
+    /// did: for a chat that is open still where it runs, though this home
+    /// is done with it, as the Cox there stopped between taking its closing
+    /// and doing it. A chat closed twice stays closed.
+    ///
+    /// What was owed it up to `taken`, the last order the Cox there took, is
+    /// forgotten in the same write, so that a closing among it is never
+    /// forgotten and not owed again. Its place is the one after `taken`, as
+    /// the Cox there takes no other next: orders this home gave up on
+    /// ([`Self::owe_nothing`]) had places past that. While an order past
+    /// `taken` is owed still, nothing is owed anew.
+    ///
+    /// # Errors
+    ///
+    /// When the copy is not kept, or the database cannot be written.
+    pub fn owe_close_again(
+        &self,
+        away: Away,
+        taken: Seq,
+        have: Option<&str>,
+    ) -> anyhow::Result<bool> {
+        let transaction = self.connection.unchecked_transaction()?;
+        forget_taken(&transaction, away.0, taken)?;
+        let closing = transaction.execute(
+            "UPDATE away SET closing = 1, owed = ?2
+             WHERE chat = ?1 AND NOT EXISTS (SELECT 1 FROM outbox WHERE outbox.chat = ?1)",
+            params![away.0.0, i64::try_from(taken.0)?],
+        )? == 1;
+        if closing {
+            owe_in(&transaction, away.0, &close(have))?;
+        }
+        transaction.commit()?;
+        Ok(closing)
     }
 
     /// Forgets the copy `away`, its chat and the orders owed it, as when
@@ -443,9 +476,10 @@ impl Store {
     /// Keeps a new chat named `name` in `project`, or of Cox's own, that
     /// this Cox runs for its home elsewhere, which names it `handle`, its
     /// agent set up as `setup` says and talking to `agent`, when given,
-    /// with the order that opens it, [`Seq::OPEN`], taken: all or nothing,
-    /// so that no chat is kept for `handle` that did not take that order,
-    /// and none of its orders is taken without its chat.
+    /// with the order that opens it, [`Seq::OPEN`], taken, and `doing`, the
+    /// JSON of that order, being done: all or nothing, so that no chat is
+    /// kept for `handle` that did not take that order, and none of its
+    /// orders is taken without its chat.
     ///
     /// # Errors
     ///
@@ -458,6 +492,7 @@ impl Store {
         name: &str,
         setup: Option<&str>,
         agent: Option<&str>,
+        doing: &str,
     ) -> anyhow::Result<ChatId> {
         let transaction = self.connection.unchecked_transaction()?;
         transaction.execute(
@@ -467,8 +502,13 @@ impl Store {
         let chat = ChatId(transaction.last_insert_rowid());
         transaction
             .execute(
-                "INSERT INTO guests (handle, chat, taken) VALUES (?1, ?2, ?3)",
-                params![handle.to_string(), chat.0, i64::try_from(Seq::OPEN.0)?],
+                "INSERT INTO guests (handle, chat, taken, doing) VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    handle.to_string(),
+                    chat.0,
+                    i64::try_from(Seq::OPEN.0)?,
+                    doing
+                ],
             )
             .with_context(|| format!("a chat is kept for {handle} already"))?;
         transaction.commit()?;
@@ -484,7 +524,7 @@ impl Store {
     pub fn guests(&self) -> anyhow::Result<Vec<KeptGuest>> {
         let mut statement = self
             .connection
-            .prepare("SELECT handle, chat, taken, held FROM guests ORDER BY chat")?;
+            .prepare("SELECT handle, chat, taken, held, doing FROM guests ORDER BY chat")?;
         let guests = statement.query_map([], |row| {
             let handle: String = row.get(0)?;
             let taken: i64 = row.get(2)?;
@@ -499,6 +539,7 @@ impl Store {
                 chat: ChatId(row.get(1)?),
                 taken: Seq(u64::try_from(taken).unwrap_or_default()),
                 held: row.get(3)?,
+                doing: row.get(4)?,
             })
         })?;
         Ok(guests.collect::<Result<_, _>>()?)
@@ -506,40 +547,60 @@ impl Store {
 
     /// Takes the order `seq` that the home of the chat this Cox runs as
     /// `handle` sent it, if it is the one after the last taken, keeping
-    /// `held`, the JSON of what waits to be done of the orders taken, in
-    /// the same write; and answers whether it did.
+    /// `held`, the JSON of what waits to be done of the orders taken, and
+    /// `doing`, that of those being done, in the same write; and answers
+    /// whether it did.
     ///
     /// # Errors
     ///
     /// When the database cannot be written.
-    pub fn take(&self, handle: &Handle, seq: Seq, held: &str) -> anyhow::Result<bool> {
+    pub fn take(&self, handle: &Handle, seq: Seq, held: &str, doing: &str) -> anyhow::Result<bool> {
         let Some(before) = seq.0.checked_sub(1) else {
             return Ok(false);
         };
         let taken = self.connection.execute(
-            "UPDATE guests SET taken = ?2, held = ?4 WHERE handle = ?1 AND taken = ?3",
+            "UPDATE guests SET taken = ?2, held = ?4, doing = ?5 WHERE handle = ?1 AND taken = ?3",
             params![
                 handle.to_string(),
                 i64::try_from(seq.0)?,
                 i64::try_from(before)?,
-                held
+                held,
+                doing
             ],
         )?;
         Ok(taken == 1)
     }
 
     /// Keeps `held`, the JSON of what waits to be done of the orders the
-    /// chat this Cox runs as `handle` took, as one of them was done.
+    /// chat this Cox runs as `handle` took, and `doing`, that of those
+    /// being done, as one of them is about to be done, or was.
     ///
     /// # Errors
     ///
     /// When the database cannot be written.
-    pub fn keep_held(&self, handle: &Handle, held: &str) -> anyhow::Result<()> {
+    pub fn keep_held(&self, handle: &Handle, held: &str, doing: &str) -> anyhow::Result<()> {
         self.connection.execute(
-            "UPDATE guests SET held = ?2 WHERE handle = ?1",
-            params![handle.to_string(), held],
+            "UPDATE guests SET held = ?2, doing = ?3 WHERE handle = ?1",
+            params![handle.to_string(), held, doing],
         )?;
         Ok(())
+    }
+}
+
+/// Forgets the orders owed the copy kept as `chat` up to `taken`.
+fn forget_taken(connection: &Connection, chat: ChatId, taken: Seq) -> anyhow::Result<()> {
+    connection.execute(
+        "DELETE FROM outbox WHERE chat = ?1 AND seq <= ?2",
+        params![chat.0, i64::try_from(taken.0).unwrap_or(i64::MAX)],
+    )?;
+    Ok(())
+}
+
+/// The order that closes a chat of whose branch its home holds the commit
+/// `have`.
+fn close(have: Option<&str>) -> Order {
+    Order::Close {
+        have: have.map(str::to_owned),
     }
 }
 
