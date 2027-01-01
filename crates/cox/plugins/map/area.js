@@ -194,7 +194,8 @@ function nested(cards, inside) {
 /// The level `g` with `ids`, the cards of the contract, pulled out of it,
 /// `own` among them, the one it is of, and `keeps`, those that keep a
 /// state it touches, which `writes` say who writes, each from a card to
-/// one that keeps; under `name`. Those `added` had no place in it. Each
+/// one that keeps; `name` is written over `own`, and with none, the `title`
+/// at the top of the area, clear of every card. Those `added` had no place in it. Each
 /// is `inside` the boxes named, from the outermost, as `around` says it of
 /// any card of the level; the area draws their edges around what is in them,
 /// no narrower than `wide` says of a box. Under a card are as many `rows` of
@@ -202,7 +203,7 @@ function nested(cards, inside) {
 /// did; `stands` is how all of them do now, by the box they are in.
 export function pulled(level, of) {
   const g = { ...level, wires: lifted(level, of) };
-  const { own, name, ids, keeps, added, inside, rows, wide, writes = [], kept = new Map() } = of;
+  const { own, name, title, ids, keeps, added, inside, rows, wide, writes = [], kept = new Map() } = of;
   const standing = new Map();
   const mine = between(g, of);
   const flows = [...mine, ...writes];
@@ -298,7 +299,7 @@ export function pulled(level, of) {
   const r = {};
   for (const [id, q] of Object.entries(g.r)) r[id] = lower(q);
   const left = [...ids].filter((id) => !added.has(id)).map((id) => r[id]);
-  const labels = [];
+  const labels = !name && title ? [{ x: edge.x + GAP.pad, y: top + 20, says: title, own: true }] : [];
   const boxes = [];
   // Has the parts of `within` stand from `x` on, the middle of their
   // cards at `at`.
@@ -312,7 +313,7 @@ export function pulled(level, of) {
         part.ids.forEach((id, n) => {
           const { w, h } = g.r[id];
           r[id] = { x: x + (part.w - w) / 2, y, w, h };
-          if (id === own) labels.push({ x: r[id].x, y: y - 16, says: name, own: true });
+          if (name && id === own) labels.push({ x: r[id].x, y: y - 16, says: name, own: true });
           y += h + part.gaps[n];
         });
       }

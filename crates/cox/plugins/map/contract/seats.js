@@ -3,11 +3,11 @@
 // of its model are. A pair says them; of what says none, it is the box
 // that owns the file, as the map's types and functions have it.
 
-import { inBox, insideOf, node as nodeAt, nodeIds, nodeOf, parentOf, stateOf } from "../canvas.js";
+import { canOpen, inBox, insideOf, node as nodeAt, nodeIds, nodeOf, stateOf, waysTo } from "../canvas.js";
 import { cardsOf } from "../owned.js";
 import { own, parsed } from "../place.js";
 import { resultOf } from "./model.js";
-import { partsAt, partsOf, propertiesAt, structured, targetOf } from "./parts.js";
+import { around, firstOf, partsAt, partsOf, propertiesAt, targetOf } from "./parts.js";
 
 // The box that owns each file of the code.
 let boxes = new Map();
@@ -74,12 +74,26 @@ export const reach = (x) =>
     .filter(Boolean)
     .flatMap((id) => insideOf(id));
 
-/// Whether the parts of the model of `x` stand at the top of the map,
-/// where no level has to be opened to see them.
-export function atTop(x) {
-  if (!structured(x)) return false;
-  const ids = distinct(ofParts(x)).flatMap((target) => (target.kind === "line" ? [target.from, target.to] : [target.id]));
-  return ids.length > 0 && ids.every((id) => parentOf(id) === "root");
+/// The boxes that hold all of `targets`, from the outermost, whatever is open.
+export const holding = (targets) => around(targets.flatMap((target) => (target.kind === "line" ? [target.from, target.to] : [nodeOf(target)])).map((id) => waysTo(id).map((way) => way.slice(0, -1))));
+
+/// The boxes the contract `x` opens in, from the outermost: those that hold
+/// every part of its model. That is none, the top of the map, for one
+/// between the system and what is outside of it; and null for a contract
+/// with no part on the map.
+export function startOf(x) {
+  const all = distinct(ofParts(x));
+  return all.length ? holding(all).filter(canOpen) : null;
+}
+
+/// The part of the model of `x` told with nothing chosen: the first of those
+/// the map draws as the contract opens, whatever was opened since.
+export function firstPart(x) {
+  const deep = startOf(x)?.length;
+  return firstOf(x.model, (one) => {
+    const line = had(targetOf({ kind: "boundary", boundary: one }));
+    return Boolean(line) && holding([line]).length <= deep;
+  });
 }
 
 /// The node the contract is of: where the line it names leads, when a rule

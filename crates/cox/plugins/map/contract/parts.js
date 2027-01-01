@@ -43,11 +43,13 @@ const boundary = (one) => ({ kind: "boundary", id: one.id, boundary: one });
 /// The parts of `model`: its boundaries, then its actors.
 export const partsOf = (model) => [...(model.boundaries ?? []).map(boundary), ...(model.actors ?? []).map(actor)];
 
-/// The part told with nothing chosen: the first boundary, or with none,
-/// our system, or else the first actor.
-export function firstOf(model) {
+/// The part told with nothing chosen: the first boundary that is `drawn`
+/// where the contract opens, or else the first, or with none, our system,
+/// or else the first actor.
+export function firstOf(model, drawn = () => true) {
   const actors = model.actors ?? [];
-  const first = (model.boundaries ?? [])[0];
+  const boundaries = model.boundaries ?? [];
+  const first = boundaries.find(drawn) ?? boundaries[0];
   if (first) return boundary(first);
   const ours = actors.find((one) => one.role === "system") ?? actors[0];
   return ours ? actor(ours) : null;
@@ -77,11 +79,15 @@ export function partsOn(model, target, chain = (id) => [id]) {
   return partsOf(model).filter((part) => part.kind === "boundary" && part.boundary.map?.length === 2 && (ends(part.boundary.map, target.from, target.to) || ends(part.boundary.map, target.to, target.from)));
 }
 
-/// The level the map goes to as a contract opens over it, with `open`
-/// levels shown, the top being one: the top for a contract whose parts
-/// stand there (`top`), and for another, while the project is drawn
-/// closed, `inside` it. Nothing where the map stays as it is.
-export const levelFor = (top, open, inside) => (top ? (open > 1 ? "root" : null) : open < 2 ? inside : null);
+const shared = (a, b) => {
+  const apart = a.findIndex((box, n) => b[n] !== box);
+  return apart < 0 ? a : a.slice(0, apart);
+};
+const longest = (ways) => ways.reduce((a, b) => (b.length > a.length ? b : a));
+/// The boxes that hold all of some parts, from the outermost, where each of
+/// `parts` is the ways down to it, one through each box that holds it, each
+/// the boxes it is inside of: none where a part stands at the top of the map.
+export const around = (parts) => longest(parts.reduce((held, ways) => held.flatMap((one) => ways.map((way) => shared(one, way)))));
 
 /// How many of `faults` the model breaks a part in, wholly or in part,
 /// of all it lists.
@@ -231,6 +237,28 @@ export function statesOf(model, row) {
       return { from: one.map[0], to: one.map[1], part: one.id, ...lit(entries), entries };
     });
   return { nodes: nodes.filter((one) => one.entries.length), lines: lines.filter((one) => one.entries.length) };
+}
+
+const WORSE = ["normal", "fault", "bad"];
+/// What the parts `nodes` of a model hold after a step, by the card that
+/// stands `at` the node of each: what the card's own node holds, then what
+/// each node inside it does, under its `name`.
+export function heldOn(nodes, at, name) {
+  const cards = new Map();
+  for (const [id, all] of Map.groupBy(nodes, (one) => one.id)) {
+    const card = at(id);
+    if (!card) continue;
+    const entries = all.flatMap((one) => one.entries);
+    const had = cards.get(card);
+    const tones = [had, ...all].map((one) => WORSE.indexOf(one?.tone));
+    const before = had?.entries ?? [];
+    cards.set(card, {
+      changed: [had, ...all].some((one) => one?.changed),
+      tone: WORSE[Math.max(...tones)] ?? null,
+      entries: id === card ? [...entries, ...before] : [...before, { inside: name(id) }, ...entries],
+    });
+  }
+  return cards;
 }
 
 // The lines each module of the file `file` takes, as its actions say,

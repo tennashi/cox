@@ -71,8 +71,11 @@ function zoom(x, told) {
   for (const [box, ids] of next.stand) standIn(box, ids);
   return next;
 }
+// What the sequence drawn says, as the map was when it was drawn: a box may
+// open now that did not then.
+let drawn = null;
 const drawnAs = (laid) =>
-  JSON.stringify([as.types, laid.bands, laid.lanes.map((lane) => [lane.id, canOpen(lane.card ?? lane.map) && isOpened(lane.card ?? lane.map)]), laid.rows.map((row) => [row.n, row.label, row.line, row.from?.id, row.to?.id, row.frame, row.shuts, row.needs?.length, row.takes, row.more, row.inside, row.call?.again, row.call?.deeper, row.call?.line])]);
+  JSON.stringify([as.types, laid.bands, laid.lanes.map(({ id, card, map }) => [id, canOpen(card ?? map), isOpened(card ?? map)]), laid.rows.map((row) => [row.n, row.label, row.line, row.from?.id, row.to?.id, row.frame, row.shuts, row.needs?.length, row.takes, row.more, row.inside, row.call?.again, row.call?.deeper, row.call?.line])]);
 
 // Has the run, and what of it is on the map, drawn again as `next` has it.
 function redone(next) {
@@ -81,16 +84,18 @@ function redone(next) {
 }
 const flip = (all, one) => (all.has(one) ? all.delete(one) : all.add(one));
 // Has the step `row` a frame of what it does, and opens the boxes that is
-// in, or has it one arrow again. A step that was one arrow for its box being
-// shut stays so.
+// in, or has it one arrow again. Boxes inside a box that is shut are opened
+// one level at a time: that one first, and the step is an arrow in it still.
+// A step that was one arrow for its box being shut stays so.
 function stepped(row, on) {
   if (!on) return redone(() => as.shut.add(row.n));
   const { needs } = row;
   for (const one of zoomed.laid.rows) if (needs.length && !one.under && one.n && !one.frame) as.shut.add(one.n);
   as.shut.delete(row.n);
   if (!needs.length) return redone(() => {});
-  zoomed.open = [...new Set([...zoomed.open, ...needs.flatMap((id) => chain(id))])];
-  whenStill(() => openAll(needs));
+  const next = [...new Set(needs.map((id) => chain(id).find((box) => !isOpened(box))))];
+  zoomed.open = [...new Set([...zoomed.open, ...next])];
+  whenStill(() => openAll(next));
 }
 const toBox = (id) => whenStill(() => (isOpened(id) ? closeBox(id) : openBox(id)));
 
@@ -128,7 +133,7 @@ export function rezoom(x) {
     for (const row of lay.rows) if (met(row)) as.shut.delete(row.n);
   }
   const next = zoom(x, zoomed.of);
-  if (drawnAs(next) === drawnAs(zoomed.laid)) return false;
+  if (drawnAs(next) === drawn) return false;
   const was = zoomed.laid.rows.find((row) => row.n === live.pin);
   zoomed.laid = next;
   if (!runOf(x)) return false;
@@ -307,6 +312,7 @@ const measured = new ResizeObserver(() => {
 });
 function fill(x) {
   detail.replaceChildren(...run(x));
+  drawn = zoomed.laid && drawnAs(zoomed.laid);
   measured.disconnect();
   measured.observe(detail);
   const bar = detail.querySelector(".run-head");

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { laidOf } from "../../../plugins/map/contract/lanes.js";
-import { badgeOf, brokenIn, cardsOf, firstOf, levelFor, partAt, partsAlone, partsAt, partsOf, propertiesAt, readersOf, roleOf, saidOf, statesOf, structured, targetOf, traceOf } from "../../../plugins/map/contract/parts.js";
+import { around, badgeOf, brokenIn, cardsOf, firstOf, heldOn, partAt, partsAlone, partsAt, partsOf, propertiesAt, readersOf, roleOf, saidOf, statesOf, structured, targetOf, traceOf } from "../../../plugins/map/contract/parts.js";
 import { DOUBLE, MODEL, STUTTER, X } from "./slip.fixture.js";
 
 const parts = partsOf(MODEL);
@@ -23,6 +23,9 @@ test("the parts are the boundaries, then the actors, and the first boundary is t
   assert.equal(firstOf({ actors: MODEL.actors }).id, "oes", "with no boundary, our system");
   assert.equal(firstOf({ actors: [MODEL.actors[0]] }).id, "staff");
   assert.equal(firstOf({}), null);
+  const two = { ...MODEL, boundaries: [{ id: "within", from: "a", to: "b" }, ...MODEL.boundaries] };
+  assert.equal(firstOf(two, (one) => one.id !== "within").id, "oes-printers", "the first the map draws");
+  assert.equal(firstOf(two, () => false).id, "within", "with none drawn, the first");
 });
 
 test("a part is a node or a line of the map, and that node or line, whichever way it is drawn, is the part", () => {
@@ -96,13 +99,35 @@ test("a step of a boundary alone lights both of its ends", () => {
   assert.deepEqual(traceOf(bare, row).line, { from: "oes", to: "printers" });
 });
 
-test("a contract of the top has the map go back to the top, and another has the project opened while it is closed", () => {
-  assert.equal(levelFor(true, 1, "oes"), null, "at the top already");
-  assert.equal(levelFor(true, 2, "oes"), "root", "from inside the project");
-  assert.equal(levelFor(true, 3, "oes"), "root", "from a box inside it");
-  assert.equal(levelFor(false, 1, "oes"), "oes");
-  assert.equal(levelFor(false, 1, null), null, "a project that cannot be opened");
-  assert.equal(levelFor(false, 2, "oes"), null, "the level the human opened stays");
+test("a contract opens in the innermost box that holds all of its parts", () => {
+  const one = (...boxes) => [boxes];
+  assert.deepEqual(around([one(), one("cox"), one("cox")]), [], "one with a part outside of the system, at the top, with the system closed");
+  assert.deepEqual(around([one("cox"), one(), one("cox", "coxd")]), [], "wherever that part is among them");
+  assert.deepEqual(around([one("cox"), one("cox")]), ["cox"], "one of the containers alone, in the system");
+  assert.deepEqual(around([one("cox"), one("cox", "coxd")]), ["cox"], "one of a container and of what is in another");
+  assert.deepEqual(around([one("cox", "coxd", "chats"), one("cox", "coxd")]), ["cox", "coxd"], "one of the parts of a container alone, in that container");
+  assert.deepEqual(around([one("cox", "coxd"), one("cox", "window")]), ["cox"]);
+  const both = [["cox", "coxd"], ["cox", "window"]];
+  assert.deepEqual(around([both, one("cox", "window")]), ["cox", "window"], "a part several boxes hold is in the one the others are in");
+});
+
+test("what is inside a closed card is told under its own name, after what the card's own node holds", () => {
+  const entry = (name) => ({ name });
+  const held = [
+    { id: "coxd", changed: true, tone: "fault", entries: [entry("queue")] },
+    { id: "cox", changed: false, tone: null, entries: [entry("mode")] },
+    { id: "window", changed: true, tone: "normal", entries: [entry("draft")] },
+    { id: "coxd", changed: false, tone: null, entries: [entry("log")] },
+    { id: "away", changed: false, tone: null, entries: [entry("lost")] },
+  ];
+  const closed = heldOn(held, (id) => (id === "away" ? null : "cox"), (id) => id.toUpperCase());
+  assert.deepEqual([...closed.keys()], ["cox"], "nothing is told of what no card stands for");
+  const { entries, ...rest } = closed.get("cox");
+  assert.deepEqual(entries.map((one) => one.inside ?? one.name), ["mode", "COXD", "queue", "log", "WINDOW", "draft"]);
+  assert.deepEqual(rest, { changed: true, tone: "fault" });
+  const open = heldOn(held, (id) => id, (id) => id);
+  assert.ok([...open.values()].every((one) => one.entries.every((row) => !row.inside)), "each card open tells its own alone");
+  assert.deepEqual([open.get("window").tone, open.get("cox").tone], ["normal", null]);
 });
 
 test("a part of the model is at its node, and a boundary at its line and at each box it is between", () => {
