@@ -384,8 +384,10 @@ impl Daemon {
     }
 
     /// Closes the agent of each chat marked done whose turn is not
-    /// running: one stopped as it was marked closes once it stopped.
+    /// running: one stopped as it was marked closes once it stopped, and
+    /// the worktree it worked in may go then.
     pub(super) fn rest_resolved(&mut self) {
+        let mut rested = false;
         for slot in self.chats.iter_mut().chain(&mut self.archived) {
             if slot.resolved.is_none() {
                 continue;
@@ -395,7 +397,11 @@ impl Daemon {
                 && !working(chat.conversation().state())
             {
                 chat.rest();
+                rested = true;
             }
+        }
+        if rested {
+            self.tidy_worktrees(Instant::now(), true);
         }
     }
 }

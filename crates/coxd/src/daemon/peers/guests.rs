@@ -859,6 +859,7 @@ impl Daemon {
                 folder.display()
             )
         } else {
+            let _hold = self.tidying.holds.go_on(&folder, None);
             match worktrees::take_away_held(&folder, have) {
                 Ok(Some(said)) => said,
                 Ok(None) => return,

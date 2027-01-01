@@ -317,3 +317,75 @@ fn a_worktree_made_as_cox_looks_which_to_take_away_stays() {
         assert_eq!(worktrees::of(&app_in(&home), &shop).len(), 1);
     });
 }
+
+/// Has Git wait, each time it looks how a worktree of the repository at
+/// `app` stands, for `goes_on` to be there, and answers the file it makes
+/// once it waits.
+fn holds_looks(app: &Path, goes_on: &Path) -> PathBuf {
+    let hook = app.join(".git/hooks/looks");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    let held = app.join(".git/hooks/held");
+    let script = format!(
+        "#!/bin/sh\ntouch '{}'\nwaited=0\n\
+         while [ ! -e '{}' ] && [ $waited -lt 1200 ]; do sleep 0.1; waited=$((waited + 1)); done\n\
+         exit 1\n",
+        held.display(),
+        goes_on.display()
+    );
+    std::fs::write(&hook, script).unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    cox_git::git::run(app, &["config", "core.fsmonitor", &hook.to_string_lossy()]).unwrap();
+    held
+}
+
+#[test]
+fn a_chat_that_goes_on_as_cox_takes_its_worktree_away_works_in_it() {
+    on_daemon(async {
+        let home = TempDir::new();
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
+        let (look, made) = looks_in_a_worktree(&mut daemon, &mut heard, &home, key).await;
+        found_it(&mut daemon, &mut heard, &agents).await;
+        let goes_on = home.join("goes-on");
+        let held = holds_looks(&app_in(&home), &goes_on);
+        daemon.resolve(look, ResolvedBy::Human);
+        until("Cox looks at the worktree", || held.exists());
+
+        let lets_go = std::thread::spawn(move || {
+            // allow-sleep: that the chat waits for the look is no event.
+            std::thread::sleep(Duration::from_millis(300));
+            std::fs::write(goes_on, "").unwrap();
+        });
+        submit(&mut daemon, look);
+        lets_go.join().unwrap();
+        tidied(&mut daemon, &mut heard).await;
+
+        assert_eq!(agents.0.borrow().last().unwrap().cwd, made);
+        assert!(made.join(".git").exists(), "its worktree is there");
+        let listed = worktrees::of(&app_in(&home), &home.join("shop"));
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].made_by_cox());
+    });
+}
+
+#[test]
+fn a_worktree_stays_until_the_turn_of_its_chat_done_stopped() {
+    on_daemon(async {
+        let home = TempDir::new();
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
+        let (look, made) = looks_in_a_worktree(&mut daemon, &mut heard, &home, key).await;
+
+        daemon.resolve(look, ResolvedBy::Human);
+        tidied(&mut daemon, &mut heard).await;
+        assert!(made.exists(), "its agent is at work there still");
+
+        tells(
+            agents.0.borrow().last().unwrap(),
+            [AgentEvent::TurnEnded(cox_acp::StopReason::Cancelled)],
+        );
+        pump(&mut daemon, &mut heard).await;
+        tidied(&mut daemon, &mut heard).await;
+        assert!(!made.exists(), "it goes once the agent closed");
+    });
+}

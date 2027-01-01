@@ -9,8 +9,9 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use super::super::chat::Chat;
 use super::super::{Daemon, Internal};
-use crate::project::worktrees::{self, Busy, Removed};
+use crate::project::worktrees::{self, Busy, Holds, Removed};
 
 /// How long after Cox last looked which worktrees it may take away it
 /// looks again by itself.
@@ -27,6 +28,8 @@ pub(in crate::daemon) struct Tidying {
     again: bool,
     /// When it last started to.
     last: Option<Instant>,
+    /// The worktrees held, by it or by a chat that goes on.
+    pub holds: Holds,
 }
 
 impl Daemon {
@@ -51,6 +54,7 @@ impl Daemon {
             .filter(|folder| folder.is_dir())
             .collect();
         let busy = self.busy();
+        busy.holds.look_begins();
         let internal = self.internal.clone();
         // Git takes a while over a big repository: on a thread of its own.
         std::thread::spawn(move || {
@@ -68,29 +72,39 @@ impl Daemon {
         self.tidying.now
     }
 
-    /// What Cox leaves be for the chats the human did not archive: those
-    /// not done, and the folders they work in.
+    /// What Cox leaves be: the chats the human did not archive that are not
+    /// done, and any whose agent runs, as one marked done while its turn
+    /// stops; and the folders they work in.
     pub(in crate::daemon) fn busy(&self) -> Busy {
         let open = self.chats.iter().filter(|slot| slot.resolved.is_none());
+        let at_work = self
+            .every()
+            .filter(|slot| slot.chat.as_ref().is_some_and(Chat::is_open));
+        let busy: Vec<_> = open.chain(at_work).collect();
         Busy {
-            chats: open
-                .clone()
+            chats: busy
+                .iter()
                 .filter_map(|slot| slot.kept.map(cox_core::store::ChatId::number))
                 .collect(),
             newest: self
                 .every()
                 .filter_map(|slot| slot.kept.map(cox_core::store::ChatId::number))
                 .max(),
-            folders: open.map(|slot| self.cwd(slot)).collect(),
+            folders: busy.iter().map(|slot| self.cwd(slot)).collect(),
+            holds: self.tidying.holds.clone(),
         }
     }
 
     /// Tells each chat of the worktrees made for it that Cox took away,
-    /// as `removed` says, and looks again if a chat was marked done since
+    /// as `removed` says, unless one is there again, as it went on since, and
+    /// was told that Cox made it again; and looks again if a chat was marked done since
     /// it looked.
     pub(in crate::daemon) fn tidied(&mut self, removed: Vec<Removed>) {
-        for Removed { chat, said } in removed {
+        for Removed { chat, path, said } in removed {
             tracing::info!(chat, "{said}");
+            if path.exists() {
+                continue;
+            }
             let key = self
                 .chats
                 .iter()
@@ -101,7 +115,7 @@ impl Daemon {
                 && let Some(conversation) = self.chat(key)
             {
                 conversation.note(format!(
-                    "{said} This chat is done, and it held nothing that is not elsewhere."
+                    "{said} This chat was done, and it held nothing that is not elsewhere."
                 ));
             }
         }
@@ -113,7 +127,8 @@ impl Daemon {
 
     /// Makes again the worktree the closed chat `key` would start its
     /// agent again in, if its folder is gone, as Cox took it away (see
-    /// [`worktrees::remake`]), and tells the chat it did.
+    /// [`worktrees::remake`]), and tells the chat it did. It waits for a
+    /// look that takes that worktree away now (see [`Holds`]).
     ///
     /// # Errors
     ///
@@ -126,7 +141,13 @@ impl Daemon {
         else {
             return Ok(());
         };
+        let kept = self
+            .slot(key)
+            .and_then(|slot| slot.kept)
+            .map(cox_core::store::ChatId::number);
+        let hold = self.tidying.holds.go_on(&cwd, kept);
         let remade = worktrees::remake(&cwd);
+        drop(hold);
         let Some(chat) = self.chat(key) else {
             return Ok(());
         };
