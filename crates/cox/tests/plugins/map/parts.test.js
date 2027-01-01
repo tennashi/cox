@@ -103,6 +103,7 @@ test("a step of a boundary alone lights both of its ends", () => {
 test("a contract opens in the innermost box that holds all of its parts", () => {
   const one = (...boxes) => [boxes];
   assert.deepEqual(around([one(), one("cox"), one("cox")]), [], "one with a part outside of the system, at the top, with the system closed");
+  assert.deepEqual(around([one(), one(), one()]), [], "one of the system itself and what is outside of it, at the top too");
   assert.deepEqual(around([one("cox"), one(), one("cox", "coxd")]), [], "wherever that part is among them");
   assert.deepEqual(around([one("cox"), one("cox")]), ["cox"], "one of the containers alone, in the system");
   assert.deepEqual(around([one("cox"), one("cox", "coxd")]), ["cox"], "one of a container and of what is in another");

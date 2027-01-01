@@ -223,3 +223,23 @@ test("what the map does not draw stands after what it follows in the run", () =>
   const run = framed(["order", "take", "ship"], ["all"], as(), { seats: some });
   assert.deepEqual(names(run), ["Buyer", "Web shop", "Service", "Post"]);
 });
+
+test("a system that is an actor itself is one lane while it is shut, and its containers and their code once it is opened", () => {
+  const model = {
+    ...MODEL,
+    actors: [MODEL.actors[0], { id: "shop", name: "Shop", role: "system", map: "all" }, MODEL.actors[3]],
+    lanes: {
+      order: { from: "buyer", to: "shop", label: "orders", code: code("Cart::send", "Route::take") },
+      ship: { from: "shop", to: "post", label: "mail", code: code("Worker::run", "Mail::send") },
+    },
+  };
+  const run = (...opened) => framed(["order", "ship"], opened, as(), { model });
+  const shut = run();
+  assert.deepEqual([names(shut), drawn(shut)], [["Buyer", "Shop", "Post"], ["1 Buyer>Shop", "2 Shop>Post"]]);
+  assert.deepEqual(shut.rows.map((row) => row.needs), [[], ["all"], ["all"]], "a press of `+` opens it");
+  const opened = run("all");
+  assert.deepEqual(names(opened), ["Buyer", "web", "api", "Post"]);
+  assert.deepEqual(opened.bands.map(({ id, from, to }) => [id, from, to]), [["all", 1, 2]]);
+  assert.ok(opened.rows.slice(1).filter((row) => !row.under).every((row) => row.frame));
+  assert.deepEqual(names(run("all", "web", "api")), ["Buyer", "Cart", "Route", "Worker", "Mail", "Post"]);
+});
