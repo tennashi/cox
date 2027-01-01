@@ -59,6 +59,7 @@ import { esc } from "./dom.js";
 import { allOf, flowOf, hiding, laidOut, openIn, treeOf } from "./flow.js";
 import { between, filesOf, named } from "./folders.js";
 import { asides, downward, EACH, inward, roomOf } from "./marks.js";
+import { heldOn } from "./contract/parts.js";
 import { closing, closingIn, leading, met, oneOf, opening, openIn as openOn } from "./opened.js";
 import { hint, isHolder, isRoute, ofCode, shownIn } from "./owned.js";
 import { EVERYTHING, contractBadge, driverLines, sameLine } from "./pick.js";
@@ -353,6 +354,9 @@ export const whenElsewhere = (hook) => (elsewhere = hook);
 /// The nodes to open, from the top down, to come to the level inside
 /// `f`, `f` last, with `stack` open.
 export const chain = (f, stack = openPath()) => sit.chain(f, stack);
+/// Every such way to `id` with nothing open: one through each box that
+/// holds it, where several do.
+export const waysTo = (id) => sit.chains(id, ["root"]);
 /// Whether `id` is the node `box` or inside it: a box several boxes hold
 /// is inside each of them where none of them is open.
 export const inBox = (id, box) => heldBy(id, box) ?? sit.within(id, box, openPath());
@@ -854,7 +858,7 @@ function cut(text) {
 }
 const FLIPPED = { "→": "←", "←": "→" };
 function stateRows(one, flip) {
-  return one.entries.map((entry) => ({ ...entry, says: cut(`${entry.dir ? `${flip ? FLIPPED[entry.dir] : entry.dir} ` : ""}${entry.name}: ${entry.text}`) }));
+  return one.entries.map((entry) => (entry.inside ? { of: true, says: cut(entry.inside) } : { ...entry, says: cut(`${entry.dir ? `${flip ? FLIPPED[entry.dir] : entry.dir} ` : ""}${entry.name}: ${entry.text}`) }));
 }
 const stateSize = (rows) => ({ w: Math.ceil(Math.max(...rows.map((row) => stateWide(row.says)))) + 26, h: rows.length * STATE.row + 8 });
 function stateTag(one, rows, { x, y, w, h }, data, on = "") {
@@ -865,18 +869,11 @@ function stateTag(one, rows, { x, y, w, h }, data, on = "") {
   });
   return `<g class="tstate${on}${one.changed ? ` is-changed t-${one.tone}` : ""}" ${data} transform="translate(${x},${y})"><rect width="${w}" height="${h}" rx="6"/>${lines.join("")}</g>`;
 }
-const WORSE = ["normal", "fault", "bad"];
 // What the parts hold after the step lit, at what stands for them in the
 // level `g`: by card, and by line, with the card its first end is.
 function statesIn(states, g) {
-  const cards = new Map();
-  for (const one of states.nodes) {
-    // Of a box that is open, what it holds stands at its edge.
-    const at = standsFor(one.id, g) ?? (isOpen(one.id) ? one.id : undefined);
-    const had = at && cards.get(at);
-    if (had) cards.set(at, { changed: had.changed || one.changed, tone: WORSE[Math.max(WORSE.indexOf(had.tone), WORSE.indexOf(one.tone))] ?? null, entries: [...had.entries, ...one.entries] });
-    else if (at) cards.set(at, one);
-  }
+  // Of a box that is open, what it holds stands at its edge.
+  const cards = heldOn(states.nodes, (id) => standsFor(id, g) ?? (isOpen(id) ? id : null), (id) => node(id).name);
   const lines = new Map();
   for (const one of states.lines) {
     const seat = seatIn({ kind: "line", from: one.from, to: one.to }, g);
@@ -985,7 +982,7 @@ function changedBar(id, h) {
 // open one's settings rest on it; with none open, what `contractsPick`
 // says of it.
 function contractTab(id, w) {
-  if (id === center()) return "";
+  if (id === center() && !view.pull) return "";
   if (!view.pull) return contractsPick(id, (wide) => w - wide - 18, -10);
   const n = Object.entries(view.pull.counts ?? {}).reduce((sum, [at, n]) => sum + (inBox(at, id) ? n : 0), 0);
   if (!n) return "";
@@ -1466,9 +1463,9 @@ function pulledIn(level, still) {
       if (ends[0] !== ends[1] && ends.every((end) => ids.has(end))) written.set(ends.join("|"), ends);
     }
   const writes = [...written.values()];
-  const of = { own, name: view.pull.name, ids, keeps, added, lines: new Set(seats.filter((seat) => seat.ends.length).flatMap((seat) => [...seat.lines.keys()])), inside, around: (id) => edgesAround(id, g), wide, rows, writes };
+  const of = { own, name: view.pull.name, title: view.pull.title, ids, keeps, added, lines: new Set(seats.filter((seat) => seat.ends.length).flatMap((seat) => [...seat.lines.keys()])), inside, around: (id) => edgesAround(id, g), wide, rows, writes };
   if (view.pull.stays) return { ...faintBeside(g, still, of), writes };
-  const key = JSON.stringify([view.pull.own, view.pull.name]);
+  const key = JSON.stringify([view.pull.own, view.pull.name, view.pull.title]);
   if (stood.of !== key) stood = { of: key, kept: new Map() };
   const to = pulled(g, { ...of, kept: stood.kept });
   for (const [box, columns] of to.stands) keep(stood.kept, box, columns);
@@ -1579,8 +1576,8 @@ export function focus(next) {
 }
 
 /// Has the level arranged by what a contract touches: its `targets`, the
-/// one it is `own` of and its `name`, and whether they `stays` where they
-/// are; or by none.
+/// one it is `own` of and its `name` there, or its `title` with no such name,
+/// and whether they `stays` where they are; or by none.
 export function pull(next) {
   if (JSON.stringify(next) === JSON.stringify(view.pull)) return;
   rearrange(() => (view.pull = next), true);

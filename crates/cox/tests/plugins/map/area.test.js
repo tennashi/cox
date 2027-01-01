@@ -269,6 +269,15 @@ test("the contract's name is over its own card, and nothing is written over the 
   assert.ok(p.labels[0].y < p.r.own.y);
 });
 
+test("the title of a contract with no name of its own is over all of its cards, as tall as they are", () => {
+  const g = level(["caller", "system", "called"], [["caller", "system"], ["system", "called"]]);
+  g.r.system.h = 3 * CARD.h;
+  const p = pulled(g, contract("caller", { caller: [], system: [], called: [] }, { name: null, title: "What is promised" }));
+  assert.deepEqual(p.labels.map((label) => label.says), ["What is promised"]);
+  assert.ok(Object.values(p.r).every((card) => p.labels[0].y < card.y));
+  assert.ok(p.labels[0].y > p.edge.y);
+});
+
 test("a box chosen in a contract's area lights the area's own lines alone, and one chosen elsewhere all of its lines", () => {
   const wires = [["pos", "oes"], ["handy", "oes"], ["oes", "printers"], ["printers", "oes"]];
   const g = level(["pos", "oes", "handy", "printers"], wires);

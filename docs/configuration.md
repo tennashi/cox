@@ -3695,6 +3695,21 @@ no scenario takes, which no run takes at all, and what turning each switch
 off came to. A model that names no actor and no boundary has no lanes, and
 no such tab.
 
+A contract opens on the map in the innermost box that holds all of its
+actors and boundaries. One with an actor outside of the system opens with
+the system collapsed: who uses it, the system and what is around it. One
+whose actors are all inside opens with the boxes around them expanded, as
+collapsed they would be one card. An actor with no `map` does not count, and
+a contract with no part on the map opens with the system expanded.
+
+From there, `+` on the map or on the sequence expands a box, and `−`
+collapses it, on both. A link to a part inside a box expands the boxes it is
+in. With no part chosen, the pane at the right tells of the first boundary
+drawn as the contract opens, or if none is, of the first.
+
+On a box that is collapsed the map writes what each actor in it holds after
+a step, under the actor's name on the map.
+
 A box expanded on the map has lanes for the parts in it that take part,
 under a band with its name. Several boxes can be expanded at once, and a
 box is expanded and collapsed on the sequence too: `+` on its lane, and
@@ -3718,7 +3733,9 @@ changed. In it, in order and numbered `4.1`, `4.2` and so on, are:
   pressed.
 
 `−` at the top of a frame collapses that step alone into one arrow, and `+`
-on the arrow expands it again, with the boxes that takes.
+on the arrow expands it again, with the boxes that takes. While those are
+inside a box that is collapsed, `+` expands that one first, and pressed
+again what is in it.
 
 The functions of a step are what its action's `code` names, in its order.
 Of an action without it, they are those of the links written in the action

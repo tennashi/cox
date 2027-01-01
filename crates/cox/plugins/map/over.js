@@ -133,15 +133,20 @@ function lead() {
   const target = pair ? seats.ofPair(x, pair)[0] : setting ? seats.ofSetting(x, setting)[0] : mutation && seats.ofMutation(mutation);
   if (target) toTarget(target, !pair || !narrow());
 }
-// Has all of the map drawn, at the level the contract is read on: the
-// top for one whose parts stand there, and for another inside the
-// project, which the top draws closed.
+// Has all of the map drawn, open no further than the contract starts at,
+// for what is inside to be opened from there. One with no part on the map
+// has nothing to read around the project closed, which is opened for it. The
+// run under the map was laid out before all of it was drawn, and is again.
 function stand() {
   map.whole();
-  const top = seats.atTop(x);
+  const start = seats.startOf(x);
   canvas.whenStill(() => {
-    const to = parts.levelFor(top, canvas.view.stack.length, canvas.canOpen(canvas.center()) ? canvas.center() : null);
-    if (to) canvas.goTo(to);
+    const open = canvas.opened();
+    if (start && open.join("|") !== start.join("|")) {
+      canvas.goTo("root");
+      if (start.length) canvas.goTo(start.at(-1));
+    } else if (!start && !open.length && canvas.canOpen(canvas.center())) canvas.goTo(canvas.center());
+    else canvas.render();
   });
 }
 /// Takes that the map stands where the page opened it, whichever of it
@@ -149,6 +154,9 @@ function stand() {
 export function arrived() {
   if (!leading || !x || !map.there) return;
   leading = false;
+  // What was chosen before all of the map was drawn may be inside a box that
+  // is to be opened for it.
+  canvas.view.sel = canvas.view.at = null;
   stand();
   lead();
 }
@@ -169,7 +177,7 @@ function toTarget(target, choosing = true) {
     // What is out of sight in the level shown is gone to, as it opens.
     const near = choosing && target.kind === "node" && canvas.hidden(id);
     const here = !near && canvas.seated(target);
-    if (!near && !here) canvas.goTo(id ? canvas.parentOf(id) : "root");
+    if (!near && !here) canvas.goTo(id ? canvas.parentOf(id) : (seats.holding([target]).at(-1) ?? "root"));
     if (!choosing) return;
     canvas.view.sel = target.kind === "node" ? id : null;
     canvas.view.at = target.kind === "node" ? null : target;
@@ -365,7 +373,7 @@ function placed() {
     const id = canvas.nodeOf(seats.ofSetting(x, one)[0] ?? { kind: "none" });
     if (id) counts[id] = (counts[id] ?? 0) + 1;
   }
-  canvas.pull(targets.length ? { own: seats.heart(x), name: x.pattern?.subject.id ?? x.title, targets, stays, counts } : null);
+  canvas.pull(targets.length ? { own: seats.heart(x), name: x.pattern?.subject.id ?? null, title: x.title, targets, stays, counts } : null);
 }
 // Whether the findings or the states are listed, which have the column to
 // themselves.
@@ -444,7 +452,7 @@ function side() {
   if (!x || (target ? !there.some((one) => one.id === asked) : seated)) asked = null;
   seated = Boolean(target && asked);
   const wanted = asked && parts.partsOf(x.model).find((one) => one.id === asked);
-  const part = !x || !parts.structured(x) || other || who ? null : target ? (there.find((one) => one.id === asked) ?? there[0] ?? null) : (wanted ?? (narrow() ? null : parts.firstOf(x.model)));
+  const part = !x || !parts.structured(x) || other || who ? null : target ? (there.find((one) => one.id === asked) ?? there[0] ?? null) : (wanted ?? (narrow() ? null : seats.firstPart(x)));
   beside = part?.id ?? null;
   let body = null;
   if (other || who || (coding && !target)) body = null;
