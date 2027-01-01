@@ -6,6 +6,7 @@
 // the model, of its pairs with the code and of what the tests read is
 // told at which part.
 
+import { litTogether } from "./lanes.js";
 import { homeOf, rowsOf } from "./model.js";
 import { bare, cardAt, itemsOf, moduleOf, summedOf, tokensOf } from "./steps.js";
 import { heldIn, parse } from "./value.js";
@@ -114,12 +115,12 @@ export function cardsOf(model, part) {
 const ROLE = { persist: "Persistent", volatile: "Volatile", config: "Config", observed: "Observed outside" };
 
 /// What a state card is tagged as: what the contract says, or what its
-/// variable is kept as; of a boundary's, which way it carries.
-export function badgeOf(model, part, card) {
+/// variable is kept as; of a boundary's, which way it carries between its
+/// ends, as `named` calls them by id.
+export function badgeOf(part, card, named) {
   if (card.badge) return card.badge;
   if (card.role in ROLE) return ROLE[card.role];
   if (part.kind !== "boundary" || (card.role !== "outbound" && card.role !== "inbound")) return null;
-  const named = (id) => (model.actors ?? []).find((one) => one.id === id)?.name ?? id;
   const ends = [named(part.boundary.from), named(part.boundary.to)];
   return (card.role === "outbound" ? ends : ends.reverse()).join(" → ");
 }
@@ -158,23 +159,24 @@ export function roleOf(model, person) {
 }
 
 /// What the step `row` of a run lights on the map: the nodes of the
-/// actors it goes between, the line of the boundary it goes over, how it
-/// is lit, and what it is called. Nothing with no step.
+/// actors it goes between, the `line` its legs go over, as `litTogether`
+/// has them, how it is lit, and what it is called. Nothing with no step.
 export function traceOf(model, row) {
   if (!row) return null;
   const over = row.boundary;
-  const ends = [row.from, row.to].filter(Boolean);
+  const ends = row.legs.flatMap((leg) => [leg.from, leg.to]).filter(Boolean);
   const actors = ends.length || !over ? ends : (model.actors ?? []).filter((one) => one.id === over.from || one.id === over.to);
   return {
     nodes: [...new Set(actors.map((one) => one.map).filter(Boolean))],
-    line: over?.map?.length === 2 ? { from: over.map[0], to: over.map[1] } : null,
+    line: litTogether(row.legs.map((leg) => leg.lights).filter(Boolean)),
     tone: row.tone,
     says: saidOf(row),
   };
 }
 
-/// What a step is called where it is lit: `Step 3 · dropOutbound`.
-export const saidOf = (row) => (row.n ? `Step ${row.no} · ${row.action ?? "—"}` : "Initial state");
+/// What a step is called where it is lit: `Step 3 · dropOutbound`, and with a
+/// box shut, `outside`, by what it says: its action may name a part inside.
+export const saidOf = (row) => (row.n ? `Step ${row.no} · ${(row.outside ? row.label : row.action) ?? "—"}` : "Initial state");
 
 const WORST = ["normal", "fault", "bad"];
 const DIR = { outbound: "→", inbound: "←" };
@@ -240,12 +242,15 @@ export function statesOf(model, row) {
 }
 
 const WORSE = ["normal", "fault", "bad"];
-/// What the parts `nodes` of a model hold after a step, by the card that
-/// stands `at` the node of each: what the card's own node holds, then what
-/// each node inside it does, under its `name`.
+/// What is told at `nodes` after a step, by the card that stands `at` each:
+/// what the card's own node holds, then what a step of the code wrote at each
+/// node inside it, under its `name`. What an actor holds, which says what
+/// `part` it is, is told at its own card alone: a box shut around it says
+/// nothing of it.
 export function heldOn(nodes, at, name) {
   const cards = new Map();
-  for (const [id, all] of Map.groupBy(nodes, (one) => one.id)) {
+  const told = nodes.filter((one) => !one.part || at(one.id) === one.id);
+  for (const [id, all] of Map.groupBy(told, (one) => one.id)) {
     const card = at(id);
     if (!card) continue;
     const entries = all.flatMap((one) => one.entries);

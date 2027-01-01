@@ -77,7 +77,7 @@ fn inserted(name: &str, version: &str) -> (String, String) {
 
 /// The version of the package `cox` a draft depends on: the one every
 /// map it writes reads with, which has the role `library`.
-pub(crate) const PACKAGE: &str = "0.4.0";
+pub(crate) const PACKAGE: &str = "0.5.0";
 
 /// What a component says beside its name.
 #[derive(Default)]

@@ -166,7 +166,7 @@ export const view = {
   /// of what it does at its end: the contract says that of its boundary.
   parts: false,
   /// The step of a run lit: the `nodes` it goes between, the `line` it
-  /// goes over, the `tone` it is lit in and what it `says`.
+  /// goes over, with the others it goes over `beside` it, the `tone` it is lit in and what it `says`.
   trace: null,
 };
 
@@ -899,12 +899,11 @@ function clear(box, taken) {
 // What the step lit is on in the level `g`: its cards, and its lines, each
 // with the end it is from.
 function tracedIn({ nodes, line, tone }, g) {
-  const seat = line ? seatIn({ kind: "line", ...line }, g) : null;
+  const over = line ? [line, ...(line.beside ?? [])].map((one) => ({ ends: [one.from, one.to].map((id) => standsFor(id, g)), lines: seatIn({ kind: "line", from: one.from, to: one.to }, g).lines })) : [];
   const lit = nodes.flatMap((id) => (isOpen(id) ? [id] : allFor(id, g)));
-  const ends = line ? [line.from, line.to].map((id) => standsFor(id, g)) : [];
   // A step that goes where the level has no line has one of its own.
-  const way = ends[0] && ends[1] && ends[0] !== ends[1] && !g.wires.some(([x, y]) => seat.lines.has(pairKey(x, y))) ? ends : null;
-  return { cards: new Set(lit), lines: seat?.lines ?? new Map(), tone, way };
+  const ways = over.filter(({ ends: [a, b], lines }) => a && b && a !== b && !g.wires.some(([x, y]) => lines.has(pairKey(x, y)))).map(({ ends }) => ends);
+  return { cards: new Set(lit), lines: new Map(over.flatMap(({ lines }) => [...lines])), tone, ways };
 }
 // What a line that comes to its end at `b` says it does there, its `effect`,
 // if it does something, as faint as the line is.
@@ -2020,8 +2019,8 @@ export function draw() {
       said.push(`<path class="lackhit" d="${d}" data-found="${esc(from)}" data-lack="${esc(to)}" tabindex="0" role="button" aria-label="${esc(`Undeclared dependency from ${node(from).name} to ${node(to).name}`)}"><title>${esc(says)}</title></path>`);
     });
   }
-  if (traced?.way && !anim)
-    anchors([traced.way], rect).forEach((P) => {
+  if (traced?.ways.length && !anim)
+    anchors(traced.ways, rect).forEach((P) => {
       o.push(`<path class="traced is-way t-${traced.tone}" d="${path(P.a, P.b)}" marker-end="url(#ht)"/>`);
     });
   o.splice(floor, 0, ...behind);

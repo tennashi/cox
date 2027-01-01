@@ -1856,6 +1856,63 @@ fn what_the_structure_names_that_is_not_there_is_a_problem() {
     );
 }
 
+#[test]
+fn how_an_action_goes_on_is_told_in_its_order() {
+    let mut said = waiting();
+    let then = json!([
+        { "to": "staff", "label": "Shows it" },
+        { "to": "device", "label": "Is pressed", "reply": true },
+        { "to": "ours", "label": "Never hears", "lost": true, "boundary": "wire" },
+    ]);
+    said["model"]["actions"]["send"]["then"] = then.clone();
+    let model = model_of(&waits(&said), "waits");
+    assert_eq!(model["problems"], json!([]));
+    assert_eq!(model["lanes"]["send"]["then"], then);
+    assert_eq!(model["lanes"]["onTimeout"].get("then"), None);
+    said["model"]["actions"]["send"]["then"] = json!([]);
+    let model = model_of(&waits(&said), "waits");
+    assert_eq!(model["lanes"]["send"].get("then"), None);
+}
+
+#[test]
+fn a_leg_that_goes_from_nowhere_or_to_nothing_is_a_problem() {
+    let problems = |action: &Value| {
+        let mut said = waiting();
+        said["model"]["actions"]["send"] = action.clone();
+        let Told::Invalid { problems, .. } = waits(&said).told("waits") else {
+            panic!("it reads: {action}");
+        };
+        problems
+    };
+    assert_eq!(
+        problems(&json!({ "from": "ours", "to": "device", "then": [
+            { "to": "device", "label": "Stays" },
+            { "to": "nobody", "label": "Goes" },
+            { "to": "staff", "label": "Shows it", "boundary": "air" },
+            { "to": "staff", "label": "Stays" },
+        ] })),
+        [
+            "model.actions.send.then[0]: to is `device`, where it starts: name the actor it goes \
+             on to",
+            "model.actions.send.then[1]: to is `nobody`, which is none of model.actors",
+            "model.actions.send.then[2]: boundary is `air`, which is none of model.boundaries",
+            "model.actions.send.then[3]: to is `staff`, where it starts: name the actor it goes \
+             on to",
+        ]
+    );
+    assert_eq!(
+        problems(&json!({ "from": "ours", "then": [{ "to": "staff", "label": "Shows it" }] })),
+        ["model.actions.send.then: it goes on from `to`, which is not said: name it"]
+    );
+    for leg in [
+        json!({ "to": "staff" }),
+        json!({ "to": "staff", "label": "Shows it", "from": "device" }),
+    ] {
+        let told = problems(&json!({ "to": "device", "then": [leg] }));
+        assert_eq!(told.len(), 1, "{told:?}");
+    }
+}
+
 /// Code that a line is sent from and, over a channel, taken in.
 const LINE: &str = "\
 export function deliver(line: string) {

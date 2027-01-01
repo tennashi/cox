@@ -353,12 +353,67 @@ pub struct Move {
     /// An empty one says that no code runs at it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) code: Option<Vec<Place>>,
+    /// How it goes on in the same step of the model, in order: the first
+    /// from `to`, each other from where the one before it ends.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub then: Vec<Leg>,
 }
 
 impl Move {
     pub(crate) fn places(&self) -> &[Place] {
         self.code.as_deref().unwrap_or_default()
     }
+
+    /// What is wrong with how it goes on, each after the key it is of:
+    /// an end that is no `actor`, or a crossing that is no `boundary`.
+    fn legs_problems(
+        &self,
+        actor: impl Fn(&str) -> bool,
+        boundary: impl Fn(&str) -> bool,
+    ) -> Vec<String> {
+        let mut problems = Vec::new();
+        if self.to.is_none() && !self.then.is_empty() {
+            problems.push("then: it goes on from `to`, which is not said: name it".to_owned());
+        }
+        let mut at = self.to.as_deref();
+        for (nth, leg) in self.then.iter().enumerate() {
+            let to = leg.to.as_str();
+            if !actor(to) {
+                problems.push(format!(
+                    "then[{nth}]: to is `{to}`, which is none of model.actors"
+                ));
+            } else if at == Some(to) {
+                problems.push(format!(
+                    "then[{nth}]: to is `{to}`, where it starts: name the actor it goes on to"
+                ));
+            }
+            if let Some(id) = leg.boundary.as_deref().filter(|id| !boundary(id)) {
+                problems.push(format!(
+                    "then[{nth}]: boundary is `{id}`, which is none of model.boundaries"
+                ));
+            }
+            at = Some(to);
+        }
+        problems
+    }
+}
+
+/// How an action goes on, in the same step of the model, from the actor
+/// where what is before it ends.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Leg {
+    /// The actor it goes to, by id.
+    pub to: String,
+    /// What the page calls it.
+    pub label: String,
+    /// As of a [`Move`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reply: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub lost: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub boundary: Option<String>,
 }
 
 /// What an action is in a run.
@@ -994,6 +1049,11 @@ impl Said {
                     ));
                 }
             }
+            let legs = said.legs_problems(|id| actor(id).is_some(), |id| boundaries.contains(id));
+            problems.extend(
+                legs.into_iter()
+                    .map(|why| format!("model.actions.{action}.{why}")),
+            );
         }
         problems
     }

@@ -20,6 +20,10 @@ export function h(sel, ...rest) {
   return made;
 }
 
+/// `text` as what an element holds, that breaks after a `/`, `_`, `::` or
+/// `.` in it where it is too long for a line.
+export const soft = (text) => text.split(/(?<=\/|_|::|\.)(?=[^\s/_:.)])/).flatMap((part, n) => (n ? [h("wbr"), part] : [part]));
+
 /// `s` as text in markup.
 export const esc = (s) =>
   String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);

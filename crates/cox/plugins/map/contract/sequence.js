@@ -1,17 +1,20 @@
 // The run open under the map, drawn as a sequence: a lifeline for each
-// actor that takes part, and each step one arrow, or, where a box it has
-// code in is open, a frame of what it does there (see frames.js). A frame
-// is as wide as the lanes the step goes between, and wider only where a
-// name in it would not fit, so that every other lifeline goes past it.
+// actor that takes part, and each step one arrow for each leg it goes, or,
+// where a box it has code in is open, a frame of what it does there (see
+// frames.js). A frame is as wide as the lanes the step goes between, and
+// wider only where a name in it would not fit. What is said of a step stays
+// between the lanes it goes between, or beside the one it is on, and breaks
+// into lines there, so that every other lifeline goes past it.
 //
 // The boxes open stand over the lanes of their parts, each closed there as
 // on the map, and the lane of a box shut opens it. The lanes share the
 // width of the pane, for as long as each has room, and then the pane
 // scrolls across them: where all things stand is told to the styles by the
-// lane, and only how wide a text is, is measured here.
+// lane, and only how wide a text is, is measured here. Where a name in a
+// frame has too little room, all of the lanes are wider.
 
-import { h } from "../dom.js";
-import { doneBy, endOf, numbered, opened, pillOf, returnOf, roundOf, textOf } from "./lanes.js";
+import { h, soft } from "../dom.js";
+import { doneBy, endOf, legsOf, numbered, opened, pillOf, returnOf, roundOf, textOf } from "./lanes.js";
 import { bare } from "./steps.js";
 import { changedIn, parse } from "./value.js";
 
@@ -31,6 +34,12 @@ function wide(text, as) {
 }
 
 const MARK = 24;
+// How much room a text in a frame has before the lanes are wider for it:
+// enough to read a name broken once or twice.
+const READ = 170;
+// What is at the sides of a frame's heading, and of it in its lanes.
+const SIDES = 46;
+const GAP = 8;
 const set = (el, names) => {
   for (const [name, value] of Object.entries(names)) el.style.setProperty(`--${name}`, String(value));
   return el;
@@ -63,7 +72,7 @@ function assigned(all) {
   return h(
     "span.rs-states",
     all.slice(0, TOLD).map((one) =>
-      h(`span${one.broken ? ".is-broken" : ""}`, { title: `${one.title}\n${one.was ?? "nothing"} → ${one.is ?? "nothing"}` }, one.name, one.was === null ? " = " : ` ${short(one.was)} → `, h("b", one.is === null ? "nothing" : short(one.is))),
+      h(`span${one.broken ? ".is-broken" : ""}`, { title: `${one.title}\n${one.was ?? "nothing"} → ${one.is ?? "nothing"}` }, soft(one.name), one.was === null ? " = " : [" ", soft(short(one.was)), " → "], h("b", one.is === null ? "nothing" : soft(short(one.is)))),
     ),
     more > 0 ? h("span", { title: all.slice(TOLD).map((one) => `${one.name} → ${one.is}`).join("\n") }, `+${more} more`) : null,
   );
@@ -114,7 +123,23 @@ export function sequence(laid, key, about, hooks) {
   // Where the middle of what is at the lane `n` stands, and what of a text
   // `half` as wide as it is stays inside the frame.
   const seat = (el, x, half) => set(el, { x, half: `${Math.ceil(half)}px` });
-  const middle = (row) => (at.get(row.from) + at.get(row.to)) / 2;
+  // How far what is said between the lanes `a` and `b` may go, in lanes: to
+  // the sides of those, and of what is on one lane, to the next lifelines.
+  const reach = (a, b) => ({ lo: a === b && a > 0 ? a - 0.5 : a, hi: a === b && b < lanes.length - 1 ? b + 1.5 : b + 1 });
+  // The lanes `legs` go between, from the first to the last of them, or all of
+  // them where the step is of none.
+  const span = (legs) => {
+    const on = legs.flatMap(({ from, to }) => [at.get(from), at.get(to)]).filter((n) => n !== undefined);
+    return on.length ? [Math.min(...on), Math.max(...on)] : [0, Math.max(lanes.length - 1, 0)];
+  };
+  // `el`, of a text `half` as wide, in the middle of the lanes `legs` go
+  // between, and no further than `reach` has it.
+  const placed = (el, legs, half) => {
+    const [a, b] = span(legs);
+    return set(seat(el, (a + b) / 2, half), reach(a, b));
+  };
+  // How wide each lane is at least, for what the frames say to be read.
+  let least = 0;
 
   function live(row, cls, ...of) {
     const pressed = (event) => {
@@ -144,28 +169,46 @@ export function sequence(laid, key, about, hooks) {
     if (row.frame) {
       const parts = row.parts.map((lane) => at.get(lane));
       const [a, b] = [Math.min(...parts), Math.max(...parts)];
-      const need = Math.max(0, ...subs.map((sub) => 2 * halfOf(sub) + 8));
-      const does = [row.op.title ?? textOf(row.op), row.fault?.name].filter(Boolean).join("\n");
       // The arrow of the message says it, and the heading what each end does.
-      const sent = row.label && subs.some((sub) => sub.line === "wire");
-      const heading = live(row, `.rs-heading.k-${toneOf(row)}`, h("div.rs-title", { title: does }, toggle(true, `step ${row.n}`, `Collapse step ${row.no} into one arrow`, () => hooks.step(row, false)), sent ? null : h("span.rs-label", row.label ?? pillOf(row)), h("span.rs-op", doneBy(row.op)), inside, assigned(all), seen, whole));
-      return set(h("div.rs-step.is-frame", { "data-frame": row.n }, number, h("div.rs-frame"), heading, subs.map((sub, n) => inner(sub, passing(subs, n))), state), { a, b, need: `${Math.ceil(need)}px` });
+      const sent = row.label && subs.some((sub) => sub.line === "wire" && sub.leg === legsOf(row)[0].nth);
+      const says = Math.max(sent ? 0 : wide(row.label ?? pillOf(row), "label"), wide(textOf(row.op), "code"));
+      const need = Math.max(Math.min(says, READ) + MARK + SIDES, ...subs.map((sub) => Math.max(2 * halfOf(sub) + GAP, sub.left ? READ : 0)));
+      const { lo, hi } = reach(a, b);
+      least = Math.max(least, (Math.min(need, READ + MARK + SIDES) + GAP) / (hi - lo));
+      // A name over an arrow has the lanes of the arrow alone.
+      for (const sub of subs) {
+        const [from, to] = span([sub]);
+        if (from !== to && said(sub)[1] === "code") least = Math.max(least, (Math.min(2 * halfOf(sub), READ + MARK + SIDES) + GAP) / (to - from + 1));
+      }
+      const does = [row.op.title ?? textOf(row.op), row.fault?.name].filter(Boolean).join("\n");
+      const heading = live(row, `.rs-heading.k-${toneOf(row)}`, h("div.rs-title", { title: does }, toggle(true, `step ${row.n}`, `Collapse step ${row.no} into one arrow`, () => hooks.step(row, false)), sent ? null : h("span.rs-label", soft(row.label ?? pillOf(row))), row.op.by.length ? h("span.rs-op", doneBy(row.op)) : null, inside, assigned(all), seen, whole));
+      return set(h("div.rs-step.is-frame", { "data-frame": row.n }, number, h("div.rs-frame"), heading, subs.map((sub, n) => inner(sub, passing(subs, n))), state), { a, b, lo, hi, need: `${Math.ceil(need)}px` });
     }
-    const text = row.role === "first" ? "Initial state" : (row.label ?? pillOf(row));
     const opens = row.shuts || row.needs.length > 0;
     const plus = opens ? toggle(false, `step ${row.n}`, `Expand step ${row.no}`, () => hooks.step(row, true)) : null;
-    const op = row.role === "first" ? null : h("span.rs-op", row.op.title ? { title: row.op.title } : {}, doneBy(row.op));
+    const op = row.role !== "first" && row.op.by.length ? h("span.rs-op", row.op.title ? { title: row.op.title } : {}, doneBy(row.op)) : null;
+    const does = op ? wide(textOf(row.op), "code") + 14 * row.op.by.length : 0;
     // As wide as all it says in a line, with the room between.
     const told = [...all.slice(0, TOLD).map(({ name, was, is }) => `${name}  ${short(was ?? "")} → ${short(is ?? "nothing")}`), ...rest.map(({ name, is }) => `${name}: ${is}`)];
     const beneath = told.reduce((sum, one) => sum + wide(one, "code") + 14, whole ? 40 : 8) + (all.length > TOLD ? 60 : 0);
-    const under = h("div.rs-under", all.length ? assigned(all) : null, seen, whole);
-    const half = Math.max(wide(text, "label") + (plus ? MARK : 0) + (inside ? 74 : 0), op ? wide(textOf(row.op), "code") + 14 * row.op.by.length : 0) / 2 + 12;
-    const made = (() => {
-      if (!row.from || !row.to) return [seat(h(`div.rs-note.k-${toneOf(row)}`, h("div.rs-says", plus, text, inside), op), (lanes.length - 1) / 2, half)];
-      if (row.from === row.to) return [seat(h(`div.rs-self.is-step.k-${toneOf(row)}`, h("div.rs-says", plus, text, inside), op), at.get(row.from), half)];
-      return [seat(h("div.rs-text.is-step", h("div.rs-says", plus, text, inside)), middle(row), half), line(row), seat(h("div.rs-text.is-op", op), middle(row), half)];
-    })();
-    return h("div.rs-step", number, live(row, `.is-one${row.from && row.from !== row.to ? ".is-arrow" : ""}`, made, seat(under, row.from && row.to ? middle(row) : (lanes.length - 1) / 2, beneath / 2)), state);
+    const under = all.length || seen || whole ? h("div.rs-under", all.length ? assigned(all) : null, seen, whole) : null;
+    const legs = legsOf(row);
+    // What it does is in the box of a step that stays on one lane, and under
+    // the last of the arrows of one that goes.
+    const boxed = legs.length === 1 && (!row.from || !row.to || row.from === row.to);
+    const made = legs.flatMap((leg, n) => {
+      const text = row.role === "first" ? "Initial state" : (leg.label ?? pillOf(row));
+      // A step is opened, and is wrong, where it starts.
+      const marked = n ? [null, null] : [plus, inside];
+      const tone = n ? "system" : toneOf(row);
+      const half = Math.max(wide(text, "label") + (marked[0] ? MARK : 0) + (marked[1] ? 74 : 0), boxed ? does : 0) / 2 + 12;
+      const says = text || marked.some(Boolean) ? h("div.rs-says", marked[0], soft(text), marked[1]) : null;
+      if (!leg.from || !leg.to) return [placed(h(`div.rs-note.k-${tone}`, says, boxed ? op : null), [], half)];
+      if (leg.from === leg.to) return [placed(h(`div.rs-self.is-step.k-${tone}`, says, boxed ? op : null), [leg], half)];
+      return [says ? placed(h("div.rs-text.is-step", says), [leg], half) : null, line(leg, tone)];
+    });
+    if (op && !boxed) made.push(placed(h("div.rs-text.is-op", op), legs, does / 2 + 12));
+    return h("div.rs-step", number, live(row, ".is-one", made, under ? placed(under, legs, beneath / 2) : null), state);
   }
 
   function inner(row, threads) {
@@ -173,12 +216,12 @@ export function sequence(laid, key, about, hooks) {
     made.push(...threads.map(({ lane, part, gap }) => set(h(`i.rs-thread.is-${part}${gap ? ".is-gap" : ""}`), { x: at.get(lane) })));
     const [says, as] = said(row);
     const more = row.more ? h("button.rs-more", { "data-key": `more ${row.more.id}`, "aria-expanded": String(row.more.open), "aria-label": `Other calls: ${row.more.count}`, title: `Other calls: ${row.more.count}`, onclick: press(() => hooks.more(row.more.id)) }, `${row.more.open ? "−" : "+"}${row.more.count}`) : null;
-    const word = says || more ? h(as === "code" ? "code" : "span", says) : null;
+    const word = says || more ? h(as === "code" ? "code" : "span", soft(says)) : null;
     const notes = moreOf(row);
     if (row.from === row.to) made.push(seat(h(`div.rs-self.l-${row.line}`, word, notes, more), at.get(row.from), halfOf(row)));
     else {
       made.push(line(row));
-      if (word) made.push(seat(h(`div.rs-text.l-${row.line}`, word, notes, more), middle(row), halfOf(row)));
+      if (word) made.push(placed(h(`div.rs-text.l-${row.line}`, word, notes, more), [row], halfOf(row)));
     }
     const el = live(row, `.l-${row.line}${says ? "" : ".is-bare"}`, made, row.left ? h("p.rs-left", `${row.left} more calls are not drawn`) : null);
     return el;
@@ -195,9 +238,9 @@ export function sequence(laid, key, about, hooks) {
     });
   }
 
-  function line(row) {
+  function line(row, tone = toneOf(row)) {
     const [a, b] = [at.get(row.from), at.get(row.to)];
-    return set(h(`div.rs-line.l-${row.line ?? "wire"}.k-${toneOf(row)}.${b > a ? "dir-r" : "dir-l"}${row.lost ? ".is-lost" : ""}${row.reply ? ".is-reply" : ""}`), { from: Math.min(a, b), over: Math.abs(b - a) });
+    return set(h(`div.rs-line.l-${row.line ?? "wire"}.k-${tone}.${b > a ? "dir-r" : "dir-l"}${row.lost ? ".is-lost" : ""}${row.reply ? ".is-reply" : ""}`), { from: Math.min(a, b), over: Math.abs(b - a) });
   }
 
   // What is written on a row, and as what.
@@ -208,7 +251,7 @@ export function sequence(laid, key, about, hooks) {
   }
   function halfOf(row) {
     const [says, as] = said(row);
-    return wide(says, as) / 2 + 15 + (row.more ? 14 : 0) + (moreOf(row) ? 26 : 0);
+    return wide(says, as) / 2 + 15 + (row.more ? 12 + 3.5 * String(row.more.count).length : 0) + (moreOf(row) ? 26 : 0);
   }
 
   const drawn = groups.map(({ row, subs }) => ({ looped: row.looped, el: step(row, subs, row.n ? assignedOf(row) : []) }));
@@ -228,7 +271,7 @@ export function sequence(laid, key, about, hooks) {
     ),
     endOf(ending, about),
   );
-  return set(h("div.rs-room", made), { n: Math.max(lanes.length, 1) });
+  return set(h("div.rs-room", made), { n: Math.max(lanes.length, 1), least: `${Math.ceil(least)}px` });
 }
 
 const toneOf = (row) => (row.tone && row.tone !== "normal" ? row.tone : (row.role ?? "system"));
@@ -241,4 +284,8 @@ function moreOf({ call }) {
 }
 
 const NAMES = { wire: "Contract step", handoff: "Handed over", call: "Call", aux: "Other call" };
-const spoken = (row) => (row.under ? `${NAMES[row.line]} ${row.no}: ${row.label ?? row.takes?.join(", ") ?? textOf(row.under.op)}, ${row.from.name} to ${row.to.name}` : `${numbered(row)}: ${row.label ?? textOf(row.op)}`);
+const spoken = (row) => {
+  const does = (of) => textOf(of.op) || pillOf(of);
+  if (row.under) return `${NAMES[row.line]} ${row.no}: ${row.label ?? row.takes?.join(", ") ?? does(row.under)}, ${row.from.name} to ${row.to.name}`;
+  return `${numbered(row)}: ${legsOf(row).map((leg) => leg.label ?? does(row)).join(", then ")}`;
+};

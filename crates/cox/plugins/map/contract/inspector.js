@@ -50,8 +50,9 @@ const listed = new Set();
 const opened = new Set();
 const whole = new Set();
 
-// What is drawn, what of the page hears a press in it, and of each spot
-// that can be gone to, what opens the way to it.
+// What is drawn, what of the page hears a press in it and what the ends of a
+// boundary are called, and of each spot that can be gone to, what opens the
+// way to it.
 let root = null;
 let hooks = {};
 let ways = new Map();
@@ -395,7 +396,7 @@ function summed(card, now) {
 // `changed` hears the card opened or shut.
 function stateCard(x, part, card, changed) {
   const key = `${x.name}|${part.id}|${card.var}`;
-  const tag = badgeOf(x.model, part, card);
+  const tag = badgeOf(part, card, hooks.named(part.boundary));
   const objects = objectsForCard(x, part, card);
   const { named, rest } = operationsForCard(x, part, card);
   // Set once the card is made: the way to a spot in it opens it first.
@@ -589,7 +590,7 @@ const ofActor = (x, part) => [states(x, part, "State") ?? section("State", none(
 function head(x, part, close) {
   const [tone, role, name, module] =
     part.kind === "boundary"
-      ? ["accent", "Boundary", nameOf(x.model, part.boundary), part.boundary.module]
+      ? ["accent", "Boundary", nameOf(x.model, part.boundary, hooks.named(part.boundary)), part.boundary.module]
       : [...(ROLES[part.actor.role] ?? ["none", part.actor.role]), part.actor.name, part.actor.module];
   const note = part.kind === "actor" ? part.actor.note : null;
   return h(
@@ -605,11 +606,12 @@ function head(x, part, close) {
 /// what was verified. Of the objects told there, `press` hears a name of
 /// the model pressed, with the piece and its pair, `toSpot` leads to a
 /// spot told at another card, and `toQuint` to where the model writes an
-/// action, a definition or a type.
-export function draw(x, part, row, { close, toProperty, press, toSpot, toQuint: quint }) {
+/// action, a definition or a type. `named` is what the ends of a boundary
+/// are called, as `endsOutside` of inner.js has it.
+export function draw(x, part, row, { named, close, toProperty, press, toSpot, toQuint: quint }) {
   zones = [];
   ways = new Map();
-  hooks = { press, toSpot, toQuint: quint };
+  hooks = { named, press, toSpot, toQuint: quint };
   const body = part.kind === "boundary" ? ofBoundary(x, part) : part.actor.role === "person" ? ofPerson(x, part) : ofActor(x, part);
   root = h("div.body.insp", body, readers(x, part, toProperty));
   const made = [head(x, part, close), root];
