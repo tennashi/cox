@@ -1429,7 +1429,8 @@ the sources it comes from, to a page of the wiki, `research/{name}`.
 In the first line, `{name}` stands for the trigger's name, `{now}` for
 when it runs, and `{last}` for when it last ran, or `never`. A schedule
 that missed runs, as while the machine slept, runs once; one whose last
-chat is still at work waits.
+chat is still at work waits, also when Cox started again and had that
+chat go on.
 
 #### Waking the standing thread
 
@@ -1459,10 +1460,10 @@ requests, and the chats that wait for me.
 - A wake that comes due while the thread is at work, or asks you
   something, waits. It goes once the thread is free, once for however
   many times passed. The same holds across a restart of Cox.
-
 - When `coxd` stops while the wake's turn runs, the turn goes on as
   `coxd` starts again, once, as a chat's does. When it stops under that
   one too, the thread shows its turn as cut off.
+
 The thread also books wakes of its own, to look again at what it
 started or promised: once each, with what it is to look at then. A
 booked wake goes as a schedule's does, and waits the same way.

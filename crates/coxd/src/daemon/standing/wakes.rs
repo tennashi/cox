@@ -271,7 +271,7 @@ impl Daemon {
             &id,
             measured::stock::Due::Went,
         );
-        ran.ran(&id, now.timestamp());
+        ran.ran(&id, now.timestamp(), None);
         if let Some(standing) = &mut self.standing {
             standing.told(&waking.projects);
         }

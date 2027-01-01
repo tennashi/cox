@@ -922,12 +922,9 @@ pub struct Daemon {
     window_id: Option<u64>,
     /// Whether the daemon is to stop.
     done: bool,
-    /// When each of the human's schedules last ran (see
+    /// The last run of each of the human's schedules (see
     /// [`crate::chats::schedule`]), read as the daemon first looks.
     ran: Option<crate::chats::schedule::Ran>,
-    /// The chat of the last run of each schedule, by the path of its
-    /// file.
-    scheduled: HashMap<String, u64>,
     /// What coxd knows of the pull requests the chats' agents opened.
     watches: pulls::Watches,
     /// Why no chat shows its pull requests, as when `gh` is not logged
@@ -1156,7 +1153,6 @@ impl Daemon {
             window_id: None,
             done: false,
             ran: None,
-            scheduled: HashMap::new(),
             watches: pulls::Watches::new(),
             github: None,
             unkept: None,
@@ -3398,10 +3394,9 @@ impl Daemon {
                 By::Shell | By::This => continue,
             };
             let id = trigger.file.display().to_string();
-            let at_work = self
-                .scheduled
-                .get(&id)
-                .and_then(|&key| self.slot(key))
+            let at_work = ran
+                .chat(&id)
+                .and_then(|chat| self.every().find(|slot| slot.kept == Some(chat)))
                 .is_some_and(|slot| slot.at_work(Instant::now()));
             let last = ran.last(&id);
             if !cron.due(last, now) {
@@ -3413,7 +3408,6 @@ impl Daemon {
                 continue;
             }
             tracing::info!(schedule = id, "a schedule runs");
-            ran.ran(&id, now.timestamp());
             if let Err(error) = std::fs::create_dir_all(&works) {
                 tracing::error!("cannot make {}: {error}", works.display());
             }
@@ -3431,6 +3425,10 @@ impl Daemon {
                 ..Setup::default()
             });
             let key = self.open_in(project, OpenedBy::Human, setup, None);
+            // Before its line goes, so that no time runs twice should Cox
+            // stop here.
+            let kept = self.slot(key).and_then(|slot| slot.kept);
+            ran.ran(&id, now.timestamp(), kept);
             let store = Rc::clone(&self.store);
             if let Some(slot) = self.slot_mut(key) {
                 slot.name_as(
@@ -3444,7 +3442,6 @@ impl Daemon {
                 chat.told(&line);
             }
             self.schedule_due(&id, Some(project), true);
-            self.scheduled.insert(id, key);
         }
         if let Some(standing) = &mut self.standing {
             standing.plan(wakes.into_iter().min(), waking);

@@ -22,7 +22,9 @@
 //! [`crate::daemon`]). When each last ran is kept where Cox keeps what
 //! lasts (see [`cox_core::storage::Kept::Schedules`]), so that a run Cox
 //! missed, as while the machine slept, runs once as Cox finds it due,
-//! however many were missed.
+//! however many were missed. The chat of its last run is kept with it: a
+//! schedule whose last chat is still at work waits, also once Cox started
+//! again and had that chat go on.
 //!
 //! A schedule of the human's that says `by: standing` wakes the standing
 //! thread instead: its text goes into the thread's one conversation as
@@ -32,9 +34,11 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+use cox_core::store::ChatId;
 use jiff::civil::Date;
 use jiff::tz::TimeZone;
 use jiff::{Span, Timestamp, Zoned};
+use serde::{Deserialize, Serialize};
 
 /// How far ahead Cox looks for the next time a cron says, in days: far
 /// enough for the 29th of February on a day of the week.
@@ -271,12 +275,54 @@ pub fn chat_name(name: &str, now: &Zoned) -> String {
     format!("{name} {}", now.strftime("%m/%d %H:%M"))
 }
 
-/// When each schedule last ran, by the path of its file, as Cox keeps it
-/// in the file at `path`.
+/// The last run of each schedule, by the path of its file, as Cox keeps
+/// it in the file at `path`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Ran {
     path: Option<PathBuf>,
-    last: BTreeMap<String, Timestamp>,
+    last: BTreeMap<String, Run>,
+}
+
+/// A run of a schedule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Run {
+    at: Timestamp,
+    /// The chat it opened, if it opened one that is kept.
+    chat: Option<ChatId>,
+}
+
+/// A [`Run`] as the file holds it.
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum KeptRun {
+    /// When it ran, alone: a run that opened no chat, and each run an
+    /// older Cox kept.
+    At(String),
+    Opened {
+        at: String,
+        chat: ChatId,
+    },
+}
+
+impl From<Run> for KeptRun {
+    fn from(run: Run) -> Self {
+        let at = run.at.to_string();
+        match run.chat {
+            Some(chat) => Self::Opened { at, chat },
+            None => Self::At(at),
+        }
+    }
+}
+
+impl KeptRun {
+    fn run(self) -> Option<Run> {
+        let (at, chat) = match self {
+            Self::At(at) => (at, None),
+            Self::Opened { at, chat } => (at, Some(chat)),
+        };
+        let at = at.parse().ok()?;
+        Some(Run { at, chat })
+    }
 }
 
 impl Ran {
@@ -288,13 +334,13 @@ impl Ran {
             .as_deref()
             .and_then(|path| std::fs::read_to_string(path).ok())
             .and_then(|text| {
-                serde_json::from_str::<BTreeMap<String, String>>(&text)
+                serde_json::from_str::<BTreeMap<String, KeptRun>>(&text)
                     .inspect_err(|error| tracing::warn!("when schedules ran is lost: {error}"))
                     .ok()
             })
             .unwrap_or_default()
             .into_iter()
-            .filter_map(|(name, when)| Some((name, when.parse().ok()?)))
+            .filter_map(|(id, kept)| Some((id, kept.run()?)))
             .collect();
         Self { path, last }
     }
@@ -302,19 +348,26 @@ impl Ran {
     /// When the schedule `id` last ran.
     #[must_use]
     pub fn last(&self, id: &str) -> Option<Timestamp> {
-        self.last.get(id).copied()
+        self.last.get(id).map(|run| run.at)
     }
 
-    /// Keeps that the schedule `id` ran `now`.
-    pub fn ran(&mut self, id: &str, now: Timestamp) {
-        self.last.insert(id.to_owned(), now);
+    /// The chat the last run of the schedule `id` opened.
+    #[must_use]
+    pub fn chat(&self, id: &str) -> Option<ChatId> {
+        self.last.get(id)?.chat
+    }
+
+    /// Keeps that the schedule `id` ran `now`, and opened `chat`, if it
+    /// opened one.
+    pub fn ran(&mut self, id: &str, now: Timestamp, chat: Option<ChatId>) {
+        self.last.insert(id.to_owned(), Run { at: now, chat });
         let Some(path) = &self.path else {
             return;
         };
-        let kept: BTreeMap<&str, String> = self
+        let kept: BTreeMap<&str, KeptRun> = self
             .last
             .iter()
-            .map(|(id, when)| (id.as_str(), when.to_string()))
+            .map(|(id, run)| (id.as_str(), KeptRun::from(*run)))
             .collect();
         if let Err(error) = cox_core::storage::write_json(path, &kept) {
             tracing::error!(
@@ -331,7 +384,7 @@ mod tests {
     use jiff::civil::date;
     use jiff::tz::TimeZone;
 
-    use super::{Cron, Ran};
+    use super::{ChatId, Cron, Ran};
     use crate::testing::TempDir;
 
     fn at(day: i8, hour: i8, minute: i8) -> Zoned {
@@ -444,10 +497,24 @@ mod tests {
         let path = folder.join("schedules.json");
         let mut kept = Ran::read(Some(path.clone()));
         assert_eq!(kept.last("rust-news"), None);
-        kept.ran("rust-news", at(3, 9, 30).timestamp());
-        assert_eq!(
-            Ran::read(Some(path.clone())).last("rust-news"),
-            ran(3, 9, 30)
-        );
+        let chat = ChatId::of_link("cox://kept/12");
+        kept.ran("rust-news", at(3, 9, 30).timestamp(), chat);
+        kept.ran("wakes", at(3, 10, 0).timestamp(), None);
+        let read = Ran::read(Some(path));
+        assert_eq!(read, kept);
+        assert_eq!(read.last("rust-news"), ran(3, 9, 30));
+        assert_eq!(read.chat("rust-news"), chat);
+        assert_eq!(read.last("wakes"), ran(3, 10, 0));
+        assert_eq!(read.chat("wakes"), None);
+    }
+
+    #[test]
+    fn when_each_schedule_ran_is_read_as_an_older_cox_kept_it() {
+        let folder = TempDir::new();
+        let path = folder.join("schedules.json");
+        std::fs::write(&path, r#"{"rust-news": "2026-11-03T00:30:00Z"}"#).unwrap();
+        let read = Ran::read(Some(path));
+        assert_eq!(read.last("rust-news"), ran(3, 9, 30));
+        assert_eq!(read.chat("rust-news"), None);
     }
 }
