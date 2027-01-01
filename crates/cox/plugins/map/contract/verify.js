@@ -14,10 +14,11 @@ import { h, keepFocus } from "../dom.js";
 import { row as fold, set as setFold } from "../plain/folds.js";
 import { coded } from "./figure.js";
 import { framesOf } from "./frames.js";
-import { foldedOf, placesOf, sameStep } from "./inner.js";
+import { foldedOf, leveled, placesOf, sameStep } from "./inner.js";
 import { inSight, laidFor, mark as marks, stepNav } from "./lanes.js";
 import { isOpen, keep, live, onLive, open, pin, placed, point, sameRun, shut, stepBy, stepOf } from "./live.js";
 import { operationsOf, plays, runsOf, shownFirst } from "./runs.js";
+import { startingAt } from "./seats.js";
 import { sequence } from "./sequence.js";
 import { change } from "./state.js";
 import { entriesOf as switchesOf } from "./switches.js";
@@ -59,11 +60,20 @@ const opened = (x) => (live.prop ? (runsOf(x).find((one) => plays(one) && isOpen
 // How the sequence of a run is: its steps shut, by number, what is opened
 // of what its functions call, and whether what is handed over is said.
 const as = { of: null, shut: new Set(), more: new Set(), types: true };
-// The run laid out last, and as it is with the boxes `open` the map has
-// open.
-let zoomed = { of: null, laid: null, open: [] };
-function zoom(x, told) {
-  if (as.of !== told) Object.assign(as, { of: told, shut: new Set(), more: new Set() });
+// The run laid out last, `one` of the runs of the contract, and as it is with
+// the boxes `open` the map has open.
+let zoomed = { of: null, one: null, laid: null, open: [] };
+// The run `one` laid out, its steps called and counted as its contract opens:
+// each number of a step and of steps that the tab tells is one of these.
+function laidAt(x, one) {
+  const laid = laidFor(x.model, one.found, one.module);
+  return leveled(laid, foldedOf(laid, startingAt(x)));
+}
+const stepsOf = (x, one) => counted(laidAt(x, one).count, "step");
+function zoom(x, one) {
+  const of = laidFor(x.model, one.found, one.module);
+  if (as.of !== of) Object.assign(as, { of, shut: new Set(), more: new Set() });
+  const told = laidAt(x, one);
   const map = { standing: standingNow(), open: isOpened, opened: boxesOpen(), opens: canOpen, inside: inBox, held: heldBelow, name: (id) => node(id).name, at: seatsNow() };
   want([], told.rows.flatMap((row) => placesOf(x.model, row)));
   const next = framesOf(x.model, foldedOf(told, map), told, graph, map, as);
@@ -75,7 +85,7 @@ function zoom(x, told) {
 // open now that did not then.
 let drawn = null;
 const drawnAs = (laid) =>
-  JSON.stringify([as.types, laid.bands, laid.lanes.map(({ id, card, map }) => [id, canOpen(card ?? map), isOpened(card ?? map)]), laid.rows.map((row) => [row.n, row.label, row.line, row.from?.id, row.to?.id, row.frame, row.shuts, row.needs?.length, row.takes, row.more, row.inside, row.call?.again, row.call?.deeper, row.call?.line])]);
+  JSON.stringify([as.types, laid.bands, laid.lanes.map(({ id, card, map }) => [id, canOpen(card ?? map), isOpened(card ?? map)]), laid.rows.map((row) => [row.n, row.no, row.label, row.line, row.from?.id, row.to?.id, row.frame, row.shuts, row.needs?.length, row.takes, row.more, row.inside, row.call?.again, row.call?.deeper, row.call?.line])]);
 
 // Has the run, and what of it is on the map, drawn again as `next` has it.
 function redone(next) {
@@ -105,7 +115,7 @@ export function runOf(x) {
   const one = opened(x);
   if (!one) return null;
   const laid = laidFor(x.model, one.found, one.module);
-  if (zoomed.of !== laid) zoomed = { of: laid, laid: zoom(x, laid), open: boxesOpen() };
+  if (zoomed.of !== laid) zoomed = { of: laid, one, laid: zoom(x, one), open: boxesOpen() };
   return { one, laid: zoomed.laid };
 }
 
@@ -128,11 +138,11 @@ export function rezoom(x) {
   const come = boxesOpen().filter((id) => !zoomed.open.includes(id));
   zoomed.open = boxesOpen();
   if (come.length) {
-    const lay = zoom(x, zoomed.of);
+    const lay = zoom(x, zoomed.one);
     const met = (row) => row.shuts && come.some((id) => [row.from, row.to].some((lane) => lane.box === id || (lane.card && inBox(lane.card, id))));
     for (const row of lay.rows) if (met(row)) as.shut.delete(row.n);
   }
-  const next = zoom(x, zoomed.of);
+  const next = zoom(x, zoomed.one);
   if (drawnAs(next) === drawn) return false;
   const was = zoomed.laid.rows.find((row) => row.n === live.pin);
   zoomed.laid = next;
@@ -176,7 +186,7 @@ function tiles(rows) {
   );
 }
 
-function result(row) {
+function result(x, row) {
   if (row.stand === "rerun") return h("span.res.t-part", h("i", "↻"), " Run again");
   if (row.stand === "unrun") return h("span.res.t-none", h("i", "○"), " Not run");
   if (row.stand === "ok") {
@@ -195,7 +205,7 @@ function result(row) {
     `button.pt-bad${row.ending?.kind === "violation" || !row.ending ? "" : ".is-stop"}`,
     { "aria-pressed": String(on), onclick: () => (on ? shut() : play()) },
     "✕ Broken",
-    h("small", [counted(row.taken, "step"), ended].filter(Boolean).join(" · ")),
+    h("small", [stepsOf(x, row), ended].filter(Boolean).join(" · ")),
   );
 }
 
@@ -214,13 +224,13 @@ function formula(row) {
   ];
 }
 
-function line(row) {
+function line(x, row) {
   return h(
     `tr${shown.chosen === row.id || isOpen(row.id, row.module) ? ".is-sel" : ""}`,
     { "data-row": row.key },
     h("td.pt-kind", h(`span.kind-tag.${row.kind}`, KIND[row.kind])),
     h("td.pt-says", h("div", ...coded(row.says)), row.under ? h("p.pt-under", ...coded(row.under)) : null, formula(row)),
-    h("td.pt-res", result(row)),
+    h("td.pt-res", result(x, row)),
   );
 }
 
@@ -262,7 +272,7 @@ function choice(x, one) {
     broken ? "✕ " : null,
     h("code", one.name),
     within,
-    h("small", counted(one.taken, "step")),
+    h("small", stepsOf(x, one)),
   );
 }
 
@@ -355,7 +365,9 @@ const typed = () => redone(() => (as.types = !as.types));
 // Marks the step lit, and the one pinned, on the rows of the run.
 function mark() {
   if (!detail?.isConnected || !live.prop || !zoomed.laid) return;
-  marks(detail, stepOf(), live.pin, numbers(zoomed.laid));
+  const all = numbers(zoomed.laid);
+  const lit = zoomed.laid.rows.find((row) => row.n === placed(stepOf(), all));
+  marks(detail, stepOf(), live.pin, all, lit && `${lit.no} / ${zoomed.laid.count}`);
 }
 onLive((was) => {
   if (!sameRun(was)) return;
@@ -381,7 +393,7 @@ export function draw(x) {
   const listed = shownOf(rows, shown);
   table = h(
     "div.pt-wrap",
-    h("table.pt", h("thead", h("tr", h("th", "Kind"), h("th", "Property"), h("th", "Result"))), h("tbody", listed.length ? listed.map(line) : h("tr", h("td.pt-empty", { colspan: 3 }, "No property matches")))),
+    h("table.pt", h("thead", h("tr", h("th", "Kind"), h("th", "Property"), h("th", "Result"))), h("tbody", listed.length ? listed.map((row) => line(x, row)) : h("tr", h("td.pt-empty", { colspan: 3 }, "No property matches")))),
   );
   detail = h("div.verify-detail", { onkeydown: (event) => event.key.toLowerCase() === "t" && !event.metaKey && !event.ctrlKey && !event.altKey && typed() });
   fill(x);

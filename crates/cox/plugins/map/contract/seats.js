@@ -3,7 +3,7 @@
 // of its model are. A pair says them; of what says none, it is the box
 // that owns the file, as the map's types and functions have it.
 
-import { canOpen, inBox, insideOf, node as nodeAt, nodeIds, nodeOf, stateOf, waysTo } from "../canvas.js";
+import { inBox, insideOf, node as nodeAt, nodeIds, nodeOf, opensInAll, stateOf, waysTo, wayWith } from "../canvas.js";
 import { cardsOf } from "../owned.js";
 import { own, parsed } from "../place.js";
 import { resultOf } from "./model.js";
@@ -83,7 +83,15 @@ export const holding = (targets) => around(targets.flatMap((target) => (target.k
 /// with no part on the map.
 export function startOf(x) {
   const all = distinct(ofParts(x));
-  return all.length ? holding(all).filter(canOpen) : null;
+  return all.length ? holding(all).filter(opensInAll) : null;
+}
+
+/// How the map is as the contract `x` opens, whatever was opened since, as
+/// `foldedOf` of inner.js takes it: only the boxes it opens in are open.
+export function startingAt(x) {
+  const start = startOf(x) ?? [];
+  const way = (id) => wayWith(id, start);
+  return { standing: (id) => way(id).find((at) => !start.includes(at)) ?? id, inside: (id, box) => way(id).includes(box), name: (id) => nodeAt(id).name };
 }
 
 /// The part of the model of `x` told with nothing chosen: the first of those

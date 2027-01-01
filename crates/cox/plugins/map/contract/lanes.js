@@ -205,7 +205,8 @@ export function orderLanes(model, actors, moves) {
 
 /// The run of `found` laid out, as it was found in `module`, a scene, or
 /// in the main module: its `lanes`, the actors that take part in it, as
-/// `orderLanes` has them; a row for each step, the first state too, with the lanes
+/// `orderLanes` has them; a row for each step, the first state too, with its
+/// place among them, `n`, what number it goes by, `no`, the lanes
 /// it spans, all of them where it is of none, the operations it `calls`,
 /// what it is called by them, `op`, the changes its row lists, `diffs`,
 /// the way of breaking it is, how it is lit, the variables it `changed`,
@@ -236,6 +237,7 @@ export function laidOf(model, found, module = null) {
     const called = calledOf(step);
     return {
       n,
+      no: String(n),
       action: step.action,
       called,
       op: operationOf(model, { action: step.action, called, calls }),
@@ -293,8 +295,8 @@ export const opened = new Set();
 // What the button of all of the state says, shut and open.
 const ALL = ["All state", "Close"];
 
-/// What the step `n` is called.
-export const numbered = (n) => (n ? `Step ${n}` : "Initial state");
+/// What the step `row` is called.
+export const numbered = (row) => (row.n ? `Step ${row.no}` : "Initial state");
 
 // The name a step goes by, with all it calls to point at.
 const named = (tag, one) => h(`${tag}${one.named ? "" : ".unnamed"}`, one.op.title ? { title: one.op.title } : {}, doneBy(one.op));
@@ -344,7 +346,7 @@ function row(key, lanes, one) {
     { "data-step": one.n },
     h(
       "div.lane-grid",
-      h("span.lane-n", numbered(one.n)),
+      h("span.lane-n", numbered(one)),
       canvas,
       diffs(one),
       h("div.lane-seen", one.observed.map(({ name, is }) => h("span", `${name}: `, h("code", is)))),
@@ -373,16 +375,24 @@ export function draw(model, found, key, about = null) {
     { "data-ending": ending?.kind },
     head(lanes),
     drawn(rows.filter((one) => !one.looped)),
-    ending?.kind === "loop" ? h("div.lane-loop", roundOf(round), drawn(round), returnOf(ending, about)) : null,
+    ending?.kind === "loop" ? h("div.lane-loop", roundOf(round), drawn(round), returnOf(ending, about, rows)) : null,
     endOf(ending, about),
   );
 }
 
 const saysOf = (about) => (about?.says ? [": ", about.says] : null);
+// The state a run goes back to, after the last of the steps `rows` drawn
+// before those that go round. Where steps that are not drawn lead there from
+// the first state, it is called by the step after it.
+function backTo(ending, rows) {
+  if (!ending.to) return "the initial state";
+  const before = rows.findLast((one) => !one.looped && !one.under);
+  return before?.n ? `the state of Step ${before.no}` : `the state before Step ${rows.find((one) => one.looped).no}`;
+}
 /// What stands over the steps `round` that a run goes round for ever, and
-/// under them, where they lead back to.
-export const roundOf = (round) => h("div.lane-loop-head", h("span", "∞ Loops from here forever (what follows repeats)"), h("code", `Loop: Step ${round[0].n} .. Step ${round.at(-1).n}`));
-export const returnOf = (ending, about) => h("div.lane-return", `↩ Back to ${ending.to ? `the state of Step ${ending.to}` : "the initial state"}`, about?.says ? [h("span", " (with this property never met)"), saysOf(about)] : null);
+/// under them, where they lead back to, in a run whose steps are `rows`.
+export const roundOf = (round) => h("div.lane-loop-head", h("span", "∞ Loops from here forever (what follows repeats)"), h("code", `Loop: Step ${round[0].no} .. Step ${round.at(-1).no}`));
+export const returnOf = (ending, about, rows) => h("div.lane-return", `↩ Back to ${backTo(ending, rows)}`, about?.says ? [h("span", " (with this property never met)"), saysOf(about)] : null);
 /// How a run ends that breaks what `about` says, but for one that goes
 /// round: nothing of one that breaks nothing.
 export function endOf(ending, about) {
@@ -463,15 +473,16 @@ export const stepNav = (by) =>
   );
 
 /// Marks, on the sequence in `pane` and on what steps through it, the step
-/// `lit` and the one `pinned`, by what `all` its steps are numbered.
-export function mark(pane, lit, pinned, all) {
+/// `lit` and the one `pinned`, by what `all` its steps are numbered; `says`
+/// is what the one lit is called, of how many.
+export function mark(pane, lit, pinned, all, says = `${lit} / ${all.at(-1)}`) {
   for (const one of pane.querySelectorAll("[data-step]")) {
     one.classList.toggle("is-active", one.dataset.step === String(lit));
     one.classList.toggle("is-pinned", one.dataset.step === String(pinned));
   }
   const at = pane.querySelector(".step-pos");
   if (!at) return;
-  at.textContent = lit === null ? "Step through" : `Step ${lit} / ${all.at(-1)}`;
+  at.textContent = lit === null ? "Step through" : `Step ${says}`;
   at.classList.toggle("is-live", lit !== null);
   pane.querySelector('[data-by="-1"]').disabled = pinned !== null && pinned === all[0];
   pane.querySelector('[data-by="1"]').disabled = pinned !== null && pinned === all.at(-1);

@@ -89,7 +89,7 @@ test("a step lights the nodes it goes between, the line it goes over, and says w
   assert.deepEqual(traceOf(MODEL, rows[1]), { nodes: ["staff", "oes"], line: null, tone: "normal", says: "Step 1 · issue" });
   assert.deepEqual(traceOf(MODEL, rows[3]), { nodes: ["oes", "printers"], line: { from: "oes", to: "printers" }, tone: "fault", says: "Step 3 · dropOutbound" });
   assert.deepEqual(traceOf(MODEL, rows[4]), { nodes: ["oes"], line: null, tone: "fault", says: "Step 4 · restart" });
-  assert.equal(saidOf({ n: 2, action: null }), "Step 2 · —");
+  assert.equal(saidOf({ n: 4, no: "2a", action: null }), "Step 2a · —");
 });
 
 test("a step of a boundary alone lights both of its ends", () => {

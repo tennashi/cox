@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { framesOf, partsLit } from "../../../plugins/map/contract/frames.js";
-import { foldedOf } from "../../../plugins/map/contract/inner.js";
+import { foldedOf, leveled } from "../../../plugins/map/contract/inner.js";
 import { laidOf } from "../../../plugins/map/contract/lanes.js";
 
 // A buyer orders in the web shop, which sends it to the service. There a
@@ -76,6 +76,15 @@ test("a step is a frame of its functions in order: the contract's arrow, calls, 
   assert.deepEqual(drawn(run), ["1 frame", "1.1 call Cart>Cart Cart::send() +2", "1.2 wire Cart>Route Order", "1.3 call Route>Route Route::take()", "1.4 call Route>Route Route::queue() +1", "1.5 handoff Route>Worker Job.Ship", "1.6 call Worker>Worker Worker::run() +2"]);
   assert.deepEqual(run.rows[1].parts.map((lane) => lane.name), ["Cart", "Route", "Worker"]);
   assert.ok(run.rows.slice(2).every((row) => row.under.n === 1));
+});
+
+test("what a step does in the code is numbered under what the step is called", () => {
+  const laid = laidOf(MODEL, took("order", "take", "order"));
+  const told = leveled(laid, foldedOf(laid, mapWith([])));
+  const map = mapWith(["all", "web"]);
+  const { rows } = framesOf(MODEL, foldedOf(told, map), told, TOLD, map, as());
+  assert.deepEqual(rows.filter((row) => row.under?.n === 2).map((row) => [row.n, row.no, row.call?.n]), [["2.1", "1a.1", "1a.1"], ["2.2", "1a.2", undefined]]);
+  assert.equal(rows.at(-1).no.split(".")[0], "2");
 });
 
 test("the lane of a box open gives way to those of its parts, which its band is over", () => {

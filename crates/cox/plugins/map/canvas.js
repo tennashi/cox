@@ -188,6 +188,9 @@ let starters = [];
 // Where the nodes sit in what is drawn of the map, and in all of it.
 let sit = sitting({});
 let whole = sit;
+// As `sit` is with all of the map drawn: what a contract, which is on all of
+// it, reads before the slice of a driver gives way to that.
+let everywhere = sit;
 let states = {};
 // The map's places, by id, in the order that gives each its colour; the
 // place each node is in, as it was asked.
@@ -217,6 +220,7 @@ export function setMap(map, changed, who = null) {
   marks = { idle, ends: new Set(slice?.ends ?? []), driver: slice?.driver ?? null };
   const cardless = shownIn(map);
   whole = sitting(map, holdersIn(map));
+  everywhere = sitting(map, { ...cardless, ...holdersIn(map) });
   map = { ...map, top: drawn.top, levels: drawn.levels, shared: drawn.shared };
   top = { center: map.top.center, left: map.top.left, rows: map.top.rows ?? {}, right: map.top.right, wires: map.top.lines.map(wire) };
   // Code on no card is in the level it is shown in, where that is
@@ -354,9 +358,13 @@ export const whenElsewhere = (hook) => (elsewhere = hook);
 /// The nodes to open, from the top down, to come to the level inside
 /// `f`, `f` last, with `stack` open.
 export const chain = (f, stack = openPath()) => sit.chain(f, stack);
-/// Every such way to `id` with nothing open: one through each box that
-/// holds it, where several do.
-export const waysTo = (id) => sit.chains(id, ["root"]);
+/// Every such way to `id` in all of the map, with nothing open: one through
+/// each box that holds it, where several do.
+export const waysTo = (id) => everywhere.chains(id, ["root"]);
+/// The way to `id` in all of the map, with only the boxes `open`.
+export const wayWith = (id, open) => everywhere.chain(id, ["root", ...open]);
+/// Whether the box `id` opens in all of the map, whatever of it is drawn.
+export const opensInAll = (id) => everywhere.canOpen(id);
 /// Whether `id` is the node `box` or inside it: a box several boxes hold
 /// is inside each of them where none of them is open.
 export const inBox = (id, box) => heldBy(id, box) ?? sit.within(id, box, openPath());
