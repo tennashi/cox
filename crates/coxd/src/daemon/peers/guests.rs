@@ -19,7 +19,10 @@
 //! here as any chat does, its permissions too, whether its
 //! home is there or not. Of its home's orders, coxd keeps the last it
 //! took, before it does it, so that an order is done once at most,
-//! however often it comes. Of its homes it keeps nothing: what a home was
+//! however often it comes. It keeps those it is doing too, until the
+//! chat's record holds what came of them: one coxd stopped at is not done
+//! again, and the chat says that it may not have been done (see
+//! [`undone`]). Of its homes it keeps nothing: what a home was
 //! sent goes with its connection, and a home that comes again says where
 //! it is up to, as a [`Rev`].
 
@@ -93,17 +96,21 @@ struct Guest {
     /// The lines its home sent, for its agent once it waits for one, as
     /// the store keeps them with the orders taken.
     lines: VecDeque<Held>,
+    /// The orders being done, as the store keeps them, until what came of
+    /// them is kept (see [`Daemon::keep_orders_done`]).
+    doing: Vec<Order>,
     /// The head of its branch, as last read.
     head: Option<BranchHead>,
 }
 
 impl Guest {
-    fn new(key: u64, kept: ChatId, taken: Seq, lines: VecDeque<Held>) -> Self {
+    fn new(key: u64, kept: ChatId, taken: Seq, lines: VecDeque<Held>, doing: Vec<Order>) -> Self {
         Self {
             key,
             kept,
             taken,
             lines,
+            doing,
             head: None,
         }
     }
@@ -396,8 +403,52 @@ fn held_after(lines: &VecDeque<Held>, order: &Order) -> VecDeque<Held> {
     }
 }
 
+/// `kept`, as the store keeps it.
+fn json<T: serde::Serialize + ?Sized>(kept: &T) -> anyhow::Result<String> {
+    Ok(serde_json::to_string(kept)?)
+}
+
+/// The orders `doing` and `order`, now being done too, but a line, which
+/// is held until it goes.
+fn doing_after(doing: &[Order], order: &Order) -> Vec<Order> {
+    let begun = (!matches!(order, Order::Line { .. })).then_some(order);
+    doing.iter().chain(begun).cloned().collect()
+}
+
+/// What a guest says of `order`, which coxd was doing as it stopped: that
+/// it may not have been done, as coxd does not do it again. Nothing of a
+/// closing, which the guest's home sends again while the guest is open
+/// (see [`super::machines`]).
+fn undone(order: &Order) -> Option<String> {
+    let line = match order {
+        Order::Open(spec) => &spec.first_line,
+        Order::Line { text, .. } => text,
+        Order::Close { .. } => return None,
+        order => {
+            let what = match order {
+                Order::Choose { .. } | Order::AnswerQuestion { .. } => {
+                    "The answer its home sent to what the agent asked".to_owned()
+                }
+                Order::Stop => "The stop its home sent".to_owned(),
+                Order::Set { id, .. } => format!("The change of the setting `{id}` its home sent"),
+                _ => "An order its home sent".to_owned(),
+            };
+            return Some(format!(
+                "{what} may not have been done: Cox stopped as it was doing it, and does not do \
+                 it again."
+            ));
+        }
+    };
+    Some(format!(
+        "A line its home sent may not have reached the agent: Cox stopped as it was sending it, \
+         and does not send it again. The line: {line}"
+    ))
+}
+
 impl Daemon {
-    /// Reads the guests kept, by the chats listed of them.
+    /// Reads the guests kept, by the chats listed of them, each saying
+    /// which of its home's orders the last coxd may not have done (see
+    /// [`undone`]).
     pub(in crate::daemon) fn read_guests(&mut self) {
         let kept = match self.store.guests() {
             Ok(kept) => kept,
@@ -417,11 +468,55 @@ impl Daemon {
                 tracing::error!("the lines a home sent are lost: {error}");
                 VecDeque::new()
             });
-            if let Some(key) = key {
-                self.guests.runs.insert(
-                    guest.handle,
-                    Guest::new(key, guest.chat, guest.taken, lines),
-                );
+            let doing: Vec<Order> = serde_json::from_str(&guest.doing).unwrap_or_else(|error| {
+                tracing::error!("what was being done for a home is lost: {error}");
+                Vec::new()
+            });
+            let Some(key) = key else {
+                continue;
+            };
+            for said in doing.iter().filter_map(undone) {
+                tracing::warn!(chat = %guest.chat, "an order of a home may not have been done");
+                if let Some(chat) = self.chat(key) {
+                    chat.note(said);
+                }
+            }
+            self.guests.runs.insert(
+                guest.handle,
+                Guest::new(key, guest.chat, guest.taken, lines, doing),
+            );
+        }
+    }
+
+    /// Keeps that the orders being done for each guest's home were, once
+    /// the chat's record, as kept, says what came of them: once it holds
+    /// no line for its agent, as it does while that runs something by
+    /// itself.
+    pub(in crate::daemon) fn keep_orders_done(&mut self) {
+        let done: Vec<Handle> = self
+            .guests
+            .runs
+            .iter()
+            .filter(|(_, guest)| {
+                !guest.doing.is_empty()
+                    && self
+                        .slot(guest.key)
+                        .and_then(|slot| slot.chat.as_ref())
+                        .is_some_and(|chat| !chat.holds())
+            })
+            .map(|(handle, _)| handle.clone())
+            .collect();
+        for handle in done {
+            let Some(guest) = self.guests.runs.get_mut(&handle) else {
+                continue;
+            };
+            let kept = json(&guest.lines)
+                .and_then(|held| self.store.keep_held(&handle, &held, &json::<[Order]>(&[])?));
+            match kept {
+                Ok(()) => guest.doing.clear(),
+                Err(error) => {
+                    tracing::error!("that a home's orders were done is not kept: {error:#}");
+                }
             }
         }
     }
@@ -583,9 +678,13 @@ impl Daemon {
                         return Err(format!("no chat runs here for {handle}"));
                     };
                     let lines = held_after(&guest.lines, &order);
-                    let held = serde_json::to_string(&lines).map_err(|error| error.to_string())?;
-                    match self.store.take(handle, seq, &held) {
-                        Ok(true) => (guest.taken, guest.lines) = (seq, lines),
+                    let doing = doing_after(&guest.doing, &order);
+                    let held = json(&lines).map_err(|error| error.to_string())?;
+                    let begun = json(&doing).map_err(|error| error.to_string())?;
+                    match self.store.take(handle, seq, &held, &begun) {
+                        Ok(true) => {
+                            (guest.taken, guest.lines, guest.doing) = (seq, lines, doing);
+                        }
                         Ok(false) => {
                             return Err(format!("the order {} of {handle} is not next", seq.0));
                         }
@@ -641,19 +740,24 @@ impl Daemon {
                 .any(|slot| slot.kept.is_some_and(|kept| kept.number() == chat))
         })?;
         let setup = guest_setup(spec, &made);
+        let doing = vec![Order::Open(Box::new(spec.clone()))];
         let agents = self.spawns.agents();
         let agent = spec
             .agent
             .as_deref()
             .filter(|id| agents.all().iter().any(|known| known.id == *id));
         let title: String = spec.title.chars().take(NAME_LENGTH).collect();
-        let kept = match self.store.add_guest(
-            handle,
-            self.projects[index].id,
-            &title,
-            Some(&setup.to_json()),
-            agent,
-        ) {
+        let kept = json(&doing).and_then(|doing| {
+            self.store.add_guest(
+                handle,
+                self.projects[index].id,
+                &title,
+                Some(&setup.to_json()),
+                agent,
+                &doing,
+            )
+        });
+        let kept = match kept {
             Ok(kept) => kept,
             Err(error) => {
                 if let Err(why) = worktrees::unmake(&made) {
@@ -668,7 +772,7 @@ impl Daemon {
         let key = self.open_in(index, OpenedBy::Home { kept }, Some(setup), None);
         self.guests.runs.insert(
             handle.clone(),
-            Guest::new(key, kept, Seq::OPEN, VecDeque::new()),
+            Guest::new(key, kept, Seq::OPEN, VecDeque::new(), doing),
         );
         let store = Rc::clone(&self.store);
         if let Some(slot) = self.slot_mut(key) {
@@ -817,9 +921,16 @@ impl Daemon {
             let Some(line) = guest.lines.pop_front() else {
                 continue;
             };
-            // Kept as gone before it goes, so that it goes once at most.
-            let held = serde_json::to_string(&guest.lines).unwrap_or_default();
-            if let Err(error) = self.store.keep_held(&handle, &held) {
+            // Kept as going, and held no more, before it goes, so that it
+            // goes once at most, and the chat says so if coxd stops here.
+            guest.doing.push(Order::Line {
+                text: line.text.clone(),
+                attached: line.attached.clone(),
+                from: line.from,
+            });
+            let kept = json(&guest.lines)
+                .and_then(|held| self.store.keep_held(&handle, &held, &json(&guest.doing)?));
+            if let Err(error) = kept {
                 tracing::error!("a line a home sent may go twice: {error:#}");
             }
             self.reopen(key, Reopens::HomeLine);
@@ -952,7 +1063,17 @@ impl Daemon {
             .collect();
         self.guests
             .runs
-            .insert(handle, Guest::new(key, kept, Seq::OPEN, lines));
+            .insert(handle, Guest::new(key, kept, Seq::OPEN, lines, Vec::new()));
+    }
+
+    /// How many orders of its home's the guest `key` is doing still.
+    pub(in crate::daemon) fn guest_doing(&self, key: u64) -> usize {
+        self.guests
+            .runs
+            .values()
+            .filter(|guest| guest.key == key)
+            .map(|guest| guest.doing.len())
+            .sum()
     }
 
     /// The lines its home sent the guest `key` that it holds still.

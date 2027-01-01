@@ -321,6 +321,59 @@ fn as_it_comes_up_home_closes_the_chats_there_it_is_done_with_or_does_not_keep()
 }
 
 #[test]
+fn a_closing_the_machine_took_and_stopped_before_is_sent_again_as_it_is_back() {
+    // The answer that it took it came, or went with the connection.
+    for answered in [true, false] {
+        let mut runner = Runner::start(&scenario());
+        on_coxd_s_thread(async || {
+            let store = Rc::new(Store::in_memory().unwrap());
+            let parent = store.add_chat(None, "Parent").unwrap();
+            let at_first = machines(Rc::clone(&store), relay_to(runner.homes()));
+            let from = placed(&at_first).await;
+            let away = store
+                .add_chat_away(parent, None, "done", None, None, "sub", &[])
+                .unwrap();
+            store.owe(away, &open(&from, "done")).unwrap();
+            let handle: Handle = format!("{HOME}/{}", away.chat().number()).parse().unwrap();
+            assert!(at_first.deliver("sub"), "the machine is up");
+            until_kept("the opening is taken", || !store.away().unwrap()[0].owes).await;
+            drop(at_first);
+
+            store
+                .resolve_chat(away.chat(), Some(Resolved::now(ResolvedBy::Agent)))
+                .unwrap();
+            assert!(store.owe_close(away, None).unwrap());
+            runner.again_as(|kept| {
+                let doing = serde_json::to_string(&[Order::Close { have: None }]).unwrap();
+                assert!(kept.take(&handle, Seq(2), "[]", &doing).unwrap());
+            });
+            if answered {
+                store.took(away, Seq(2)).unwrap();
+            }
+            assert!(!runner.closed(&handle));
+
+            let machines = machines(Rc::clone(&store), relay_to(runner.homes()));
+            machines.reach("sub").await.unwrap();
+            until_kept("the chat is closed there", || runner.closed(&handle)).await;
+            until_kept("nothing is owed", || !store.away().unwrap()[0].owes).await;
+        });
+    }
+}
+
+/// Waits until what is kept is as `done` waits for, as the connections go
+/// on.
+async fn until_kept(what: &str, done: impl Fn() -> bool) {
+    let waited = tokio::time::timeout(waits::GIVEN_UP, async {
+        while !done() {
+            tokio::task::yield_now().await;
+        }
+    });
+    waited
+        .await
+        .unwrap_or_else(|_| panic!("waited in vain for: {what}"));
+}
+
+#[test]
 fn a_coxd_of_an_older_build_that_lists_no_chats_is_reached_all_the_same() {
     let older = playing(Speaks::Older);
     on_coxd_s_thread(async || {

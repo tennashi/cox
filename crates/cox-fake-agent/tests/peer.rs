@@ -481,6 +481,73 @@ fn a_line_sent_while_the_chat_works_goes_once_after_the_runner_starts_again() {
     );
 }
 
+/// What Cox said in the chat of orders that may not have been done.
+fn undone(entries: &[Entry]) -> Vec<&str> {
+    entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Aside(text) if text.contains("Cox stopped as it was") => Some(text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn an_order_the_runner_stopped_at_is_told_in_the_chat_once_and_not_done_again() {
+    let mut runner = Runner::start(&scenario());
+    let mirror = Mirror::new();
+    let mut home = Home::reach(&runner.homes());
+    let (from, _) = placed(&mut home);
+    home.tell(vec![(Seq::OPEN, open(&from))]).unwrap();
+    home.ask(Ask::Follow {
+        handle: handle(),
+        since: Rev::default(),
+    })
+    .unwrap();
+    mirror.follow_until(&mut home, ended(1));
+    drop(home);
+    waits::until("the opening is kept as done", || {
+        runner.doing(&handle()) == "[]"
+    });
+
+    // Taken, and not done: a line it was sending, a stop, and a closing,
+    // which its home sends again.
+    runner.again_as(|kept| {
+        let doing = [line("Go on."), Order::Stop, Order::Close { have: None }];
+        let doing = serde_json::to_string(&doing).unwrap();
+        assert!(kept.take(&handle(), Seq(2), "[]", "[]").unwrap());
+        assert!(kept.take(&handle(), Seq(3), "[]", "[]").unwrap());
+        assert!(kept.take(&handle(), Seq(4), "[]", &doing).unwrap());
+    });
+    waits::until("what was told is kept", || runner.doing(&handle()) == "[]");
+    for _ in 0..2 {
+        let mut home = Home::reach(&runner.homes());
+        assert_eq!(
+            home.tell(vec![(Seq(2), line("Go on."))]),
+            Ok(Answered::Told { taken: Seq(4) })
+        );
+        home.ask(Ask::Follow {
+            handle: handle(),
+            since: mirror.cursor(),
+        })
+        .unwrap();
+        mirror.follow_until(&mut home, |_| true);
+        let entries = mirror.entries();
+        assert_eq!(
+            undone(&entries),
+            [
+                "A line its home sent may not have reached the agent: Cox stopped as it was \
+                 sending it, and does not send it again. The line: Go on.",
+                "The stop its home sent may not have been done: Cox stopped as it was doing it, \
+                 and does not do it again.",
+            ]
+        );
+        assert_eq!(sent(&entries), ["Fix the cart."], "the line is not sent");
+        drop(home);
+        runner.again();
+    }
+}
+
 /// Leaves the worktree that opening the chat on `fix-cart` makes, of the
 /// runner's `repository`, as a runner that stopped before it kept the
 /// chat leaves it.

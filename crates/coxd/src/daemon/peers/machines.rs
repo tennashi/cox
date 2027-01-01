@@ -958,7 +958,9 @@ impl Joined {
 
 /// Closes each chat the coxd of the machine `name` runs for this home that
 /// this home is done with, or does not keep as running there, asking on
-/// `asks`. A coxd of an older build, which lists none, is left as it is.
+/// `asks`: one whose closing that coxd took, and stopped before it did it,
+/// is owed it again. A coxd of an older build, which lists none, is left as
+/// it is.
 async fn reconcile(name: &str, shared: &Shared, asks: &UnboundedSender<Asking>) {
     let hosted = match asked(asks, Ask::Guests).await {
         Ok(Answered::Guests { guests }) => guests,
@@ -980,11 +982,13 @@ async fn reconcile(name: &str, shared: &Shared, asks: &UnboundedSender<Asking>) 
             .iter()
             .find(|copy| copy.chat.chat().number() == handle.chat);
         match copy {
-            Some(copy) if !copy.done || copy.owes => continue,
+            Some(copy) if !copy.done => continue,
             // Owed as any order is, so that its place is kept here, and
-            // once, whoever owes it first.
+            // again if it was before: the chat is open there, so a closing
+            // it took was not done. One it did not take is owed it still.
             Some(copy) => {
-                if let Err(error) = shared.store.owe_close(copy.chat, copy.fetched.as_deref()) {
+                let have = copy.fetched.as_deref();
+                if let Err(error) = shared.store.owe_close_again(copy.chat, taken, have) {
                     tracing::error!(%handle, "a chat home is done with is not closed: {error:#}");
                 }
                 continue;

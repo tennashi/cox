@@ -1,8 +1,9 @@
-//! What the human sees when coxd refused to run (see
-//! [`coxd::daemon::client::Refused`]): a small window in place of Cox's
-//! own, saying that Cox did not open, and why. What coxd refused is the
-//! human's to mend, and one who opened Cox from the Dock sees nothing
-//! else of it.
+//! What the human sees when the window does not come to coxd, whatever
+//! keeps it from it: coxd refused to run (see
+//! [`coxd::daemon::client::Refused`]), does not start or answer, or
+//! another window has the chats. It is a small window in place of Cox's
+//! own, saying that Cox did not open, and why: one who opened Cox from
+//! the Dock, or whose Cox restarted itself, sees nothing else of it.
 //!
 //! Cox does not go on from there, so it starts no CEF, and GPUI runs
 //! alone in this process.

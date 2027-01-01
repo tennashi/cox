@@ -81,7 +81,14 @@ impl Runner {
 
     /// Stops it, and starts it again on what it kept.
     pub fn again(&mut self) {
+        self.again_as(|_| ());
+    }
+
+    /// Stops it, writes to what it kept as `leave` does, as a coxd that
+    /// stopped at that point leaves it, and starts it again.
+    pub fn again_as(&mut self, leave: impl FnOnce(&Store)) {
         self.stop();
+        leave(&Store::open(&self.chats).unwrap());
         *self = Self::start_in(self.folder.clone());
     }
 
@@ -134,6 +141,14 @@ impl Runner {
             .iter()
             .find(|kept| kept.id == chat)
             .is_some_and(|kept| kept.resolved.is_some())
+    }
+
+    /// The orders it was doing for `handle` as it kept them last, as JSON.
+    pub fn doing(&self, handle: &Handle) -> String {
+        let kept = Store::open(&self.chats).unwrap();
+        let guests = kept.guests().unwrap();
+        let guest = guests.into_iter().find(|guest| guest.handle == *handle);
+        guest.unwrap().doing
     }
 
     fn guest(&self, handle: &Handle) -> (Store, ChatId) {

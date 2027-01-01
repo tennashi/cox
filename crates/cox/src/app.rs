@@ -349,9 +349,7 @@ pub fn run(settings: Settings) -> ExitCode {
         Err(error) => {
             tracing::error!("{error:#}");
             eprintln!("cox: {error:#}");
-            if error.is::<coxd::daemon::client::Refused>() {
-                crate::app::refused::show(format!("{error:#}"), behind);
-            }
+            crate::app::refused::show(format!("{error:#}"), behind);
             return ExitCode::from(1);
         }
     };
