@@ -461,14 +461,14 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::testing::mcp::{Like, Provider};
+    use crate::testing::mcp::{Answers, Like, Provider};
 
     /// A provider that takes every message with no token, answering a
-    /// call as a stream or not, as `streams` says.
-    fn open(streams: bool) -> Provider {
+    /// call as `answers` says.
+    fn open(answers: Answers) -> Provider {
         let like = Like {
             open: true,
-            streams,
+            answers,
             ..Like::default()
         };
         Provider::start(like, "id", "secret")
@@ -547,7 +547,7 @@ mod tests {
 
     #[test]
     fn a_request_is_answered_as_json_and_a_notification_is_taken() {
-        let provider = open(false);
+        let provider = open(Answers::AsJson);
         let session = session(&provider);
 
         let answered = messages(asked(&provider, &session, &call(7)));
@@ -565,7 +565,7 @@ mod tests {
 
     #[test]
     fn a_request_answered_as_a_stream_is_read_event_by_event() {
-        let provider = open(true);
+        let provider = open(Answers::AsStream);
         let session = session(&provider);
 
         let answered = messages(asked(&provider, &session, &call(8)));
@@ -578,7 +578,7 @@ mod tests {
 
     #[test]
     fn a_session_the_server_forgot_or_the_client_ended_is_gone() {
-        let provider = open(false);
+        let provider = open(Answers::AsJson);
         let forgotten = session(&provider);
         let ended = session(&provider);
 
@@ -624,7 +624,7 @@ mod tests {
 
     #[test]
     fn what_a_server_refuses_otherwise_is_told_with_its_status() {
-        let provider = open(false);
+        let provider = open(Answers::AsJson);
         let elsewhere = provider.url.join("/nothing-here").unwrap();
 
         let reply = post(&Web::new(), &elsewhere, "{}", &With::default()).unwrap();
@@ -675,7 +675,7 @@ mod tests {
 
     #[test]
     fn a_server_that_cannot_be_reached_is_an_error() {
-        let provider = open(false);
+        let provider = open(Answers::AsJson);
         let url = provider.url.clone();
         drop(provider);
 

@@ -100,7 +100,8 @@ struct Terms {
 /// A remote server the hub holds for as long as `mcp.json` lists it: its
 /// standing and its tokens, which the human connects and disconnects
 /// whether it is on or off, and its relay, which only one that is on
-/// has. Dropping it gives up its authorization.
+/// has. Dropping it gives up its authorization, and its say over the
+/// server's file (see [`Server::let_go`]).
 struct Held {
     server: Rc<Server>,
     /// `None` while it is turned off: there is then no socket for an
@@ -110,7 +111,7 @@ struct Held {
 
 impl Drop for Held {
     fn drop(&mut self) {
-        self.server.begin();
+        self.server.let_go();
     }
 }
 

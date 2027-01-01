@@ -40,9 +40,8 @@ pub struct Like {
     /// Says nothing of authorizing, and takes every message with no
     /// token: an open server.
     pub open: bool,
-    /// Answers `tools/call` as a stream of events, with a notification
-    /// before the result.
-    pub streams: bool,
+    /// How it answers `tools/call`.
+    pub answers: Answers,
     /// Answers `notifications/roots/list_changed` with 200 and an error
     /// of no id, as Slack.
     pub answers_roots_changed: bool,
@@ -75,6 +74,18 @@ pub enum Registers {
     /// A client with a secret, whose answer does not say how the secret
     /// is sent, where the metadata takes a public client too.
     SecretUnsaid,
+}
+
+/// How a provider answers a call of its tool.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Answers {
+    /// With one JSON body.
+    #[default]
+    AsJson,
+    /// As a stream of events, with a notification before the result.
+    AsStream,
+    /// As a stream of events that has the result twice.
+    Twice,
 }
 
 /// How a provider's token endpoint says no.
@@ -137,6 +148,12 @@ struct State {
     sessions_refused: usize,
     /// What it says as it answers every `initialize` a 400, if it does.
     sessions_barred: Option<String>,
+    /// How long it takes to answer an `initialize`.
+    sessions_take: Duration,
+    /// How many `initialize` it was asked, answered yet or not.
+    sessions_asked: usize,
+    /// How often it was told that a session is open.
+    told_open: usize,
     /// The MCP sessions it has not forgotten.
     sessions: HashSet<String>,
     /// How many sessions it opened, which numbers them.
@@ -195,6 +212,9 @@ impl Provider {
             renewals_busy: false,
             sessions_refused: 0,
             sessions_barred: None,
+            sessions_take: Duration::ZERO,
+            sessions_asked: 0,
+            told_open: 0,
             sessions: HashSet::new(),
             opened: 0,
         }));
@@ -330,6 +350,25 @@ impl Provider {
         self.state().sessions_barred = why.map(str::to_owned);
     }
 
+    /// Has the MCP server take `take` to answer each `initialize`.
+    pub fn slow_sessions(&self, take: Duration) {
+        self.state().sessions_take = take;
+    }
+
+    /// How many `initialize` the MCP server was asked, as each comes,
+    /// before it answers.
+    #[must_use]
+    pub fn sessions_asked(&self) -> usize {
+        self.state().sessions_asked
+    }
+
+    /// How often the MCP server was sent `notifications/initialized`,
+    /// whatever it answered.
+    #[must_use]
+    pub fn told_open(&self) -> usize {
+        self.state().told_open
+    }
+
     /// How many renewals the token endpoint was asked for, as each comes,
     /// before it answers.
     #[must_use]
@@ -427,6 +466,22 @@ async fn answer(state: &Mutex<State>, request: Request<Incoming>) -> Answered {
         };
         tokio::time::sleep(takes).await;
     }
+    let message = serde_json::from_slice::<Value>(&body).unwrap_or_default();
+    match message["method"].as_str() {
+        Some("initialize") => {
+            let take = {
+                let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+                state.sessions_asked += 1;
+                state.sessions_take
+            };
+            tokio::time::sleep(take).await;
+        }
+        Some("notifications/initialized") => {
+            let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.told_open += 1;
+        }
+        _ => {}
+    }
     if parts.uri.path() == "/register" {
         let takes = {
             let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -479,6 +534,23 @@ fn failed(status: StatusCode, id: &Value, code: i64, message: &str) -> Answered 
 fn unasked() -> Answered {
     let why = "Request ID must not be null";
     failed(StatusCode::OK, &Value::Null, -32600, why)
+}
+
+/// The answer of `messages` as a stream, each as its event.
+fn streamed(messages: &[&Value]) -> Answered {
+    let events = messages
+        .iter()
+        .map(|message| format!("event: message\ndata: {message}\n\n"));
+    let stream = format!(": the stream opens\n\n{}", events.collect::<String>());
+    said_as(StatusCode::OK, "text/event-stream", stream)
+}
+
+/// The answer to `batch` of a server that answers its first request
+/// alone, and hangs up on the rest.
+fn first_answered(batch: &[Value]) -> Answered {
+    let id = batch.iter().find_map(|message| message.get("id"));
+    let first = json!({ "jsonrpc": "2.0", "id": id, "result": {} });
+    said_as(StatusCode::OK, "application/json", first.to_string())
 }
 
 impl State {
@@ -552,6 +624,9 @@ impl State {
         if self.like.answers_roots_changed && method == Some("notifications/roots/list_changed") {
             return unasked();
         }
+        if let Some(batch) = message.as_array() {
+            return first_answered(batch);
+        }
         let (Some(method), false) = (method, id.is_null()) else {
             // A notification, or the client's response.
             return said_as(StatusCode::ACCEPTED, "application/json", String::new());
@@ -565,28 +640,30 @@ impl State {
                 "description": "Says what it is told.",
                 "inputSchema": { "type": "object", "properties": { "text": { "type": "string" } } },
             }] })),
-            "tools/call" => {
-                let said = &message["params"]["arguments"]["text"];
-                let echoed = result(json!({
-                    "content": [{ "type": "text", "text": said }],
-                    "isError": false,
-                }));
-                if self.like.streams {
-                    let heard = json!({
-                        "jsonrpc": "2.0",
-                        "method": "notifications/message",
-                        "params": { "level": "info", "data": "heard" },
-                    });
-                    let stream = format!(
-                        ": the stream opens\n\nevent: message\ndata: {heard}\n\nevent: message\ndata: {echoed}\n\n"
-                    );
-                    return said_as(StatusCode::OK, "text/event-stream", stream);
-                }
-                echoed
-            }
+            "tools/call" => return self.echoes(&id, &message["params"]["arguments"]["text"]),
             _ => return failed(StatusCode::OK, &id, -32601, "Method not found"),
         };
         said_as(StatusCode::OK, "application/json", said.to_string())
+    }
+
+    /// The answer to the call `id` of the tool `echo` with `text`.
+    fn echoes(&self, id: &Value, text: &Value) -> Answered {
+        let echoed = json!({ "jsonrpc": "2.0", "id": id, "result": {
+            "content": [{ "type": "text", "text": text }],
+            "isError": false,
+        } });
+        match self.like.answers {
+            Answers::AsJson => said_as(StatusCode::OK, "application/json", echoed.to_string()),
+            Answers::AsStream => {
+                let heard = json!({
+                    "jsonrpc": "2.0",
+                    "method": "notifications/message",
+                    "params": { "level": "info", "data": "heard" },
+                });
+                streamed(&[&heard, &echoed])
+            }
+            Answers::Twice => streamed(&[&echoed, &echoed]),
+        }
     }
 
     /// How the `initialize` of the request `id` is refused, if the

@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::listing::{Kind, Listing};
 use super::*;
-use crate::testing::mcp::{Like, Provider, Registers, Renews};
+use crate::testing::mcp::{Answers, Like, Provider, Registers, Renews};
 use crate::testing::{TempDir, waits};
 
 /// A redirect that is not this Mac's, so the human pastes.
@@ -639,7 +639,7 @@ fn a_redirect_whose_port_is_held_is_finished_by_pasting() {
 #[test]
 fn a_call_answered_as_a_stream_passes_event_by_event() {
     let (_provider, _data, mcp) = connected(Like {
-        streams: true,
+        answers: Answers::AsStream,
         ..Like::default()
     });
     let mut agent = Agent::greeted(&mcp);
@@ -667,6 +667,81 @@ fn what_a_server_answers_a_notification_is_kept_from_the_agent() {
         [] as [Value; 0],
         "the agent heard an answer to nothing it asked"
     );
+}
+
+#[test]
+fn a_second_answer_to_a_call_is_kept_from_the_agent() {
+    let (_provider, _data, mcp) = connected(Like {
+        answers: Answers::Twice,
+        ..Like::default()
+    });
+    let mut agent = Agent::greeted(&mcp);
+
+    assert_eq!(agent.echoed("first"), "first");
+    assert_eq!(agent.tools(), ["echo"]);
+    assert_eq!(agent.echoed("second"), "second");
+    assert_eq!(agent.tools(), ["echo"]);
+
+    assert_eq!(agent.aside, [] as [Value; 0], "a call was answered twice");
+}
+
+#[test]
+fn a_server_disconnected_as_a_session_opens_is_sent_its_token_no_more() {
+    let (provider, _data, mcp) = started(Like::default());
+    let mut agent = Agent::greeted(&mcp);
+    let asked = provider.sessions_asked();
+    provider.slow_sessions(Duration::from_millis(500));
+    connect(&mcp, &provider);
+    waits::until("the session is asked for", || {
+        provider.sessions_asked() > asked
+    });
+
+    mcp.ask(Ask::Disconnect {
+        server: "fake".to_owned(),
+    });
+    stood(&mcp, "it is not connected", |standing| {
+        *standing == Standing::Unconnected { why: None }
+    });
+    let refused = agent.echo("too late");
+
+    assert_eq!(provider.sessions(), 1, "the session opened meanwhile");
+    let said = refused["error"]["message"].as_str().unwrap_or_default();
+    assert!(said.contains("is not connected"), "{refused}");
+    assert_eq!(
+        provider.told_open(),
+        0,
+        "it was sent a message with the token the human took back"
+    );
+}
+
+#[test]
+fn a_renewal_that_outlives_its_entry_brings_no_tokens_back() {
+    let (provider, data, mcp) = connected(Like::default());
+    let mut agent = Agent::greeted(&mcp);
+    provider.expire_access();
+    provider.slow_renewals(Duration::from_secs(1));
+    agent.say(&json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/call",
+        "params": { "name": "echo", "arguments": { "text": "renewed for" } },
+    }));
+    waits::until("the provider is asked to renew", || {
+        provider.renewals_asked() == 1
+    });
+
+    list(&data, &json!({}));
+    waits::until("the hub reads mcp.json again", || !grant(&data).exists());
+    assert_eq!(provider.renewals(), 0, "the renewal is still under way");
+    waits::until("the provider renewed", || provider.renewals() == 1);
+    // The hub hears of it after the provider counted it.
+    std::thread::sleep(Duration::from_millis(300));
+
+    assert!(!grant(&data).exists(), "the tokens are back");
+    list(&data, &json!({ "fake": remote(&provider, ELSEWHERE) }));
+    stood(&mcp, "it is listed again, with no tokens", |standing| {
+        *standing == Standing::Open
+    });
 }
 
 #[test]
@@ -1335,6 +1410,23 @@ fn a_batch_that_cannot_pass_is_answered_request_by_request() {
         answers.iter().all(|answer| answer["error"].is_object()),
         "{answered}"
     );
+}
+
+#[test]
+fn what_a_server_leaves_of_a_batch_is_answered_an_error() {
+    let (_provider, _data, mcp) = connected(Like::default());
+    let mut agent = Agent::greeted(&mcp);
+
+    agent.say(&json!([
+        { "jsonrpc": "2.0", "id": 7, "method": "ping" },
+        { "jsonrpc": "2.0", "id": 8, "method": "ping" },
+    ]));
+    let (answered, left) = (agent.hear(), agent.hear());
+
+    assert_eq!(answered["id"], 7);
+    assert!(answered["result"].is_object(), "{answered}");
+    assert_eq!(left[0]["id"], 8, "{left}");
+    assert!(left[0]["error"].is_object(), "{left}");
 }
 
 /// A provider that registers clients as `registers` says, a data folder

@@ -256,28 +256,41 @@ impl Waits {
         }
     }
 
-    /// What `line`, a message of the server's, is to them. A batch is
+    /// What `line`, a message of the server's, is to them: what it answers
+    /// waits no more, so a second answer is to nothing asked. A batch is
     /// what the most wanted of its messages is.
-    fn came(&self, line: &str) -> Came {
+    fn came(&mut self, line: &str) -> Came {
         let Ok(message) = serde_json::from_str::<Value>(line) else {
             return Came::Own;
         };
-        let one = |message: &Value| {
-            let answers = |id: &Value| answer_to(message, id);
-            let answered = match self {
-                Self::Nothing => false,
-                Self::One(id) => answers(id),
-                Self::Batch(ids) => ids.iter().any(answers),
-            };
-            match (answered, message.get("method")) {
-                (true, _) => Came::Answer,
-                (false, Some(_)) => Came::Own,
-                (false, None) => Came::Unasked,
-            }
+        let mut one = |message: &Value| match (self.answered(message), message.get("method")) {
+            (true, _) => Came::Answer,
+            (false, Some(_)) => Came::Own,
+            (false, None) => Came::Unasked,
         };
         match message.as_array() {
             Some(batch) => batch.iter().map(one).min().unwrap_or(Came::Unasked),
             None => one(&message),
+        }
+    }
+
+    /// Takes off the one that `message` answers, and answers whether it
+    /// answers any.
+    fn answered(&mut self, message: &Value) -> bool {
+        match self {
+            Self::Nothing => false,
+            Self::One(id) => {
+                let answered = answer_to(message, id);
+                if answered {
+                    *self = Self::Nothing;
+                }
+                answered
+            }
+            Self::Batch(ids) => {
+                let waited = ids.len();
+                ids.retain(|id| !answer_to(message, id));
+                ids.len() < waited
+            }
         }
     }
 
@@ -512,7 +525,7 @@ impl Relay {
             return false;
         };
         let mut renewed = false;
-        let (session, version, bearer) = loop {
+        let (session, version) = loop {
             let bearer = match self.server.bearer(&self.web).await {
                 Ok(bearer) => Some(bearer),
                 Err(NoBearer::Open) => None,
@@ -545,7 +558,7 @@ impl Relay {
                     let Some(version) = version else {
                         return self.unopened("the server did not answer `initialize`".to_owned());
                     };
-                    break (session, version, bearer);
+                    break (session, version);
                 }
                 Ok(Reply::Unauthorized(challenge)) => match &bearer {
                     Some(refused) if !renewed => {
@@ -575,8 +588,16 @@ impl Relay {
             }
         };
         let link = Link::Through { session, version };
-        if !answers && let Err(error) = self.post(INITIALIZED, bearer.as_ref(), &link).await {
-            tracing::warn!(server = %self.server.name, "the session is not told it is open: {error:#}");
+        if !answers {
+            // The human may have taken back the token it was opened with.
+            let bearer = match self.server.current() {
+                Ok(bearer) => Some(bearer),
+                Err(NoBearer::Open) => None,
+                Err(NoBearer::Unconnected(_) | NoBearer::ForNow(_)) => return false,
+            };
+            if let Err(error) = self.post(INITIALIZED, bearer.as_ref(), &link).await {
+                tracing::warn!(server = %self.server.name, "the session is not told it is open: {error:#}");
+            }
         }
         *self.link.borrow_mut() = link;
         self.opened.set(self.opened.get() + 1);
@@ -587,68 +608,59 @@ impl Relay {
     /// Passes `message`, a line of the agent's, to the server, and what the server
     /// answers to the agent: renewing the token it refuses, and opening
     /// again the session it forgot, once each. `waits` are the requests
-    /// `message` is, or holds, each answered an error when all fails, or
-    /// when the server answers them nothing.
-    async fn pass(&self, message: String, waits: Waits) {
-        let fail = |code: i64, message: &str| {
-            if let Some(failed) = waits.failed(code, message) {
-                self.say(&failed);
-            }
-        };
+    /// `message` is, or holds: each gets one answer, an error when all
+    /// fails, or when the server leaves it without one.
+    async fn pass(&self, message: String, mut waits: Waits) {
         let mut tried = Tried::default();
         loop {
             let through = self.link.borrow().clone();
             if through == Link::Stub {
-                return fail(NOT_REACHED, &self.why());
+                return self.fail(&waits, NOT_REACHED, &self.why());
             }
             let session = self.opened.get();
             let bearer = match self.server.bearer(&self.web).await {
                 Ok(bearer) => Some(bearer),
                 Err(NoBearer::Open) => None,
                 Err(NoBearer::Unconnected(why) | NoBearer::ForNow(why)) => {
-                    return fail(NOT_REACHED, &why);
+                    return self.fail(&waits, NOT_REACHED, &why);
                 }
             };
             let reply = match self.post(&message, bearer.as_ref(), &through).await {
                 Ok(reply) => reply,
                 Err(error) => {
                     let why = format!("{} could not be reached: {error:#}", self.server.name);
-                    return fail(INTERNAL_ERROR, &why);
+                    return self.fail(&waits, INTERNAL_ERROR, &why);
                 }
             };
             match (next(&reply, tried), reply) {
                 (Next::Deliver, Reply::Messages { mut lines, .. }) => {
-                    let mut answered = false;
                     while let Some(heard) = lines.recv().await {
                         let line = match heard {
                             Ok(line) => line,
-                            Err(why) if !answered => {
+                            Err(why) => {
                                 let why = format!("{}'s answer failed: {why}", self.server.name);
-                                return fail(INTERNAL_ERROR, &why);
+                                return self.fail(&waits, INTERNAL_ERROR, &why);
                             }
-                            Err(_) => return,
                         };
-                        match waits.came(&line) {
-                            Came::Answer => answered = true,
-                            Came::Own => {}
-                            Came::Unasked => {
-                                tracing::debug!(
-                                    server = %self.server.name,
-                                    "an answer to nothing the agent asked is dropped: {}",
-                                    brief(&line)
-                                );
-                                continue;
-                            }
+                        if waits.came(&line) == Came::Unasked {
+                            tracing::debug!(
+                                server = %self.server.name,
+                                "an answer to nothing the agent asked is dropped: {}",
+                                brief(&line)
+                            );
+                            continue;
                         }
                         self.tell(&line);
                     }
-                    if !answered {
-                        fail(INTERNAL_ERROR, "The server hung up before it answered.");
-                    }
-                    return;
+                    return self.fail(
+                        &waits,
+                        INTERNAL_ERROR,
+                        "The server hung up before it answered.",
+                    );
                 }
                 (Next::Deliver, _) => {
-                    return fail(
+                    return self.fail(
+                        &waits,
                         INTERNAL_ERROR,
                         "The server took the request and answered nothing.",
                     );
@@ -664,7 +676,7 @@ impl Relay {
                     match renewed {
                         Ok(()) | Err(NoBearer::Open) => {}
                         Err(NoBearer::Unconnected(why) | NoBearer::ForNow(why)) => {
-                            return fail(NOT_REACHED, &why);
+                            return self.fail(&waits, NOT_REACHED, &why);
                         }
                     }
                 }
@@ -679,11 +691,11 @@ impl Relay {
                             None => "The server forgot the session, and no other could be opened."
                                 .to_owned(),
                         };
-                        return fail(INTERNAL_ERROR, &why);
+                        return self.fail(&waits, INTERNAL_ERROR, &why);
                     }
                 }
                 (Next::Renew, _) => tried.renewed = true,
-                (Next::Fail { code, message }, _) => return fail(code, &message),
+                (Next::Fail { code, message }, _) => return self.fail(&waits, code, &message),
             }
         }
     }
@@ -734,6 +746,13 @@ impl Relay {
             };
             http::end(&web, &url, &with);
         });
+    }
+
+    /// Answers each of `waits` the error `message`, if any waits.
+    fn fail(&self, waits: &Waits, code: i64, message: &str) {
+        if let Some(failed) = waits.failed(code, message) {
+            self.say(&failed);
+        }
     }
 
     /// Says `message` to the agent.
@@ -870,7 +889,7 @@ mod tests {
 
     #[test]
     fn what_waits_on_a_batch_is_answered_by_any_of_its_answers() {
-        let waits = Waits::Batch(vec![json!(1), json!(2)]);
+        let mut waits = Waits::Batch(vec![json!(1), json!(2)]);
 
         assert_eq!(
             waits.came(r#"[{"jsonrpc":"2.0","id":2,"result":{}}]"#),
@@ -893,7 +912,7 @@ mod tests {
         let unasked = r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"no"}}"#;
         let notified = r#"{"jsonrpc":"2.0","method":"notifications/message","params":{}}"#;
         let asked = r#"{"jsonrpc":"2.0","id":1,"method":"roots/list"}"#;
-        let one = Waits::One(json!(1));
+        let mut one = Waits::One(json!(1));
 
         assert_eq!(Waits::Nothing.came(unasked), Came::Unasked);
         assert_eq!(one.came(unasked), Came::Unasked);
