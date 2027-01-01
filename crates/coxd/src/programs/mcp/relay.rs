@@ -525,7 +525,7 @@ impl Relay {
             return false;
         };
         let mut renewed = false;
-        let (session, version, bearer) = loop {
+        let (session, version) = loop {
             let bearer = match self.server.bearer(&self.web).await {
                 Ok(bearer) => Some(bearer),
                 Err(NoBearer::Open) => None,
@@ -558,7 +558,7 @@ impl Relay {
                     let Some(version) = version else {
                         return self.unopened("the server did not answer `initialize`".to_owned());
                     };
-                    break (session, version, bearer);
+                    break (session, version);
                 }
                 Ok(Reply::Unauthorized(challenge)) => match &bearer {
                     Some(refused) if !renewed => {
@@ -588,8 +588,16 @@ impl Relay {
             }
         };
         let link = Link::Through { session, version };
-        if !answers && let Err(error) = self.post(INITIALIZED, bearer.as_ref(), &link).await {
-            tracing::warn!(server = %self.server.name, "the session is not told it is open: {error:#}");
+        if !answers {
+            // The human may have taken back the token it was opened with.
+            let bearer = match self.server.current() {
+                Ok(bearer) => Some(bearer),
+                Err(NoBearer::Open) => None,
+                Err(NoBearer::Unconnected(_) | NoBearer::ForNow(_)) => return false,
+            };
+            if let Err(error) = self.post(INITIALIZED, bearer.as_ref(), &link).await {
+                tracing::warn!(server = %self.server.name, "the session is not told it is open: {error:#}");
+            }
         }
         *self.link.borrow_mut() = link;
         self.opened.set(self.opened.get() + 1);

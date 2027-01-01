@@ -148,6 +148,12 @@ struct State {
     sessions_refused: usize,
     /// What it says as it answers every `initialize` a 400, if it does.
     sessions_barred: Option<String>,
+    /// How long it takes to answer an `initialize`.
+    sessions_take: Duration,
+    /// How many `initialize` it was asked, answered yet or not.
+    sessions_asked: usize,
+    /// How often it was told that a session is open.
+    told_open: usize,
     /// The MCP sessions it has not forgotten.
     sessions: HashSet<String>,
     /// How many sessions it opened, which numbers them.
@@ -206,6 +212,9 @@ impl Provider {
             renewals_busy: false,
             sessions_refused: 0,
             sessions_barred: None,
+            sessions_take: Duration::ZERO,
+            sessions_asked: 0,
+            told_open: 0,
             sessions: HashSet::new(),
             opened: 0,
         }));
@@ -341,6 +350,25 @@ impl Provider {
         self.state().sessions_barred = why.map(str::to_owned);
     }
 
+    /// Has the MCP server take `take` to answer each `initialize`.
+    pub fn slow_sessions(&self, take: Duration) {
+        self.state().sessions_take = take;
+    }
+
+    /// How many `initialize` the MCP server was asked, as each comes,
+    /// before it answers.
+    #[must_use]
+    pub fn sessions_asked(&self) -> usize {
+        self.state().sessions_asked
+    }
+
+    /// How often the MCP server was sent `notifications/initialized`,
+    /// whatever it answered.
+    #[must_use]
+    pub fn told_open(&self) -> usize {
+        self.state().told_open
+    }
+
     /// How many renewals the token endpoint was asked for, as each comes,
     /// before it answers.
     #[must_use]
@@ -437,6 +465,22 @@ async fn answer(state: &Mutex<State>, request: Request<Incoming>) -> Answered {
             state.renewal_takes
         };
         tokio::time::sleep(takes).await;
+    }
+    let message = serde_json::from_slice::<Value>(&body).unwrap_or_default();
+    match message["method"].as_str() {
+        Some("initialize") => {
+            let take = {
+                let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+                state.sessions_asked += 1;
+                state.sessions_take
+            };
+            tokio::time::sleep(take).await;
+        }
+        Some("notifications/initialized") => {
+            let mut state = state.lock().unwrap_or_else(PoisonError::into_inner);
+            state.told_open += 1;
+        }
+        _ => {}
     }
     if parts.uri.path() == "/register" {
         let takes = {

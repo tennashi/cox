@@ -264,6 +264,9 @@ pub struct Server {
     /// that waited on the provider checks before it changes the
     /// standing, so that one the human gave up changes nothing.
     attempt: Cell<u64>,
+    /// Whether the hub holds it no more, as its entry changed or went: a
+    /// renewal may still run then, and its file may be another's by now.
+    let_go: Cell<bool>,
     /// The one renewal under way, until it ends: the next relay to want
     /// one waits on it, and is told how it ended. It runs on a task of
     /// its own, so it ends whoever stops waiting.
@@ -312,6 +315,7 @@ impl Server {
             standing: RefCell::new(standing),
             generation: Cell::new(0),
             attempt: Cell::new(0),
+            let_go: Cell::new(false),
             renewing: RefCell::new(None),
             changed: tokio::sync::watch::Sender::new(0),
             links: Cell::new(0),
@@ -438,9 +442,10 @@ impl Server {
     /// the refresh token `who` names, in order: ask the provider, on the
     /// blocking pool; on tokens, write the grant's file, then serve the
     /// new grant; refused for good, forget the grant; refused for now,
-    /// change nothing. What the human did meanwhile, disconnecting or
-    /// connecting anew, wins. A crash between the provider's answer and
-    /// the write loses the grant: the human connects again.
+    /// change nothing. What the human did meanwhile, disconnecting,
+    /// connecting anew, or taking the entry out, wins. A crash between
+    /// the provider's answer and the write loses the grant: the human
+    /// connects again.
     async fn renew(
         &self,
         web: Web,
@@ -469,8 +474,9 @@ impl Server {
         let answered = asked
             .await
             .unwrap_or_else(|error| Err(Refused::ForNow(error.to_string())));
-        let still =
-            self.standing.borrow().grant() == Some(&grant) && self.generation.get() == generation;
+        let still = self.standing.borrow().grant() == Some(&grant)
+            && self.generation.get() == generation
+            && (!self.let_go.get() || read(&self.name).as_ref() == Some(&grant));
         match answered {
             Ok(tokens) if still => {
                 let renewed = grant.renewed_with(tokens);
@@ -634,6 +640,13 @@ impl Server {
     pub fn begin(&self) -> u64 {
         self.attempt.set(self.attempt.get() + 1);
         self.attempt.get()
+    }
+
+    /// The hub holds it no more: gives up what was under way, and leaves
+    /// its file be, unless the file still keeps the grant a renewal is of.
+    pub fn let_go(&self) {
+        self.begin();
+        self.let_go.set(true);
     }
 
     /// The number of what the human last asked of the authorization.
@@ -875,11 +888,7 @@ fn keep_client(name: &Name, registration: &Registration) -> io::Result<()> {
 /// client is left be, never sent: it serves again once the entry names
 /// what it was given for.
 fn kept(name: &Name, entry: &Remote, id: Option<&str>) -> Option<Grant> {
-    let file = file(name)?;
-    let bytes = fs::read(&file).ok()?;
-    let grant = serde_json::from_slice::<Grant>(&bytes)
-        .inspect_err(|error| tracing::warn!("{} is no grant: {error}", file.display()))
-        .ok()?;
+    let grant = read(name)?;
     let given_for = id.map(|id| GivenFor {
         url: entry.url.to_string(),
         client_id: id.to_owned(),
@@ -889,6 +898,16 @@ fn kept(name: &Name, entry: &Remote, id: Option<&str>) -> Option<Grant> {
     }
     tracing::info!(server = %name, "its kept tokens were given for another server or client");
     None
+}
+
+/// The grant in the file of the server named `name`, whatever it was
+/// given for.
+fn read(name: &Name) -> Option<Grant> {
+    let file = file(name)?;
+    let bytes = fs::read(&file).ok()?;
+    serde_json::from_slice::<Grant>(&bytes)
+        .inspect_err(|error| tracing::warn!("{} is no grant: {error}", file.display()))
+        .ok()
 }
 
 /// The id of the client `entry` names, if the human wrote one there.
