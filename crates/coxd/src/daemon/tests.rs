@@ -9486,6 +9486,138 @@ fn a_wake_that_waited_as_coxd_stopped_goes_once_coxd_starts_again() {
     });
 }
 
+#[test]
+fn a_schedule_waits_for_its_last_chat_that_goes_on_as_coxd_starts_again() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let workflow = workflow_with(
+            &home,
+            "sweep.md",
+            "---\non: {schedule: {cron: \"0 * * * *\"}}\nby: new\n---\nSweep.\n",
+        );
+        let store = Rc::new(Store::in_memory().unwrap());
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+        // A turn that ended, for the store to tell one cut off by.
+        rested(&mut daemon, &mut heard, &agents, "rested", None).await;
+        let others = daemon.chats.len();
+        daemon.run_schedules(&workflow, &at("09:00"));
+        pump(&mut daemon, &mut heard).await;
+        assert_eq!(daemon.chats.len(), others + 1, "the schedule opens a chat");
+        drop(daemon);
+
+        // Its chat goes on, and is at work as the next times pass.
+        let (mut daemon, mut heard) = resumed_again(&home, &agents, &store).await;
+        daemon.run_schedules(&workflow, &at("10:00"));
+        daemon.run_schedules(&workflow, &at("11:00"));
+        pump(&mut daemon, &mut heard).await;
+        assert_eq!(daemon.chats.len(), others + 1, "no chat opens beside it");
+
+        // Once it ended, one chat opens for both.
+        let last = agents.0.borrow().len() - 1;
+        turn_ends(&agents, last, Some("Swept."));
+        pump(&mut daemon, &mut heard).await;
+        daemon.run_schedules(&workflow, &at("11:01"));
+        daemon.run_schedules(&workflow, &at("11:02"));
+        pump(&mut daemon, &mut heard).await;
+        assert_eq!(daemon.chats.len(), others + 2);
+    });
+}
+
+#[test]
+fn a_schedule_of_a_project_keeps_its_last_run_as_the_project_is_renamed() {
+    on_daemon(async {
+        use crate::chats::trigger::{Change, PROJECT_TRIGGERS, Scope, Trigger};
+
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let store = Rc::new(Store::in_memory().unwrap());
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+        daemon.act(ToDaemon::NewProject(wire::Draft {
+            name: Some("shop".to_owned()),
+            ..wire::Draft::default()
+        }));
+        daemon.settle();
+        let project = &daemon.projects[1];
+        let (id, folder) = (project.id.unwrap(), project.folder.clone());
+        let file = folder.join(PROJECT_TRIGGERS).join("sweep.md");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(
+            &file,
+            "---\non: {schedule: {cron: \"0 * * * *\"}}\nby: new\n---\nSweep.\n",
+        )
+        .unwrap();
+        let sum = Trigger::read(&file, Scope::Project).unwrap().unwrap().sum;
+        Change::Switch {
+            folder,
+            file,
+            on: true,
+            sum: Some(sum),
+        }
+        .make(storage::path(storage::Kept::Triggers).as_deref())
+        .unwrap();
+        let workflow = home.join("workflow");
+        let others = daemon.chats.len();
+        daemon.run_schedules(&workflow, &at("09:00"));
+        pump(&mut daemon, &mut heard).await;
+        assert_eq!(daemon.chats.len(), others + 1);
+        let last = agents.0.borrow().len() - 1;
+        turn_ends(&agents, last, Some("Swept."));
+        pump(&mut daemon, &mut heard).await;
+
+        let name = "store".to_owned();
+        daemon.act(ToDaemon::RenameProject { project: id, name });
+        assert!(daemon.projects[1].folder.ends_with("store"));
+        daemon.run_schedules(&workflow, &at("09:30"));
+        assert_eq!(daemon.chats.len(), others + 1, "it ran at nine");
+        daemon.run_schedules(&workflow, &at("10:30"));
+        assert_eq!(daemon.chats.len(), others + 2, "ten was missed");
+    });
+}
+
+#[test]
+fn a_wake_coxd_went_under_goes_on_once_as_coxd_starts_again_then_shows_as_cut_off() {
+    on_daemon(async {
+        let home = TempDir::new();
+        storage::keep_on_this_thread(Some(home.join("data")));
+        let workflow = hourly_wakes(&home);
+        let store = Rc::new(Store::in_memory().unwrap());
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard) = played_daemon_of(&home, &agents, &store);
+        daemon.run_schedules(&workflow, &at("08:00"));
+        pump(&mut daemon, &mut heard).await;
+        thread_ends(&agents, "NOTHING TO TELL");
+        pump(&mut daemon, &mut heard).await;
+        daemon.run_schedules(&workflow, &at("09:00"));
+        pump(&mut daemon, &mut heard).await;
+        drop(daemon);
+
+        // The wake is kept as gone: its turn is gone on with, not sent anew.
+        let (mut daemon, mut heard) = resumed_again(&home, &agents, &store).await;
+        assert_eq!(prompts_of(&agents, 1), [resume::GO_ON]);
+        daemon.run_schedules(&workflow, &at("09:30"));
+        pump(&mut daemon, &mut heard).await;
+        assert_eq!(wakes(&mut daemon).len(), 2);
+        // It ends quietly, as the wake would have.
+        thread_ends(&agents, "NOTHING TO TELL");
+        pump(&mut daemon, &mut heard).await;
+        assert!(matches!(pill(&daemon), wire::Pill::Sleeps { .. }));
+
+        daemon.run_schedules(&workflow, &at("10:00"));
+        pump(&mut daemon, &mut heard).await;
+        drop(daemon);
+        let (daemon, _) = resumed_again(&home, &agents, &store).await;
+        drop(daemon);
+        let (daemon, _) = resumed_again(&home, &agents, &store).await;
+        assert_eq!(agents.0.borrow().len(), 3, "it goes on once");
+        let thread = daemon.standing.as_ref().unwrap().key();
+        let cut = daemon.slot(thread).unwrap().cut_off().expect("cut off");
+        assert!(resume::coxd_went(&cut), "{cut:?}");
+    });
+}
+
 /// A phone comes that shows no chat, and what it is told.
 fn phone_comes(daemon: &mut Daemon) -> UnboundedReceiver<FromDaemon> {
     let (phone, told) = unbounded_channel();

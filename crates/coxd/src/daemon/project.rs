@@ -569,10 +569,8 @@ impl Daemon {
         if let Err(error) = storage::moved(moved) {
             tracing::error!("what Cox keeps of the folder's triggers does not move: {error}");
         }
-        self.scheduled = std::mem::take(&mut self.scheduled)
-            .into_iter()
-            .map(|(id, key)| (moved.text(&id).unwrap_or(id), key))
-            .collect();
+        // Read anew, as its schedules are kept by their paths.
+        self.ran = None;
         tracing::info!(from = %from.display(), to = %folder.display(), "the project moved");
         folder.clone_into(&mut self.projects[index].folder);
         self.projects[index].name = name;

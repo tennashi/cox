@@ -291,10 +291,9 @@ impl Store {
             })?
             .collect::<Result<Vec<_>, _>>()?;
         // The entries since the turn ended, the last first, which are few.
-        let mut since = self.connection.prepare_cached(
-            r#"SELECT at, entry LIKE '{"human":%' OR entry LIKE '{"cox":%' FROM entries
-               WHERE chat = ?1 ORDER BY number DESC"#,
-        )?;
+        let mut since = self.connection.prepare_cached(&format!(
+            "SELECT at, {STARTS} FROM entries WHERE chat = ?1 ORDER BY number DESC"
+        ))?;
         let mut cut = Vec::new();
         for (chat, end) in ends {
             // A line sent since the last turn ended, as after one cut off,

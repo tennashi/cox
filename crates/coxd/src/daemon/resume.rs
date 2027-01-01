@@ -9,6 +9,11 @@
 //! rejected, and to look how things stand before it does anything again,
 //! as a command cut half-way may have done part of its work.
 //!
+//! A turn a wake or a report started goes on as one a line of the
+//! human's did, as the run of a schedule or a booked wake is over once it
+//! went, and nothing sends it again. A wake on a start of coxd alone does
+//! not: the next start sends it anew (see [`super::standing`]).
+//!
 //! Only a turn coxd went under ([`COXD_WENT`]) goes on so: one a usage
 //! limit ended, or that failed, or whose agent closed under it, waits for
 //! the human, as before. Nor does one that asked the human something and
@@ -20,10 +25,11 @@
 //! What came of each such chat ([`Resumed`]) is what the standing thread
 //! is told as coxd starts, so that it leaves those that went on be.
 
+use cox_core::entry::WokenBy;
 use cox_core::store::{COXD_WENT, ChatId, Ended, TurnEnd};
 
 use super::{Daemon, Reopens};
-use crate::chats::chat::conversation::Entry;
+use crate::chats::chat::conversation::{Entry, is_turn_start};
 use crate::host::telemetry::Counter;
 
 /// What Cox notes in a chat it resumed.
@@ -78,12 +84,7 @@ pub(super) fn coxd_went(end: &TurnEnd) -> bool {
 /// human, or `None` when Cox resumes it: as its last line, and what
 /// came after it, stand.
 pub(super) fn left(entries: &[Entry]) -> Option<Left> {
-    let line = entries.iter().rposition(|entry| {
-        matches!(
-            entry,
-            Entry::Human(_) | Entry::Cox(_) | Entry::Wake(_) | Entry::Reports(_)
-        )
-    });
+    let line = entries.iter().rposition(is_turn_start);
     let since = line.map_or(entries, |line| &entries[line..]);
     if matches!(since.first(), Some(Entry::Cox(text)) if text == GO_ON) {
         return Some(Left::Again);
@@ -97,6 +98,22 @@ pub(super) fn left(entries: &[Entry]) -> Option<Left> {
             )
         })
         .then_some(Left::Asks)
+}
+
+/// What the last turn of `entries` started on, or, for one that goes on
+/// with a turn coxd went under, what that one did.
+pub(super) fn opener(entries: &[Entry]) -> Option<&Entry> {
+    entries
+        .iter()
+        .rev()
+        .filter(|entry| is_turn_start(entry))
+        .find(|entry| !matches!(entry, Entry::Cox(text) if text == GO_ON))
+}
+
+/// Whether a turn that started on `opener` is a wake on a start of coxd,
+/// which the next start sends anew.
+fn is_sent_anew(opener: Option<&Entry>) -> bool {
+    matches!(opener, Some(Entry::Wake(wake)) if matches!(wake.by, WokenBy::Start { .. }))
 }
 
 impl Daemon {
@@ -125,6 +142,9 @@ impl Daemon {
             let Some(chat) = self.chat(key) else {
                 continue;
             };
+            if is_sent_anew(chat.conversation().turn_opener()) {
+                continue;
+            }
             let came = if let Some(left) = left(chat.conversation().entries()) {
                 tracing::info!(chat = number, ?left, "a chat cut off as coxd went is left");
                 Resumed::Left(left)

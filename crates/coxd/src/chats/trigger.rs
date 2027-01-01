@@ -1541,6 +1541,7 @@ mod tests {
                 .display()
                 .to_string(),
             now.timestamp(),
+            None,
         );
         let arranged = root.join("triggers.json");
         let kept = Kept {

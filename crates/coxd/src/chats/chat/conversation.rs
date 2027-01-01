@@ -2259,7 +2259,7 @@ pub fn folder_note(folder: &Path) -> String {
 
 /// Whether `entry` starts a turn: a line sent to the agent, by the human
 /// or by Cox in their place, a wake, or the reports of chats it opened.
-fn is_turn_start(entry: &Entry) -> bool {
+pub(crate) fn is_turn_start(entry: &Entry) -> bool {
     matches!(
         entry,
         Entry::Human(_) | Entry::Cox(_) | Entry::Wake(_) | Entry::Reports(_)
