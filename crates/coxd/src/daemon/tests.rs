@@ -1861,6 +1861,7 @@ fn the_worktree_made_for_a_subagent_goes_once_it_is_done_and_it_is_told() {
             .join("look");
         assert!(made.exists());
 
+        found_it(&mut daemon, &mut heard, &agents).await;
         daemon.resolve(number, ResolvedBy::Human);
         // Cox looks on a thread of its own, and says what it took away.
         let tidied = tokio::time::timeout(crate::testing::waits::GIVEN_UP, async {
