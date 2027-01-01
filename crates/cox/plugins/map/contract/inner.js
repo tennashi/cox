@@ -89,6 +89,35 @@ export function foldedOf(laid, map) {
   return { ...laid, rows, lanes: [...new Set(laid.lanes.map(at))].filter((lane) => used.has(lane)) };
 }
 
+/// The run `laid`, as `laidOf` of lanes.js has it, with its steps called by
+/// how they stand in `top`, the same run folded as its contract opens: those
+/// drawn there are `1`, `2` and on, and one left out there is called after
+/// the last before it, `2a`, `2b`. So a step is called the same whatever is
+/// opened or shut since. `count` is how many are drawn there.
+export function leveled(laid, top) {
+  const drawn = new Set(top.rows.map((row) => row.n));
+  let count = 0;
+  let inside = 0;
+  const rows = laid.rows.map((row) => {
+    if (!row.n) return row;
+    if (drawn.has(row.n)) {
+      count += 1;
+      inside = 0;
+      return { ...row, no: String(count) };
+    }
+    inside += 1;
+    return { ...row, no: `${count}${lettersOf(inside)}` };
+  });
+  return { ...laid, rows, count };
+}
+
+// The `n`th of `a` to `z`, `aa`, `ab` and on.
+function lettersOf(n) {
+  const LETTERS = 26;
+  const last = String.fromCharCode(97 + ((n - 1) % LETTERS));
+  return n > LETTERS ? lettersOf(Math.floor((n - 1) / LETTERS)) + last : last;
+}
+
 /// The row of `rows` that is the same step as `was`, a row of the
 /// sequence as it was drawn before: of a step of the code, the same call,
 /// whatever number it has now, and of what goes between two, the line of
@@ -106,6 +135,7 @@ export const sameStep = (rows, was) =>
 export function callRow(step, laneAt) {
   return {
     n: step.n,
+    no: String(step.n),
     call: step,
     role: step.writes ? "writes" : "calls",
     label: calledOf(step),

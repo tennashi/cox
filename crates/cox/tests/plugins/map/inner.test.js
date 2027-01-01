@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { foldedOf, placesOf, sameStep } from "../../../plugins/map/contract/inner.js";
+import { foldedOf, leveled, placesOf, sameStep } from "../../../plugins/map/contract/inner.js";
 import { laidOf } from "../../../plugins/map/contract/lanes.js";
 
 // A till that asks the shop, whose code is an API over a store.
@@ -147,6 +147,35 @@ test("a box shut around some actors is one lane, and what goes on inside it is c
 test("a fault inside a box shut, and the step a run ends with, are drawn on its lane", () => {
   const folded = foldedOf(laidOf(SYSTEM, took("press", "order", "lose", "order", "show")), shutAround("till", "shop"));
   assert.deepEqual(drawn(folded)[1], ["0 ->-", "1 Clerk>System", "3 System>System", "5 System>System"]);
+});
+
+const numbered = (run) => run.rows.map((row) => `${row.n}:${row.no}`);
+
+test("steps are counted as the run is with the boxes its contract opens in, and one inside a box shut there is called after the last before it", () => {
+  const run = laidOf(SYSTEM, took("press", "order", "note", "pay", "order", "press"));
+  const top = foldedOf(run, shutAround("till", "shop"));
+  const told = leveled(run, top);
+  assert.equal(told.count, 3);
+  assert.deepEqual(numbered(told), ["0:0", "1:1", "2:1a", "3:1b", "4:2", "5:2a", "6:3"]);
+  assert.deepEqual(numbered(foldedOf(told, shutAround("till", "shop"))), ["0:0", "1:1", "4:2", "6:3"]);
+});
+
+test("a step keeps its number when more is shut than as its contract opens", () => {
+  const run = laidOf(SYSTEM, took("press", "order", "pay"));
+  const told = leveled(run, run);
+  assert.deepEqual([told.count, numbered(foldedOf(told, shutAround("till", "shop")))], [3, ["0:0", "1:1", "3:3"]]);
+});
+
+test("a fault and the last step count though they stay in a box, and a step before the first that counts is called after none", () => {
+  const run = laidOf(SYSTEM, took("note", "press", "lose", "order", "show"));
+  const told = leveled(run, foldedOf(run, shutAround("till", "shop")));
+  assert.deepEqual([told.count, numbered(told)], [3, ["0:0", "1:0a", "2:1", "3:2", "4:2a", "5:3"]]);
+});
+
+test("the letters of the steps in a box go on past z", () => {
+  const run = laidOf(SYSTEM, took("press", ...Array(53).fill("note"), "press"));
+  const nos = leveled(run, foldedOf(run, shutAround("till", "shop"))).rows.map((row) => row.no);
+  assert.deepEqual([nos[2], nos[27], nos[28], nos[53], nos[54], nos[55]], ["1a", "1z", "1aa", "1az", "1ba", "2"]);
 });
 
 test("a run whose actors no box is shut around is as it is told", () => {

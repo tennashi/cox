@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { foldedOf } from "../../../plugins/map/contract/inner.js";
+import { foldedOf, leveled } from "../../../plugins/map/contract/inner.js";
 import { laidOf } from "../../../plugins/map/contract/lanes.js";
 import { assignedOf, sequence } from "../../../plugins/map/contract/sequence.js";
 
@@ -67,12 +67,12 @@ function drawn(t, laid) {
   });
   return sequence({ bands: [], ending: null, ...laid }, "run", null, HOOKS);
 }
-const STEP = { n: 1, label: "Order", role: "system", tone: "normal", named: true, op: { by: [{ of: "Web", does: ["ask"] }, { of: "Service", does: ["read", "keep"] }], title: "Web::ask\nService::read\nService::keep\nverify: order" }, seen: [], diffs: { shown: [] }, state: null, needs: [], within: [], inside: 0 };
+const STEP = { n: 1, no: "1", label: "Order", role: "system", tone: "normal", named: true, op: { by: [{ of: "Web", does: ["ask"] }, { of: "Service", does: ["read", "keep"] }], title: "Web::ask\nService::read\nService::keep\nverify: order" }, seen: [], diffs: { shown: [] }, state: null, needs: [], within: [], inside: 0 };
 
 test("a step with its boxes open is a frame over its lanes alone, which its button and that of its box shut again", (t) => {
   const [web, route, bank] = [{ id: "web", map: "web", name: "Web" }, { id: "api|Route", card: "Route", box: "api", name: "Route" }, { id: "bank", map: "bank", name: "Bank" }];
   const head = { ...STEP, frame: true, parts: [web, route], from: web, to: route, inside: 2, within: ["web"] };
-  const wire = { ...STEP, n: "1.1", under: head, line: "wire", from: web, to: route, thread: null, more: null };
+  const wire = { ...STEP, n: "1.1", no: "1.1", under: head, line: "wire", from: web, to: route, thread: null, more: null };
   const made = drawn(t, { lanes: [web, route, bank], rows: [head, wire], bands: [{ id: "api", name: "Service", from: 1, to: 1, deep: 0 }] });
   const [frame] = classed(made, "is-frame");
   assert.deepEqual([frame.names["--a"], frame.names["--b"]], ["0", "1"]);
@@ -85,7 +85,7 @@ test("a step with its boxes open is a frame over its lanes alone, which its butt
 test("the arrow over a boundary says the message, and what each end does is told apart, by the names of the map", (t) => {
   const [web, api] = [{ id: "web", map: "web", name: "Web" }, { id: "api|Route", card: "Route", box: "api", name: "Route" }];
   const head = { ...STEP, frame: true, parts: [web, api], from: web, to: api };
-  const wire = { ...STEP, op: undefined, n: "1.1", under: head, line: "wire", from: web, to: api, thread: null, more: null };
+  const wire = { ...STEP, op: undefined, n: "1.1", no: "1.1", under: head, line: "wire", from: web, to: api, thread: null, more: null };
   const heading = (rows) => classed(drawn(t, { lanes: [web, api], rows }), "rs-title")[0];
   const texts = (root, name) => classed(root, name).map((one) => one.textContent);
 
@@ -109,6 +109,24 @@ test("a step of one arrow says the message over it, and under it what each end d
   const made = drawn(t, { lanes: [web, api], rows: [{ ...STEP, from: web, to: api }] });
   assert.deepEqual(classed(made, "rs-text").map((one) => one.textContent), ["Order", "WebaskServiceread, keep"]);
   assert.equal(classed(made, "rs-op")[0].attrs.title, STEP.op.title);
+});
+
+test("a run that goes round says the steps by the numbers they are drawn with, and where they lead back to by the last drawn before", (t) => {
+  const model = { actors: [{ id: "shop", name: "Shop", role: "system", map: "shop" }, { id: "bank", name: "Bank", role: "outside", map: "bank" }], lanes: { note: { from: "shop" }, pay: { from: "shop", to: "bank" } } };
+  const map = { inside: (id, box) => id === box || (id === "shop" && box === "all"), standing: (id) => (id === "shop" ? "all" : id), name: () => "All" };
+  const said = (...actions) => {
+    const run = laidOf(model, { steps: ["init", ...actions].map((action) => ({ action, changes: {} })), ending: { loop_to: 2 } });
+    const told = leveled(run, foldedOf(run, map));
+    return [foldedOf(told, map), told].map(({ rows, lanes, ending }) => {
+      const made = drawn(t, { lanes, ending, rows: rows.map((row) => ({ inside: 0, within: [], ...row, needs: [] })) });
+      return [classed(made, "rs-no").map((one) => one.textContent).join(" "), classed(made, "lane-loop-head")[0].textContent.split("Loop: ")[1], classed(made, "lane-return")[0].textContent];
+    });
+  };
+  assert.deepEqual(said("pay", "note", "pay", "note", "pay"), [
+    ["· 1 2 3", "Step 2 .. Step 3", "\u21a9 Back to the state of Step 1"],
+    ["· 1 1a 2 2a 3", "Step 2 .. Step 3", "\u21a9 Back to the state of Step 1a"],
+  ]);
+  assert.deepEqual(said("note", "note", "pay", "pay")[0], ["· 1 2", "Step 1 .. Step 2", "\u21a9 Back to the state before Step 1"]);
 });
 
 test("a run of its first state alone, with no lanes, has the room of one", (t) => {

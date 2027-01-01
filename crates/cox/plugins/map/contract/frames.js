@@ -139,7 +139,7 @@ export function framesOf(model, laid, whole, told, map, as) {
   function within({ row, entries, ordered }) {
     const subs = [];
     const put = (one) => {
-      subs.push({ seen: [], state: null, looped: row.looped, tone: "normal", reply: false, lost: false, thread: null, more: null, ...one, n: `${row.n}.${subs.length + 1}`, under: row });
+      subs.push({ seen: [], state: null, looped: row.looped, tone: "normal", reply: false, lost: false, thread: null, more: null, ...one, n: `${row.n}.${subs.length + 1}`, no: `${row.no}.${subs.length + 1}`, under: row });
       return subs.at(-1);
     };
     // The lane the step is at, and the row it came there by.
@@ -185,14 +185,14 @@ export function framesOf(model, laid, whole, told, map, as) {
       const count = one.leads ? 0 : found.steps.length + found.left;
       const id = `${row.n}|${one.key}`;
       const call = put({ ...callRow({ ...said, n: "" }, () => null), line: "call", from: start, to: lane, label: qualified(one.key, fn, said, map), more: count ? { id, count, open: as.more.has(id) } : null, thread: caller ? (drawn.get(caller).row ? { row: drawn.get(caller).row.n, lane: start, gap: false } : null) : ordered || crosses ? thread(lane, gap) : null });
-      call.call.n = call.n;
+      call.call.n = call.no;
       by = call;
       stand(one, lane, call);
       if (!as.more.has(id)) continue;
       const seat = (card) => (map.held(card, one.box.map) ? laneAt(one.box, card) : laneOfCard(card));
       for (const each of found.steps) {
         const aux = put({ ...callRow({ ...each, n: "" }, seat), line: "aux", label: qualified(each.key, each, each, map) });
-        aux.call.n = aux.n;
+        aux.call.n = aux.no;
       }
       if (found.left) subs.at(-1).left = found.left;
     }

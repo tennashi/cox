@@ -10,7 +10,8 @@ import { takenIn, walkOf } from "./walk.js";
 /// The runs of the contract `x`, those that break a property first, in
 /// the order of the table, then the scenarios, in the contract's. Of
 /// each: `prop`, `module` and `run`, what live.js opens it by; its `name`;
-/// `of`, the properties it is of; how many steps it `taken` took; and
+/// `of`, the properties it is of; how many steps of the model it `taken` took,
+/// which are more than the sequence counts where some are inside a box; and
 /// `found`, which has its steps, none of a scenario no run came to, which
 /// says why in `found.is`.
 export function runsOf(x) {

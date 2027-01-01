@@ -571,7 +571,7 @@ function ofPerson(x, part) {
         ? zone(h("span.live-obs-val"), (el, at) => {
             const is = at?.values?.[one.var] ?? at?.values?.[bare(one.var)];
             el.hidden = is === undefined;
-            el.textContent = is === undefined ? "" : `${at.n ? `Step ${at.n}` : "Initial state"}: ${is}`;
+            el.textContent = is === undefined ? "" : `${at.n ? `Step ${at.no}` : "Initial state"}: ${is}`;
           })
         : null,
     ),

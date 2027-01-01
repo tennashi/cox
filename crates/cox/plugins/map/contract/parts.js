@@ -174,7 +174,7 @@ export function traceOf(model, row) {
 }
 
 /// What a step is called where it is lit: `Step 3 · dropOutbound`.
-export const saidOf = (row) => (row.n ? `Step ${row.n} · ${row.action ?? "—"}` : "Initial state");
+export const saidOf = (row) => (row.n ? `Step ${row.no} · ${row.action ?? "—"}` : "Initial state");
 
 const WORST = ["normal", "fault", "bad"];
 const DIR = { outbound: "→", inbound: "←" };

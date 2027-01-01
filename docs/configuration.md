@@ -3729,7 +3729,8 @@ expanded take the place its own lane had, and the others stay in order. A
 step with code in a box expanded is a frame, as wide as
 the lanes it goes between. At its top is what each actor does, as the
 operations of its module by the actor's name on the map, and what that
-changed. In it, in order and numbered `4.1`, `4.2` and so on, are:
+changed. In it, in order and numbered `4.1`, `4.2` and so on under step 4,
+are:
 
 - **The step of the contract**, a thick arrow with the action's `label`,
   from the part that sends it to the part it comes to first.
@@ -3758,7 +3759,19 @@ A box collapsed around some of the actors is one lane for them all, so
 that with the system collapsed, a run is what passes between the system
 and what is outside of it. A step inside the box is not drawn, and the
 step before it says how many follow, as `+2 inside`. A fault is drawn,
-and so is the step the run ends with.
+and so are the step the run ends with and the first of those that go round
+for ever.
+
+Steps are counted as the contract opens. The number of steps of a run, in
+the lists and in `Step 2 / 4`, is how many are drawn then, and those are
+steps 1, 2 and on. A step drawn only once a box is expanded is called after
+the last one before it, as `2a` and `2b` after step 2, or `0a` where none is
+before it. What it does in the code is then `2a.1`. So a step keeps its
+number whatever is expanded or collapsed. A contract whose actors are all in one
+box is counted with that box expanded, and one with no part on the map by
+every step of the model. The [check of the model](#the-quint-model-of-a-contract)
+tells every step of the model too, as do the files it keeps, so it may
+say more steps than the page.
 
 It is a problem of the contract when two actors, or two boundaries, have
 one id; when a boundary ends at what is no actor, or at a `person`; when

@@ -140,7 +140,7 @@ export function sequence(laid, key, about, hooks) {
     const rest = stayed(row);
     const seen = rest.length ? h("span.rs-states", rest.map(({ name, is }) => h("span", `${name}: `, h("b", is)))) : null;
     const inside = row.inside ? h("button.rs-inside", { title: "Steps that stay in the box shut are not drawn: expand it to see them", onclick: press(() => hooks.reveal(row.within)) }, `+${row.inside} inside`) : null;
-    const number = h("span.rs-no", { "aria-hidden": "true" }, row.n || "·");
+    const number = h("span.rs-no", { "aria-hidden": "true" }, row.n ? row.no : "·");
     if (row.frame) {
       const parts = row.parts.map((lane) => at.get(lane));
       const [a, b] = [Math.min(...parts), Math.max(...parts)];
@@ -148,12 +148,12 @@ export function sequence(laid, key, about, hooks) {
       const does = [row.op.title ?? textOf(row.op), row.fault?.name].filter(Boolean).join("\n");
       // The arrow of the message says it, and the heading what each end does.
       const sent = row.label && subs.some((sub) => sub.line === "wire");
-      const heading = live(row, `.rs-heading.k-${toneOf(row)}`, h("div.rs-title", { title: does }, toggle(true, `step ${row.n}`, `Collapse step ${row.n} into one arrow`, () => hooks.step(row, false)), sent ? null : h("span.rs-label", row.label ?? pillOf(row)), h("span.rs-op", doneBy(row.op)), inside, assigned(all), seen, whole));
+      const heading = live(row, `.rs-heading.k-${toneOf(row)}`, h("div.rs-title", { title: does }, toggle(true, `step ${row.n}`, `Collapse step ${row.no} into one arrow`, () => hooks.step(row, false)), sent ? null : h("span.rs-label", row.label ?? pillOf(row)), h("span.rs-op", doneBy(row.op)), inside, assigned(all), seen, whole));
       return set(h("div.rs-step.is-frame", { "data-frame": row.n }, number, h("div.rs-frame"), heading, subs.map((sub, n) => inner(sub, passing(subs, n))), state), { a, b, need: `${Math.ceil(need)}px` });
     }
     const text = row.role === "first" ? "Initial state" : (row.label ?? pillOf(row));
     const opens = row.shuts || row.needs.length > 0;
-    const plus = opens ? toggle(false, `step ${row.n}`, `Expand step ${row.n}`, () => hooks.step(row, true)) : null;
+    const plus = opens ? toggle(false, `step ${row.n}`, `Expand step ${row.no}`, () => hooks.step(row, true)) : null;
     const op = row.role === "first" ? null : h("span.rs-op", row.op.title ? { title: row.op.title } : {}, doneBy(row.op));
     // As wide as all it says in a line, with the room between.
     const told = [...all.slice(0, TOLD).map(({ name, was, is }) => `${name}  ${short(was ?? "")} → ${short(is ?? "nothing")}`), ...rest.map(({ name, is }) => `${name}: ${is}`)];
@@ -224,7 +224,7 @@ export function sequence(laid, key, about, hooks) {
       bands.map((band) => (bands.some((one) => one !== band && one.deep > band.deep && one.from >= band.from && one.to <= band.to) ? null : set(h("i.rs-tint"), { a: band.from, b: band.to, tint: hooks.tint(band.id) }))),
       lanes.map((_, n) => set(h("i.rs-life"), { x: n })),
       plain,
-      ending?.kind === "loop" ? h("div.rs-loop", roundOf(rows.filter((one) => one.looped && !one.under)), round, returnOf(ending, about)) : null,
+      ending?.kind === "loop" ? h("div.rs-loop", roundOf(rows.filter((one) => one.looped && !one.under)), round, returnOf(ending, about, rows)) : null,
     ),
     endOf(ending, about),
   );
@@ -241,4 +241,4 @@ function moreOf({ call }) {
 }
 
 const NAMES = { wire: "Contract step", handoff: "Handed over", call: "Call", aux: "Other call" };
-const spoken = (row) => (row.under ? `${NAMES[row.line]} ${row.n}: ${row.label ?? row.takes?.join(", ") ?? textOf(row.under.op)}, ${row.from.name} to ${row.to.name}` : `${numbered(row.n)}: ${row.label ?? textOf(row.op)}`);
+const spoken = (row) => (row.under ? `${NAMES[row.line]} ${row.no}: ${row.label ?? row.takes?.join(", ") ?? textOf(row.under.op)}, ${row.from.name} to ${row.to.name}` : `${numbered(row)}: ${row.label ?? textOf(row.op)}`);
