@@ -4,7 +4,6 @@ import { test } from "node:test";
 import { foldedOf } from "../../../plugins/map/contract/inner.js";
 import { laidOf } from "../../../plugins/map/contract/lanes.js";
 import { around, badgeOf, brokenIn, cardsOf, firstOf, heldOn, partAt, partsAlone, partsAt, partsOf, propertiesAt, readersOf, roleOf, saidOf, statesOf, structured, targetOf, traceOf } from "../../../plugins/map/contract/parts.js";
-import { goingOn } from "./goes.fixture.js";
 import { DOUBLE, MODEL, STUTTER, X } from "./slip.fixture.js";
 
 const parts = partsOf(MODEL);
@@ -210,24 +209,10 @@ test("a person is said what they observe by its name, but for what a node says a
   assert.deepEqual(statesOf(watching, broke).nodes.map((one) => one.id), ["oes", "printers"], "the paper is the printer's");
 });
 
-test("a step that goes on lights who it goes between and the line of each leg, the others beside the first", () => {
-  const model = { ...MODEL, lanes: { ...MODEL.lanes, sendRequest: goingOn({ from: "oes", to: "printer" }, { to: "staff", label: "shows it" }) } };
-  const [, , row] = laidOf(model, STUTTER).rows;
-  const lit = traceOf(model, row);
-  assert.deepEqual(lit.nodes, ["oes", "printers", "staff"]);
-  assert.deepEqual(lit.line, { from: "oes", to: "printers", beside: [{ from: "printers", to: "staff" }] });
-});
-
-test("with a box shut around where it started, a step lights the line to who it goes on to alone", () => {
-  const model = { ...MODEL, lanes: { ...MODEL.lanes, sendRequest: goingOn({ from: "oes", to: "printer" }, { to: "staff", label: "shows it" }) } };
+test("with a box shut around where it started, a step is said by its label, and lights the box and who it goes to", () => {
+  const model = { ...MODEL, lanes: { ...MODEL.lanes, sendRequest: { from: "printer", to: "staff", label: "shows it" } } };
   const map = { inside: (id, box) => id === box || (box === "all" && id !== "staff"), standing: (id) => (id === "staff" ? id : "all"), name: () => "All" };
   const row = foldedOf(laidOf(model, STUTTER), map).rows.find((one) => one.n === 2);
-  assert.deepEqual(traceOf(model, row), { nodes: ["all", "staff"], line: { from: "printers", to: "staff" }, tone: "normal", says: "Step 2 · shows it" });
-});
-
-test("of a step that goes on, the leg that starts at a person is lit too, between its own two cards", () => {
-  const lineOf = (lane) => traceOf(MODEL, laidOf({ ...MODEL, lanes: { ...MODEL.lanes, sendRequest: lane } }, STUTTER).rows[2]).line;
-  const from = { from: "staff", to: "oes", label: "asks" };
-  assert.deepEqual(lineOf(goingOn(from, { to: "printer", label: "prints" })), { from: "staff", to: "oes", beside: [{ from: "oes", to: "printers" }] });
-  assert.deepEqual(lineOf(from), { from: "oes", to: "printers" }, "a step of one leg is lit over the boundary it changed, as it was");
+  const { nodes, says } = traceOf(model, row);
+  assert.deepEqual([nodes, says], [["all", "staff"], "Step 2 · shows it"]);
 });

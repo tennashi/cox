@@ -6,7 +6,6 @@
 // the model, of its pairs with the code and of what the tests read is
 // told at which part.
 
-import { litTogether } from "./lanes.js";
 import { homeOf, rowsOf } from "./model.js";
 import { bare, cardAt, itemsOf, moduleOf, summedOf, tokensOf } from "./steps.js";
 import { heldIn, parse } from "./value.js";
@@ -159,16 +158,16 @@ export function roleOf(model, person) {
 }
 
 /// What the step `row` of a run lights on the map: the nodes of the
-/// actors it goes between, the `line` its legs go over, as `litTogether`
-/// has them, how it is lit, and what it is called. Nothing with no step.
+/// actors it goes between, the line of the boundary it goes over, how it
+/// is lit, and what it is called. Nothing with no step.
 export function traceOf(model, row) {
   if (!row) return null;
   const over = row.boundary;
-  const ends = row.legs.flatMap((leg) => [leg.from, leg.to]).filter(Boolean);
+  const ends = [row.from, row.to].filter(Boolean);
   const actors = ends.length || !over ? ends : (model.actors ?? []).filter((one) => one.id === over.from || one.id === over.to);
   return {
     nodes: [...new Set(actors.map((one) => one.map).filter(Boolean))],
-    line: litTogether(row.legs.map((leg) => leg.lights).filter(Boolean)),
+    line: over?.map?.length === 2 ? { from: over.map[0], to: over.map[1] } : null,
     tone: row.tone,
     says: saidOf(row),
   };

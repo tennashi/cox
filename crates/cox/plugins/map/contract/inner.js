@@ -5,7 +5,7 @@
 // frames.js.
 
 import { calledOf } from "../calls.js";
-import { along, diffsOf, nameOf, operationOf } from "./lanes.js";
+import { diffsOf, nameOf, operationOf } from "./lanes.js";
 import { bare, laneOf, same } from "./steps.js";
 
 /// Where the code of the step `row` is, each place as the map names it,
@@ -104,11 +104,10 @@ export const endsOutside = (model, map) => fromOutside(model, shutAround(model, 
 
 /// The run `laid`, as `laidOf` of lanes.js has it, with one lane for each
 /// box of the map shut around its actors, where the first of theirs stood.
-/// Of the legs a step goes, those that stay in such a box are left out. A
-/// step all of whose legs do is left out, and the step before it counts it as
-/// `inside`, with the boxes it is `within`; one that is a fault, that the run
-/// ends with or that its loop starts at is drawn all the same, on the lane of
-/// the box. What a step does and what it changed are told of no part in such
+/// A step that stays in such a box is left out, and the step before it counts
+/// it as `inside`, with the boxes it is `within`; one that is a fault, that
+/// the run ends with or that its loop starts at is drawn all the same, on the
+/// lane of the box. What a step does and what it changed are told of no part in such
 /// a box. `map` is as `framesOf` of frames.js takes it. The same run, where
 /// no such box is shut.
 export function foldedOf(laid, map) {
@@ -120,20 +119,19 @@ export function foldedOf(laid, map) {
   const shut = new Set(laid.lanes.map((lane) => lanes.get(lane)).filter(Boolean));
   const at = (lane) => lanes.get(lane) ?? lane;
   const tells = toldOutside(model, lanes);
-  const stays = (leg) => leg.from !== null && leg.from === leg.to && shut.has(leg.from);
+  const stays = (from, to) => from !== null && from === to && shut.has(from);
   const marks = (row, n) => row.tone !== "normal" || n === laid.rows.length - 1 || (row.looped && !laid.rows[n - 1].looped);
   const rows = [];
   laid.rows.forEach((row, n) => {
-    const legs = row.legs.map((leg) => ({ ...leg, from: at(leg.from), to: at(leg.to) }));
-    const out = legs.filter((leg) => !stays(leg));
-    if (out.length || marks(row, n)) rows.push({ ...row, ...along(out.length ? out : legs.slice(0, 1)), op: row.n ? operationOf(model, row, tells) : row.op, diffs: diffsOf(model, row.changes, tells), outside: true, inside: 0, within: [] });
+    const [from, to] = [at(row.from), at(row.to)];
+    if (!stays(from, to) || marks(row, n)) rows.push({ ...row, from, to, op: row.n ? operationOf(model, row, tells) : row.op, diffs: diffsOf(model, row.changes, tells), outside: true, inside: 0, within: [] });
     else {
       const last = rows.at(-1);
       last.inside += 1;
-      last.within = [...new Set([...last.within, ...legs.map((leg) => leg.from.map)])];
+      last.within = [...new Set([...last.within, from.map])];
     }
   });
-  const used = new Set(rows.flatMap((row) => row.legs.flatMap((leg) => [leg.from, leg.to])));
+  const used = new Set(rows.flatMap((row) => [row.from, row.to]));
   return { ...laid, rows, lanes: [...new Set(laid.lanes.map(at))].filter((lane) => used.has(lane)) };
 }
 
@@ -168,14 +166,14 @@ function lettersOf(n) {
 
 /// The row of `rows` that is the same step as `was`, a row of the
 /// sequence as it was drawn before: of a step of the code, the same call,
-/// whatever number it has now, of what goes between two, the line of its
-/// kind there, and of the legs of a step, the same leg.
+/// whatever number it has now, and of what goes between two, the line of
+/// its kind there.
 export const sameStep = (rows, was) =>
   was &&
   rows.find((row) => {
     if (row.under?.n !== was.under?.n) return false;
     if (was.call) return row.call?.in === was.call.in && row.call.nth === was.call.nth;
-    return !row.call && (was.under ? row.line === was.line && (row.line === "wire" ? row.leg === was.leg : row.to.id === was.to.id) : row.n === was.n);
+    return !row.call && (was.under ? row.line === was.line && (row.line === "wire" || row.to.id === was.to.id) : row.n === was.n);
   });
 
 /// A step of the code as a row of a sequence, its lanes as `laneAt` has

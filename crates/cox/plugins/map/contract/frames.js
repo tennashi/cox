@@ -2,15 +2,13 @@
 // shut is one arrow between them. Where a box it has code in is open, its
 // lane gives way to those of the parts in it that take part, and the step
 // is a frame of what it does there: the arrow the contract tells, `wire`,
-// one for each leg the step goes, from the part that sends it to the one it
-// comes to first; the functions
+// from the part that sends it to the one it comes to first; the functions
 // the contract says the step enters, in the order it says, `call`, each an
 // arrow where one before it calls it and a box on its lane where none
 // does; and between two that neither calls the other of itself, that one
 // hands over to the next, `handoff`. What else each function calls is behind a
 // count, `more`, and drawn as `aux` once that is opened. A step can be shut
-// again by itself, into one arrow for each leg, from the first part to the
-// last.
+// again by itself, into one arrow from the first part to the last.
 //
 // The order of the functions, and so what is handed over, is told only
 // where the contract says which code its action enters. Of a step told by
@@ -19,7 +17,6 @@
 
 import { callsFrom } from "../calls.js";
 import { callRow, placesOf } from "./inner.js";
-import { along, legsOf, litTogether } from "./lanes.js";
 import { laneOf } from "./steps.js";
 
 /// The most calls followed from one function, beside those told on their
@@ -49,9 +46,8 @@ function called(entries, functions) {
 // The functions the step `row` enters that are in a box of `lanes`: each
 // with that box. None of those the map has no function for.
 function entriesOf(model, row, told, lanes, map) {
-  const ends = [...row.legs.map((leg) => leg.to), row.from];
   const roots = placesOf(model, row).map((place) => told.roots.get(place)).filter((root) => root?.key);
-  const all = [...new Map(roots.map(({ key, node }) => [key, { key, node, box: boxOf(lanes, node, ends, map) }])).values()].filter((one) => one.box);
+  const all = [...new Map(roots.map(({ key, node }) => [key, { key, node, box: boxOf(lanes, node, [row.to, row.from], map) }])).values()].filter((one) => one.box);
   return laneOf(model, row).code ? all : called(all, told.functions);
 }
 
@@ -136,7 +132,7 @@ export function framesOf(model, laid, whole, told, map, as) {
     if (!step.entries.some((one) => one.open)) return [base];
     const subs = within(step);
     const spine = subs.filter((one) => one.line !== "aux");
-    if (as.shut.has(row.n)) return [{ ...base, shuts: true, ...along(partToPart(row.legs, spine)) }];
+    if (as.shut.has(row.n)) return [{ ...base, shuts: true, from: spine[0].from, to: spine.at(-1).to }];
     return [{ ...base, frame: true, parts: [...new Set(subs.flatMap((one) => [one.from, one.to]))] }, ...subs];
   });
 
@@ -149,37 +145,31 @@ export function framesOf(model, laid, whole, told, map, as) {
     // The lane the step is at, and the row it came there by.
     let at = null;
     let by = null;
-    // The part the step is in, in each box it came to.
-    const stood = new Map();
-    // The legs not gone yet. A step that begins in one box says so itself.
-    const [first, ...rest] = row.legs;
-    const ahead = first.from && first.to && first.from !== first.to ? [...row.legs] : rest;
+    // The part of the box that sends that the step was in last.
+    let sent = null;
+    let crossed = row.from === row.to || !row.from || !row.to;
     const thread = (lane, gap = false) => (by ? { row: by.n, lane, gap } : null);
-    const cross = (leg, to = stood.get(leg.to) ?? leg.to) => {
-      const start = stood.get(leg.from) ?? from(leg.from);
-      by = put({ line: "wire", leg: leg.nth, from: start, to, label: leg.label, tone: leg === first ? row.tone : "normal", reply: leg.reply, lost: leg.lost, thread: at === start ? thread(start) : null });
-      stood.set(leg.to, to);
+    const cross = (to) => {
+      const start = sent ?? from(row.from);
+      by = put({ line: "wire", from: start, to, label: row.label, tone: row.tone, reply: row.reply, lost: row.lost, thread: at === start ? thread(start) : null });
+      crossed = true;
       at = to;
     };
-    // How many legs are gone as the step comes to `box`: none while it is
-    // where the next of them starts.
-    const until = (box) => (ahead.length && ahead[0].to !== box && ahead[0].from === box ? 0 : ahead.findIndex((leg) => leg.to === box) + 1);
     const drawn = new Map();
     const stand = (one, lane, by) => {
       drawn.set(one, { lane, row: by });
       at = lane;
       if (one.open) last.set(one.box, lane);
-      stood.set(one.box, lane);
+      if (one.box === row.from) sent = lane;
     };
     const own = new Set(entries.map(({ key }) => key));
     for (const one of entries) {
       const fn = told.functions[one.key];
       const lane = one.open ? laneAt(one.box, map.standing(one.node)) : one.box;
-      const gone = ahead.splice(0, until(one.box));
-      const crosses = gone.length > 0;
+      const crosses = !crossed && one.box === row.to;
       const caller = crosses ? undefined : [...drawn.keys()].findLast(({ key }) => told.functions[key].steps.some((step) => !step.writes && step.key === one.key));
       const gap = ordered && !crosses && !caller && at === lane;
-      if (crosses) for (const leg of gone) cross(leg, leg === gone.at(-1) ? lane : undefined);
+      if (crosses) cross(lane);
       else if (ordered && !caller && at && at !== lane && one.open) by = put({ line: "handoff", from: at, to: lane, takes: handed([...drawn.keys()].at(-1), one, told.functions, map), thread: thread(at) });
       const start = caller ? drawn.get(caller).lane : lane;
       if (!one.open || (one.leads && start === lane)) {
@@ -206,38 +196,25 @@ export function framesOf(model, laid, whole, told, map, as) {
       }
       if (found.left) subs.at(-1).left = found.left;
     }
-    for (const leg of ahead) cross(leg);
+    if (!crossed) cross(row.to);
     return subs;
   }
 
   // A frame is told by the rows under it.
-  const used = new Set(rows.filter((row) => !row.frame).flatMap(endsOf));
+  const used = new Set(rows.filter((row) => !row.frame).flatMap((row) => [row.from, row.to]));
   const { lanes, stand } = asOnMap(ordered(laid.lanes, [...inner.values(), ...outside.values()], used, rows, map), whole.lanes, map);
   return { ...laid, rows, lanes, bands: bandsOf(lanes, map), stand, wanted: [...wanted] };
 }
 
-// The lanes the row goes between, leg by leg.
-const endsOf = (row) => legsOf(row).flatMap(({ from, to }) => [from, to]);
-
-// `legs` between the parts the rows `spine` of their step are in: from the
-// first, each to where the next starts, and to the last.
-function partToPart(legs, spine) {
-  const starts = [spine[0].from, ...spine.filter((one) => one.line === "wire" && one.leg !== legs[0].nth).map((one) => one.from)];
-  return legs.map((leg, n) => ({ ...leg, from: starts[n], to: starts[n + 1] ?? spine.at(-1).to }));
-}
-
 /// What the step `row` is on, on the map, where the boxes open tell more of
 /// it than the contract does: the cards of the parts it is in, `nodes`, and
-/// of one that goes from one of them to another, the `line`, as
-/// `litTogether` has those of its legs. Nothing of a
+/// of one that goes from one of them to another, the `line`. Nothing of a
 /// step between the lanes the contract names alone.
 export function partsLit(row) {
   if (!row.frame && !row.shuts && !row.under) return null;
   const idOf = (lane) => lane.card ?? lane.map;
-  const nodes = [...new Set((row.frame ? row.parts : endsOf(row)).map(idOf).filter(Boolean))];
-  if (row.frame) return { nodes };
-  const lines = legsOf(row).map(({ from, to }) => ({ from: idOf(from), to: idOf(to) }));
-  return { nodes, line: litTogether(lines.filter(({ from, to }) => from && to && from !== to)) };
+  const nodes = [...new Set((row.frame ? row.parts : [row.from, row.to]).map(idOf).filter(Boolean))];
+  return row.frame ? { nodes } : { nodes, line: nodes.length === 2 ? { from: nodes[0], to: nodes[1] } : null };
 }
 
 // What the function `one` is handed by the one `before` it: the types it
@@ -273,9 +250,9 @@ function reach(order, moves) {
 // parts of a box stand such that the lines of the steps go as short a way
 // as they can, those only a count opened after them.
 function ordered(actors, inner, used, rows, map) {
-  const spine = rows.filter((row) => row.line !== "aux" && !row.frame);
-  const moves = spine.flatMap((row) => legsOf(row).map(({ from, to }) => [from, to, row.line === "wire" ? 2 : 1])).filter(([from, to]) => from && to && from !== to);
-  const seen = new Set(spine.flatMap(endsOf));
+  const spine = rows.filter((row) => row.line !== "aux" && !row.frame && row.from && row.to && row.from !== row.to);
+  const moves = spine.map((row) => [row.from, row.to, row.line === "wire" ? 2 : 1]);
+  const seen = new Set(rows.filter((row) => row.line !== "aux" && !row.frame).flatMap((row) => [row.from, row.to]));
   const groups = actors.map((actor, n) => {
     // Of two actors that are one box, its parts stand once, by the first.
     const first = actor.map && actors.findIndex((one) => one.map === actor.map) === n;

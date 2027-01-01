@@ -19,7 +19,7 @@ use super::MAP;
 use super::map::literal;
 use super::read::{Bundle, C4Kind, QuintContract, QuintLink, QuintUnverified};
 use crate::contracts::contract::model::{
-    Actor, Boundary, Evidence, In, Leg, LinkSaid, Move, Named, PairSaid, ReachIn, ReachSaid, Said,
+    Actor, Boundary, Evidence, In, LinkSaid, Move, Named, PairSaid, ReachIn, ReachSaid, Said,
     SpotSaid, Stands, StateDecl, UnverifiedSaid, Words,
 };
 use crate::contracts::refs::Ref;
@@ -131,9 +131,7 @@ impl<'b> Writing<'b> {
 
     /// The action `name` between the actors its ends are inside of, of
     /// `boundary` unless it says another; none of one with an end in no
-    /// actor. It goes on as far as its legs end in actors: a boundary's
-    /// action is of every contract that names the boundary, and one of
-    /// them may not have the person it goes on to.
+    /// actor.
     fn a_move(&mut self, name: &str, said: &Move, boundary: Option<&str>) -> Option<Move> {
         let what = format!("the action `{name}`");
         let from = match &said.from {
@@ -144,38 +142,10 @@ impl<'b> Writing<'b> {
             Some(id) => Some(self.end(&what, id)?),
             None => None,
         };
-        let mut at = to.clone();
-        let mut then = Vec::new();
-        for leg in &said.then {
-            let Some(end) = self.actor_of(&leg.to).map(str::to_owned) else {
-                self.notes.push(format!(
-                    "{what} goes on to `{}`, which is no actor of the contract `{}` and inside \
-                     none: that leg and those after it are left out. Name its component, or one \
-                     it is inside of, among `actors`",
-                    leg.to, self.contract.id
-                ));
-                break;
-            };
-            if at.as_ref() == Some(&end) {
-                self.notes.push(format!(
-                    "{what} goes on to `{}`, inside the actor `{end}` of the contract `{}`, \
-                     where it is already: that leg is left out. Name the components it is \
-                     between among `actors`",
-                    leg.to, self.contract.id
-                ));
-                continue;
-            }
-            at = Some(end.clone());
-            then.push(Leg {
-                to: end,
-                ..leg.clone()
-            });
-        }
         let default = boundary.map(str::to_owned);
         Some(Move {
             from,
             to,
-            then,
             boundary: said.boundary.clone().or(default),
             ..said.clone()
         })
@@ -350,12 +320,9 @@ impl<'b> Writing<'b> {
         }
         // An action of a boundary that is left out is the contract's alone.
         for action in actions.values_mut() {
-            let legs = action.then.iter_mut().map(|leg| &mut leg.boundary);
-            for crossed in legs.chain([&mut action.boundary]) {
-                let of = crossed.as_deref();
-                if of.is_some_and(|of| boundaries.iter().all(|boundary| boundary.id != of)) {
-                    *crossed = None;
-                }
+            let of = action.boundary.as_deref();
+            if of.is_some_and(|of| boundaries.iter().all(|boundary| boundary.id != of)) {
+                action.boundary = None;
             }
         }
 

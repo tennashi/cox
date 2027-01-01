@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { diffsOf, laidOf, laned, moveOf, observedOf, operationOf, orderLanes, pillOf, seenOf, textOf } from "../../../plugins/map/contract/lanes.js";
-import { goingOn } from "./goes.fixture.js";
 import { DOUBLE, MODEL as SLIP, STUTTER } from "./slip.fixture.js";
 
 const MODEL = {
@@ -234,38 +233,6 @@ test("an answer turns no lane, and actors that ask each other around still stand
   assert.deepEqual(ordered(asked), ["staff", "a", "b"], "a person is followed first");
 });
 
-// A daemon that tells its window of an ask, which then shows it to a person.
-const TELLS = {
-  actors: [
-    { id: "coxd", name: "Coxd", role: "system", map: "coxd" },
-    { id: "window", name: "Window", role: "system", map: "window" },
-    { id: "dev", name: "Developer", role: "person", map: "dev" },
-  ],
-  boundaries: [{ id: "stream", from: "window", to: "coxd", map: ["window", "coxd"] }],
-  lanes: { show: goingOn({ from: "coxd", to: "window", label: "Said: the ask" }, { to: "dev", label: "shows the card" }, { to: "window", label: "closes it", reply: true, lost: true }) },
-};
-
-test("a step that goes on has a leg for each move, each from where the one before it came to", () => {
-  const { lanes, rows } = laidOf(TELLS, run("violation", [STEPS[0], { action: "show", changes: {} }]));
-  assert.deepEqual(new Set(lanes.map((one) => one.id)), new Set(["coxd", "window", "dev"]), "who it goes on to takes part");
-  assert.deepEqual(
-    rows[1].legs.map(({ from, to, label, reply, lost, boundary }) => [from.id, to.id, label, reply, lost, boundary?.id ?? null]),
-    [["coxd", "window", "Said: the ask", false, false, "stream"], ["window", "dev", "shows the card", false, false, null], ["dev", "window", "closes it", true, true, null]],
-  );
-  assert.deepEqual([rows[1].from.id, rows[1].to.id, rows[1].label], ["coxd", "window", "Said: the ask"]);
-  assert.deepEqual(rows[1].span, [0, 2]);
-});
-
-test("a step that does not go on has its own move as its one leg", () => {
-  const [, , row] = laidOf(MODEL, run("violation")).rows;
-  assert.deepEqual(row.legs.map(({ from, to, label }) => [from, to, label]), [[row.from, row.to, row.label]]);
-});
-
-test("who a step goes on to stands after who it goes on from, in a run that does not take it too", () => {
-  const model = { actors: actorsOf(["shop", "outside"], ["till", "outside"], ["hub", "outside"]), lanes: { tell: goingOn({ from: "hub", to: "till" }, { to: "shop", label: "passes it on" }) } };
-  assert.deepEqual(ordered(model), ["hub", "till", "shop"]);
-});
-
 test("what a part nothing is told of does and changed is left out, of the title too", () => {
   const tells = (part) => (part.id === "oes" ? null : (part.name ?? "the wire"));
   const calls = ["OesImpl::openVisit", "PrinterDevice::accept"];
@@ -285,10 +252,3 @@ test("with a box shut, a variable of no part is not told, unless the contract sa
   assert.deepEqual(names(diffsOf(silent, did, outside)), [["did"], []]);
 });
 
-test("a leg to none of the actors is left out, and the next goes on from where the one before it came to", () => {
-  const actors = actorsOf(["till", "outside"], ["shop", "system"], ["bank", "outside"]);
-  const gone = (lane, ...legs) => laidOf({ actors, lanes: { act: goingOn(lane, ...legs) } }, { steps: [{ action: "init", changes: {} }, { action: "act", changes: {} }] }).rows[1].legs.map(({ from, to }) => `${from?.id}>${to?.id}`);
-  assert.deepEqual(gone({ from: "till", to: "shop" }, { to: "nobody", label: "goes" }, { to: "bank", label: "pays" }), ["till>shop", "shop>bank"]);
-  assert.deepEqual(gone({ from: "till", to: "shop" }, { to: "nobody", label: "goes" }), ["till>shop"]);
-  assert.deepEqual(gone({ from: "nobody" }, { to: "bank", label: "pays" }, { to: "shop", label: "is paid" }), ["undefined>undefined", "bank>bank", "bank>shop"]);
-});

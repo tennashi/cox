@@ -4,7 +4,6 @@ import { test } from "node:test";
 import { endsOutside, foldedOf, leveled, placesOf, sameStep } from "../../../plugins/map/contract/inner.js";
 import { laidOf, nameOf, pillOf, textOf } from "../../../plugins/map/contract/lanes.js";
 import { saidOf } from "../../../plugins/map/contract/parts.js";
-import { goingOn } from "./goes.fixture.js";
 
 // A till that asks the shop, whose code is an API over a store.
 const MODEL = {
@@ -203,41 +202,29 @@ const ASKING = {
   boundaries: [{ id: "acp", from: "coxd", to: "agent", module: "Acp", states: ["outbound"] }, { id: "stream", from: "window", to: "coxd", module: "Stream", states: ["inbound"] }],
   lanes: {
     ask: { from: "agent", to: "coxd", label: "asks" },
-    show: goingOn({ from: "coxd", to: "window", label: "Said: the ask" }, { to: "dev", label: "shows the card" }),
-    keep: goingOn({ from: "coxd", to: "window", label: "keeps" }, { to: "coxd", label: "kept" }),
-    relay: goingOn({ from: "dev", to: "window", label: "allows" }, { to: "coxd", label: "the answer" }, { to: "agent", label: "allowed", reply: true }),
-    lose: goingOn({ from: "coxd", to: "window", label: "drops", role: "fault" }, { to: "dev", label: "shows nothing" }),
+    say: { from: "coxd", to: "window", label: "Said: the ask" },
+    show: { from: "window", to: "dev", label: "shows the card" },
+    keep: { from: "coxd", to: "window", label: "keeps" },
+    relay: { from: "coxd", to: "agent", label: "allowed", reply: true },
+    lose: { from: "coxd", to: "window", label: "drops", role: "fault" },
   },
   action_calls: { ask: ["Acp::send", "Coxd::put"], show: ["Stream::read", "Window::show"], tell: ["Acp::send"], hear: ["Stream::read"], relay: ["Window::press", "Agent::go"] },
 };
 const CHANGES = { ask: { "Coxd::asks": "Set(1)", "Acp::outbound": "Set()" }, show: { "Window::cards": "Set(1)", "Stream::inbound": "Set()" } };
 const asking = (...actions) => laidOf(ASKING, { steps: ["init", ...actions].map((action) => ({ action, changes: CHANGES[action] ?? {} })) });
-const legsIn = (row) => row.legs.map(({ from, to, label }) => `${from.name}>${to.name} ${label}`);
+const arrow = ({ from, to, label }) => `${from.name}>${to.name} ${label}`;
 const shutSystem = shutAround("coxd", "window");
 
-test("of a step that goes on out of a box shut, what goes out of it is the step", () => {
-  const { rows } = foldedOf(asking("ask", "show", "ask"), shutSystem);
-  assert.deepEqual(rows.map((row) => row.n), [0, 1, 2, 3]);
-  assert.deepEqual(legsIn(rows[2]), ["System>Developer shows the card"]);
-  assert.deepEqual([rows[2].from.name, rows[2].to.name, rows[2].label], ["System", "Developer", "shows the card"]);
-});
-
-test("the legs of a step that stay in a box shut are left out from among the others", () => {
-  const { rows } = foldedOf(asking("relay"), shutSystem);
-  assert.deepEqual(legsIn(rows[1]), ["Developer>System allows", "System>Agents allowed"]);
-  assert.deepEqual([rows[1].from.name, rows[1].to.name, rows[1].label], ["Developer", "Agents", "allows"]);
-});
-
-test("a step all of whose legs stay in a box shut is counted, and drawn on its lane where the run ends", () => {
-  const { rows } = foldedOf(asking("ask", "keep", "show", "keep"), shutSystem);
-  assert.deepEqual(rows.map((row) => [row.n, row.inside]), [[0, 0], [1, 1], [3, 0], [4, 0]]);
+test("with a box shut, the steps that go out of it are drawn from it, and those that stay in it are counted", () => {
+  const { rows } = foldedOf(asking("ask", "say", "show", "keep", "relay", "keep"), shutSystem);
+  assert.deepEqual(rows.map((row) => [row.n, row.inside]), [[0, 0], [1, 1], [3, 1], [5, 0], [6, 0]]);
   assert.deepEqual(rows[1].within, ["all"]);
-  assert.deepEqual(legsIn(rows[3]), ["System>System keeps"]);
+  assert.deepEqual(rows.slice(1).map(arrow), ["Agents>System asks", "System>Developer shows the card", "System>Agents allowed", "System>System keeps"]);
 });
 
-test("a fault inside a box shut that is seen outside is the leg that is", () => {
+test("a fault inside a box shut is drawn on its lane", () => {
   const { rows } = foldedOf(asking("lose", "ask"), shutSystem);
-  assert.deepEqual([rows[1].tone, legsIn(rows[1])], ["fault", ["System>Developer shows nothing"]]);
+  assert.deepEqual([rows[1].tone, arrow(rows[1])], ["fault", "System>System drops"]);
 });
 
 test("with a box shut, a step names no part in it, and what is between it and others by the box", () => {
@@ -288,12 +275,6 @@ test("what is seen from outside is told still, though it is of a part in a box s
   const at = (action, cards) => ({ action, changes: { "Window::cards": cards }, state: { "Window::cards": cards } });
   const { rows } = foldedOf(laidOf(ASKING, { steps: [at("init", "Set()"), at("show", "Set(1)")] }), shutSystem);
   assert.deepEqual([rows[1].diffs.shown, rows[1].seen.map(({ name, is }) => [name, is])], [[], [["Cards", "Set(1)"]]]);
-});
-
-test("the same leg of a step stays lit as boxes open", () => {
-  const leg = (n, nth) => ({ n, under: { n: 1 }, line: "wire", leg: nth, to: { id: "x" } });
-  const now = [{ n: 1 }, leg("1.1", 0), leg("1.3", 1)];
-  assert.equal(sameStep(now, leg("1.2", 1)).n, "1.3");
 });
 
 // A system that is an actor itself, beside a part of it that is one too.

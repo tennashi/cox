@@ -1,10 +1,10 @@
 // The run open under the map, drawn as a sequence: a lifeline for each
-// actor that takes part, and each step one arrow for each leg it goes, or,
-// where a box it has code in is open, a frame of what it does there (see
-// frames.js). A frame is as wide as the lanes the step goes between, and
-// wider only where a name in it would not fit. What is said of a step stays
-// between the lanes it goes between, or beside the one it is on, and breaks
-// into lines there, so that every other lifeline goes past it.
+// actor that takes part, and each step one arrow, or, where a box it has
+// code in is open, a frame of what it does there (see frames.js). A frame
+// is as wide as the lanes the step goes between, and wider only where a
+// name in it would not fit. What is said of a step stays between the lanes
+// it goes between, or beside the one it is on, and breaks into lines there,
+// so that every other lifeline goes past it.
 //
 // The boxes open stand over the lanes of their parts, each closed there as
 // on the map, and the lane of a box shut opens it. The lanes share the
@@ -14,7 +14,7 @@
 // frame has too little room, all of the lanes are wider.
 
 import { h, soft } from "../dom.js";
-import { doneBy, endOf, legsOf, numbered, opened, pillOf, returnOf, roundOf, textOf } from "./lanes.js";
+import { doneBy, endOf, numbered, opened, pillOf, returnOf, roundOf, textOf } from "./lanes.js";
 import { bare } from "./steps.js";
 import { changedIn, parse } from "./value.js";
 
@@ -126,16 +126,15 @@ export function sequence(laid, key, about, hooks) {
   // How far what is said between the lanes `a` and `b` may go, in lanes: to
   // the sides of those, and of what is on one lane, to the next lifelines.
   const reach = (a, b) => ({ lo: a === b && a > 0 ? a - 0.5 : a, hi: a === b && b < lanes.length - 1 ? b + 1.5 : b + 1 });
-  // The lanes `legs` go between, from the first to the last of them, or all of
-  // them where the step is of none.
-  const span = (legs) => {
-    const on = legs.flatMap(({ from, to }) => [at.get(from), at.get(to)]).filter((n) => n !== undefined);
+  // The lanes a row goes between, or all of them where it is of none.
+  const span = ({ from, to }) => {
+    const on = [at.get(from), at.get(to)].filter((n) => n !== undefined);
     return on.length ? [Math.min(...on), Math.max(...on)] : [0, Math.max(lanes.length - 1, 0)];
   };
-  // `el`, of a text `half` as wide, in the middle of the lanes `legs` go
+  // `el`, of a text `half` as wide, in the middle of the lanes `row` goes
   // between, and no further than `reach` has it.
-  const placed = (el, legs, half) => {
-    const [a, b] = span(legs);
+  const placed = (el, row, half) => {
+    const [a, b] = span(row);
     return set(seat(el, (a + b) / 2, half), reach(a, b));
   };
   // How wide each lane is at least, for what the frames say to be read.
@@ -170,14 +169,14 @@ export function sequence(laid, key, about, hooks) {
       const parts = row.parts.map((lane) => at.get(lane));
       const [a, b] = [Math.min(...parts), Math.max(...parts)];
       // The arrow of the message says it, and the heading what each end does.
-      const sent = row.label && subs.some((sub) => sub.line === "wire" && sub.leg === legsOf(row)[0].nth);
+      const sent = row.label && subs.some((sub) => sub.line === "wire");
       const says = Math.max(sent ? 0 : wide(row.label ?? pillOf(row), "label"), wide(textOf(row.op), "code"));
       const need = Math.max(Math.min(says, READ) + MARK + SIDES, ...subs.map((sub) => Math.max(2 * halfOf(sub) + GAP, sub.left ? READ : 0)));
       const { lo, hi } = reach(a, b);
       least = Math.max(least, (Math.min(need, READ + MARK + SIDES) + GAP) / (hi - lo));
       // A name over an arrow has the lanes of the arrow alone.
       for (const sub of subs) {
-        const [from, to] = span([sub]);
+        const [from, to] = span(sub);
         if (from !== to && said(sub)[1] === "code") least = Math.max(least, (Math.min(2 * halfOf(sub), READ + MARK + SIDES) + GAP) / (to - from + 1));
       }
       const does = [row.op.title ?? textOf(row.op), row.fault?.name].filter(Boolean).join("\n");
@@ -192,23 +191,17 @@ export function sequence(laid, key, about, hooks) {
     const told = [...all.slice(0, TOLD).map(({ name, was, is }) => `${name}  ${short(was ?? "")} → ${short(is ?? "nothing")}`), ...rest.map(({ name, is }) => `${name}: ${is}`)];
     const beneath = told.reduce((sum, one) => sum + wide(one, "code") + 14, whole ? 40 : 8) + (all.length > TOLD ? 60 : 0);
     const under = all.length || seen || whole ? h("div.rs-under", all.length ? assigned(all) : null, seen, whole) : null;
-    const legs = legsOf(row);
-    // What it does is in the box of a step that stays on one lane, and under
-    // the last of the arrows of one that goes.
-    const boxed = legs.length === 1 && (!row.from || !row.to || row.from === row.to);
-    const made = legs.flatMap((leg, n) => {
-      const text = row.role === "first" ? "Initial state" : (leg.label ?? pillOf(row));
-      // A step is opened, and is wrong, where it starts.
-      const marked = n ? [null, null] : [plus, inside];
-      const tone = n ? "system" : toneOf(row);
-      const half = Math.max(wide(text, "label") + (marked[0] ? MARK : 0) + (marked[1] ? 74 : 0), boxed ? does : 0) / 2 + 12;
-      const says = text || marked.some(Boolean) ? h("div.rs-says", marked[0], soft(text), marked[1]) : null;
-      if (!leg.from || !leg.to) return [placed(h(`div.rs-note.k-${tone}`, says, boxed ? op : null), [], half)];
-      if (leg.from === leg.to) return [placed(h(`div.rs-self.is-step.k-${tone}`, says, boxed ? op : null), [leg], half)];
-      return [says ? placed(h("div.rs-text.is-step", says), [leg], half) : null, line(leg, tone)];
-    });
-    if (op && !boxed) made.push(placed(h("div.rs-text.is-op", op), legs, does / 2 + 12));
-    return h("div.rs-step", number, live(row, ".is-one", made, under ? placed(under, legs, beneath / 2) : null), state);
+    const text = row.role === "first" ? "Initial state" : (row.label ?? pillOf(row));
+    const says = text || plus || inside ? h("div.rs-says", plus, soft(text), inside) : null;
+    const half = (wide(text, "label") + (plus ? MARK : 0) + (inside ? 74 : 0)) / 2 + 12;
+    const made = (() => {
+      // What it does is in the box of a step that stays on one lane, and
+      // under the arrow of one that goes.
+      if (!row.from || !row.to) return [placed(h(`div.rs-note.k-${toneOf(row)}`, says, op), row, Math.max(half, does / 2 + 12))];
+      if (row.from === row.to) return [placed(h(`div.rs-self.is-step.k-${toneOf(row)}`, says, op), row, Math.max(half, does / 2 + 12))];
+      return [says ? placed(h("div.rs-text.is-step", says), row, half) : null, line(row), op ? placed(h("div.rs-text.is-op", op), row, does / 2 + 12) : null];
+    })();
+    return h("div.rs-step", number, live(row, ".is-one", made, under ? placed(under, row, beneath / 2) : null), state);
   }
 
   function inner(row, threads) {
@@ -221,7 +214,7 @@ export function sequence(laid, key, about, hooks) {
     if (row.from === row.to) made.push(seat(h(`div.rs-self.l-${row.line}`, word, notes, more), at.get(row.from), halfOf(row)));
     else {
       made.push(line(row));
-      if (word) made.push(placed(h(`div.rs-text.l-${row.line}`, word, notes, more), [row], halfOf(row)));
+      if (word) made.push(placed(h(`div.rs-text.l-${row.line}`, word, notes, more), row, halfOf(row)));
     }
     const el = live(row, `.l-${row.line}${says ? "" : ".is-bare"}`, made, row.left ? h("p.rs-left", `${row.left} more calls are not drawn`) : null);
     return el;
@@ -238,9 +231,9 @@ export function sequence(laid, key, about, hooks) {
     });
   }
 
-  function line(row, tone = toneOf(row)) {
+  function line(row) {
     const [a, b] = [at.get(row.from), at.get(row.to)];
-    return set(h(`div.rs-line.l-${row.line ?? "wire"}.k-${tone}.${b > a ? "dir-r" : "dir-l"}${row.lost ? ".is-lost" : ""}${row.reply ? ".is-reply" : ""}`), { from: Math.min(a, b), over: Math.abs(b - a) });
+    return set(h(`div.rs-line.l-${row.line ?? "wire"}.k-${toneOf(row)}.${b > a ? "dir-r" : "dir-l"}${row.lost ? ".is-lost" : ""}${row.reply ? ".is-reply" : ""}`), { from: Math.min(a, b), over: Math.abs(b - a) });
   }
 
   // What is written on a row, and as what.
@@ -287,5 +280,5 @@ const NAMES = { wire: "Contract step", handoff: "Handed over", call: "Call", aux
 const spoken = (row) => {
   const does = (of) => textOf(of.op) || pillOf(of);
   if (row.under) return `${NAMES[row.line]} ${row.no}: ${row.label ?? row.takes?.join(", ") ?? does(row.under)}, ${row.from.name} to ${row.to.name}`;
-  return `${numbered(row)}: ${legsOf(row).map((leg) => leg.label ?? does(row)).join(", then ")}`;
+  return `${numbered(row)}: ${row.label ?? does(row)}`;
 };
