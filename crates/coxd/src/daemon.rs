@@ -2952,7 +2952,9 @@ impl Daemon {
         if let Some(slot) = self.slot_mut(key) {
             slot.whose = Whose::Human;
         }
-        // Cox tells the chat why its agent does not start, if it does not.
+        // Cox tells the chat why its agent does not start, if it does not,
+        // and the chat that the line did not go: the phone was answered
+        // already that coxd has it.
         let _ = self.start_again(key);
         // The standing thread's agent is told the projects with the line,
         // when they changed since a line last told them, and the chats

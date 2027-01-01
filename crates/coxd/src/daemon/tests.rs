@@ -2325,6 +2325,39 @@ fn a_subagent_whose_worktree_cannot_be_made_again_does_not_start_and_says_why() 
     });
 }
 
+#[test]
+fn a_line_from_the_phone_to_a_chat_whose_agent_does_not_start_is_told_not_to_have_gone() {
+    on_daemon(async {
+        let home = TempDir::new();
+        let agents = Rc::new(PlayedAgents::default());
+        let (mut daemon, mut heard, key) = shop_with_app(&home, &agents).await;
+        let (number, _) =
+            looked_in_a_worktree_taken_away(&mut daemon, &mut heard, &agents, &home, key).await;
+        let app = home
+            .join("shop")
+            .join(crate::settings::DIRECTORIES)
+            .join("app");
+        std::fs::remove_dir_all(&app).unwrap();
+
+        // The phone was answered that coxd has the line by now.
+        daemon.hear(Internal::Act {
+            message: ToDaemon::Submit {
+                key: number,
+                text: "And the cart?".to_owned(),
+                attached: Vec::new(),
+                step: None,
+            },
+        });
+
+        let notes = notes_of(&mut daemon, number);
+        assert_eq!(
+            notes.last().map(String::as_str),
+            Some("A line you sent did not go, as its agent does not run: And the cart?"),
+            "{notes:?}"
+        );
+    });
+}
+
 /// The lines the agent `index` of those `agents` plays was sent since
 /// last asked.
 fn prompts_of(agents: &PlayedAgents, index: usize) -> Vec<String> {

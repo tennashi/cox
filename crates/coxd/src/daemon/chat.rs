@@ -15,7 +15,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-use cox_core::entry::{Attachment, Committed, OnStep, Reports, Wake};
+use cox_core::entry::{self, Attachment, Committed, OnStep, Reports, Wake};
 use cox_core::store::{ChatId, Record};
 use cox_git::commits::{self, Turn};
 use tokio::sync::mpsc::UnboundedSender;
@@ -454,6 +454,16 @@ struct Head {
     commit: Option<String>,
 }
 
+/// What a line of the human's that did not go said, for the note that
+/// tells so: its `text`, or how many things they handed with none.
+fn said(text: &str, attached: &[Attachment]) -> String {
+    match (text.trim(), attached.len()) {
+        ("", 1) => "1 thing handed".to_owned(),
+        ("", handed) => format!("{handed} things handed"),
+        (text, _) => text.to_owned(),
+    }
+}
+
 /// How a chat took a line the human sent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sent {
@@ -463,7 +473,8 @@ pub enum Sent {
     /// Cox holds it until the turn that runs ended: the agent has not
     /// been given it.
     Waits,
-    /// Not at all: it says nothing, or the chat's agent is gone.
+    /// Not at all: it says nothing, or the chat takes no line, as when
+    /// its agent is gone, and says that the line did not go.
     Not,
 }
 
@@ -1056,7 +1067,8 @@ impl Chat {
     /// the turn it takes; or held, to go once the turn that runs ended
     /// (see [`Self::send_unread`], and, for a line on a step,
     /// [`Self::send_on_steps`], which waits unless the agent asks the
-    /// human something).
+    /// human something); or not at all, which the chat says, as whoever
+    /// sent it was not told.
     pub fn submit(&mut self, text: &str, attached: Vec<Attachment>, step: Option<OnStep>) -> Sent {
         self.submit_told(text, attached, step, None)
     }
@@ -1079,6 +1091,7 @@ impl Chat {
             self.send(command);
             return Sent::Went;
         }
+        let said = entry::says_something(text, &attached).then(|| said(text, &attached));
         match step {
             Some(step)
                 if !text.trim().is_empty()
@@ -1094,7 +1107,18 @@ impl Chat {
                 Sent::Waits
             }
             None if self.conversation.hold_unread(text, attached) => Sent::Waits,
-            Some(_) | None => Sent::Not,
+            Some(_) | None => {
+                if let Some(said) = said {
+                    let why = match self.conversation.state() {
+                        State::Closed => "its agent does not run",
+                        State::Asking => "the agent was asking you something",
+                        _ => "the agent took no line then",
+                    };
+                    self.conversation
+                        .note(format!("A line you sent did not go, as {why}: {said}"));
+                }
+                Sent::Not
+            }
         }
     }
 
@@ -1136,13 +1160,9 @@ impl Chat {
     /// them back, and one sent would set the chat to work again.
     fn drop_unread(&mut self, why: &str) {
         for line in self.conversation.take_back(None) {
-            let said = match (line.text.trim(), line.attached.len()) {
-                ("", 1) => "1 thing handed".to_owned(),
-                ("", handed) => format!("{handed} things handed"),
-                (text, _) => text.to_owned(),
-            };
             self.conversation.note(format!(
-                "A line you sent while the agent was at work did not go, as {why}: {said}"
+                "A line you sent while the agent was at work did not go, as {why}: {}",
+                said(&line.text, &line.attached)
             ));
         }
     }
@@ -2675,6 +2695,48 @@ mod tests {
                 Sent::Not
             );
             assert_eq!(talk.chat.waiting_on_steps(), []);
+            assert_eq!(
+                talk.chat.conversation().entries().last(),
+                Some(&Entry::Aside(
+                    "A line you sent did not go, as the agent was asking you something: go ahead"
+                        .to_owned()
+                ))
+            );
+            assert_eq!(talk.state(), State::Asking, "it asks still");
+        });
+    }
+
+    #[test]
+    fn a_line_to_a_chat_closed_for_good_is_told_not_to_have_gone() {
+        on_daemon(async {
+            let mut talk = Talk::new(None);
+            talk.chat.close("Its folder is gone.".to_owned());
+            let handed = Attachment {
+                label: "log.txt".to_owned(),
+                uri: "file:///log.txt".to_owned(),
+                text: "a log".to_owned(),
+                picture: None,
+            };
+
+            assert_eq!(talk.chat.submit("hello", Vec::new(), None), Sent::Not);
+            assert_eq!(talk.chat.submit("", vec![handed], None), Sent::Not);
+            assert_eq!(talk.chat.submit(" ", Vec::new(), None), Sent::Not);
+
+            assert_eq!(
+                talk.chat.conversation().entries(),
+                [
+                    Entry::Note("Its folder is gone.".to_owned()),
+                    Entry::Aside(
+                        "A line you sent did not go, as its agent does not run: hello".to_owned()
+                    ),
+                    Entry::Aside(
+                        "A line you sent did not go, as its agent does not run: 1 thing handed"
+                            .to_owned()
+                    ),
+                ],
+                "a line that says nothing is told nothing of"
+            );
+            assert_eq!(talk.state(), State::Closed);
         });
     }
 

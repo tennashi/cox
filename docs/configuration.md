@@ -385,6 +385,12 @@ closes before it went. Lines held are not kept when `coxd` stops, as
 when Cox restarts with it. A subagent on another machine is sent the line as
 before, and the Cox there steers or holds it the same way.
 
+A line you send yourself, in the window or on the phone, while the chat
+takes none waits as not read yet, and goes once the turn ends. It is
+dropped with a note too, and it is not kept when `coxd` stops either. A
+line the chat cannot take at all, as its agent does not start, is told
+in a note in the chat that it did not go, with what it said.
+
 ### Telemetry
 
 `coxd` can send what it measures of itself, and what the phone's page
