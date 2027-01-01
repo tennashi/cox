@@ -87,14 +87,6 @@ schema Fault:
     actions?: [str]
     handled_by?: [str]
 
-schema QuintLeg:
-    """How a step goes on, from where what is before it in the step ends."""
-    to: str
-    label: str
-    reply: bool = False
-    lost: bool = False
-    boundary?: str
-
 schema QuintMove:
     from?: str
     to?: str
@@ -105,7 +97,6 @@ schema QuintMove:
     fault?: str
     boundary?: str
     code?: [CodePlace]
-    then?: [QuintLeg]
 
 schema QuintSpot:
     within?: str

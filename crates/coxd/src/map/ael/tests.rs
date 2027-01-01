@@ -117,15 +117,15 @@ touch kcl.mod.lock
 case "$*" in
 "mod metadata --update")
     grep -q 'tennashi/cox' kcl.mod || exit 3
-    at="$KCL_PKG_PATH/cox_kcl-cox-v0.5.0/kcl/cox"
+    at="$KCL_PKG_PATH/cox_kcl-cox-v0.6.0/kcl/cox"
     mkdir -p "$at"
-    echo "cloning 'https://github.com/tennashi/cox' with tag 'kcl-cox-v0.5.0'"
+    echo "cloning 'https://github.com/tennashi/cox' with tag 'kcl-cox-v0.6.0'"
     echo "{\"packages\":{\"cox\":{\"name\":\"cox\",\"manifest_path\":\"$at\"}}}"
     ;;
 *)
     if test -f order.k || test -f c4.k; then
         grep -q cox_collect kcl.mod && grep -q '^import cox$' _cox_collect.k || exit 3
-        echo "cloning 'https://github.com/tennashi/cox' with tag 'kcl-cox-v0.5.0'"
+        echo "cloning 'https://github.com/tennashi/cox' with tag 'kcl-cox-v0.6.0'"
     else
         test -f ext/cox.k && test -f kcl.mod && test -f _cox_collect.k && test -d .gen || exit 3
     fi
@@ -1056,67 +1056,6 @@ fn the_code_an_action_enters_is_told_of_it_whether_a_boundary_or_the_contract_sa
 }
 
 #[test]
-fn how_an_action_goes_on_is_told_of_the_actors_its_legs_end_inside_of() {
-    let written_with = |then: Value| {
-        written(&bundle_with(|inserted| {
-            inserted["contracts"][0]["actions"]["handySends"] =
-                json!({ "from": "handy", "to": "orders", "then": then });
-            // The boundary that is left out is of no leg either.
-            inserted["boundaries"].as_array_mut().unwrap().remove(1);
-        }))
-    };
-    let goes_on = written_with(json!([
-        { "to": "printers", "label": "Prints", "reply": false, "lost": false,
-          "boundary": "printer_poll" },
-        { "to": "core", "label": "Says so", "reply": true, "lost": false },
-        { "to": "handy", "label": "Shows it", "reply": false, "lost": true,
-          "boundary": "handy_api" },
-    ]));
-    crate::contracts::contract::read_declared(&goes_on.text).unwrap();
-    assert_eq!(
-        said(&goes_on)["model"]["actions"]["handySends"],
-        json!({ "from": "handy", "to": "shop", "then": [
-            { "to": "printers", "label": "Prints" },
-            { "to": "shop", "label": "Says so", "reply": true },
-            { "to": "handy", "label": "Shows it", "lost": true, "boundary": "handy_api" },
-        ] })
-    );
-
-    let noted = |written: &Written, what: &str| {
-        let found = written.notes.iter().any(|note| note.contains(what));
-        assert!(found, "no note says {what}: {:#?}", written.notes);
-    };
-    let inside = written_with(json!([
-        { "to": "core", "label": "Passes it on" },
-        { "to": "handy", "label": "Shows it" },
-    ]));
-    crate::contracts::contract::read_declared(&inside.text).unwrap();
-    assert_eq!(
-        said(&inside)["model"]["actions"]["handySends"]["then"],
-        json!([{ "to": "handy", "label": "Shows it" }])
-    );
-    noted(
-        &inside,
-        "the action `handySends` goes on to `core`, inside the actor `shop` of the contract `order`, where it is already: that leg is left out",
-    );
-
-    let unknown = written_with(json!([
-        { "to": "printers", "label": "Prints" },
-        { "to": "staff", "label": "Shows it" },
-        { "to": "handy", "label": "Is pressed" },
-    ]));
-    crate::contracts::contract::read_declared(&unknown.text).unwrap();
-    assert_eq!(
-        said(&unknown)["model"]["actions"]["handySends"],
-        json!({ "from": "handy", "to": "shop", "then": [{ "to": "printers", "label": "Prints" }] })
-    );
-    noted(
-        &unknown,
-        "the action `handySends` goes on to `staff`, which is no actor of the contract `order` and inside none: that leg and those after it are left out",
-    );
-}
-
-#[test]
 fn the_pairs_and_what_is_not_verified_are_told_of_the_model() {
     let said = said(&written(&bundle()));
     assert_eq!(
@@ -1766,7 +1705,7 @@ fn what_cox_inserts_is_read_from_the_cox_folder_whatever_the_ael_folder_holds() 
     assert_eq!(
         runs[3],
         format!(
-            "kcl run order.k _cox_collect.k -E cox={home}/cox_kcl-cox-v0.5.0/kcl/cox --format \
+            "kcl run order.k _cox_collect.k -E cox={home}/cox_kcl-cox-v0.6.0/kcl/cox --format \
              json --disable_none (lock {home})",
             home = home.display()
         )
@@ -1945,7 +1884,7 @@ fn the_real_programs_read_the_package_from_a_tag_of_a_git_repository() {
     run_git(&upstream, &["init", "-q"]).unwrap();
     run_git(&upstream, &["add", "-A"]).unwrap();
     run_git(&upstream, &["commit", "-qm", "the package"]).unwrap();
-    run_git(&upstream, &["tag", "-am", "0.5.0", "kcl-cox-v0.5.0"]).unwrap();
+    run_git(&upstream, &["tag", "-am", "0.6.0", "kcl-cox-v0.6.0"]).unwrap();
     let module = std::fs::read_to_string(repository.join(".cox/kcl.mod")).unwrap();
     let from = format!("file://{}", upstream.display());
     shop.write(
@@ -2146,24 +2085,4 @@ fn the_real_kcl_reads_the_code_an_action_enters() {
     assert!(read, "{told}");
     let said: Value = serde_json::from_str(&told).unwrap();
     assert_eq!(said["crash"]["code"], json!([]));
-}
-
-/// Reads how an action goes on with the real `kcl`, named in
-/// `COX_KCL_BIN`: run it when the package or `kcl` changes.
-#[test]
-#[ignore = "runs the real kcl"]
-fn the_real_kcl_reads_how_an_action_goes_on() {
-    let (read, told) = kcl_answers(
-        "says = cox.QuintMove { from = \"daemon\", to = \"window\", then = [cox.QuintLeg { \
-         to = \"developer\", label = \"Shows the card\" }] }",
-    );
-    assert!(read, "{told}");
-    let said: Value = serde_json::from_str(&told).unwrap();
-    assert_eq!(
-        said["says"]["then"],
-        json!([{ "to": "developer", "label": "Shows the card", "reply": false, "lost": false }])
-    );
-    let (read, told) = kcl_answers("leg = cox.QuintLeg { to = \"developer\" }");
-    assert!(!read, "{told}");
-    assert!(told.contains("label"), "{told}");
 }

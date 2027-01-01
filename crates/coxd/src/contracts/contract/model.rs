@@ -66,7 +66,7 @@ use crate::reading::colors;
 
 pub(crate) use self::said::Spot as SpotSaid;
 pub(crate) use self::said::{
-    Basis, Direction, Evidence, Fault, Leg, Observes, ReachIn, Role as LinkRole, Stands, StateDecl,
+    Basis, Direction, Evidence, Fault, Observes, ReachIn, Role as LinkRole, Stands, StateDecl,
     Sync, Unverified as UnverifiedSaid,
 };
 

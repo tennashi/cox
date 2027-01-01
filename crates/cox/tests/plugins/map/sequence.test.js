@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { foldedOf, leveled } from "../../../plugins/map/contract/inner.js";
-import { draw as drawLanes, laidOf } from "../../../plugins/map/contract/lanes.js";
+import { laidOf } from "../../../plugins/map/contract/lanes.js";
 import { assignedOf, sequence } from "../../../plugins/map/contract/sequence.js";
-import { goingOn } from "./goes.fixture.js";
 
 // A shop that says one of its two variables is its state, and is seen from
 // outside by a third.
@@ -137,18 +136,6 @@ test("a run of its first state alone, with no lanes, has the room of one", (t) =
 });
 
 const [AGENT, COXD, WINDOW, DEV] = ["Agent", "Coxd", "Window", "Developer"].map((name) => ({ id: name, map: name, name }));
-const leg = (from, to, label, more = {}) => ({ from, to, label, reply: false, lost: false, boundary: null, ...more });
-const going = (legs, more = {}) => ({ ...STEP, legs: legs.map((one, nth) => ({ nth, ...one })), from: legs[0].from, to: legs.at(-1).to, label: legs[0].label, ...more });
-const SHOWS = [leg(COXD, WINDOW, "Said: the ask"), leg(WINDOW, DEV, "shows the card")];
-
-test("a step that goes on is one step with an arrow for each leg, and says once what it does", (t) => {
-  const made = drawn(t, { lanes: [AGENT, COXD, WINDOW, DEV], rows: [going(SHOWS, { tone: "fault" })] });
-  assert.deepEqual(classed(made, "rs-no").map((one) => one.textContent), ["1"]);
-  assert.deepEqual(classed(made, "rs-text").map((one) => one.textContent), ["Said: the ask", "shows the card", "WebaskServiceread, keep"]);
-  assert.deepEqual(classed(made, "rs-line").map((one) => [one.names["--from"], one.names["--over"], one.className.includes("k-fault")]), [["1", "1", true], ["2", "1", false]]);
-  assert.equal(classed(made, "rs-hit")[0].attrs["aria-label"], "Step 1: Said: the ask, then shows the card");
-});
-
 test("a step of which no operation is told has no line for it", (t) => {
   const bare = { ...STEP, from: COXD, to: DEV, op: { by: [], title: null } };
   const made = drawn(t, { lanes: [COXD, DEV], rows: [bare, { ...bare, n: 2, no: "2", to: COXD }, { ...bare, n: 3, no: "3", label: null }] });
@@ -161,12 +148,10 @@ test("a step of which no operation is told has no line for it", (t) => {
 // that of another.
 const kept = (made, name) => classed(made, name).map((one) => [Number(one.names["--lo"]), Number(one.names["--hi"])]);
 
-test("what is said of a leg stays in the columns of its own lanes, and what a step does and changed in those of all its legs", (t) => {
+test("what is said of a step, what it does and what it changed stay in the columns of the lanes it goes between", (t) => {
   const changed = { diffs: { shown: [{ name: "Coxd::asks", is: "Set(1)", title: "" }] } };
-  const made = drawn(t, { lanes: [AGENT, COXD, WINDOW, DEV], rows: [going(SHOWS, changed)] });
-  assert.deepEqual(kept(made, "is-step"), [[1, 3], [2, 4]]);
-  assert.deepEqual(kept(made, "is-op"), [[1, 4]]);
-  assert.deepEqual(kept(made, "rs-under"), [[1, 4]]);
+  const made = drawn(t, { lanes: [AGENT, COXD, WINDOW, DEV], rows: [{ ...STEP, ...changed, from: COXD, to: WINDOW }] });
+  for (const name of ["is-step", "is-op", "rs-under"]) assert.deepEqual(kept(made, name), [[1, 3]]);
 });
 
 test("a box on one lane goes no further than the lifelines beside it, and at the sides no further than the lanes", (t) => {
@@ -191,7 +176,7 @@ test("a name too long for the lane its frame is on has all lanes wider, and the 
 
 test("in a frame too, what is said over an arrow stays in the columns of its own lanes, which are as wide as a name needs", (t) => {
   const head = { ...STEP, op: { by: [], title: null }, frame: true, parts: [AGENT, COXD, WINDOW, DEV], from: DEV, to: AGENT };
-  const sub = (n, line, from, to, label) => ({ ...head, frame: false, n, no: n, under: head, line, from, to, label, legs: undefined, thread: null, more: null });
+  const sub = (n, line, from, to, label) => ({ ...head, frame: false, n, no: n, under: head, line, from, to, label, thread: null, more: null });
   const least = (made) => Number.parseInt(made.names["--least"], 10);
   const with3 = (label) => drawn(t, { lanes: [AGENT, COXD, WINDOW, DEV], rows: [head, sub("1.1", "wire", DEV, WINDOW, "Presses Allow on the card of the ask"), sub("1.2", "call", WINDOW, COXD, label), sub("1.3", "wire", COXD, AGENT, "session/request_permission answered")] });
   const made = with3("PermissionRequests::answer_pending()");
@@ -215,14 +200,3 @@ test("a long name breaks after its `/`, `_`, `::` and `.`", (t) => {
   assert.deepEqual(says.kids.filter((kid) => typeof kid === "string"), ["session/", "request_", "permission of Ask::", "card.", "state"]);
 });
 
-test("the card of a step that goes on lists each leg, by its ends and its words", (t) => {
-  drawn(t, { lanes: [], rows: [] });
-  const actors = ["a", "b", "c"].map((id) => ({ id, name: id, role: "system" }));
-  const card = (lane) => classed(drawLanes({ actors, lanes: { act: lane } }, { steps: [{ action: "init", changes: {} }, { action: "act", changes: {} }] }, "k"), "lane-card")[1];
-  const legs = (made) => classed(made, "lane-legs").flatMap((one) => one.kids.map((kid) => kid.textContent));
-  assert.deepEqual(legs(card(goingOn({ from: "a", to: "b", label: "asks" }, { to: "a", label: "is told" }))), ["a → b asks", "b → a is told"]);
-  const unnamed = card(goingOn({ from: "a", to: "c" }, { to: "b", label: "tells" }));
-  assert.deepEqual([legs(unnamed), classed(unnamed, "lane-ends").length], [["a → c", "c → b tells"], 0]);
-  const one = card({ from: "a", to: "b", label: "asks" });
-  assert.deepEqual([legs(one), classed(one, "lane-ends").length], [[], 1]);
-});

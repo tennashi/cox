@@ -519,7 +519,7 @@
   .rs-row:is(.is-active, .is-pinned) > .rs-self {
     border-color: var(--accent);
   }
-  /* The arrows of a step that is no frame stand one under another. */
+  /* What a step that is no frame has stands one under another. */
   .rs-row.is-one > .rs-line {
     position: relative;
     top: auto;

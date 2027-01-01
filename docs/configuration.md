@@ -3681,25 +3681,9 @@ empty `code` says that none of the code runs at it, as at a crash. A
 tag is `kcl-cox-v0.4.0`. An action that is not named there is put in the
 lane of the actor whose module's variables it changes.
 
-`then` lists how the action goes on in the same step of the model, each
-leg `{to, label}`: the first starts at the action's `to`, and each other
-where the one before it ends. A leg may say `reply`, `lost` and
-`boundary`, as an action does. Use it for a step whose effect a person or
-a system outside sees: go on to them, so that a run reads whole with the
-system collapsed.
-
-```json
-"say": { "from": "daemon", "to": "window", "label": "Said: the ask",
-  "then": [{ "to": "developer", "label": "Shows the card of the ask" }] }
-```
-
-In the package `cox`, `then` is a list of `QuintLeg`, from version 0.5.0
-on, whose tag is `kcl-cox-v0.5.0`. There, a leg that ends inside the actor
-it starts at is left out. One that goes to what is no actor of the
-contract, nor inside one, is left out with those after it, and the action
-stays: an action of a boundary may go on to a person whom only some of
-the contracts with that boundary name. The contract's page says what was
-left out.
+An action is one message, from one actor to another, or what one of them
+does by itself: each step of a run is one arrow. What passes a message on
+does so in an action of its own.
 
 For each of `states`, the page is told what the model makes of the
 variable. One that keeps one of several states, as a `type` of variants
@@ -3756,9 +3740,7 @@ boundary with one end inside one is called by the box's name. In it, in
 order and numbered `4.1`, `4.2` and so on under step 4, are:
 
 - **The step of the contract**, a thick arrow with the action's `label`,
-  from the part that sends it to the part it comes to first. Each leg of
-  `then` is such an arrow too, with its own `label`, before the first
-  function of the part it comes to.
+  from the part that sends it to the part it comes to first.
 - **A call**, a thin arrow from the function that calls to the one called,
   or a box on the lane of one that no function before it calls.
 - **Handed over**, a dotted arrow, where a function does not call the next
@@ -3782,14 +3764,12 @@ a function calls](#what-a-function-calls).
 
 A box collapsed around some of the actors is one lane for them all, so
 that with the system collapsed, a run is what passes between the system
-and what is outside of it. A step of several legs is one step with an
-arrow for each, in order. A leg that stays inside the box is not drawn,
-and one that leaves it is, under its own `label`. A step with all its
-legs inside the box is not drawn, and the step before it says how many
-follow, as `+2 inside`. A fault is drawn, and so are the step the run
-ends with and the first of those that go round for ever. While a box is
-collapsed, no operation and no variable that is of no actor or boundary is
-written under a step, as the action of the module that joins them.
+and what is outside of it. A step inside the box is not drawn, and the
+step before it says how many follow, as `+2 inside`. A fault is drawn,
+and so are the step the run ends with and the first of those that go round
+for ever. While a box is collapsed, no operation and no variable that is
+of no actor or boundary is written under a step, as the action of the
+module that joins them.
 
 Steps are counted as the contract opens. The number of steps of a run, in
 the lists and in `Step 2 / 4`, is how many are drawn then, and those are
@@ -3806,9 +3786,7 @@ It is a problem of the contract when two actors, or two boundaries, have
 one id; when a boundary ends at what is no actor, or at a `person`; when
 an actor's `module` is no module of the model, nor a name the main
 module imports one by; when one of `states` is no variable of the model;
-when the `boundary` of an action or of a leg of its `then` is no
-boundary; when a leg goes to what is no actor, or to where it starts;
-when an action has a `then` and no `to`; and when `handled_by` or
+when an action's `boundary` is no boundary; and when `handled_by` or
 `actions` names what is no action of the model.
 
 ##### Modules by the names of the Map

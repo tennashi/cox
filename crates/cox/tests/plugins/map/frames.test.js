@@ -4,7 +4,6 @@ import { test } from "node:test";
 import { framesOf, partsLit } from "../../../plugins/map/contract/frames.js";
 import { foldedOf, leveled } from "../../../plugins/map/contract/inner.js";
 import { laidOf } from "../../../plugins/map/contract/lanes.js";
-import { goingOn } from "./goes.fixture.js";
 
 // A buyer orders in the web shop, which sends it to the service. There a
 // route takes it and queues a job, which a worker takes later, writes to the
@@ -225,56 +224,22 @@ test("what the map does not draw stands after what it follows in the run", () =>
   assert.deepEqual(names(run), ["Buyer", "Web shop", "Service", "Post"]);
 });
 
-// The service tells the web shop of a shipping, which shows it to the buyer,
-// and the web shop's answer goes back.
-const ON = { to: "buyer", label: "shows it" };
-const goesOn = (...keys) => ({ ...MODEL, lanes: { ...MODEL.lanes, tell: goingOn({ from: "api", to: "web", label: "Shipped", code: code(...keys) }, ON), echo: goingOn({ from: "web", to: "api", label: "Asked", code: code(...keys) }, { to: "web", label: "Told" }, ON) } });
-const ALL = ["all", "web", "api"];
-
-test("a step that goes on has an arrow for each leg, before what it does where that comes to, and to a person last", () => {
-  const run = framed(["tell"], ALL, as(), { model: goesOn("Worker::run", "Cart::send") });
-  assert.deepEqual(drawn(run), ["1 frame", "1.1 call Worker>Worker Worker::run() +2", "1.2 wire Worker>Cart Shipped", "1.3 call Cart>Cart Cart::send() +2", "1.4 wire Cart>Buyer shows it"]);
-  assert.deepEqual(run.rows[1].parts.map((lane) => lane.name), ["Worker", "Cart", "Buyer"]);
-  assert.equal(run.rows.at(-1).thread.row, "1.3", "the last goes on from what was done before it");
-});
-
-test("a leg no code is entered at is gone over on the way to the next", () => {
-  const run = framed(["echo"], ALL, as(), { model: goesOn("Cart::send") });
-  assert.deepEqual(drawn(run), ["1 frame", "1.1 call Cart>Cart Cart::send() +2", "1.2 wire Cart>Service Asked", "1.3 wire Service>Cart Told", "1.4 wire Cart>Buyer shows it"]);
-  const skips = { ...MODEL, lanes: { skip: goingOn({ from: "buyer", to: "web", label: "orders", code: code("Route::take") }, { to: "api", label: "Order" }) } };
-  assert.deepEqual(drawn(framed(["skip"], ALL, as(), { model: skips })), ["1 frame", "1.1 wire Buyer>Web shop orders", "1.2 wire Web shop>Route Order", "1.3 call Route>Route Route::take() +2"]);
-});
-
-test("what a step does before it leaves a box is there, though it comes back to it later", () => {
-  const run = framed(["echo"], ["all", "web", "api"], as(), { model: goesOn("Cart::send", "Cart::sum", "Route::take"), told: { ...TOLD, roots: new Map([...TOLD.roots, ["src/all.ts:undefined", { key: "Cart::sum", node: "Cart" }]]) } });
-  assert.deepEqual(drawn(run).filter((row) => row.includes("wire")).map((row) => row.slice(4)), ["wire Cart>Route Asked", "wire Route>Cart Told", "wire Cart>Buyer shows it"]);
-});
-
-test("only the first arrow of a step that is a fault is lit as one", () => {
-  const model = goesOn("Worker::run", "Cart::send");
-  model.lanes.tell.role = "fault";
-  const { rows } = framed(["tell"], ALL, as(), { model });
-  assert.deepEqual(rows.filter((row) => row.line === "wire").map((row) => row.tone), ["fault", "normal"]);
-});
-
-test("a step that goes on, shut by itself, keeps its legs, from part to part", () => {
-  const run = framed(["tell"], ALL, as([1]), { model: goesOn("Worker::run", "Cart::send") });
-  assert.ok(run.rows[1].shuts);
-  assert.deepEqual(run.rows[1].legs.map(({ from, to, label }) => [from.name, to.name, label]), [["Worker", "Cart", "Shipped"], ["Cart", "Buyer", "shows it"]]);
-  assert.deepEqual(names(run).toSorted(), ["Buyer", "Cart", "Worker"]);
-  assert.deepEqual(partsLit(run.rows[1]), { nodes: ["Worker", "Cart", "buyer"], line: { from: "Worker", to: "Cart", beside: [{ from: "Cart", to: "buyer" }] } });
-});
-
-test("with the boxes in the system shut, each leg goes between them, and with the system shut, what goes out of it", () => {
-  const model = goesOn("Worker::run", "Cart::send");
-  const legs = (opened) => framed(["tell"], opened, as(), { model }).rows[1].legs.map(({ from, to }) => `${from.name}>${to.name}`);
-  assert.deepEqual(legs(["all"]), ["Service>Web shop", "Web shop>Buyer"]);
-  assert.deepEqual(legs([]), ["all>Buyer"]);
-});
-
-test("of a fault whose first leg stays in a box shut, the first arrow drawn is lit as one", () => {
-  const actors = [...MODEL.actors, { id: "cart", name: "Cart", role: "system", map: "Cart" }, { id: "sums", name: "Sums", role: "system", map: "Cart" }];
-  const model = { ...MODEL, actors, lanes: { drop: goingOn({ from: "cart", to: "sums", label: "drops", role: "fault", code: code("Route::take") }, { to: "api", label: "is not told" }, { to: "buyer", label: "sees nothing" }) } };
-  const wires = framed(["drop"], ["all", "api"], as(), { model }).rows.filter((row) => row.line === "wire");
-  assert.deepEqual(wires.map((row) => [row.label, row.tone]), [["is not told", "fault"], ["sees nothing", "normal"]]);
+test("a system that is an actor itself is one lane while it is shut, and its containers and their code once it is opened", () => {
+  const model = {
+    ...MODEL,
+    actors: [MODEL.actors[0], { id: "shop", name: "Shop", role: "system", map: "all" }, MODEL.actors[3]],
+    lanes: {
+      order: { from: "buyer", to: "shop", label: "orders", code: code("Cart::send", "Route::take") },
+      ship: { from: "shop", to: "post", label: "mail", code: code("Worker::run", "Mail::send") },
+    },
+  };
+  const run = (...opened) => framed(["order", "ship"], opened, as(), { model });
+  const shut = run();
+  assert.deepEqual([names(shut), drawn(shut)], [["Buyer", "Shop", "Post"], ["1 Buyer>Shop", "2 Shop>Post"]]);
+  assert.deepEqual(shut.rows.map((row) => row.needs), [[], ["all"], ["all"]], "a press of `+` opens it");
+  const opened = run("all");
+  assert.deepEqual(names(opened), ["Buyer", "web", "api", "Post"]);
+  assert.deepEqual(opened.bands.map(({ id, from, to }) => [id, from, to]), [["all", 1, 2]]);
+  assert.ok(opened.rows.slice(1).filter((row) => !row.under).every((row) => row.frame));
+  assert.deepEqual(names(run("all", "web", "api")), ["Buyer", "Cart", "Route", "Worker", "Mail", "Post"]);
 });
