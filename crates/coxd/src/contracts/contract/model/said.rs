@@ -227,6 +227,11 @@ pub struct Boundary {
     /// What crosses it cannot be taken back, as paper printed.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub irreversible: bool,
+    /// A message over it is one arrow of a run, from the step that puts it
+    /// on its way, in one of its `states`, to the step that takes it out of
+    /// there, and not an arrow of each.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flight: bool,
     /// Who tells an answer's request.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub correlation: Option<String>,

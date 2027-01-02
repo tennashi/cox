@@ -3816,6 +3816,90 @@ what [needs attention](#what-the-contracts-page-says), and a check refuses
 it. A `contract.json`, and a repository that says its contracts by
 `.ael/ext/cox.k`, call their modules by any name.
 
+##### A second model, one level in
+
+A contract that a repository declares in `.cox/` can have a second model,
+of the same promises seen closer: one of its actors, as the system, in the
+parts it is made of, with what passes between them and how each of them
+fails. `inside` of `QuintContract` says it, from version 0.7.0 of the
+package `cox` on, whose tag is `kcl-cox-v0.7.0`:
+
+```python
+cox.QuintContract("order") {
+    # The first model: `actors`, `boundaries`, `actions` and so on.
+    inside = cox.QuintInside {
+        of = cox.component("shop")
+        file = "specs/order/containers/verify.qnt"
+        main = "OrderContainersVerify"
+        actors = [
+            cox.ContractActor {comp = cox.component("handy")}
+            cox.ContractActor {comp = cox.component("orders")}
+            cox.ContractActor {comp = cox.component("printer_driver")}
+        ]
+        boundaries = [
+            cox.interface("handy_api")
+            cox.ContractBoundary {
+                interface = cox.interface("slip_queue")
+                faults = [cox.Fault {name = "A slip is lost", status = "active", actions = ["slipLost"]}]
+            }
+        ]
+        reaches = {"no_duplicate_order" = ["orderStored"]}
+    }
+}
+```
+
+| Key of `inside` | What it says |
+| --- | --- |
+| `of` | The actor of the contract that opens onto the second model. |
+| `file`, `main`, `checker` | The second model. Its file is in a folder of its own, as the runs of each model are kept beside it. `checker` is `"tlc"` unless it says another. |
+| `actors`, `boundaries`, `actions`, `pairs`, `assumptions`, `unverified` | As those of the contract. `of` is no actor here: the parts of it are. |
+| `reaches` | By the id of each invariant the contract checks, the `val`s that say a state it speaks of in this model. Each invariant has one at least. |
+
+The `val` of each invariant is the one its `QuintCheck` names, in both
+models: have both import the module that says the promises, so that the two
+are held to the same words. What a `QuintCheck` says it `reaches` and
+`observes` is of the first model alone.
+
+A boundary of either model is an interface, told by its
+`BoundaryProfile`, or a `ContractBoundary`, which says `states`, `faults`
+or `actions` of its own in place of the profile's. Use it where the two
+models keep other variables on one interface, call its actions by other
+names, or break it in other ways.
+
+What is sent over such an interface at one step can be taken at a later
+one, with others between. `flight = True` on a `ContractBoundary` draws each
+message over it as one arrow, which leaves the step that sends it and slants
+down to the one that takes it:
+
+```python
+cox.ContractBoundary {
+    interface = cox.interface("slip_queue")
+    flight = True
+    states = [cox.QuintState {var = "SlipQueue::outbound", kind = "outbound"}]
+}
+```
+
+A message is what a step adds to a variable of the kind `outbound` or
+`inbound`, a set or a list, and it has arrived at the step that takes it out
+again. That step goes `from` and `to` the same two as the one that sent it:
+its `label` says what the receiver does, and that of the first what is sent.
+One that goes on from the receiver to another, as it passes the message on,
+has taken it too. Where the step that takes it out is `lost`, or is of one
+actor alone, as of a receiver that crashes, the arrow is dashed and ends
+short of the other lane at `✕`. A `flight` with no such variable is a problem of the contract.
+
+On the page, the contract opens with its first model. `+` on the box `of`,
+on the map or on the sequence, shows the second: its runs, its parts and
+what may go wrong in them. `+` on a part inside expands its steps into the
+functions of the code, and `−` on the box goes back to the first model. A
+run that both models have, by the name of its `val`, stays open. A contract
+with no `inside` has its steps expanded into the code at once.
+
+`cox --check <contract> --model` tries the first model and then the second,
+and fails when a property breaks in either. The second can be tried alone
+by the name `<contract>.inside`. A list names the contract once, and counts
+what needs attention in both.
+
 ##### A structure in common
 
 Contracts that speak of the same actors over the same boundary say them

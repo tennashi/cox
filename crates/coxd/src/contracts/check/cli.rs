@@ -71,8 +71,9 @@ And of a contract that names a `pattern`, or for --model has a `model` of its ow
                      each switch it gives `true` (a constant something holds only with, as
                      `DEDUP implies …`), with that switch given `false`, and tells the
                      properties that break without it; a switch that none breaks without is
-                     a warning, and no failure. It shows nothing of the code, and is no
-                     evidence.
+                     a warning, and no failure. A contract with a second model, which its
+                     `inside` says, has that one tried the same way after it. It shows
+                     nothing of the code, and is no evidence.
   --test-helper <file.ts>
                      Writes the pattern's test helper, with the contract's numbers: it writes
                      the histories that --history takes in.

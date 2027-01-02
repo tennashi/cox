@@ -12,7 +12,7 @@ use super::fresh::{self, Measured, Watch};
 use super::judge::{self, Given, Target, Unfit, Walk};
 use super::model;
 use super::table::{Item, Table};
-use super::{File, Outcome, named, read_text, text_of};
+use super::{File, Outcome, named, read_text, shown_names, text_of};
 use crate::contracts::named::Project;
 use crate::contracts::pattern::Pattern;
 use crate::contracts::shelf::Home;
@@ -132,7 +132,7 @@ pub(crate) fn of_pattern(
     let Some(file) = file_named(&all, name, repository) else {
         return Err(Patternless::Unbound(Unbound::Missing {
             name: name.to_owned(),
-            names: all.into_iter().map(|file| file.name).collect(),
+            names: shown_names(&all),
         }));
     };
     let shown = project.shown(&file.path);
@@ -159,6 +159,8 @@ pub(crate) struct OfModel {
     /// As `show_contract` names it.
     pub name: String,
     pub home: Home,
+    /// The name of its second model, if it has one.
+    pub inner: Option<String>,
     pub said: model::Said,
     /// The specification's files, or why one is not read.
     pub files: Result<model::Files, String>,
@@ -183,6 +185,7 @@ pub(crate) fn of_model(project: &Project, name: &str, repository: Option<&str>) 
     Some(OfModel {
         name: file.name.clone(),
         home: file.home.clone(),
+        inner: file.inner_of(&all).map(|(_, inner)| inner.name.clone()),
         files,
         said,
     })
@@ -202,7 +205,7 @@ pub(crate) fn bound(
     let Some(file) = file_named(&all, name, repository) else {
         return Err(Unbound::Missing {
             name: name.to_owned(),
-            names: all.into_iter().map(|file| file.name).collect(),
+            names: shown_names(&all),
         });
     };
     let shown = project.shown(&file.path);

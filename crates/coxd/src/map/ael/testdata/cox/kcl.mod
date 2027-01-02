@@ -4,4 +4,4 @@ edition = "v0.13.3"
 version = "0.1.0"
 
 [dependencies]
-cox = { git = "https://github.com/tennashi/cox", tag = "kcl-cox-v0.6.0", version = "0.6.0" }
+cox = { git = "https://github.com/tennashi/cox", tag = "kcl-cox-v0.7.0", version = "0.7.0" }

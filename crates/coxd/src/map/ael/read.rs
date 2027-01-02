@@ -11,10 +11,11 @@ mod inserted;
 pub(super) mod run;
 
 pub(crate) use self::inserted::{
-    BoundaryProfile, C4Kind, C4Role, Held, QuintCheck, QuintContract, QuintLink, QuintSpot,
+    BoundaryProfile, C4Kind, C4Role, Held, INSIDE, QuintCheck, QuintContract, QuintLink, QuintSpot,
     QuintUnverified,
 };
-use self::inserted::{Collected, Inserted};
+use self::inserted::{Collected, ContractBoundary, Inserted};
+use crate::contracts::contract::model::{Kept, StateDecl};
 
 /// An entity, as a reference names it.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
@@ -363,7 +364,11 @@ impl Bundle {
             }
             self.boundaries.insert(boundary.target.id.clone(), boundary);
         }
-        for contract in inserted.contracts {
+        let contracts = inserted.contracts.into_iter().flat_map(|contract| {
+            let inner = contract.inner();
+            std::iter::once(contract).chain(inner)
+        });
+        for contract in contracts {
             let of = format!("the QuintContract `{}`", contract.id);
             if let Some(requirement) = &contract.requirement {
                 self.named(&of, "requirement", requirement);
@@ -372,7 +377,8 @@ impl Bundle {
                 self.named(&of, "actors[].comp", &actor.comp);
             }
             for boundary in &contract.boundaries {
-                self.named(&of, "boundaries[]", boundary);
+                self.named(&of, "boundaries[]", &boundary.interface);
+                self.flies(&of, boundary);
             }
             for unverified in &contract.unverified {
                 self.named(&of, "unverified[].invariant", &unverified.invariant);
@@ -405,12 +411,77 @@ impl Bundle {
                     }
                 ));
             }
+            let inside = self.check_inside(&check);
             self.checks.push(check);
+            self.checks.extend(inside);
         }
+        self.reaches_of_none();
         for held in inserted.held {
             let of = format!("the Held of `{}`", held.target.id);
             self.named(&of, "target", &held.target);
             self.held.push(held);
+        }
+    }
+
+    /// Tells as a problem that `boundary` of `of` says `flight`, and keeps
+    /// nothing that is on its way.
+    fn flies(&mut self, of: &str, boundary: &ContractBoundary) {
+        let profile = self.boundaries.get(&boundary.interface.id);
+        let states = match boundary.states.as_slice() {
+            [] => profile.map_or(&[][..], |profile| &profile.states),
+            own => own,
+        };
+        let on_its_way = |state: &StateDecl| {
+            let kind = state.said().and_then(|said| said.kind);
+            matches!(kind, Some(Kept::Outbound | Kept::Inbound))
+        };
+        if boundary.flight && !states.iter().any(on_its_way) {
+            self.problems.push(format!(
+                "{of} says `flight` of `{}`, and no state of it has the kind `outbound` or \
+                 `inbound`, which keep what is on its way",
+                boundary.interface.id
+            ));
+        }
+    }
+
+    /// `check` as it is of the model inside its contract, if that has one:
+    /// of the same `val`, with the states that model says it speaks of.
+    fn check_inside(&mut self, check: &QuintCheck) -> Option<QuintCheck> {
+        let of = |contract: &&QuintContract| contract.id == check.contract;
+        let inside = self.contracts.iter().find(of)?.inside.as_ref()?;
+        let reaches = inside.reaches.get(&check.target.id).cloned();
+        if reaches.as_ref().is_none_or(Vec::is_empty) {
+            self.problems.push(format!(
+                "`inside` of the QuintContract `{}` says no `reaches` of `{}`: name a state that \
+                 the invariant speaks of in that model, or it may hold of nothing there",
+                check.contract, check.target.id
+            ));
+        }
+        Some(QuintCheck {
+            contract: format!("{}{INSIDE}", check.contract),
+            reaches: reaches.unwrap_or_default(),
+            // By the names of the first model.
+            observes: Vec::new(),
+            ..check.clone()
+        })
+    }
+
+    /// Tells as problems the `reaches` of a model inside a contract that
+    /// are of no invariant the contract checks.
+    fn reaches_of_none(&mut self) {
+        for contract in &self.contracts {
+            let reaches = contract.inside.iter().flat_map(|inside| &inside.reaches);
+            for (id, _) in reaches {
+                let checks =
+                    |check: &QuintCheck| check.contract == contract.id && check.target.id == *id;
+                if !self.checks.iter().any(checks) {
+                    self.problems.push(format!(
+                        "`inside` of the QuintContract `{}` says the `reaches` of `{id}`, and no \
+                         QuintCheck of that invariant names the contract",
+                        contract.id
+                    ));
+                }
+            }
         }
     }
 

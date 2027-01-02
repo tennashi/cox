@@ -88,6 +88,8 @@ pub struct Modelled {
     /// The traces of an earlier run of the model that this one did not
     /// make again, and their checks, deleted.
     gone: Vec<String>,
+    /// What was found of its second model, one level in, if it has one.
+    inside: Option<Box<Modelled>>,
 }
 
 /// What was found of a property in one scenario, or with everything the
@@ -109,6 +111,7 @@ impl Modelled {
     pub fn breaks(&self) -> bool {
         self.searched.iter().any(|searched| searched.breaks)
             || (self.vals.ran.iter()).any(|ran| ran.breaks && ran.off.is_none())
+            || self.inside.as_ref().is_some_and(|inside| inside.breaks())
     }
 
     /// The first trace in which a property does not hold, as `show_trace`
@@ -116,7 +119,8 @@ impl Modelled {
     #[must_use]
     pub fn shows(&self) -> Option<&str> {
         let broken = self.searched.iter().find(|searched| searched.breaks);
-        broken?.trace.as_deref()
+        let own = broken.and_then(|broken| broken.trace.as_deref());
+        own.or_else(|| self.inside.as_ref()?.shows())
     }
 }
 
@@ -135,11 +139,12 @@ pub(super) type Simulates<'s> = dyn Fn(&Path, &[String]) -> io::Result<String> +
 /// Tries the model of the contract `contract` of the project in `folder`:
 /// each property in each scenario it is tried with, then a property that
 /// broke in none with all that may go wrong at once, and writes a run of
-/// each as a trace.
+/// each as a trace. Its second model, if it has one, is tried after it.
 ///
 /// # Errors
 ///
-/// [`Refused`], with nothing written.
+/// [`Refused`], with nothing written, or, when it is the second model that
+/// is not tried, with what was found of the first written.
 pub fn model(folder: &Path, contract: &str) -> Result<Modelled, Refused> {
     let quints = crate::programs::tools::quints();
     let quints: Vec<Start<'_>> = quints
@@ -173,6 +178,7 @@ pub(super) fn model_by(
     if let Some(why) = super::unpaired(folder, contract, |all| all.spec) {
         return Err(why);
     }
+    let inner = own.as_ref().and_then(|own| own.inner.clone());
     let quint = Quint::found(quints, &std::env::temp_dir()).map_err(not_tried)?;
     let simulates =
         |within: &Path, args: &[String]| quint.run(within, args).map(|output| quint.ended(&output));
@@ -202,14 +208,18 @@ pub(super) fn model_by(
         Some(of) => tried_by(&project, of, &simulates)?,
         None => Modelled::of(own.as_ref().map_or(contract, |own| &own.name)),
     };
-    match (own, vals) {
+    let mut modelled = match (own, vals) {
         (Some(own), Some((vals, untried))) => {
             let mut modelled = modelled.with_vals(&project, &own, vals)?;
             modelled.vals.untried = untried;
-            Ok(modelled)
+            modelled
         }
-        _ => Ok(modelled),
+        _ => modelled,
+    };
+    if let Some(inner) = inner {
+        modelled.inside = Some(Box::new(model_by(folder, &inner, quints)?));
     }
+    Ok(modelled)
 }
 
 impl Modelled {
@@ -221,6 +231,7 @@ impl Modelled {
             vals: OfVals::default(),
             wrote: Vec::new(),
             gone: Vec::new(),
+            inside: None,
         }
     }
 
@@ -1622,6 +1633,7 @@ fn written(
         vals: OfVals::default(),
         wrote,
         gone,
+        inside: None,
     })
 }
 
@@ -1858,6 +1870,9 @@ impl fmt::Display for Modelled {
                 f,
                 "deleted {gone}: an earlier run of the model made it, and this one did not"
             )?;
+        }
+        if let Some(inside) = &self.inside {
+            return write!(f, "\n{inside}");
         }
         writeln!(
             f,

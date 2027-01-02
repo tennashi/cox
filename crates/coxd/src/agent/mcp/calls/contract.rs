@@ -206,6 +206,7 @@ pub(super) async fn show_contract(
             file,
             evidence,
             contract,
+            inside,
             ..
         } => {
             let shown = match &at {
@@ -228,7 +229,18 @@ pub(super) async fn show_contract(
                 file: &file,
                 evidence: evidence.as_deref(),
             };
-            Ok(told_at(&files, &contract, at.as_deref().zip(shown)))
+            let mut text = told_at(&files, &contract, at.as_deref().zip(shown));
+            if let Some(inside) = &inside {
+                let _ = write!(
+                    text,
+                    "\n\nIt has a second model, one level in, which the page shows while `{}` is \
+                     open on the Map: `{}`. {}",
+                    inside.of,
+                    inside.name,
+                    attention::attention(&inside.contract)
+                );
+            }
+            Ok(text)
         }
     }
 }
