@@ -66,8 +66,8 @@ use crate::reading::colors;
 
 pub(crate) use self::said::Spot as SpotSaid;
 pub(crate) use self::said::{
-    Basis, Direction, Evidence, Fault, Observes, ReachIn, Role as LinkRole, Stands, StateDecl,
-    Sync, Unverified as UnverifiedSaid,
+    Basis, Direction, Evidence, Fault, Kept, Observes, ReachIn, Role as LinkRole, Stands,
+    StateDecl, Sync, Unverified as UnverifiedSaid,
 };
 
 /// How many lines of the code are shown above and below one that is
@@ -571,6 +571,23 @@ pub(crate) struct Unpaired {
     pub spec: Vec<String>,
     /// The nodes, states, places and lines of the Map.
     pub map: Vec<String>,
+}
+
+impl Unpaired {
+    /// Takes in what is missing of `other` and not of this, each said
+    /// after `of`.
+    pub(crate) fn extend(&mut self, of: &str, other: Self) {
+        for (all, more) in [
+            (&mut self.code, other.code),
+            (&mut self.spec, other.spec),
+            (&mut self.map, other.map),
+        ] {
+            let more: Vec<String> = (more.iter().filter(|why| !all.contains(why)))
+                .map(|why| format!("{of}{why}"))
+                .collect();
+            all.extend(more);
+        }
+    }
 }
 
 impl Model {

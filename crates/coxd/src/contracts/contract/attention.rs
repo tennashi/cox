@@ -133,6 +133,18 @@ pub(super) fn counted_by_kind(all: &[Attention]) -> Vec<Needed> {
     counts.filter(|needed| needed.count > 0).collect()
 }
 
+/// `one` and `other` together, by kind.
+pub(super) fn summed(one: &[Needed], other: &[Needed]) -> Vec<Needed> {
+    let counts = Needs::ALL.into_iter().map(|kind| {
+        let of = one.iter().chain(other).filter(|needed| needed.kind == kind);
+        Needed {
+            kind,
+            count: of.map(|needed| needed.count).sum(),
+        }
+    });
+    counts.filter(|needed| needed.count > 0).collect()
+}
+
 /// What of `contract` needs attention. `side` is the side a trace tells
 /// of, asked only of the traces that broke it. With `alone`, the contract
 /// was drawn from its two files alone, and nothing is said of how fresh

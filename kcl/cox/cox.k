@@ -145,6 +145,15 @@ schema ContractActor:
     faults?: [Fault]
     note?: str
 
+schema ContractBoundary:
+    # Each message over it is one arrow, from the step that sends it to the one
+    # that takes it out of a state of kind outbound or inbound.
+    interface: InterfaceRef
+    states?: [QuintState]
+    faults?: [Fault]
+    actions?: {str: QuintMove}
+    flight?: bool
+
 schema QuintUnverified:
     invariant: InvariantRef
     says: str
@@ -189,6 +198,30 @@ schema BoundaryProfile[ref: InterfaceRef]:
         regex.match(quint_module, QUINT_NAME) if quint_module, "quint_module must be a Quint identifier"
         quint_file.endswith(".qnt") if quint_file, "quint_file must be a .qnt file"
 
+schema QuintInside:
+    """A second model of a contract, one level in: the actor `of` in the
+    parts it is made of, with what passes between them and what may go wrong
+    there. It is held to the same promises: each `QuintCheck` of the contract
+    names a `val` that `main` here has too, and `reaches` says, by the
+    invariant's id, which states a run is to come to in this model.
+    """
+    of: ComponentRef
+    file: str
+    main: str
+    checker: Checker = "tlc"
+    actors: [ContractActor]
+    boundaries?: [InterfaceRef | ContractBoundary]
+    actions?: {str: QuintMove}
+    pairs?: [QuintPair]
+    assumptions?: [QuintAssumption]
+    unverified?: [QuintUnverified]
+    reaches: {str: [str]}
+    check:
+        file.endswith(".qnt"), "the file of inside must be a .qnt file"
+        regex.match(main, QUINT_NAME), "the main of inside must be a Quint module name"
+        len(actors) > 0, "inside must name its actors"
+        all actor in actors { actor.comp.id != of.id }, "inside is of the parts of `of`: name those among its actors, not `of`"
+
 schema QuintContract[slug: str]:
     id: str = slug
     title: str
@@ -198,16 +231,18 @@ schema QuintContract[slug: str]:
     main: str
     checker: Checker = "tlc"
     actors: [ContractActor]
-    boundaries?: [InterfaceRef]
+    boundaries?: [InterfaceRef | ContractBoundary]
     actions?: {str: QuintMove}
     pairs?: [QuintPair]
     assumptions?: [QuintAssumption]
     unverified?: [QuintUnverified]
+    inside?: QuintInside
     check:
         len(id) > 0, "contract id must be non-empty"
         file.endswith(".qnt"), "contract file must be a .qnt file"
         regex.match(main, QUINT_NAME), "main must be a Quint module name"
         len(actors) > 0, "contract must name its actors"
+        any actor in actors { actor.comp.id == inside.of.id } if inside, "inside must be of an actor of the contract"
 
 schema QuintCheck[ref: InvariantRef]:
     target: InvariantRef = ref

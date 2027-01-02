@@ -117,15 +117,15 @@ touch kcl.mod.lock
 case "$*" in
 "mod metadata --update")
     grep -q 'tennashi/cox' kcl.mod || exit 3
-    at="$KCL_PKG_PATH/cox_kcl-cox-v0.6.0/kcl/cox"
+    at="$KCL_PKG_PATH/cox_kcl-cox-v0.7.0/kcl/cox"
     mkdir -p "$at"
-    echo "cloning 'https://github.com/tennashi/cox' with tag 'kcl-cox-v0.6.0'"
+    echo "cloning 'https://github.com/tennashi/cox' with tag 'kcl-cox-v0.7.0'"
     echo "{\"packages\":{\"cox\":{\"name\":\"cox\",\"manifest_path\":\"$at\"}}}"
     ;;
 *)
     if test -f order.k || test -f c4.k; then
         grep -q cox_collect kcl.mod && grep -q '^import cox$' _cox_collect.k || exit 3
-        echo "cloning 'https://github.com/tennashi/cox' with tag 'kcl-cox-v0.6.0'"
+        echo "cloning 'https://github.com/tennashi/cox' with tag 'kcl-cox-v0.7.0'"
     else
         test -f ext/cox.k && test -f kcl.mod && test -f _cox_collect.k && test -d .gen || exit 3
     fi
@@ -1390,6 +1390,209 @@ fn a_contract_of_an_ael_repository_is_listed_told_and_bound_as_any_other() {
     assert_eq!(shop.runs().len(), 3);
 }
 
+/// The shop's contract with a second model of the whole shop, in a folder
+/// of its own, changed by `change`.
+fn opened_up(change: impl FnOnce(&mut Value)) -> impl FnOnce(&mut Value) {
+    |inserted| {
+        let mut inside = json!({
+            "of": { "kind": "component", "id": "shop" },
+            "file": "specs/quint/order/inside/verify.qnt",
+            "main": "VerifyInside",
+            "checker": "tlc",
+            "actors": [
+                { "comp": { "kind": "component", "id": "handy" } },
+                { "comp": { "kind": "component", "id": "orders" } },
+                { "comp": { "kind": "component", "id": "printers" } },
+            ],
+            "boundaries": [{
+                "interface": { "kind": "interface", "id": "handy_api" },
+                "flight": true,
+                "states": [{ "var": "orders", "kind": "outbound" }],
+                "faults": [{ "name": "The order is lost", "status": "active", "actions": ["orderLost"] }],
+            }],
+            "reaches": {
+                "no_duplicate_order": ["orderStored"],
+                "slip_printed_once": ["slipPrinted"],
+            },
+        });
+        change(&mut inside);
+        inserted["contracts"][0]["inside"] = inside;
+    }
+}
+
+#[test]
+fn the_second_model_of_a_contract_is_written_after_it_held_to_its_promises() {
+    let bundle = bundle_with(opened_up(|_| ()));
+    assert_eq!(bundle.problems, [] as [&str; 0]);
+    let all = super::contract::written(&bundle);
+    let [Ok(outer), Ok(inner)] = all.as_slice() else {
+        panic!("{all:?}");
+    };
+    assert_eq!(
+        (outer.inside.as_deref(), outer.inner),
+        (Some("shop"), false)
+    );
+    assert_eq!((inner.inside.as_deref(), inner.inner), (None, true));
+    assert_eq!(inner.id, "order.inside");
+    assert_eq!(inner.folder, "specs/quint/order/inside");
+    let (outer, inner) = (said(outer), said(inner));
+    assert_eq!(inner["title"], outer["title"]);
+    assert_eq!(inner["invariants"], outer["invariants"]);
+    assert_eq!(inner["model"]["properties"], outer["model"]["properties"]);
+    assert_eq!(inner["model"]["main"], "VerifyInside");
+    assert_eq!(
+        inner["model"]["reaches"]["no_duplicate_order"],
+        json!([{ "val": "orderStored", "scene": "VerifyInside" }])
+    );
+    assert_eq!(
+        inner["model"]["boundaries"][0]["faults"][0]["name"],
+        "The order is lost"
+    );
+    assert_eq!(inner["model"]["boundaries"][0]["flight"], true);
+    assert_eq!(outer["model"]["boundaries"][0]["flight"], Value::Null);
+    assert_eq!(
+        outer["model"]["boundaries"][0]["faults"][0]["name"],
+        "The answer is lost"
+    );
+}
+
+#[test]
+fn what_a_second_model_leaves_out_of_its_contract_is_a_problem() {
+    let bundle = bundle_with(opened_up(|inside| {
+        inside["reaches"] = json!({ "slip_printed_once": ["slipPrinted"], "be_quick": ["fast"] });
+    }));
+    let problems = bundle.problems.join("\n");
+    assert!(
+        problems.contains("says no `reaches` of `no_duplicate_order`"),
+        "{problems}"
+    );
+    assert!(
+        problems.contains("says the `reaches` of `be_quick`"),
+        "{problems}"
+    );
+    // One that cannot be kept apart from the contract takes that with it.
+    let bundle = bundle_with(opened_up(|inside| {
+        inside["file"] = json!("specs/quint/order/inside.qnt");
+    }));
+    let all = super::contract::written(&bundle);
+    let [Err((id, problems))] = all.as_slice() else {
+        panic!("{all:?}");
+    };
+    assert_eq!(id, "order");
+    assert!(problems[0].contains("a folder of its own"), "{problems:?}");
+}
+
+#[test]
+fn a_second_model_goes_with_its_contract_where_that_is_not_written() {
+    let bundle = bundle_with(|inserted| {
+        opened_up(|_| ())(inserted);
+        inserted["contracts"][0]["file"] = json!("verify.qnt");
+    });
+    let all = super::contract::written(&bundle);
+    assert!(
+        matches!(&all[..], [Err((id, _))] if id == "order"),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn a_contract_says_the_actions_of_a_boundary_in_place_of_its_profile() {
+    let bundle = bundle_with(opened_up(|inside| {
+        let lost = json!({ "from": "handy", "label": "is lost" });
+        inside["boundaries"][0]["actions"] = json!({ "orderLost": lost });
+    }));
+    let all = super::contract::written(&bundle);
+    let [Ok(outer), Ok(inner)] = all.as_slice() else {
+        panic!("{all:?}");
+    };
+    let names = |written| {
+        let actions = said(written)["model"]["actions"].clone();
+        let of = actions.as_object().unwrap().keys().cloned();
+        of.collect::<Vec<_>>()
+    };
+    assert!(names(outer).contains(&"answerLost".to_owned()));
+    assert_eq!(names(inner), ["orderLost"]);
+}
+
+#[test]
+fn a_boundary_whose_messages_are_on_their_way_says_what_keeps_them() {
+    let bundle = bundle_with(opened_up(|inside| {
+        inside["boundaries"][0]["states"][0]["kind"] = json!("persist");
+    }));
+    assert_eq!(
+        bundle.problems,
+        [
+            "the QuintContract `order.inside` says `flight` of `handy_api`, and no state of it \
+             has the kind `outbound` or `inbound`, which keep what is on its way"
+        ]
+    );
+}
+
+#[test]
+fn a_second_model_is_told_with_its_contract_and_not_beside_it() {
+    use crate::contracts::contract::{Contracts, Told, listed, names, of_model, told, unpaired};
+
+    let shop = Shop::new();
+    let mut collected: Value = serde_json::from_str(COLLECTED).unwrap();
+    opened_up(|_| ())(&mut collected["cox_bundle"]);
+    shop.answers("collected.json", &collected.to_string());
+    let verify = std::fs::read_to_string(shop.repository().join("specs/quint/order/verify.qnt"));
+    let inside = verify.unwrap().replace("VerifyOrder", "VerifyInside");
+    shop.specify(
+        "specs/quint/order/inside/verify.qnt",
+        &inside.replace("orderAccepted", "orderStored"),
+    );
+    let root = shop.root();
+    let project = crate::contracts::named::Project::of(root);
+    assert_eq!(names(&project), ["shop/order"]);
+    let Contracts::Listed(listing) = listed(root, None) else {
+        panic!("not listed");
+    };
+    assert_eq!(listing.contracts.len(), 1);
+
+    let drawn = told(root, "shop/order", None);
+    let Told::Drawn {
+        contract,
+        tag,
+        inside: Some(inside),
+        ..
+    } = &drawn
+    else {
+        panic!("{drawn:?}");
+    };
+    assert_eq!(contract.model.as_ref().unwrap().main, "VerifyOrder");
+    assert_eq!((&*inside.of, &*inside.name), ("shop", "shop/order.inside"));
+    assert_eq!(inside.contract.model.as_ref().unwrap().main, "VerifyInside");
+    let same = told(root, "shop/order", Some(tag));
+    assert!(matches!(&same, Told::Same { tag: same } if same == tag));
+    let (_, missing) = unpaired(root, "shop/order").unwrap();
+    let of_inside = (missing.spec.iter()).any(|why| why.starts_with("inside `shop`: "));
+    assert!(of_inside, "{:?}", missing.spec);
+
+    // A change of either is told, with the other whole.
+    shop.specify(
+        "specs/quint/order/inside/verify.qnt",
+        &inside_changed(&shop),
+    );
+    let again = told(root, "shop/order", Some(tag));
+    let Told::Drawn {
+        inside: Some(inside),
+        ..
+    } = &again
+    else {
+        panic!("{again:?}");
+    };
+    assert_eq!(inside.of, "shop");
+    let model = of_model(&project, "order", Some("shop")).unwrap();
+    assert_eq!(model.inner.as_deref(), Some("shop/order.inside"));
+}
+
+fn inside_changed(shop: &Shop) -> String {
+    let file = "specs/quint/order/inside/verify.qnt";
+    let text = std::fs::read_to_string(shop.repository().join(file)).unwrap();
+    format!("// Changed.\n{text}")
+}
+
 #[test]
 fn what_a_contract_points_at_is_named_as_the_ael_map_names_it() {
     let shop = Shop::new();
@@ -1705,7 +1908,7 @@ fn what_cox_inserts_is_read_from_the_cox_folder_whatever_the_ael_folder_holds() 
     assert_eq!(
         runs[3],
         format!(
-            "kcl run order.k _cox_collect.k -E cox={home}/cox_kcl-cox-v0.6.0/kcl/cox --format \
+            "kcl run order.k _cox_collect.k -E cox={home}/cox_kcl-cox-v0.7.0/kcl/cox --format \
              json --disable_none (lock {home})",
             home = home.display()
         )
@@ -1884,7 +2087,7 @@ fn the_real_programs_read_the_package_from_a_tag_of_a_git_repository() {
     run_git(&upstream, &["init", "-q"]).unwrap();
     run_git(&upstream, &["add", "-A"]).unwrap();
     run_git(&upstream, &["commit", "-qm", "the package"]).unwrap();
-    run_git(&upstream, &["tag", "-am", "0.6.0", "kcl-cox-v0.6.0"]).unwrap();
+    run_git(&upstream, &["tag", "-am", "0.7.0", "kcl-cox-v0.7.0"]).unwrap();
     let module = std::fs::read_to_string(repository.join(".cox/kcl.mod")).unwrap();
     let from = format!("file://{}", upstream.display());
     shop.write(

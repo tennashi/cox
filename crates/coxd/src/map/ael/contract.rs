@@ -17,7 +17,7 @@ use serde::Serialize;
 
 use super::MAP;
 use super::map::literal;
-use super::read::{Bundle, C4Kind, QuintContract, QuintLink, QuintUnverified};
+use super::read::{Bundle, C4Kind, INSIDE, QuintContract, QuintLink, QuintUnverified};
 use crate::contracts::contract::model::{
     Actor, Boundary, Evidence, In, LinkSaid, Move, Named, PairSaid, ReachIn, ReachSaid, Said,
     SpotSaid, Stands, StateDecl, UnverifiedSaid, Words,
@@ -44,6 +44,12 @@ pub(crate) struct Written {
     /// the schemas of its own `.ael/`, as before there was a package,
     /// whose modules go by any name.
     pub words: Option<Words>,
+    /// The component that opens onto a second model of it, if it has one:
+    /// that model is the contract of its id with [`INSIDE`] after it.
+    pub inside: Option<String>,
+    /// Whether it is such a second model: it is told with the contract it
+    /// is of, and not beside it.
+    pub inner: bool,
 }
 
 #[derive(Serialize)]
@@ -64,25 +70,58 @@ struct Promise<'c> {
     says: &'c str,
 }
 
-/// The contracts of `bundle`, each written, or why it is not.
+/// The contracts of `bundle`, each written, or why it is not. The second
+/// model of one is written after it, as a contract too; one whose second
+/// model is not written is not either, for the reasons that one is not.
 pub(crate) fn written(bundle: &Bundle) -> Vec<Declared> {
     // The runs of a model and its evidence are kept in the folder of its
     // specification, which two contracts would take from one another.
     let mut folders: BTreeMap<String, &str> = BTreeMap::new();
-    let contracts = bundle.contracts.iter().map(|contract| {
-        let written = Writing::of(bundle, contract).written()?;
-        if let Some(first) = folders.get(&written.folder) {
-            let why = format!(
-                "the QuintContract `{}` has its file in `{}`, the folder of the contract \
-                 `{first}`: each contract's specification is in a folder of its own",
-                written.id, written.folder
-            );
-            return Err((written.id, vec![why]));
+    let mut all: Vec<Declared> = Vec::new();
+    for contract in &bundle.contracts {
+        let outer = (contract.id.strip_suffix(INSIDE)).filter(|id| opens(bundle, id));
+        let Some(id) = outer else {
+            all.push(placed(bundle, contract, &mut folders));
+            continue;
+        };
+        // It comes right after the one it is inside.
+        let Some(outer) = all.last_mut().filter(|last| last.is_ok()) else {
+            continue;
+        };
+        match placed(bundle, contract, &mut folders) {
+            Ok(written) => all.push(Ok(Written {
+                inner: true,
+                ..written
+            })),
+            Err((_, problems)) => *outer = Err((id.to_owned(), problems)),
         }
-        folders.insert(written.folder.clone(), &contract.id);
-        Ok(written)
-    });
-    contracts.collect()
+    }
+    all
+}
+
+/// Whether the contract `id` of `bundle` has a second model.
+fn opens(bundle: &Bundle, id: &str) -> bool {
+    let mut contracts = bundle.contracts.iter();
+    contracts.any(|contract| contract.id == id && contract.inside.is_some())
+}
+
+/// `contract` written, with its folder kept in `folders` as its own.
+fn placed<'b>(
+    bundle: &'b Bundle,
+    contract: &'b QuintContract,
+    folders: &mut BTreeMap<String, &'b str>,
+) -> Declared {
+    let written = Writing::of(bundle, contract).written()?;
+    if let Some(first) = folders.get(&written.folder) {
+        let why = format!(
+            "the QuintContract `{}` has its file in `{}`, the folder of the contract `{first}`: \
+             each contract's specification is in a folder of its own",
+            written.id, written.folder
+        );
+        return Err((written.id, vec![why]));
+    }
+    folders.insert(written.folder.clone(), &contract.id);
+    Ok(written)
 }
 
 /// A contract as it is written.
@@ -167,9 +206,9 @@ impl<'b> Writing<'b> {
                     C4Kind::External => Stands::Outside,
                     C4Kind::System | C4Kind::Container | C4Kind::Library => Stands::System,
                 },
-                states: or_of_role(&said.states, role.map(|role| &role.states)),
-                observes: or_of_role(&said.observes, role.map(|role| &role.observes)),
-                faults: or_of_role(&said.faults, role.map(|role| &role.faults)),
+                states: own_or(&said.states, role.map(|role| &role.states)),
+                observes: own_or(&said.observes, role.map(|role| &role.observes)),
+                faults: own_or(&said.faults, role.map(|role| &role.faults)),
                 note: said
                     .note
                     .clone()
@@ -184,7 +223,8 @@ impl<'b> Writing<'b> {
     fn boundaries(&mut self) -> (Vec<Boundary>, BTreeMap<String, Move>) {
         let mut boundaries = Vec::new();
         let mut actions = BTreeMap::new();
-        for named in &self.contract.boundaries {
+        for said in &self.contract.boundaries {
+            let named = &said.interface;
             let Some(profile) = self.bundle.boundaries.get(&named.id) else {
                 self.notes.push(format!(
                     "the contract `{}` names the boundary `{}`, which has no BoundaryProfile: \
@@ -214,7 +254,7 @@ impl<'b> Writing<'b> {
                 sync: grounds("sync"),
                 irreversible: grounds("irreversible"),
             };
-            for (name, said) in &profile.actions {
+            for (name, said) in said.actions.as_ref().unwrap_or(&profile.actions) {
                 if let Some(action) = self.a_move(name, said, Some(&named.id)) {
                     actions.insert(name.clone(), action);
                 }
@@ -227,12 +267,13 @@ impl<'b> Writing<'b> {
                 direction: profile.direction,
                 sync: profile.sync,
                 irreversible: profile.irreversible,
+                flight: said.flight,
                 correlation: profile.correlation.clone(),
                 protocol: profile.protocol.clone(),
                 module: profile.quint_module.clone(),
-                states: profile.states.clone(),
+                states: own_or(&said.states, Some(&profile.states)),
                 evidence: (evidence != Evidence::default()).then_some(evidence),
-                faults: profile.faults.clone(),
+                faults: own_or(&said.faults, Some(&profile.faults)),
             });
         }
         (boundaries, actions)
@@ -486,6 +527,8 @@ impl<'b> Writing<'b> {
             text,
             notes: [bundle.problems.clone(), self.notes, found].concat(),
             words,
+            inside: contract.inside.as_ref().map(|inside| inside.of.id.clone()),
+            inner: false,
         })
     }
 
@@ -506,7 +549,9 @@ impl<'b> Writing<'b> {
     fn found(&self, invariants: &[&str]) -> Vec<String> {
         let ours = |entity: &super::read::Key| match entity.kind.as_str() {
             "invariant" => invariants.contains(&entity.id.as_str()),
-            "interface" => (self.contract.boundaries.iter()).any(|named| named.id == entity.id),
+            "interface" => {
+                (self.contract.boundaries.iter()).any(|said| said.interface.id == entity.id)
+            }
             "component" => self.actor_of(&entity.id).is_some(),
             _ => false,
         };
@@ -537,11 +582,12 @@ fn same_gap(gap: &str, said: &QuintUnverified) -> bool {
     gap.trim() == said.says.trim() || said.gap_id.as_ref().is_some_and(named)
 }
 
-/// What the contract says of an actor, or, where it says nothing, what
-/// the role of the actor's component says.
-fn or_of_role<T: Clone>(own: &[T], of_role: Option<&Vec<T>>) -> Vec<T> {
-    match of_role {
-        Some(of_role) if own.is_empty() => of_role.clone(),
+/// What the contract says of an actor or a boundary, or, where it says
+/// nothing, what the role of the actor's component or the boundary's
+/// profile says.
+fn own_or<T: Clone>(own: &[T], shared: Option<&Vec<T>>) -> Vec<T> {
+    match shared {
+        Some(shared) if own.is_empty() => shared.clone(),
         _ => own.to_vec(),
     }
 }

@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
+use serde_json::Value;
 
 use super::Key;
 use crate::contracts::contract::model::{
@@ -83,6 +84,57 @@ pub(crate) struct ContractActor {
     pub note: Option<String>,
 }
 
+/// A boundary of a contract: of its interface's [`BoundaryProfile`],
+/// with what the contract's own model keeps there and what goes wrong
+/// there in it, where that is not as the profile says.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(try_from = "Value")]
+pub(crate) struct ContractBoundary {
+    pub interface: Key,
+    pub states: Vec<StateDecl>,
+    pub faults: Vec<Fault>,
+    /// The actions that cross it in this model, in place of the profile's.
+    pub actions: Option<BTreeMap<String, Move>>,
+    pub flight: bool,
+}
+
+/// A [`ContractBoundary`] as it is said: whole, or its interface alone,
+/// which is told by its `kind`.
+impl TryFrom<Value> for ContractBoundary {
+    type Error = serde_json::Error;
+
+    fn try_from(said: Value) -> Result<Self, Self::Error> {
+        #[derive(Deserialize)]
+        struct Whole {
+            interface: Key,
+            #[serde(default)]
+            states: Vec<StateDecl>,
+            #[serde(default)]
+            faults: Vec<Fault>,
+            actions: Option<BTreeMap<String, Move>>,
+            flight: Option<bool>,
+        }
+        let whole = if said.get("kind").is_some() {
+            Whole {
+                interface: serde_json::from_value(said)?,
+                states: Vec::new(),
+                faults: Vec::new(),
+                actions: None,
+                flight: None,
+            }
+        } else {
+            serde_json::from_value(said)?
+        };
+        Ok(Self {
+            interface: whole.interface,
+            states: whole.states,
+            faults: whole.faults,
+            actions: whole.actions,
+            flight: whole.flight.unwrap_or_default(),
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub(crate) struct QuintSpot {
     pub within: Option<String>,
@@ -154,7 +206,7 @@ pub(crate) struct QuintContract {
     pub checker: Checker,
     pub actors: Vec<ContractActor>,
     #[serde(default)]
-    pub boundaries: Vec<Key>,
+    pub boundaries: Vec<ContractBoundary>,
     #[serde(default)]
     pub actions: BTreeMap<String, Move>,
     #[serde(default)]
@@ -163,6 +215,59 @@ pub(crate) struct QuintContract {
     pub assumptions: Vec<QuintAssumption>,
     #[serde(default)]
     pub unverified: Vec<QuintUnverified>,
+    pub inside: Option<QuintInside>,
+}
+
+/// The second model of a contract, one level in: its actor `of` in the
+/// parts it is made of, held to the same promises.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub(crate) struct QuintInside {
+    pub of: Key,
+    pub file: String,
+    pub main: String,
+    pub checker: Checker,
+    pub actors: Vec<ContractActor>,
+    #[serde(default)]
+    pub boundaries: Vec<ContractBoundary>,
+    #[serde(default)]
+    pub actions: BTreeMap<String, Move>,
+    #[serde(default)]
+    pub pairs: Vec<QuintPair>,
+    #[serde(default)]
+    pub assumptions: Vec<QuintAssumption>,
+    #[serde(default)]
+    pub unverified: Vec<QuintUnverified>,
+    /// By the id of an invariant of the contract, the states it speaks of
+    /// in this model.
+    pub reaches: BTreeMap<String, Vec<String>>,
+}
+
+/// What the id of the contract that a [`QuintInside`] is read as ends in,
+/// after the id of the contract it is of.
+pub(crate) const INSIDE: &str = ".inside";
+
+impl QuintContract {
+    /// Its `inside` as a contract of its own, which all that reads, checks
+    /// and draws a contract takes as it takes this one.
+    pub fn inner(&self) -> Option<Self> {
+        let inside = self.inside.clone()?;
+        Some(Self {
+            id: format!("{}{INSIDE}", self.id),
+            title: self.title.clone(),
+            about: self.about.clone(),
+            requirement: self.requirement.clone(),
+            file: inside.file,
+            main: inside.main,
+            checker: inside.checker,
+            actors: inside.actors,
+            boundaries: inside.boundaries,
+            actions: inside.actions,
+            pairs: inside.pairs,
+            assumptions: inside.assumptions,
+            unverified: inside.unverified,
+            inside: None,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]

@@ -130,10 +130,10 @@ export function framesOf(model, laid, whole, told, map, as) {
     const { row } = step;
     const base = { ...row, needs: step.needs, frame: false, shuts: false };
     if (!step.entries.some((one) => one.open)) return [base];
-    const subs = within(step);
+    const { subs, lands } = within(step);
     const spine = subs.filter((one) => one.line !== "aux");
-    if (as.shut.has(row.n)) return [{ ...base, shuts: true, from: spine[0].from, to: spine.at(-1).to }];
-    return [{ ...base, frame: true, parts: [...new Set(subs.flatMap((one) => [one.from, one.to]))] }, ...subs];
+    if (as.shut.has(row.n)) return [{ ...base, shuts: true, from: spine[0].from, to: lands ?? spine.at(-1).to }];
+    return [{ ...base, frame: true, lands, parts: [...new Set(subs.flatMap(endsOn))] }, ...subs];
   });
 
   function within({ row, entries, ordered }) {
@@ -148,11 +148,18 @@ export function framesOf(model, laid, whole, told, map, as) {
     // The part of the box that sends that the step was in last.
     let sent = null;
     let crossed = row.from === row.to || !row.from || !row.to;
+    // Where a message that was on its way comes in, which is drawn from the
+    // step that sent it.
+    let lands = null;
     const thread = (lane, gap = false) => (by ? { row: by.n, lane, gap } : null);
     const cross = (to) => {
-      const start = sent ?? from(row.from);
-      by = put({ line: "wire", from: start, to, label: row.label, tone: row.tone, reply: row.reply, lost: row.lost, thread: at === start ? thread(start) : null });
       crossed = true;
+      if (row.flight === "ended") {
+        lands = at = to;
+        return;
+      }
+      const start = sent ?? from(row.from);
+      by = put({ line: "wire", flight: row.flight, from: start, to, label: row.label, tone: row.tone, reply: row.reply, lost: row.lost, thread: at === start ? thread(start) : null });
       at = to;
     };
     const drawn = new Map();
@@ -197,14 +204,18 @@ export function framesOf(model, laid, whole, told, map, as) {
       if (found.left) subs.at(-1).left = found.left;
     }
     if (!crossed) cross(row.to);
-    return subs;
+    return { subs, lands };
   }
 
   // A frame is told by the rows under it.
-  const used = new Set(rows.filter((row) => !row.frame).flatMap((row) => [row.from, row.to]));
+  const used = new Set(rows.filter((row) => !row.frame).flatMap(endsOn));
   const { lanes, stand } = asOnMap(ordered(laid.lanes, [...inner.values(), ...outside.values()], used, rows, map), whole.lanes, map);
   return { ...laid, rows, lanes, bands: bandsOf(lanes, map), stand, wanted: [...wanted] };
 }
+
+/// The lanes that the row `row` is on: those it goes between, or of a step
+/// that sent or ended a message on its way, the one it is at.
+export const endsOn = (row) => (row.flight === "sent" ? [row.from] : row.flight === "ended" ? [row.to] : [row.from, row.to]);
 
 /// What the step `row` is on, on the map, where the boxes open tell more of
 /// it than the contract does: the cards of the parts it is in, `nodes`, and

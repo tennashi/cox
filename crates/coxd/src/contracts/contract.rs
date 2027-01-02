@@ -479,7 +479,24 @@ pub enum Told {
         /// Every trace in its folder: the runs of the code, then those of
         /// its model.
         runs: Vec<crate::contracts::trace::Listed>,
+        /// Its second model, one level in, if it has one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        inside: Option<Box<Inside>>,
     },
+}
+
+/// The second model of a contract, held to the same promises: one of its
+/// actors in the parts it is made of. It is a contract of its own to all
+/// that reads and checks one, and is told with the contract it is of.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Inside {
+    /// The actor that opens onto it, by its id on the Map.
+    pub of: String,
+    /// As `show_contract` takes it.
+    pub name: String,
+    pub contract: Contract,
+    /// The runs of it, as those of the contract.
+    pub runs: Vec<crate::contracts::trace::Listed>,
 }
 
 /// What the Contracts page is told of the project's contracts and traces.
@@ -540,6 +557,19 @@ pub enum Glance {
     },
 }
 
+impl Glance {
+    /// With what its second model, glanced at as `inner`, needs too.
+    fn with(self, inner: Self) -> Self {
+        match (self, inner) {
+            (Self::Reads { title, needs }, Self::Reads { needs: more, .. }) => Self::Reads {
+                title,
+                needs: attention::summed(&needs, &more),
+            },
+            (Self::Reads { .. }, invalid) | (invalid, _) => invalid,
+        }
+    }
+}
+
 /// Whether the project in `folder` has a contract or a trace: a look at
 /// its folders' names, with no file read, for the stage's bar to ask
 /// every few seconds.
@@ -571,11 +601,15 @@ pub fn listed(folder: &Path, seen: Option<&str>) -> Contracts {
     });
     let contracts = all
         .iter()
+        .filter(|named| !named.is_inner())
         .map(|named| Listed {
             name: named.name.clone(),
             file: project.shown(&named.path),
             evidence: named.evidence().map(|file| project.shown(&file)),
-            glance: glance(&project, named),
+            glance: match named.inner_of(&all) {
+                Some((_, inner)) => glance(&project, named).with(glance(&project, inner)),
+                None => glance(&project, named),
+            },
         })
         .collect();
     Contracts::Listed(Listing {
@@ -638,37 +672,121 @@ fn glance(project: &Project, named: &File) -> Glance {
 
 /// What the model of its own that the contract `name` of the project in
 /// `folder` has names that is not there, as [`told`] finds it, with the
-/// contract's file from the project's folder. None of a contract with no
-/// model of its own, of which nothing more is read, and none of one that
-/// does not read.
+/// contract's file from the project's folder; of its second model too, if
+/// it has one. None of a contract with no model of its own, of which
+/// nothing more is read, and none of one that does not read.
 pub(crate) fn unpaired(folder: &Path, name: &str) -> Option<(String, Unpaired)> {
     let project = Project::of(folder);
     let own = of_model(&project, name, project.directory.as_deref())?;
-    let Told::Drawn { file, contract, .. } = told(folder, &own.name, None) else {
+    let Told::Drawn {
+        file,
+        contract,
+        inside,
+        ..
+    } = told(folder, &own.name, None)
+    else {
         return None;
     };
-    Some((file, contract.model?.unpaired()))
+    let mut all = contract.model?.unpaired();
+    if let Some(inside) = inside
+        && let Some(model) = inside.contract.model
+    {
+        all.extend(&format!("inside `{}`: ", inside.of), model.unpaired());
+    }
+    Some((file, all))
 }
 
 /// The contract named `name` of the project in `folder`, read and
 /// drawn, with how each record of its evidence stands against Git; or
 /// `Same`, with no evidence read and no Git run, when `seen` is its tag
 /// still. A chat that works in a checkout of a repository names its
-/// contracts without the repository's name too.
+/// contracts without the repository's name too. With a second model, that
+/// is told in it, and the two are `Same` together alone.
 #[must_use]
-#[expect(
-    clippy::too_many_lines,
-    reason = "the one telling of a contract: each thing it is told from, read in turn"
-)]
 pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
     let project = Project::of(folder);
     let all = named(&project);
     let Some(named) = project.find(&all, name, |named| &named.name) else {
         return Told::Missing {
             name: name.to_owned(),
-            names: all.into_iter().map(|named| named.name).collect(),
+            names: shown_names(&all),
         };
     };
+    let Some((of, inner)) = named.inner_of(&all) else {
+        return told_one(folder, &project, named, seen);
+    };
+    let (seen_outer, seen_inner) = seen.and_then(|seen| seen.split_once(BOTH)).unzip();
+    let mut outer = told_one(folder, &project, named, seen_outer);
+    let mut within = told_one(folder, &project, inner, seen_inner);
+    match (&outer, &within) {
+        (Told::Same { tag: outer }, Told::Same { tag: within }) => {
+            return Told::Same {
+                tag: format!("{outer}{BOTH}{within}"),
+            };
+        }
+        (Told::Same { .. }, _) => outer = told_one(folder, &project, named, None),
+        (_, Told::Same { .. }) => within = told_one(folder, &project, inner, None),
+        _ => {}
+    }
+    outer.with(of, within)
+}
+
+impl Told {
+    /// A contract with its second model, told as `within`, that the actor
+    /// `of` opens onto. One whose second model does not read does not
+    /// either, as half of what it says would be missing unseen.
+    fn with(mut self, of: &str, within: Self) -> Self {
+        let Self::Drawn {
+            name: outer,
+            tag,
+            inside,
+            ..
+        } = &mut self
+        else {
+            return self;
+        };
+        match within {
+            Self::Drawn {
+                name,
+                tag: inner,
+                contract,
+                runs,
+                ..
+            } => {
+                *tag = format!("{tag}{BOTH}{inner}");
+                *inside = Some(Box::new(Inside {
+                    of: of.to_owned(),
+                    name,
+                    contract: *contract,
+                    runs,
+                }));
+                self
+            }
+            Self::Invalid {
+                file,
+                evidence,
+                tag: inner,
+                problems,
+                ..
+            } => Self::Invalid {
+                name: std::mem::take(outer),
+                file,
+                evidence,
+                tag: format!("{tag}{BOTH}{inner}"),
+                problems,
+            },
+            Self::Missing { .. } | Self::Same { .. } => self,
+        }
+    }
+}
+
+/// What is between the tags of a contract and of its second model, in the
+/// tag of the two.
+const BOTH: char = '~';
+
+/// The contract `named` of `project`, in `folder`, as [`told`] tells it,
+/// with nothing of a second model.
+fn told_one(folder: &Path, project: &Project, named: &File, seen: Option<&str>) -> Told {
     let name = named.name.clone();
     let file = project.shown(&named.path);
     let evidence_file = named.evidence().map(|file| project.shown(&file));
@@ -676,13 +794,13 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
     stamp_home(&mut sum, &named.home, &project.places[named.place]);
     if named.before.is_some() {
         // The commands that move it name the traces that go with it.
-        crate::contracts::trace::stamp_all(&project, &mut sum);
+        crate::contracts::trace::stamp_all(project, &mut sum);
     }
     let Read {
         table,
         pattern,
         text,
-    } = match read(&project, named) {
+    } = match read(project, named) {
         Ok(read) => read,
         Err(problems) => {
             let tag = tagged(sum);
@@ -707,10 +825,10 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
         place.repository.as_deref(),
         &named.home.within,
     );
-    let measured = Measured::of(&project, place, &named.path, table.repository.as_deref());
+    let measured = Measured::of(project, place, &named.path, table.repository.as_deref());
     let watch = Watch::of(&table, &measured);
 
-    crate::contracts::trace::stamp_all(&project, &mut sum);
+    crate::contracts::trace::stamp_all(project, &mut sum);
     let mut standing = Sha256::new();
     fresh::stamp(&mut standing, &measured, &watch);
     let standing = tagged(standing);
@@ -734,7 +852,7 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
         return Told::Same { tag };
     }
 
-    let (found, met) = crate::contracts::trace::found_of(&project, &named.home);
+    let (found, met) = crate::contracts::trace::found_of(project, &named.home);
     let evidence = evidence_of(named, &table).joined(&table, found);
     let facts = fresh::facts(&measured, &watch, &evidence.commits(), &standing);
     let traces = crate::contracts::trace::names(folder);
@@ -743,7 +861,7 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
         pattern,
         written: &text,
         within: &named.home.within,
-        runs: crate::contracts::trace::runs_told(&project, &name),
+        runs: crate::contracts::trace::runs_told(project, &name),
     });
     let contract = drawn::finish(&Drawing {
         title: table.title.as_deref().unwrap_or(&named.home.stem),
@@ -759,7 +877,7 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
         pattern,
         model,
         home: &named.home,
-        side: &|trace| crate::contracts::trace::side_of(&project, trace),
+        side: &|trace| crate::contracts::trace::side_of(project, trace),
         alone: false,
     });
     Told::Drawn {
@@ -768,9 +886,10 @@ pub fn told(folder: &Path, name: &str, seen: Option<&str>) -> Told {
         evidence: evidence_file,
         tag,
         contract: Box::new(contract),
-        runs: crate::contracts::trace::listed(&project, |shelf| {
+        runs: crate::contracts::trace::listed(project, |shelf| {
             shelf.home().as_ref() == Some(&named.home)
         }),
+        inside: None,
     }
 }
 
@@ -831,6 +950,18 @@ struct File {
 }
 
 impl File {
+    /// Whether it is the second model of another.
+    fn is_inner(&self) -> bool {
+        matches!(&self.declared, Some(Ok(written)) if written.inner)
+    }
+
+    /// Its second model, of `all`, with the actor that opens onto it.
+    fn inner_of<'f>(&'f self, all: &'f [Self]) -> Option<(&'f str, &'f Self)> {
+        let of = self.declared.as_ref()?.as_ref().ok()?.inside.as_deref()?;
+        let name = format!("{}{}", self.name, crate::map::ael::INSIDE);
+        Some((of, all.iter().find(|file| file.name == name)?))
+    }
+
     /// The hash of its text as it is now, which a check of a trace keeps
     /// to tell whether it was judged by this text; none of one that is
     /// not there, or is not written.
@@ -936,7 +1067,14 @@ impl File {
 /// The names of the contracts of `project`, as `show_contract` takes
 /// them.
 pub(crate) fn names(project: &Project) -> Vec<String> {
-    named(project).into_iter().map(|file| file.name).collect()
+    shown_names(&named(project))
+}
+
+/// The names of `all` as the human is told them: a second model is told
+/// with the contract it is of.
+fn shown_names(all: &[File]) -> Vec<String> {
+    let shown = all.iter().filter(|file| !file.is_inner());
+    shown.map(|file| file.name.clone()).collect()
 }
 
 /// The commands that bring the single traces that are runs of the
