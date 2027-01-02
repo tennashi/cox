@@ -16,8 +16,10 @@
 //! picks them at random else, and finds another run of the same model.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::net::{Ipv4Addr, TcpListener};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Map, Value};
@@ -32,6 +34,9 @@ const DEADLINE: Duration = Duration::from_mins(5);
 
 /// Where TLC is to write the run that breaks the property.
 const TRACE: &str = "trace.json";
+
+/// Held while Quint may fetch the jar.
+static FETCHES: Mutex<()> = Mutex::new(());
 
 /// What is asked of a module: whether `holds` holds of it.
 #[derive(Clone, Copy, Debug)]
@@ -903,15 +908,35 @@ impl Tlc {
 /// `within`, and has TLC check it in a folder of its own there, the
 /// `nth` of them. TLC is looked for after Quint wrote the module, as
 /// Quint fetches the jar it is in the first time it is asked for one.
+///
+/// Quint asks an Apalache server it starts itself, and stops once it has
+/// its answer: each is at a port of its own, so that one search does not
+/// end the server of another, of this check or of another one.
 pub(super) fn checks(
     quint: &Quint<'_>,
     within: &Path,
     ask: &Ask<'_>,
     nth: u64,
 ) -> Result<Checked, String> {
-    let output = quint
-        .run(within, &compiles(ask))
-        .map_err(|error| format!("Quint does not start: {error}"))?;
+    // Made here, as an Apalache that finds none fails where another, asked
+    // at once, makes it first.
+    let servers = within.join("_apalache-out/server");
+    std::fs::create_dir_all(&servers).map_err(|error| format!("{}: {error}", servers.display()))?;
+    let mut arguments = compiles(ask);
+    // Where no port may be listened at, a server that runs already may
+    // still be asked at Quint's own.
+    let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).and_then(|free| free.local_addr());
+    if let Ok(port) = port.map(|free| free.port()) {
+        arguments.push(format!("--server-endpoint=localhost:{port}"));
+    }
+    let output = {
+        // The first is alone where Quint is still to fetch the jar, as two
+        // would write the same file.
+        let fetching = FETCHES.lock().unwrap_or_else(PoisonError::into_inner);
+        let _fetching = crate::programs::tools::jar().is_err().then_some(fetching);
+        quint.run(within, &arguments)
+    }
+    .map_err(|error| format!("Quint does not start: {error}"))?;
     let printed = String::from_utf8_lossy(&output.stdout);
     let Some(tla) = module_of(&printed).filter(|_| output.success()) else {
         return Err(quint.ended(&output));

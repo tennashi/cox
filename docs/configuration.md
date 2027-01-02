@@ -3570,8 +3570,10 @@ pane of the settings card shows which `java` and which jar run, and
 chooses another of each. See [The tools Cox runs](#the-tools-cox-runs).
 With either missing, the check says which, and decides nothing.
 
-Each property is asked in `main` and in each scene, one search after
-another, and a search that takes more than five minutes is given up.
+Each property is asked in `main` and in each scene, a search of its own
+each. Several go at once, one for every two processors and six at most,
+and what they find is the same as one after another. A search that takes
+more than five minutes is given up.
 The check says how the run that breaks a property ends:
 
 ```

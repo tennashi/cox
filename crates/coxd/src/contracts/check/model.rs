@@ -37,6 +37,7 @@ use std::collections::VecDeque;
 use std::fmt;
 use std::fs::DirBuilder;
 use std::io;
+use std::num::NonZero;
 use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -567,8 +568,8 @@ pub(super) fn every_state(of: &OfModel) -> bool {
 /// [`vals_by`], by a search of every state: of each `val` in each module,
 /// whether it holds of all of them, with the shortest run that breaks it
 /// else, and how that run ends; a `temporal` among them too. Each state
-/// to reach, and each switch off, is asked the same way. The searches go
-/// one after another.
+/// to reach, and each switch off, is asked the same way. Several searches
+/// go at once, and what is answered is in the order they are asked in.
 pub(super) fn vals_by_tlc(of: &OfModel, checks: &tlc::Checks<'_>) -> Result<Vec<Looked>, Refused> {
     let file = &of.said.file;
     let files = of.files.as_ref().map_err(|why| not_tried(why.clone()))?;
@@ -603,18 +604,16 @@ pub(super) fn vals_by_tlc(of: &OfModel, checks: &tlc::Checks<'_>) -> Result<Vec<
             names: &told,
             seen: &seen,
         };
-        checks(&within, &ask).map_err(not_tried)
+        checks(&within, &ask)
     };
     let found = |module: &ModelModule<'_>, off: Option<&str>, val: &str, checked| {
         searched_all(&files.all, module, off, val, checked)
     };
-    let mut looked = Vec::new();
-    for (nth, module) in modules.iter().enumerate() {
-        for val in &vals {
-            let checked = ask(nth, val, temporal.contains(val))?;
-            looked.push(found(module, None, val, checked));
-        }
-    }
+    let each = (0..modules.len()).flat_map(|nth| vals.iter().map(move |val| (nth, *val)));
+    let mut looked = in_order(&each.collect::<Vec<_>>(), &|(nth, val)| {
+        let checked = ask(nth, val, temporal.contains(&val))?;
+        Ok(found(&modules[nth], None, val, checked))
+    })?;
     let mut to_reach: Vec<(usize, &str)> = Vec::new();
     for (nth, module) in modules.iter().enumerate() {
         for (id, val) in &of.said.properties {
@@ -629,7 +628,7 @@ pub(super) fn vals_by_tlc(of: &OfModel, checks: &tlc::Checks<'_>) -> Result<Vec<
         }
     }
     let on = looked.len();
-    for &(nth, val) in &to_reach {
+    looked.extend(in_order(&to_reach, &|(nth, val)| {
         // A run that breaks "never so" is one that comes to it.
         let checked = ask(nth, &format!("not({val})"), false)?;
         let mut reached = found(&modules[nth], None, val, checked);
@@ -637,24 +636,60 @@ pub(super) fn vals_by_tlc(of: &OfModel, checks: &tlc::Checks<'_>) -> Result<Vec<
         reached.ran.reached = reached.ran.breaks;
         reached.ran.breaks = false;
         reached.ran.ending = None;
-        looked.push(reached);
-    }
+        Ok(reached)
+    })?);
     // Of each switch, a `val` in each module up to the first it breaks in.
-    let mut broke_in: Vec<(&str, &str)> = Vec::new();
-    for (nth, off) in offs.iter().enumerate() {
-        for (at, val) in vals.iter().enumerate() {
-            let held = !looked[..on][off.module * vals.len() + at].ran.breaks;
-            if !held || broke_in.contains(&(off.switch, *val)) {
-                continue;
+    let mut guards: Vec<(&str, usize)> = Vec::new();
+    for off in &offs {
+        for at in 0..vals.len() {
+            if !guards.contains(&(off.switch, at)) {
+                guards.push((off.switch, at));
             }
-            let checked = ask(modules.len() + nth, val, temporal.contains(val))?;
-            if checked.run.is_some() {
-                broke_in.push((off.switch, *val));
-            }
-            looked.push(found(&modules[off.module], Some(off.switch), val, checked));
         }
     }
+    let on = &looked[..on];
+    let off = in_order(&guards, &|(switch, at)| {
+        let mut of = Vec::new();
+        for (nth, off) in offs.iter().enumerate() {
+            let held = || !on[off.module * vals.len() + at].ran.breaks;
+            if off.switch != switch || !held() {
+                continue;
+            }
+            let checked = ask(modules.len() + nth, vals[at], temporal.contains(&vals[at]))?;
+            let breaks = checked.run.is_some();
+            let module = &modules[off.module];
+            let looked = found(module, Some(switch), vals[at], checked);
+            of.push(((nth, at), looked));
+            if breaks {
+                break;
+            }
+        }
+        Ok(of)
+    })?;
+    let mut off: Vec<_> = off.into_iter().flatten().collect();
+    off.sort_by_key(|(place, _)| *place);
+    looked.extend(off.into_iter().map(|(_, looked)| looked));
     Ok(looked)
+}
+
+/// How many searches of every state go at once: each takes a processor
+/// of its own, and a Java beside it as Quint writes the module.
+fn tlc_at_once() -> usize {
+    let processors = std::thread::available_parallelism().map_or(1, NonZero::get);
+    (processors / 2).clamp(1, 6)
+}
+
+/// Does `work` for each of `jobs`, several at once, and answers what each
+/// came to in the order of the jobs.
+fn in_order<J: Copy + Send + Sync, R: Send>(
+    jobs: &[J],
+    work: &(dyn Fn(J) -> Result<R, String> + Sync),
+) -> Result<Vec<R>, Refused> {
+    let one = |nth: usize| Ok(Done::found((nth, work(jobs[nth])?)));
+    let found = pooled((0..jobs.len()).collect(), tlc_at_once(), &one);
+    let mut found = found.map_err(not_tried)?;
+    found.sort_by_key(|(nth, _)| *nth);
+    Ok(found.into_iter().map(|(_, found)| found).collect())
 }
 
 /// What looking for a run that takes each action came to.
@@ -863,7 +898,7 @@ pub(super) fn taken_by_sim(look: &LookTaken<'_>, simulates: &Simulates<'_>) -> S
     look.each(AT_ONCE, &one)
 }
 
-/// The same with a search of every state for each, one after another.
+/// The same with a search of every state for each.
 pub(super) fn taken_by_tlc(
     of: &OfModel,
     look: &LookTaken<'_>,
@@ -889,7 +924,7 @@ pub(super) fn taken_by_tlc(
         let steps = checked.run.map(|run| as_taken(run.steps));
         Ok((nth, steps, Some(checked.distinct)))
     };
-    look.each(1, &one)
+    look.each(tlc_at_once(), &one)
 }
 
 /// The steps of a run of a copy that tells the action each step took, as
