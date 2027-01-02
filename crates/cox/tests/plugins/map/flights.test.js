@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { routesOf } from "../../../plugins/map/contract/flights.js";
 import { framesOf } from "../../../plugins/map/contract/frames.js";
 import { foldedOf } from "../../../plugins/map/contract/inner.js";
 import { laidOf } from "../../../plugins/map/contract/lanes.js";
@@ -89,6 +90,8 @@ test("expanded into the functions, a message leaves from the one that sends it a
   assert.equal(wire.from.card, "Screen");
   const taken = rows.find((row) => row.n === 2 && !row.under);
   assert.equal(taken.lands.card, "Inbox");
+  const opened = framesOf(MODEL, foldedOf(laid, map), laid, told, map, { shut: new Set(), more: new Set() });
+  assert.deepEqual(routesOf(opened).map(({ a, b, end, rail }) => [opened.lanes[a].card, opened.lanes[b].card, end, rail]), [["Screen", "Inbox", "landed", null]], "and straight, as the step that takes it is the next one");
 
   // Collapsed again, it comes to where the step says it is, whose lane is drawn.
   const shut = framesOf(MODEL, foldedOf(laid, map), laid, told, map, { shut: new Set([1, 2]), more: new Set() });
@@ -96,4 +99,52 @@ test("expanded into the functions, a message leaves from the one that sends it a
   assert.equal(sent.from.card, "Screen");
   assert.equal(ended.to.card, "Inbox");
   assert.ok(shut.lanes.some((lane) => lane.id === ended.to.id));
+});
+
+// How each message of a run goes: the steps it goes between, its end, and
+// the gutter and the slot of its rail, if it has one.
+const routed = (model, ...steps) => routesOf(laidOf(model, runOf(...steps))).map(({ ns, end, rail }) => [ns.join(" > "), end, rail && [rail.gutter, rail.slot]]);
+
+test("a message the next step ends goes straight across, whether it arrives or not", () => {
+  assert.deepEqual(routed(MODEL, ["send", ["1"]], ["take", []]), [["1 > 2", "landed", null]]);
+  assert.deepEqual(routed(MODEL, ["send", ["1"]], ["drop", []]), [["1 > 2", "lost", null]]);
+  assert.deepEqual(routed(MODEL, ["send", ["1"]], ["crash", []]), [["1 > 2", "lost", null]]);
+});
+
+test("a message with steps before its end, or with none, goes down a rail beside the lane it goes to", () => {
+  assert.deepEqual(routed(MODEL, ["send", ["1"]], ["tick", ["1"]], ["take", []]), [["1 > 3", "landed", [1, 0]]]);
+  assert.deepEqual(routed(MODEL, ["send", ["1"]], ["tick", ["1"]], ["drop", []]), [["1 > 3", "lost", [1, 0]]]);
+  assert.deepEqual(routed(MODEL, ["send", ["1"]]), [["1", "open", [1, 0]]]);
+});
+
+test("of messages on their way at once, each has a rail of its own, the one sent first nearest to the lane it goes to", () => {
+  assert.deepEqual(routed(MODEL, ["send", ["1"]], ["send", ["1", "2"]], ["take", ["2"]], ["tick", ["2"]], ["take", []]), [
+    ["1 > 3", "landed", [1, 1]],
+    ["2 > 5", "landed", [1, 0]],
+  ]);
+  const back = { ...MODEL, lanes: { ...MODEL.lanes, send: { from: "server", to: "phone" }, take: { from: "server", to: "phone" } } };
+  assert.deepEqual(routed(back, ["send", ["1"]], ["send", ["1", "2"]], ["take", ["2"]], ["tick", ["2"]], ["take", []]), [
+    ["1 > 3", "landed", [1, 0]],
+    ["2 > 5", "landed", [1, 1]],
+  ]);
+});
+
+test("a message sent once another has ended goes down the same rail", () => {
+  assert.deepEqual(routed(MODEL, ["send", ["1"]], ["tick", ["1"]], ["take", []], ["send", ["2"]], ["tick", ["2"]], ["take", []]), [
+    ["1 > 3", "landed", [1, 0]],
+    ["4 > 6", "landed", [1, 0]],
+  ]);
+});
+
+test("a message sent while another is on its way turns down short of it, whatever ended before", () => {
+  assert.deepEqual(routed(MODEL, ["send", ["1"]], ["send", ["1", "2"]], ["take", ["2"]], ["send", ["2", "3"]], ["tick", ["2", "3"]], ["take", ["3"]], ["take", []]), [
+    ["1 > 3", "landed", [1, 2]],
+    ["2 > 6", "landed", [1, 1]],
+    ["4 > 7", "landed", [1, 0]],
+  ]);
+});
+
+test("a step that takes a message and sends the next has the first come to who takes it", () => {
+  const both = routesOf(laidOf(MODEL, runOf(["send", ["1"]], ["tick", ["1"]], ["send", ["2"]], ["take", []])));
+  assert.deepEqual(both.map(({ ns, a, b, rail }) => [ns, a, b, Boolean(rail)]), [[[1, 3], 0, 1, true], [[3, 4], 0, 1, false]]);
 });

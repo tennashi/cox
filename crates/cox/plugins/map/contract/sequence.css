@@ -24,6 +24,11 @@
     --half: 0px;
     --need: 0px;
     --tint: var(--foreground);
+    --g: 0;
+    --off: 0px;
+    --top: 0px;
+    --pl: 0px;
+    --pr: 0px;
   }
   .rs {
     /* What is left of the lanes, for the numbers of the steps, and right. */
@@ -145,8 +150,8 @@
   .rs-step.is-frame {
     --mid: calc((var(--a) + var(--b) + 1) / 2 * var(--w) + var(--l));
     /* Short of the lifelines beside it. */
-    --room: calc((var(--hi) - var(--lo)) * var(--w) - 8px);
-    --start: calc(var(--l) + var(--lo) * var(--w) + 4px);
+    --room: calc((var(--hi) - var(--lo)) * var(--w) - 8px - var(--pl) - var(--pr));
+    --start: calc(var(--l) + var(--lo) * var(--w) + 4px + var(--pl));
     --fw: min(var(--room), max(calc((var(--b) - var(--a) + 1) * var(--w) - 8px), var(--need)));
     --fl: clamp(var(--start), calc(var(--mid) - var(--fw) / 2), calc(var(--start) + var(--room) - var(--fw)));
     padding-bottom: 6px;
@@ -360,10 +365,11 @@
     min-height: 44px;
     padding: 4px 0;
   }
-  /* What is said over an arrow, in a frame too, has the lanes it goes between. */
-  :is(.rs-row > .rs-text, .rs-row.is-one > :is(.rs-self, .rs-note, .rs-under)) {
-    --fl: calc(var(--l) + var(--lo) * var(--w) + 4px);
-    --fw: calc((var(--hi) - var(--lo)) * var(--w) - 8px);
+  /* What is said over an arrow, in a frame too, has the lanes it goes between,
+     and where a rail goes through a frame, so has all in it. */
+  :is(.rs-row > .rs-text, .rs-row > .is-cut, .rs-heading.is-cut, .rs-row.is-one > :is(.rs-self, .rs-note, .rs-under)) {
+    --fl: calc(var(--l) + var(--lo) * var(--w) + 4px + var(--pl));
+    --fw: calc((var(--hi) - var(--lo)) * var(--w) - 8px - var(--pl) - var(--pr));
   }
   .rs-row.is-one > .rs-hit {
     left: var(--l);
@@ -451,64 +457,106 @@
     left: -13px;
     border: 0;
   }
-  /* A message on its way for a while: one arrow, from the foot of the step
-     that sends it to the head of the one it comes to, across those between,
-     and under what they say. */
-  .rs-flights {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    overflow: visible;
-    pointer-events: none;
-  }
-  .rs-flight > line {
-    stroke: var(--line);
-    stroke-width: 3px;
-  }
-  .rs-flight > path {
-    fill: var(--line);
-  }
-  .rs-flight > text {
-    fill: var(--dim);
-    font: 700 15px/1 var(--sans);
-    text-anchor: middle;
-    dominant-baseline: central;
-  }
-  .rs-flight:is(.is-lost, .is-reply) > line {
-    stroke-dasharray: 7 5;
-  }
-  .rs-flight.is-lost {
+  /* A message on its way for a while has the open head of one sent without
+     waiting, and goes down a rail where other steps come before its end. */
+  :is(.rs-line.is-async, .rs-rail):is(.is-lost, .k-fault) {
     --line: var(--unknown);
   }
-  .rs-flight.is-lost > text {
-    fill: var(--failed);
+  .rs-line.is-async.is-landed::after,
+  .rs-line.is-async.is-lost::before {
+    content: "";
+    position: absolute;
+    top: -7.5px;
+    width: 9px;
+    height: 9px;
+    border: solid var(--line);
   }
-  .rs-flight.k-bad {
+  .rs-line.is-async.dir-r.is-landed::after,
+  .rs-line.is-async.dir-r.is-lost::before {
+    right: 1px;
+    border-width: 2.5px 2.5px 0 0;
+    transform: rotate(45deg);
+  }
+  .rs-line.is-async.dir-l.is-landed::after,
+  .rs-line.is-async.dir-l.is-lost::before {
+    left: 1px;
+    border-width: 2.5px 0 0 2.5px;
+    transform: rotate(-45deg);
+  }
+  .rs-line.is-leaving:is(.is-landed, .is-lost, .is-open):is(.dir-r, .dir-l)::after,
+  .rs-line.is-leaving.is-lost:is(.dir-r, .dir-l)::before {
+    content: none;
+  }
+  .rs-line.is-async.rail-r {
+    left: calc(var(--l) + (var(--x) + 0.5) * var(--w));
+    width: calc((var(--g) - var(--x) - 0.5) * var(--w) + var(--off) + 1.5px);
+  }
+  .rs-line.is-async.rail-l {
+    left: calc(var(--l) + var(--g) * var(--w) + var(--off) - 1.5px);
+    width: calc((var(--x) + 0.5 - var(--g)) * var(--w) - var(--off) + 1.5px);
+  }
+  .rs-rail {
+    position: absolute;
+    top: var(--top);
+    left: calc(var(--l) + var(--g) * var(--w) + var(--off) - 1.5px);
+    height: var(--tall);
+    border-left: 3px solid var(--line);
+    pointer-events: none;
+  }
+  .rs-rail:is(.is-reply, .is-lost, .k-fault) {
+    border-left-style: dashed;
+  }
+  .rs-entry {
+    position: relative;
+    height: 26px;
+    margin-bottom: 4px;
+  }
+  .rs-entry > .rs-line {
+    top: auto;
+    bottom: 5px;
+  }
+  .rs-origin,
+  .rs-lost,
+  .rs-open {
+    position: absolute;
+    left: calc(var(--l) + var(--g) * var(--w) + var(--off));
+    transform: translateX(-50%);
+    font-style: normal;
+    line-height: 1;
+    white-space: nowrap;
+  }
+  .rs-origin {
+    bottom: 13px;
+    left: calc(var(--l) + ((var(--g) + var(--x) + 0.5) * var(--w) + var(--off)) / 2);
+    color: var(--dim);
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .rs-lost {
+    bottom: 4px;
+    color: var(--failed);
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .rs-open {
+    bottom: 4px;
+    color: var(--dim);
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .rs-body:has(> .rs-open) {
+    padding-bottom: 20px;
+  }
+  :is(.rs-line.is-async, .rs-rail).k-bad {
     --line: var(--failed);
   }
-  .rs-flight:is(.is-active, .is-pinned) {
+  :is(.rs-line.is-async, .rs-rail):is(.is-active, .is-pinned) {
     --line: var(--accent);
   }
-  .rs-pin {
-    position: absolute;
-    left: calc(var(--l) + (var(--x) + 0.5) * var(--w));
-    width: 0;
-    height: 0;
-  }
-  .rs-pin.is-start {
-    bottom: 2px;
-  }
-  .rs-pin.is-end {
-    top: -2px;
-  }
-  .rs-body > .rs-pin.is-end {
-    top: auto;
-    bottom: 10px;
-  }
-  /* Room for the arrow to slant where the two are one after the other. */
-  .rs-step.is-landing {
-    margin-top: 40px;
+  :is(.rs-origin, .rs-lost, .rs-open, .rs-line.is-async.is-lost):is(.is-active, .is-pinned),
+  .rs-line.is-async.is-lost:is(.is-active, .is-pinned)::after {
+    color: var(--link);
+    font-weight: 700;
   }
   .rs-thread {
     position: absolute;
@@ -584,6 +632,10 @@
     top: auto;
     margin: 5px 0 4px;
   }
+  /* Its open head is taller, and no text is to cover it. */
+  .rs-row.is-one > .rs-line.is-async {
+    margin: 8px 0;
+  }
   .rs-note {
     padding: 2px 10px;
     border: 1px dashed var(--border-strong);
@@ -657,6 +709,10 @@
     outline-offset: -2px;
     border-radius: 9px;
     --loop: var(--k3);
+  }
+  /* A rail goes behind what is said here, and not through it. */
+  .rs-loop > :is(.lane-loop-head, .lane-return) {
+    position: relative;
   }
   .rs-loop .lane-loop-head {
     margin-bottom: 8px;

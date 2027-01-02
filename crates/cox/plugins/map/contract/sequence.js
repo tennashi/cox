@@ -14,6 +14,7 @@
 // frame has too little room, all of the lanes are wider.
 
 import { h, soft } from "../dom.js";
+import { routesOf } from "./flights.js";
 import { doneBy, endOf, numbered, opened, pillOf, returnOf, roundOf, textOf } from "./lanes.js";
 import { bare } from "./steps.js";
 import { changedIn, parse } from "./value.js";
@@ -40,6 +41,11 @@ const READ = 170;
 // What is at the sides of a frame's heading, and of it in its lanes.
 const SIDES = 46;
 const GAP = 8;
+// How far the rails of one gutter are from each other, and how wide a lane
+// beside them is at least without their room, for what is said there to be
+// read.
+const SLOT = 12;
+const BESIDE = 98;
 const set = (el, names) => {
   for (const [name, value] of Object.entries(names)) el.style.setProperty(`--${name}`, String(value));
   return el;
@@ -92,7 +98,7 @@ const stayed = (row) => row.seen.filter((one) => one.how === "init" || one.how =
 /// what is handed over is said, `opens` and `isOpen` whether a box opens and
 /// is open, and `tint` the colour of one on the map.
 export function sequence(laid, key, about, hooks) {
-  const { lanes, rows, bands, ending, flights = [] } = laid;
+  const { lanes, rows, bands, ending } = laid;
   const at = new Map(lanes.map((lane, n) => [lane, n]));
   const deep = Math.max(0, ...bands.map((band) => band.deep + 1));
   const press = (does) => (event) => {
@@ -123,43 +129,48 @@ export function sequence(laid, key, about, hooks) {
   // Where the middle of what is at the lane `n` stands, and what of a text
   // `half` as wide as it is stays inside the frame.
   const seat = (el, x, half) => set(el, { x, half: `${Math.ceil(half)}px` });
-  // How far what is said between the lanes `a` and `b` may go, in lanes: to
-  // the sides of those, and of what is on one lane, to the next lifelines.
-  const reach = (a, b) => ({ lo: a === b && a > 0 ? a - 0.5 : a, hi: a === b && b < lanes.length - 1 ? b + 1.5 : b + 1 });
-  // The lanes a row goes between, or all of them where it is of none.
-  const span = ({ from, to }) => {
-    const on = [at.get(from), at.get(to)].filter((n) => n !== undefined);
+  // The messages on their way for a while: those a row sends, and those that
+  // come down a rail to one.
+  const routes = routesOf(laid);
+  const sentBy = (row) => routes.filter((one) => one.row === row);
+  const endedAt = (row) => routes.filter((one) => one.rail && one.at === row);
+  const order = new Map(groups.flatMap(({ row, subs }, n) => [row, ...subs].map((one) => [one, n])));
+  const offset = ({ slot, slots }) => (slot - (slots - 1) / 2) * SLOT;
+  // The gutters with a rail down the step of `row`, each with half the room
+  // its rails take.
+  const gutters = (row) => {
+    const n = order.get(row);
+    return new Map(routes.flatMap(({ rail }) => (rail && rail.first <= n && n <= rail.last ? [[rail.gutter, (rail.slots * SLOT) / 2]] : [])));
+  };
+  // How far what is said between the lanes `a` and `b` may go at `row`, in
+  // lanes: to the sides of those, and of what is on one lane, to the next
+  // lifelines. No rail goes behind it: it stays on the one side of it that
+  // has the most room, and all of a frame, `whole`, at the side its lanes are.
+  const reach = (row, a, b, whole = a === b) => {
+    const [lo, hi] = [a === b && a > 0 ? a - 0.5 : a, a === b && b < lanes.length - 1 ? b + 1.5 : b + 1];
+    const walls = gutters(row);
+    const edges = [lo, ...[...walls.keys()].filter((n) => lo < n && n < hi).sort((one, other) => one - other), hi];
+    const spans = whole ? [[edges.findLast((n) => n <= a), edges.find((n) => n > b)]] : edges.slice(1).map((n, before) => [edges[before], n]);
+    const [from, to] = spans.reduce((most, one) => (one[1] - one[0] > most[1] - most[0] ? one : most));
+    return { lo: from, hi: to, pl: `${walls.get(from) ?? 0}px`, pr: `${walls.get(to) ?? 0}px` };
+  };
+  // The lanes a row goes between, or all of them where it is of none. One
+  // that sends a message down a rail goes no further than that.
+  const asFar = ({ a, b, rail }) => (rail ? b - Math.sign(b - a) : b);
+  const span = (row) => {
+    const sent = sentBy(row);
+    const on = sent.length ? sent.flatMap((one) => [one.a, asFar(one)]) : [at.get(row.from), at.get(row.to)].filter((n) => n !== undefined);
     return on.length ? [Math.min(...on), Math.max(...on)] : [0, Math.max(lanes.length - 1, 0)];
   };
   // `el`, of a text `half` as wide, in the middle of the lanes `row` goes
   // between, and no further than `reach` has it.
-  const placed = (el, row, half) => {
-    const [a, b] = span(row);
-    return set(seat(el, (a + b) / 2, half), reach(a, b));
-  };
-  // The messages on their way for a while, each with the row it leaves and
-  // the one it comes to, or that it is lost at, and the lanes of its ends: of
-  // an actor whose box is open, the first of its parts.
-  const laneNo = (lane) => at.get(lane) ?? lanes.findIndex((one) => one.box && one.box === lane?.map);
-  const flown = flights.flatMap((one) => {
-    const from = rows.find((row) => row.flight === "sent" && (row.under ?? row).n === one.sent && (row.under || !row.frame));
-    const to = one.ended === null ? null : rows.find((row) => !row.under && row.n >= one.ended);
-    if (!from || from.from === from.to) return [];
-    // A step that takes it and goes on to another does so at its `from`.
-    const taken = one.landed && to ? (to.flight === "ended" ? (to.lands ?? to.to) : to.from) : from.to;
-    const ends = [laneNo(from.from), laneNo(taken)];
-    return ends.includes(-1) ? [] : [{ ...one, row: from, at: to, ends, a: pin(ends[0], "start"), b: pin(ends[1], "end") }];
-  });
-  function pin(lane, end) {
-    return set(h(`i.rs-pin.is-${end}`), { x: lane });
-  }
-  const leaving = (row) => flown.filter((one) => one.row === row).map((one) => one.a);
-  const coming = (row) => flown.filter((one) => one.at === row).map((one) => one.b);
-  // The one lane a row stands at whose arrow is drawn from another row.
-  const near = (row) => (row.flight === "ended" ? { from: row.to, to: row.to } : row);
+  const placed = (el, row, half, [a, b] = span(row), room = reach(row, a, b)) => set(seat(el, (a + b) / 2, half), room);
+  // The lanes of what a step that ends a message does: that of the one that
+  // takes it, or, of one that is lost, those it was between.
+  const near = (row) => (row.flight === "ended" && !row.lost ? [at.get(row.to), at.get(row.to)] : span(row));
 
   // How wide each lane is at least, for what the frames say to be read.
-  let least = 0;
+  let least = Math.max(0, ...routes.map(({ rail }) => (rail ? BESIDE + rail.slots * SLOT : 0)));
 
   function live(row, cls, ...of) {
     const pressed = (event) => {
@@ -185,26 +196,28 @@ export function sequence(laid, key, about, hooks) {
     const rest = stayed(row);
     const seen = rest.length ? h("span.rs-states", rest.map(({ name, is }) => h("span", `${name}: `, h("b", is)))) : null;
     const inside = row.inside ? h("button.rs-inside", { title: "Steps that stay in the box shut are not drawn: expand it to see them", onclick: press(() => hooks.reveal(row.within)) }, `+${row.inside} inside`) : null;
-    const landing = coming(row).length ? ".is-landing" : "";
     const number = h("span.rs-no", { "aria-hidden": "true" }, row.n ? row.no : "·");
     if (row.frame) {
-      const parts = row.parts.map((lane) => at.get(lane));
+      const parts = [...row.parts.map((lane) => at.get(lane)), ...subs.flatMap(sentBy).map(asFar)];
       const [a, b] = [Math.min(...parts), Math.max(...parts)];
       // The arrow of the message says it, and the heading what each end does.
       const sent = row.label && subs.some((sub) => sub.line === "wire");
       const says = Math.max(sent ? 0 : wide(row.label ?? pillOf(row), "label"), wide(textOf(row.op), "code"));
       const need = Math.max(Math.min(says, READ) + MARK + SIDES, ...subs.map((sub) => Math.max(2 * halfOf(sub) + GAP, sub.left ? READ : 0)));
-      const { lo, hi } = reach(a, b);
+      const { lo, hi, pl, pr } = reach(row, a, b, true);
       least = Math.max(least, (Math.min(need, READ + MARK + SIDES) + GAP) / (hi - lo));
       // A name over an arrow has the lanes of the arrow alone.
       for (const sub of subs) {
         const [from, to] = span(sub);
-        if (sub.flight) continue;
         if (from !== to && said(sub)[1] === "code") least = Math.max(least, (Math.min(2 * halfOf(sub), READ + MARK + SIDES) + GAP) / (to - from + 1));
       }
       const does = [row.op.title ?? textOf(row.op), row.fault?.name].filter(Boolean).join("\n");
-      const heading = live(row, `.rs-heading.k-${toneOf(row)}`, h("div.rs-title", { title: does }, toggle(true, `step ${row.n}`, `Collapse step ${row.no} into one arrow`, () => hooks.step(row, false)), sent ? null : h("span.rs-label", soft(row.label ?? pillOf(row))), row.op.by.length ? h("span.rs-op", doneBy(row.op)) : null, inside, assigned(all), seen, whole));
-      return set(h(`div.rs-step.is-frame${landing}`, { "data-frame": row.n }, number, h("div.rs-frame"), coming(row), heading, subs.map((sub, n) => inner(sub, passing(subs, n))), state), { a, b, lo, hi, need: `${Math.ceil(need)}px` });
+      const title = reach(row, a, b);
+      // Where a rail goes through the frame, its two sides.
+      const cut = title.lo !== lo || title.hi !== hi ? { lo, hi, pl, pr } : null;
+      const heading = live(row, `.rs-heading.k-${toneOf(row)}${cut ? ".is-cut" : ""}`, h("div.rs-title", { title: does }, toggle(true, `step ${row.n}`, `Collapse step ${row.no} into one arrow`, () => hooks.step(row, false)), sent ? null : h("span.rs-label", soft(row.label ?? pillOf(row))), row.op.by.length ? h("span.rs-op", doneBy(row.op)) : null, inside, assigned(all), seen, whole), endedAt(row).map(entry));
+      if (cut) set(heading, title);
+      return set(h("div.rs-step.is-frame", { "data-frame": row.n }, number, h("div.rs-frame"), heading, subs.map((sub, n) => inner(sub, passing(subs, n), cut)), state), { a, b, lo, hi, pl, pr, need: `${Math.ceil(need)}px` });
     }
     const opens = row.shuts || row.needs.length > 0;
     const plus = opens ? toggle(false, `step ${row.n}`, `Expand step ${row.no}`, () => hooks.step(row, true)) : null;
@@ -221,28 +234,36 @@ export function sequence(laid, key, about, hooks) {
       // What it does is in the box of a step that stays on one lane, and
       // under the arrow of one that goes.
       if (!row.from || !row.to) return [placed(h(`div.rs-note.k-${toneOf(row)}`, says, op), row, Math.max(half, does / 2 + 12))];
-      if (row.flight && row.from !== row.to) return [placed(h(`div.rs-text.is-step.is-${row.flight}`, says ?? null, op), near(row), Math.max(half, does / 2 + 12))];
+      if (row.flight === "ended") return [placed(h(`div.${row.lost ? "rs-note" : "rs-self"}.is-step.k-${toneOf(row)}`, says, op), row, Math.max(half, does / 2 + 12), near(row))];
       if (row.from === row.to) return [placed(h(`div.rs-self.is-step.k-${toneOf(row)}`, says, op), row, Math.max(half, does / 2 + 12))];
-      return [says ? placed(h("div.rs-text.is-step", says), row, half) : null, line(row), op ? placed(h("div.rs-text.is-op", op), row, does / 2 + 12) : null];
+      return [says ? placed(h("div.rs-text.is-step", says), row, half) : null, lines(row), op ? placed(h("div.rs-text.is-op", op), row, does / 2 + 12) : null];
     })();
-    return h(`div.rs-step${landing}`, number, live(row, `.is-one${leaving(row).length ? ".is-leaving" : ""}`, coming(row), made, under ? placed(under, near(row), beneath / 2) : null, leaving(row)), state);
+    return h("div.rs-step", number, live(row, ".is-one", endedAt(row).map(entry), made, under ? placed(under, row, beneath / 2, near(row)) : null), state);
   }
 
-  function inner(row, threads) {
+  function inner(row, threads, cut) {
     const made = [];
     made.push(...threads.map(({ lane, part, gap }) => set(h(`i.rs-thread.is-${part}${gap ? ".is-gap" : ""}`), { x: at.get(lane) })));
     const [says, as] = said(row);
     const more = row.more ? h("button.rs-more", { "data-key": `more ${row.more.id}`, "aria-expanded": String(row.more.open), "aria-label": `Other calls: ${row.more.count}`, title: `Other calls: ${row.more.count}`, onclick: press(() => hooks.more(row.more.id)) }, `${row.more.open ? "−" : "+"}${row.more.count}`) : null;
     const word = says || more ? h(as === "code" ? "code" : "span", soft(says)) : null;
     const notes = moreOf(row);
-    if (row.from === row.to) made.push(seat(h(`div.rs-self.l-${row.line}`, word, notes, more), at.get(row.from), halfOf(row)));
-    else if (row.flight) made.push(word ? seat(h(`div.rs-text.l-${row.line}`, word, notes, more), at.get(row.from), halfOf(row)) : null, leaving(row));
-    else {
-      made.push(line(row));
+    if (row.from === row.to) {
+      const box = h(`div.rs-self.l-${row.line}${cut ? ".is-cut" : ""}`, word, notes, more);
+      made.push(cut ? placed(box, row, halfOf(row), span(row), inside(row, cut)) : seat(box, at.get(row.from), halfOf(row)));
+    } else {
+      made.push(lines(row));
       if (word) made.push(placed(h(`div.rs-text.l-${row.line}`, word, notes, more), row, halfOf(row)));
     }
-    const el = live(row, `.l-${row.line}${says ? "" : ".is-bare"}`, made, row.left ? h("p.rs-left", `${row.left} more calls are not drawn`) : null);
+    const el = live(row, `.l-${row.line}${says ? "" : ".is-bare"}`, made, row.left ? set(h(`p.rs-left${cut ? ".is-cut" : ""}`, `${row.left} more calls are not drawn`), cut ? inside(row, cut) : {}) : null);
     return el;
+  }
+
+  // How far what is on the lanes of `row` may go in a frame with the sides
+  // `cut`.
+  function inside(row, cut) {
+    const own = reach(row, ...span(row));
+    return { ...own, ...(own.lo < cut.lo ? { lo: cut.lo, pl: cut.pl } : {}), ...(own.hi > cut.hi ? { hi: cut.hi, pr: cut.pr } : {}) };
   }
 
   // What of the threads of the rows `subs` is on the one at `n`: each goes
@@ -256,9 +277,39 @@ export function sequence(laid, key, about, hooks) {
     });
   }
 
-  function line(row) {
-    const [a, b] = [at.get(row.from), at.get(row.to)];
-    return set(h(`div.rs-line.l-${row.line ?? "wire"}.k-${toneOf(row)}.${b > a ? "dir-r" : "dir-l"}${row.lost ? ".is-lost" : ""}${row.reply ? ".is-reply" : ""}`), { from: Math.min(a, b), over: Math.abs(b - a) });
+  // The arrows of a row: of a message on its way for a while, what there is
+  // of it at the row that sends it.
+  function lines(row) {
+    const sent = sentBy(row);
+    const ends = [at.get(row.from), at.get(row.to)];
+    if (!sent.length) return ends.includes(undefined) ? null : line(row, ends, row.lost ? ".is-lost" : "");
+    return sent.map((one) => {
+      if (!one.rail) return line(row, [one.a, one.b], `.is-async.is-${one.end}`, one);
+      one.leaves = turn(one, one.a, ".is-leaving");
+      return one.leaves;
+    });
+  }
+  function line(row, [a, b], as, route = null) {
+    return set(h(`div.rs-line.l-${row.line ?? "wire"}.k-${toneOf(row)}.${b > a ? "dir-r" : "dir-l"}${as}${row.reply ? ".is-reply" : ""}`, lit(route)), { from: Math.min(a, b), over: Math.abs(b - a) });
+  }
+  // The steps of the message `route`, for `mark` of lanes.js to light it with.
+  function lit(route) {
+    return route ? { "data-flight": route.ns.join(" ") } : {};
+  }
+  // What is drawn of a message between its rail and the lifeline of `lane`.
+  function turn(route, lane, as) {
+    const { row, a, b, end, rail } = route;
+    return set(h(`div.rs-line.l-wire.k-${toneOf(row)}.${b > a ? "dir-r" : "dir-l"}.is-async.is-${end}${as}${row.reply ? ".is-reply" : ""}.${lane < rail.gutter ? "rail-r" : "rail-l"}`, lit(route)), { x: lane, g: rail.gutter, off: `${offset(rail)}px` });
+  }
+  // Where a message comes off its rail at the step that ends it.
+  function entry(route) {
+    const { row, b, end, rail } = route;
+    const at = { x: b, g: rail.gutter, off: `${offset(rail)}px` };
+    route.ends = end === "landed" ? turn(route, b, "") : set(h("i.rs-lost", lit(route), "✕"), at);
+    // Past all of the rails of the gutter.
+    const past = `${(Math.sign(b + 0.5 - rail.gutter) * rail.slots * SLOT) / 2}px`;
+    const origin = end === "landed" ? set(h("span.rs-origin", lit(route), `from ${(row.under ?? row).no}`), { ...at, off: past }) : null;
+    return h("div.rs-entry", origin, route.ends);
   }
 
   // What is written on a row, and as what.
@@ -276,69 +327,41 @@ export function sequence(laid, key, about, hooks) {
 
   const plain = drawn.filter((one) => !one.looped).map((one) => one.el);
   const round = drawn.filter((one) => one.looped).map((one) => one.el);
+  const rails = routes.filter((one) => one.rail);
+  const drops = rails.map((one) => {
+    const { row, end, rail } = one;
+    const at = { g: rail.gutter, off: `${offset(rail)}px` };
+    if (end === "open") one.ends = set(h("i.rs-open", lit(one), "…"), at);
+    one.drop = set(h(`i.rs-rail.k-${toneOf(row)}.is-${end}${row.reply ? ".is-reply" : ""}`, lit(one)), at);
+    return one.drop;
+  });
   const body = h(
     "div.rs-body",
-    flown.length ? arrows(flown) : null,
-      bands.map((band) => (bands.some((one) => one !== band && one.deep > band.deep && one.from >= band.from && one.to <= band.to) ? null : set(h("i.rs-tint"), { a: band.from, b: band.to, tint: hooks.tint(band.id) }))),
-      lanes.map((_, n) => set(h("i.rs-life"), { x: n })),
-      plain,
-      ending?.kind === "loop" ? h("div.rs-loop", roundOf(rows.filter((one) => one.looped && !one.under)), round, returnOf(ending, about, rows)) : null,
-    flown.filter((one) => !one.at).map((one) => one.b),
+    drops,
+    bands.map((band) => (bands.some((one) => one !== band && one.deep > band.deep && one.from >= band.from && one.to <= band.to) ? null : set(h("i.rs-tint"), { a: band.from, b: band.to, tint: hooks.tint(band.id) }))),
+    lanes.map((_, n) => set(h("i.rs-life"), { x: n })),
+    plain,
+    ending?.kind === "loop" ? h("div.rs-loop", roundOf(rows.filter((one) => one.looped && !one.under)), round, returnOf(ending, about, rows)) : null,
+    rails.filter((one) => one.end === "open").map((one) => one.ends),
   );
+  if (rails.length) stretch(body, rails);
   const made = h("div.rs", { "data-ending": ending?.kind }, head, body, endOf(ending, about));
   return set(h("div.rs-room", made), { n: Math.max(lanes.length, 1), least: `${Math.ceil(least)}px` });
 }
 
-const SVG = "http://www.w3.org/2000/svg";
-const shape = (tag, names) => {
-  const made = document.createElementNS(SVG, tag);
-  for (const [name, value] of Object.entries(names)) made.setAttribute(name, String(value));
-  return made;
-};
-// How much of the way across a message that is lost comes, and how long the
-// head of an arrow is, and half of how wide.
-const LOST = 0.72;
-const HEAD = [10, 6];
-
-// The arrows of the messages `flown`, each from its one pin to the other,
-// drawn again as the rows between them grow or shrink. They are under what
-// the rows say.
-function arrows(flown) {
-  const made = shape("svg", { class: "rs-flights", "aria-hidden": "true" });
-  const all = flown.map((one) => {
-    const way = one.landed ? "" : one.at ? " is-lost" : " is-open";
-    const group = shape("g", { class: `rs-flight k-${toneOf(one.row)}${way}${one.row.reply ? " is-reply" : ""}`, "data-flight": [one.sent, one.ended].filter((n) => n !== null).join(" ") });
-    const parts = { line: shape("line", {}), end: one.landed ? shape("path", {}) : shape("text", {}) };
-    if (!one.landed) parts.end.append(one.at ? "✕" : "…");
-    group.append(parts.line, parts.end);
-    made.append(group);
-    return { ...one, ...parts };
-  });
+// Has each of `rails` go down `body` from the line that turns into it to
+// what ends it, again as the rows between them grow or shrink.
+function stretch(body, rails) {
   const draw = () => {
-    if (!made.isConnected) return;
-    const base = made.getBoundingClientRect();
-    const on = (pin) => {
-      const { left, top } = pin.getBoundingClientRect();
-      return [left - base.left, top - base.top];
-    };
-    for (const one of all) {
-      const [x, y] = on(one.a);
-      const [across, v] = on(one.b);
-      const u = one.at && !one.landed ? x + (across - x) * LOST : across;
-      const long = Math.hypot(u - x, v - y) || 1;
-      const [dx, dy] = [(u - x) / long, (v - y) / long];
-      const short = one.landed ? HEAD[0] - 1 : 9;
-      for (const [name, value] of Object.entries({ x1: x, y1: y, x2: u - dx * short, y2: v - dy * short })) one.line.setAttribute(name, value.toFixed(1));
-      const point = (back, side) => `${(u - dx * back - dy * side).toFixed(1)} ${(v - dy * back + dx * side).toFixed(1)}`;
-      if (one.landed) one.end.setAttribute("d", `M${point(0, 0)}L${point(HEAD[0], HEAD[1])}L${point(HEAD[0], -HEAD[1])}Z`);
-      else {
-        one.end.setAttribute("x", u.toFixed(1));
-        one.end.setAttribute("y", v.toFixed(1));
-      }
+    if (!body.isConnected) return;
+    const base = body.getBoundingClientRect().top;
+    for (const { drop, leaves, ends, end } of rails) {
+      const top = leaves.getBoundingClientRect().top - base;
+      const { top: from, bottom } = ends.getBoundingClientRect();
+      set(drop, { top: `${top}px`, tall: `${(end === "landed" ? bottom : from) - base - top}px` });
     }
   };
-  new ResizeObserver(draw).observe(made);
-  return made;
+  new ResizeObserver(draw).observe(body);
 }
 
 const toneOf = (row) => (row.tone && row.tone !== "normal" ? row.tone : (row.role ?? "system"));

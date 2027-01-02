@@ -59,9 +59,10 @@ const all = (root) => (root instanceof Made ? [root, ...root.kids.flatMap(all)] 
 const classed = (root, name) => all(root).filter((one) => one.className.split(" ").includes(name));
 const HOOKS = { point() {}, pin() {}, box() {}, reveal() {}, step() {}, more() {}, isOpen: (id) => id === "api", opens: (id) => id === "api" || id === "web" || id === "Route", tint: () => "red", types: true };
 function drawn(t, laid) {
-  Object.assign(globalThis, { document: new Made(), getComputedStyle: () => ({ getPropertyValue: () => "", fontFamily: "sans" }) });
+  Object.assign(globalThis, { ResizeObserver: class { observe() {} }, document: new Made(), getComputedStyle: () => ({ getPropertyValue: () => "", fontFamily: "sans" }) });
   document.createElement = () => new Made();
   t.after(() => {
+    delete globalThis.ResizeObserver;
     delete globalThis.document;
     delete globalThis.getComputedStyle;
   });
@@ -200,3 +201,67 @@ test("a long name breaks after its `/`, `_`, `::` and `.`", (t) => {
   assert.deepEqual(says.kids.filter((kid) => typeof kid === "string"), ["session/", "request_", "permission of Ask::", "card.", "state"]);
 });
 
+// A run of a window, a page and coxd, of which each message has the steps
+// that send and end it, `[sent, ended, landed]`. Of `steps`, each is the
+// lanes it goes between, and its part in a message.
+const flying = (t, steps, flights) => {
+  const rows = steps.map(([from, to, flight = null, more = {}], n) => ({ ...STEP, n: n + 1, no: String(n + 1), label: `step ${n + 1}`, op: { by: [], title: null }, from, to, flight, ...more }));
+  return drawn(t, { lanes: [AGENT, WINDOW, COXD, DEV], rows, flights: flights.map(([sent, ended, landed]) => ({ sent, ended, landed })) });
+};
+const at = (made, n) => all(made).find((one) => one.attrs["data-step"] === String(n));
+const has = (el, ...names) => names.every((name) => el.className.split(" ").includes(name));
+
+test("a message taken at the next step is an arrow straight across, and what takes it a box on its lane", (t) => {
+  const made = flying(t, [[WINDOW, COXD, "sent"], [WINDOW, COXD, "ended"]], [[1, 2, true]]);
+  const [line, ...rest] = classed(made, "rs-line");
+  assert.deepEqual(rest, []);
+  assert.ok(has(line, "is-async", "is-landed", "dir-r"));
+  assert.deepEqual([line.names["--from"], line.names["--over"]], ["1", "1"]);
+  const [box] = classed(at(made, 2), "rs-self");
+  assert.deepEqual([box.textContent, box.names["--x"]], ["step 2", "2"]);
+  for (const name of ["rs-rail", "rs-origin"]) assert.deepEqual(classed(made, name), []);
+});
+
+test("an arrow of a step that waits for no message has no open head", (t) => {
+  const [line] = classed(flying(t, [[WINDOW, COXD]], []), "rs-line");
+  assert.ok(!has(line, "is-async"));
+});
+
+test("a message lost at the next step is an arrow that falls short, and the loss is no box of the lane it never came to", (t) => {
+  const made = flying(t, [[WINDOW, COXD, "sent"], [WINDOW, COXD, "ended", { lost: true }]], [[1, 2, false]]);
+  assert.deepEqual(classed(made, "rs-line").map((one) => has(one, "is-async", "is-lost")), [true]);
+  assert.equal(classed(made, "rs-rail").length, 0);
+  assert.deepEqual([classed(at(made, 2), "rs-self").length, classed(at(made, 2), "rs-note")[0].names["--x"]], [0, "1.5"]);
+});
+
+test("a message taken later goes down a rail to the step that takes it, which says where it is from", (t) => {
+  const made = flying(t, [[WINDOW, COXD, "sent", { no: "1a" }], [COXD, DEV], [WINDOW, COXD, "ended"]], [[1, 3, true]]);
+  const [rail] = classed(made, "rs-rail");
+  assert.equal(rail.names["--g"], "2");
+  assert.deepEqual(classed(at(made, 3), "rs-origin").map((one) => one.textContent), ["from 1a"]);
+  assert.equal(classed(at(made, 1), "is-leaving").length, 1);
+  const path = all(made).filter((one) => one.attrs["data-flight"]);
+  assert.deepEqual(path.map((one) => one.attrs["data-flight"]), ["1 3", "1 3", "1 3", "1 3"], "its two lines, its rail and where it is from are lit together");
+});
+
+test("no step says anything across a rail that goes past it", (t) => {
+  const made = flying(t, [[WINDOW, COXD, "sent"], [COXD, COXD], [AGENT, DEV], [WINDOW, COXD, "ended"]], [[1, 4, true]]);
+  const sides = [...kept(made, "rs-text"), ...kept(made, "rs-self")];
+  assert.deepEqual(sides, [[0.5, 2], [0, 2], [2, 3.5], [2, 3.5]]);
+});
+
+test("messages on their way at once go down rails side by side", (t) => {
+  const made = flying(t, [[WINDOW, COXD, "sent"], [AGENT, COXD, "sent"], [WINDOW, COXD, "ended"], [COXD, DEV], [AGENT, COXD, "ended"]], [[1, 3, true], [2, 5, true]]);
+  const [first, second] = classed(made, "rs-rail").map((one) => [one.names["--g"], Number.parseFloat(one.names["--off"])]);
+  assert.equal(first[0], second[0]);
+  assert.ok(first[1] - second[1] >= 8, "the one sent first is nearer to the lane they go to");
+  assert.deepEqual(classed(made, "rs-origin").map((one) => one.textContent), ["from 1", "from 2"]);
+});
+
+test("a rail of a message lost later ends at a cross, and that of one never taken at dots", (t) => {
+  const made = flying(t, [[WINDOW, COXD, "sent"], [COXD, DEV], [WINDOW, COXD, "ended", { lost: true }], [COXD, WINDOW, "sent"]], [[1, 3, false], [4, null, false]]);
+  assert.deepEqual(classed(made, "rs-rail").map((one) => [has(one, "is-lost"), has(one, "is-open")]), [[true, false], [false, true]]);
+  assert.deepEqual(classed(at(made, 3), "rs-lost").map((one) => one.textContent), ["\u2715"]);
+  assert.deepEqual(classed(made, "rs-open").map((one) => one.textContent), ["\u2026"]);
+  assert.equal(classed(made, "rs-origin").length, 0);
+});
