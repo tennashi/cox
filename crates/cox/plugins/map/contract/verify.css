@@ -425,6 +425,9 @@
     background: var(--button);
     font: 10px/14px var(--mono);
   }
+  .sq-legend i.slant {
+    transform: rotate(18deg);
+  }
   .sq-legend i.lost {
     border-top-style: dashed;
     border-top-color: var(--failed);

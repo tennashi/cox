@@ -3,6 +3,7 @@
 // state a property speaks of, once however many speak of it. An operation
 // is no such run: it is told by whether one of them takes it.
 
+import { isOpen, leave, letGo, live, open } from "./live.js";
 import { soundOf } from "./scenes.js";
 import { rowsOf } from "./verdicts.js";
 import { takenIn, walkOf } from "./walk.js";
@@ -40,6 +41,27 @@ export const plays = (one) => (one.found?.steps ?? []).length > 0;
 export function shownFirst(runs, at, pinned) {
   const first = runs.find(plays) ?? null;
   return at && (pinned || at.kind === first?.kind) ? null : first;
+}
+
+/// The run open of `x`, nothing with none open.
+export const opened = (x) => (live.prop ? (runsOf(x).find((one) => plays(one) && isOpen(one.prop, one.module, one.run)) ?? null) : null);
+
+// The run that was open, of a contract whose other model has none to open.
+let left = null;
+/// Has the run open of `was` open of `x` too, the other model of the same
+/// contract, by its name; where that has none of it, the run `x` opens
+/// with. One closed by hand stays closed, and one that `x` has nothing to
+/// open in place of is open again in the model it is of.
+export function carry(was, x) {
+  const at = opened(was) ?? (left?.of === x.name ? left.at : null);
+  left = null;
+  letGo();
+  if (!at && live.asked) return;
+  const runs = runsOf(x);
+  const next = (at && runs.find((one) => plays(one) && one.name === at.name)) ?? shownFirst(runs, null, false);
+  if (next) return open(next.prop, next.module, false, next.run);
+  left = { of: x.name, at };
+  leave();
 }
 
 /// The operations of `model` by what is known of a run that takes each:

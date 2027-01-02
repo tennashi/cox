@@ -42,6 +42,9 @@ export const open = (prop, module = null, asked = true, run = null) => set({ pro
 /// Closes the run open.
 export const shut = () => set({ prop: null, module: null, run: null, hover: null, pin: null, asked: true });
 
+/// Has no run open, where what is shown has none to open.
+export const leave = () => set({ prop: null, module: null, run: null, hover: null, pin: null });
+
 /// Takes that the pointer is on the step `n`, or on none.
 export const point = (n) => set({ hover: n });
 

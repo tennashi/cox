@@ -8,6 +8,7 @@
 // arrow or a box on its lanes (see plain/calls.js).
 
 import { h, soft } from "../dom.js";
+import { flightsOf, partIn } from "./flights.js";
 import { bare, callsOf, faultOf, laneOf, moduleOf, same, toneOf } from "./steps.js";
 import { calledOf, endingOf, walkOf } from "./walk.js";
 
@@ -225,9 +226,10 @@ export function orderLanes(model, actors, moves) {
 /// what it is called by them, `op`, the changes its row lists, `diffs`,
 /// the way of breaking it is, how it is lit, the variables it `changed`,
 /// those seen from outside that are no variable too, the `values` of
-/// all of the state after it, and what they `had` before it, where each step tells what it changed alone
+/// all of the state after it, what part it has in a message that is on its
+/// way for a while, `flight`, and what they `had` before it, where each step tells what it changed alone
 /// as those say together, and whether it goes round for ever; its
-/// `ending`; and the `model` it is a run of.
+/// `ending`; those messages, `flights`; and the `model` it is a run of.
 export function laidOf(model, found, module = null) {
   const steps = found?.steps ?? [];
   const walk = walkOf(found);
@@ -278,7 +280,8 @@ export function laidOf(model, found, module = null) {
       looped: ending?.kind === "loop" && n > ending.to,
     };
   });
-  return { model, lanes, rows, ending };
+  const flights = flightsOf(model, rows);
+  return { model, lanes, rows: rows.map((row) => ({ ...row, flight: partIn(flights, row) })), flights, ending };
 }
 
 // What every variable holds after each of `steps`: as the step tells its
@@ -493,6 +496,11 @@ export function mark(pane, lit, pinned, all, says = `${lit} / ${all.at(-1)}`) {
   for (const one of pane.querySelectorAll("[data-step]")) {
     one.classList.toggle("is-active", one.dataset.step === String(lit));
     one.classList.toggle("is-pinned", one.dataset.step === String(pinned));
+  }
+  for (const one of pane.querySelectorAll("[data-flight]")) {
+    const on = (n) => n !== null && one.dataset.flight.split(" ").includes(String(Number.parseInt(n, 10)));
+    one.classList.toggle("is-active", on(lit));
+    one.classList.toggle("is-pinned", on(pinned));
   }
   const at = pane.querySelector(".step-pos");
   if (!at) return;

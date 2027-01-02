@@ -26,6 +26,7 @@ import * as model from "./contract/model.js";
 import * as parts from "./contract/parts.js";
 import * as reader from "./contract/read.js";
 import * as rested from "./contract/rested.js";
+import { carry } from "./contract/runs.js";
 import * as seats from "./contract/seats.js";
 import { change, forget as forgetChosen, now, onChange } from "./contract/state.js";
 import * as verify from "./contract/verify.js";
@@ -59,6 +60,9 @@ const flowing = () => place?.view === "flow" && told?.state === "drawn";
 let place = parsed(location.hash);
 let told = null;
 let x = null;
+// The contract as it was read, of which `x` is the model shown: its own, or
+// its second one while the box that opens onto that is open.
+let whole = null;
 // The contracts read, to say on the map and in the column where each
 // stands, the name each is listed by, and the nodes each is on.
 let all = [];
@@ -139,7 +143,7 @@ function lead() {
 // run under the map was laid out before all of it was drawn, and is again.
 function stand() {
   map.whole();
-  const start = seats.startOf(x);
+  const start = seats.startOf(whole);
   canvas.whenStill(() => {
     const open = canvas.opened();
     if (start && open.join("|") !== start.join("|")) {
@@ -438,7 +442,10 @@ function side() {
     if (unlisted()) canvas.draw();
   }
   const other = elsewhere();
-  const read = all.filter(Boolean);
+  // Each contract as the model shown of it, or as the one that what is
+  // chosen is a part of.
+  const touches = (one) => one && component.told(target, [one]);
+  const read = all.filter(Boolean).map((one) => (x && one.name === x.name ? x : target && !touches(one) && touches(one.inside) ? one.inside : one));
   const coded = target?.kind === "node" && ofCode(canvas.node(target.id).kind);
   const who = listing();
   const comes = who && !at("ls").classList.contains("on");
@@ -566,6 +573,25 @@ function rezoomed() {
     traced();
   }
 }
+// The model of the contract the map is open as far as: the second one, as
+// the box that opens onto it opens, and its own again as that shuts. What
+// was chosen of the one before is no part of the other.
+function tiered() {
+  if (!whole?.inside || leading || canvas.moving()) return;
+  const next = model.shownAt(whole, canvas.isOpened);
+  if (next === x) return;
+  const was = x;
+  x = next;
+  opening = true;
+  carry(was, x);
+  opening = false;
+  inspector.forget();
+  asked = beside = inView = null;
+  seated = false;
+  change({ pair: null, setting: null, spot: null });
+  pull();
+  traced();
+}
 // A run opened or closed is drawn; a step of it lit lights only what is
 // there, so that nothing scrolls away and each card stays as it was.
 live.onLive((was) => {
@@ -609,6 +635,8 @@ function shown(json, again) {
   const next = drawn && place.view === "contract" ? model.read(json) : null;
   if (next && !next.modelled && !next.pattern) x = null;
   else x = next;
+  whole = x;
+  if (again) x = model.shownAt(whole, canvas.isOpened);
   const over = place.view !== "list";
   document.title = json[place.view]?.title ?? json.name ?? "Map";
   main.classList.toggle("cut", over);
@@ -665,7 +693,7 @@ function shown(json, again) {
 // Nothing is over the map.
 function cleared() {
   told = null;
-  x = null;
+  x = whole = null;
   document.title = "Map";
   main.classList.remove("cut");
   for (const id of ["below", "sizer", "doc"]) at(id).hidden = true;
@@ -706,7 +734,7 @@ function bare() {
 // them broken. The project has a part in all that are listed, those
 // that do not read and those on nothing of the map too.
 function marks() {
-  const read = all.flatMap((one, n) => (one ? [{ name: names[n], ids: seats.reach(one), broken: one.properties.some(({ status }) => status === "broken") }] : []));
+  const read = all.flatMap((one, n) => (one ? [{ name: names[n], ids: [one, one.inside].filter(Boolean).flatMap(seats.reach), broken: [one, one.inside].some((each) => each?.properties.some(({ status }) => status === "broken")) }] : []));
   reach = new Map(read.map(({ name, ids }) => [name, new Set(ids)]));
   const counts = tally(read);
   if (map.there && contracts().length) counts[canvas.center()] = { total: contracts().length, broken: contracts().filter(list.isBroken).length };
@@ -804,6 +832,7 @@ export function onMap({ json, there, none }) {
   }
 }
 
+canvas.afterRender(tiered);
 canvas.afterRender(side);
 canvas.afterRender(rezoomed);
 calling.onGraph(rezoomed);

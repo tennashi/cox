@@ -17,7 +17,7 @@ import { framesOf } from "./frames.js";
 import { endsOutside, foldedOf, leveled, placesOf, sameStep } from "./inner.js";
 import { inSight, laidFor, mark as marks, stepNav, textOf } from "./lanes.js";
 import { isOpen, keep, live, onLive, open, pin, placed, point, sameRun, shut, stepBy, stepOf } from "./live.js";
-import { operationsOf, plays, runsOf, shownFirst } from "./runs.js";
+import { opened, operationsOf, plays, runsOf, shownFirst } from "./runs.js";
 import { startingAt } from "./seats.js";
 import { sequence } from "./sequence.js";
 import { change } from "./state.js";
@@ -53,9 +53,6 @@ let detail = null;
 let tops = { key: "", pane: 0, table: 0, detail: [0, 0] };
 // The filters are of the page, not of its address.
 const redraw = () => change({});
-
-// The run open of `x`, nothing with none open.
-const opened = (x) => (live.prop ? (runsOf(x).find((one) => plays(one) && isOpen(one.prop, one.module, one.run)) ?? null) : null);
 
 // How the sequence of a run is: its steps shut, by number, what is opened
 // of what its functions call, and whether what is handed over is said.
@@ -349,6 +346,7 @@ function run(x) {
         h("span", h("i.wire"), "Contract step"),
         h("span", h("i.wire.dash"), "Answer"),
         h("span", h("i.wire.lost"), "✕ Not delivered"),
+        laid.flights?.length ? h("span", h("i.wire.slant"), "Sent, then received") : null,
         laid.rows.some((row) => row.frame) ? [h("span", h("i"), "Call"), h("span", h("i.dots"), "Handed over, with no direct call"), h("span", h("b", "+N"), "Other calls")] : null,
       ),
       laid.rows.some((row) => row.takes?.length) ? h("button.rs-types", { "aria-pressed": String(as.types), title: "Say the types handed over, where the code of both ends names them (T)", onclick: typed }, "Types", h("kbd", "T")) : null,
@@ -392,7 +390,7 @@ export function openFirst(x) {
 /// What the tab holds of the contract `x`.
 export function draw(x) {
   const rows = rowsOf(x);
-  const key = `${x.name}|${live.prop}|${live.module}|${live.run}`;
+  const key = `${x.name}|${x.opens ?? ""}|${live.prop}|${live.module}|${live.run}`;
   tops = { key, pane: detail?.isConnected ? detail.parentElement.scrollTop : tops.pane, table: table?.isConnected ? table.scrollTop : tops.table, detail: detail?.isConnected && tops.key === key ? [detail.scrollLeft, detail.scrollTop] : [0, 0] };
   const listed = shownOf(rows, shown);
   table = h(

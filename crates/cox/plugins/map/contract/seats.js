@@ -78,12 +78,15 @@ export const reach = (x) =>
 export const holding = (targets) => around(targets.flatMap((target) => (target.kind === "line" ? [target.from, target.to] : [nodeOf(target)])).map((id) => waysTo(id).map((way) => way.slice(0, -1))));
 
 /// The boxes the contract `x` opens in, from the outermost: those that hold
-/// every part of its model. That is none, the top of the map, for one
+/// every part of its model, and of a second model, the box that opens onto
+/// it. That is none, the top of the map, for one
 /// between the system and what is outside of it; and null for a contract
 /// with no part on the map.
 export function startOf(x) {
   const all = distinct(ofParts(x));
-  return all.length ? holding(all).filter(opensInAll) : null;
+  if (!all.length) return null;
+  const way = x.opens ? (waysTo(x.opens)[0] ?? []) : [];
+  return [...new Set([...holding(all), ...way])].filter(opensInAll);
 }
 
 /// How the map is as the contract `x` opens, whatever was opened since, as

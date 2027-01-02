@@ -451,6 +451,65 @@
     left: -13px;
     border: 0;
   }
+  /* A message on its way for a while: one arrow, from the foot of the step
+     that sends it to the head of the one it comes to, across those between,
+     and under what they say. */
+  .rs-flights {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    pointer-events: none;
+  }
+  .rs-flight > line {
+    stroke: var(--line);
+    stroke-width: 3px;
+  }
+  .rs-flight > path {
+    fill: var(--line);
+  }
+  .rs-flight > text {
+    fill: var(--dim);
+    font: 700 15px/1 var(--sans);
+    text-anchor: middle;
+    dominant-baseline: central;
+  }
+  .rs-flight:is(.is-lost, .is-reply) > line {
+    stroke-dasharray: 7 5;
+  }
+  .rs-flight.is-lost {
+    --line: var(--unknown);
+  }
+  .rs-flight.is-lost > text {
+    fill: var(--failed);
+  }
+  .rs-flight.k-bad {
+    --line: var(--failed);
+  }
+  .rs-flight:is(.is-active, .is-pinned) {
+    --line: var(--accent);
+  }
+  .rs-pin {
+    position: absolute;
+    left: calc(var(--l) + (var(--x) + 0.5) * var(--w));
+    width: 0;
+    height: 0;
+  }
+  .rs-pin.is-start {
+    bottom: 2px;
+  }
+  .rs-pin.is-end {
+    top: -2px;
+  }
+  .rs-body > .rs-pin.is-end {
+    top: auto;
+    bottom: 10px;
+  }
+  /* Room for the arrow to slant where the two are one after the other. */
+  .rs-step.is-landing {
+    margin-top: 40px;
+  }
   .rs-thread {
     position: absolute;
     left: calc(var(--l) + (var(--x) + 0.5) * var(--w) - 2px);

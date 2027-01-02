@@ -111,8 +111,20 @@ function placed(objects) {
 export const merged = (one, modelled) => ({ ...modelled, ...one, expr: modelled?.expr ?? [], val: modelled?.val, found: modelled?.found, scenes: modelled?.scenes ?? [], terms: modelled?.terms ?? [], bindings: modelled?.bindings ?? [], switched: modelled?.switches ?? [], scenarios: one?.scenarios ?? [], status: one?.status ?? modelled.status });
 
 /// What `json`, a contract drawn, tells, or nothing when it is told by
-/// neither a pattern nor a model.
+/// neither a pattern nor a model. One with a second model has it as
+/// `inside`, read as this one and by the same name, with the box that
+/// `opens` onto it.
 export function read(json) {
+  const x = readOne(json);
+  const { inside } = json;
+  return x && inside ? { ...x, inside: { ...readOne({ ...json, contract: inside.contract, runs: inside.runs }), opens: inside.of } } : x;
+}
+
+/// The model of `x` to show where the map has the boxes open that `opened`
+/// says are: the second one, where the box that opens onto it is.
+export const shownAt = (x, opened) => (x?.inside && opened(x.inside.opens) ? x.inside : x);
+
+function readOne(json) {
   const { contract, name, file } = json;
   const { pattern = null } = contract;
   if (!pattern && !contract.model) return null;
