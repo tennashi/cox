@@ -425,8 +425,25 @@
     background: var(--button);
     font: 10px/14px var(--mono);
   }
-  .sq-legend i.slant {
-    transform: rotate(18deg);
+  .sq-legend i.async {
+    position: relative;
+  }
+  .sq-legend i.async::after {
+    content: "";
+    position: absolute;
+    top: -6px;
+    right: 0;
+    width: 6px;
+    height: 6px;
+    border: solid var(--dim);
+    border-width: 2px 2px 0 0;
+    transform: rotate(45deg);
+  }
+  .sq-legend i.rail {
+    width: 8px;
+    height: 12px;
+    border-top: 0;
+    border-left: 3px solid var(--dim);
   }
   .sq-legend i.lost {
     border-top-style: dashed;

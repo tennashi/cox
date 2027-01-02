@@ -514,5 +514,5 @@ export function mark(pane, lit, pinned, all, says = `${lit} / ${all.at(-1)}`) {
 export function inSight(pane, n) {
   const row = pane.querySelector(`[data-step="${n}"]`);
   row?.scrollIntoView({ block: "nearest" });
-  row?.querySelector(":is(.sq-self, .sq-msg, .rs-title, .rs-line, .rs-self, .rs-note)")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  row?.querySelector(":is(.sq-self, .sq-msg, .rs-title, .rs-line:not(.rs-entry > *), .rs-self, .rs-note)")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }

@@ -3868,8 +3868,12 @@ names, or break it in other ways.
 
 What is sent over such an interface at one step can be taken at a later
 one, with others between. `flight = True` on a `ContractBoundary` draws each
-message over it as one arrow, which leaves the step that sends it and slants
-down to the one that takes it:
+message over it from the step that sends it to the one that takes it. Where
+that is the next step, the message is one arrow with an open head, and the
+step that takes it is a box on the lane of the receiver. Where other steps
+come between, the arrow turns down beside that lane, goes past them, and turns
+in at the step that takes it, which says the number of the one that sent it,
+as `from 12`:
 
 ```python
 cox.ContractBoundary {
@@ -3886,7 +3890,9 @@ its `label` says what the receiver does, and that of the first what is sent.
 One that goes on from the receiver to another, as it passes the message on,
 has taken it too. Where the step that takes it out is `lost`, or is of one
 actor alone, as of a receiver that crashes, the arrow is dashed and ends
-short of the other lane at `✕`. A `flight` with no such variable is a problem of the contract.
+short of the other lane at `✕`, or, with steps between, goes down to it beside
+that lane. One that no step takes out ends at `…` under
+the last step. A `flight` with no such variable is a problem of the contract.
 
 On the page, the contract opens with its first model. `+` on the box `of`,
 on the map or on the sequence, shows the second: its runs, its parts and

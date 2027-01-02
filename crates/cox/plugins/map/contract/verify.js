@@ -13,6 +13,7 @@ import { canOpen, chain, close as closeBox, heldBelow, inBox, isOpened, moving, 
 import { h, keepFocus } from "../dom.js";
 import { row as fold, set as setFold } from "../plain/folds.js";
 import { coded } from "./figure.js";
+import { routesOf } from "./flights.js";
 import { framesOf } from "./frames.js";
 import { endsOutside, foldedOf, leveled, placesOf, sameStep } from "./inner.js";
 import { inSight, laidFor, mark as marks, stepNav, textOf } from "./lanes.js";
@@ -336,6 +337,7 @@ function run(x) {
   const { one, laid } = at;
   const { row } = one;
   const [tone, badge] = row ? (BADGE[row.ending?.kind] ?? (() => ["bad", "✕ Broken"]))(row) : ["accent", "▶ Scenario"];
+  const ways = routesOf(laid);
   const about = row ? { says: coded(row.property.says), liveness: row.kind === "liveness" } : null;
   return [
     h(
@@ -346,7 +348,8 @@ function run(x) {
         h("span", h("i.wire"), "Contract step"),
         h("span", h("i.wire.dash"), "Answer"),
         h("span", h("i.wire.lost"), "✕ Not delivered"),
-        laid.flights?.length ? h("span", h("i.wire.slant"), "Sent, then received") : null,
+        ways.length ? h("span", h("i.wire.async"), "Async message") : null,
+        ways.some((one) => one.rail) ? h("span", h("i.rail"), "In flight") : null,
         laid.rows.some((row) => row.frame) ? [h("span", h("i"), "Call"), h("span", h("i.dots"), "Handed over, with no direct call"), h("span", h("b", "+N"), "Other calls")] : null,
       ),
       laid.rows.some((row) => row.takes?.length) ? h("button.rs-types", { "aria-pressed": String(as.types), title: "Say the types handed over, where the code of both ends names them (T)", onclick: typed }, "Types", h("kbd", "T")) : null,
